@@ -1835,6 +1835,41 @@ export const OUTLINE = [
   },
 ] as const;
 
+/**
+ * Org's moves between headings (headingMove in src/shared/org.ts), and M-j,
+ * his helm-org-in-buffer-headings, on the notes page: the document and its
+ * edit bind them. The tree does not, where n, p, and u move its rows.
+ */
+const HEADING_MOVES = [
+  {
+    name: "next-visible-heading",
+    label: "Next heading that shows",
+    keys: ["C-c C-n"],
+  },
+  {
+    name: "previous-visible-heading",
+    label:
+      "Previous heading that shows, or the line of the heading at the cursor",
+    keys: ["C-c C-p"],
+  },
+  {
+    name: "forward-heading-same-level",
+    label: "Next heading at the same level, up to the parent's end",
+    keys: ["C-c C-f"],
+  },
+  {
+    name: "backward-heading-same-level",
+    label: "Previous heading at the same level, up to the parent's start",
+    keys: ["C-c C-b"],
+  },
+  { name: "up-heading", label: "Up to the parent heading", keys: ["C-c C-u"] },
+  {
+    name: "jump-to-heading",
+    label: "Pick a heading of the file, by its outline path, and go there",
+    keys: ["M-j"],
+  },
+] as const;
+
 /** C-c C-w, as org's refile: a note moves to another file or under another heading (D30). */
 const MOVE_NOTE = {
   name: "move-note",
@@ -3197,6 +3232,7 @@ export const NOTES = [
         keys: ["C-c C-k"],
       },
       ...OUTLINE,
+      ...HEADING_MOVES,
     ],
   },
   {
@@ -3242,6 +3278,7 @@ export const NOTES = [
         label: "Tick the box of the task at the cursor's line, or clear it",
         keys: ["C-c C-c"],
       },
+      ...HEADING_MOVES,
     ],
   },
   {

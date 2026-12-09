@@ -18,7 +18,7 @@
 // rows of the headings that a fold hides (hiddenKeys), and hears each
 // change of a fold, whatever made it (onFolds).
 
-import type { Org } from "../shared/org.ts";
+import { type HeadingMove, headingMove, type Org } from "../shared/org.ts";
 import { caretTop } from "./edit-place.ts";
 import { copyToClipboard, echo } from "./keyboard.ts";
 import { lineOf, movePlace } from "./notes-places.ts";
@@ -69,8 +69,14 @@ export interface NotesDocument {
   scrollTo(key: string): void;
   /** The keys come into the document: the cursor goes into the selected heading, or else the first one in view. */
   enter(): void;
-  /** n and p: the cursor to the next or the previous heading that shows, `count` times. */
-  stepHeading(count: number): void;
+  /**
+   * n, p, and org's moves between headings: the cursor to the line of the
+   * heading that `count` moves reach (headingMove). Returns false where
+   * there is none.
+   */
+  moveHeading(move: HeadingMove, count: number): boolean;
+  /** M-j's pick: the cursor to the line of the heading that starts at `start`, with the folds that hide it open. */
+  goToHeading(start: number): void;
   /** TAB: folds the heading at the cursor, shows its children, or all of it, in turn. */
   fold(): void;
   /** S-TAB: the file's Overview, Contents, and All, in turn (D16). */
@@ -314,21 +320,30 @@ export function createDocument(options: {
     if (line) lineToTop(line);
   }
 
-  function stepHeading(count: number): void {
-    const sections = [
-      ...docEl.querySelectorAll<HTMLElement>(".org-section"),
-    ].filter(visible);
+  /** The section of the heading whose line starts at `start`. */
+  const sectionAt = (start: number) =>
+    rendered?.root.querySelector<HTMLElement>(
+      `.org-section[data-heading="${start}"]`,
+    ) ?? null;
+
+  function moveHeading(move: HeadingMove, count: number): boolean {
+    if (!shown) return false;
     const here = section();
-    let at = here ? sections.indexOf(here) : -1;
-    // Back from inside a heading's text goes to its own line first, as org's p.
     const node = focus()?.node;
+    // On a heading's line, which shows no stars, the cursor counts as at
+    // the line's start, so p goes to the heading before.
     const onLine =
       node && here?.querySelector(":scope > .org-h")?.contains(node);
-    if (count < 0 && here && node && !onLine) at += 1;
-    if (at + count < 0 && !here) return;
-    const target =
-      sections[Math.min(Math.max(at + count, 0), sections.length - 1)];
-    if (target) toHeading(target);
+    const pos =
+      here && (onLine || !node) ? headingAt(here) : (cursorPos() ?? 0);
+    const target = headingMove(shown.org, pos, move, count, (h) =>
+      Boolean(
+        sectionAt(h.start)?.querySelector(":scope > .org-h")?.checkVisibility(),
+      ),
+    );
+    const el = target && sectionAt(target.start);
+    if (el) toHeading(el);
+    return Boolean(el);
   }
 
   function fold(): void {
@@ -457,7 +472,11 @@ export function createDocument(options: {
       lineToTop(line);
     },
     enter,
-    stepHeading,
+    moveHeading,
+    goToHeading(start) {
+      const el = sectionAt(start);
+      if (el) toHeading(el);
+    },
     fold,
     cycle,
     hiddenKeys: () =>

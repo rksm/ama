@@ -509,6 +509,24 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "next-block": { mx: "nav-next-block", section: "Navigation" },
   "next-heading": { mx: "nav-next-heading", section: "Navigation" },
   "previous-heading": { mx: "nav-previous-heading", section: "Navigation" },
+  "next-visible-heading": {
+    mx: "nav-next-visible-heading",
+    section: "Navigation",
+  },
+  "previous-visible-heading": {
+    mx: "nav-previous-visible-heading",
+    section: "Navigation",
+  },
+  "forward-heading-same-level": {
+    mx: "nav-forward-heading-same-level",
+    section: "Navigation",
+  },
+  "backward-heading-same-level": {
+    mx: "nav-backward-heading-same-level",
+    section: "Navigation",
+  },
+  "up-heading": { mx: "nav-up-heading", section: "Navigation" },
+  "jump-to-heading": { mx: "nav-jump-to-heading", section: "Navigation" },
   "follow-link": { mx: "nav-follow-link", section: "Navigation" },
   "previous-block": { mx: "nav-previous-block", section: "Navigation" },
   "backward-block": { mx: "nav-backward-block", section: "Navigation" },

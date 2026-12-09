@@ -43,7 +43,12 @@
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { DEFAULT_TODO, type Org, parseOrg } from "../shared/org.ts";
+import {
+  DEFAULT_TODO,
+  type HeadingMove,
+  type Org,
+  parseOrg,
+} from "../shared/org.ts";
 import { ticked } from "../shared/org-edit.ts";
 import { noteOfLink } from "../view/agent-links.ts";
 import {
@@ -111,7 +116,7 @@ import {
   type Taken,
 } from "./org-change.ts";
 import { type OutlineCommand, runOutline } from "./org-editor.ts";
-import { pickOption } from "./palette.ts";
+import { openPalette, pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -1159,6 +1164,59 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       if (why) say(why);
     }
 
+    /**
+     * n, p, and org's moves between headings (C-c C-n, C-c C-p, C-c C-f,
+     * C-c C-b, and C-c C-u): in the edit, or else in the document.
+     */
+    function goHeading(move: HeadingMove, count: number | undefined): void {
+      if (!count) return;
+      const moved =
+        edit.path() !== null
+          ? edit.moveHeading(move, count)
+          : doc.moveHeading(move, count);
+      if (!moved)
+        say(move === "up" ? "Already at the top level" : "No heading there");
+    }
+
+    /**
+     * M-j: the file's headings in the palette, each by its outline path, as
+     * his helm-org-in-buffer-headings. A pick goes to the heading, in the
+     * edit or in the document. The palette starts on the cursor's heading.
+     */
+    function jumpToHeading(): void {
+      const inEdit = edit.path() !== null;
+      const org = inEdit ? edit.current() : place && files.get(place.file)?.org;
+      if (!org?.headings.length) {
+        say("The file has no headings");
+        return;
+      }
+      // A parent comes before its children, so its path is there first.
+      const paths: string[] = [];
+      for (const h of org.headings)
+        paths.push(
+          h.parent === null ? h.title : `${paths[h.parent]} / ${h.title}`,
+        );
+      const pos =
+        (inEdit ? edit.text()?.box.selectionStart : doc.cursorPos()) ?? 0;
+      openPalette(
+        org.headings.map((h, i) => ({
+          label: paths[i] ?? h.title,
+          chip: h.todo ? { text: h.todo } : undefined,
+          run: () =>
+            inEdit ? edit.goToHeading(h.start) : doc.goToHeading(h.start),
+        })),
+        "Go to a heading",
+        {
+          start: Math.max(
+            0,
+            org.headings.findLastIndex((h) => h.start <= pos),
+          ),
+          resume: jumpToHeading,
+          signal: viewSignal,
+        },
+      );
+    }
+
     /** C-c C-w: moves the heading to another file, or under another heading (D30). */
     function moveHeading(): void {
       const found = chosenHeading();
@@ -1246,8 +1304,18 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
       "page-up": (arg) => scrollScreen(-1, arg),
-      "next-heading": (arg) => doc.stepHeading(checkedCount(arg) ?? 0),
-      "previous-heading": (arg) => doc.stepHeading(-(checkedCount(arg) ?? 0)),
+      "next-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "next-visible-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-visible-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "forward-heading-same-level": (arg) =>
+        goHeading("level", checkedCount(arg)),
+      "backward-heading-same-level": (arg) =>
+        goHeading("level", -(checkedCount(arg) ?? 0)),
+      "up-heading": (arg) => goHeading("up", checkedCount(arg)),
+      "jump-to-heading": jumpToHeading,
       "fold-heading": () => doc.fold(),
       "cycle-folds": () => doc.cycle(),
       "follow-link": () => {
