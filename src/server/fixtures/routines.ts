@@ -269,7 +269,15 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "start", name, args: [routine] });
       const off = views.find((v) => !v.record);
       if (target.id !== first || !off) throw new Error("no machine for it");
-      views.push({ ...structuredClone(off), name, folder: `${name}/` });
+      const { workspace } = routine;
+      const made = structuredClone(off);
+      views.push({
+        ...made,
+        name,
+        folder: `${name}/`,
+        workspace,
+        form: made.form && { ...made.form, workspace },
+      });
       return { keeper: routine.schedule ? null : `${name}-keeper` };
     },
     keeper: async (target, name) => {
@@ -317,6 +325,7 @@ export function fixtureRoutinesBackend(
       if (!view.form) throw new Error(`${name}'s ROUTINE.md does not parse`);
       const before = view.form;
       view.form = withChange(before, change);
+      view.workspace = view.form.workspace;
       view.sandbox = {
         ...view.sandbox,
         sandbox: view.form.sandbox,
