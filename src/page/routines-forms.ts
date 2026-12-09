@@ -10,8 +10,8 @@
 //   is a field's value, a hint is a line under its field, a constraint
 //   shows where it holds with the way past it, and a sentence above the
 //   buttons reads back what Start does. The schedule reads in words under
-//   its field, and "pick" beside it shows the helper that builds it from
-//   days and times (schedule-helper.ts, D74).
+//   its field, and "pick" beside it shows the segment builder that builds
+//   it from days and times (schedule-builder.ts, D74).
 // - "Change routine", from a routine's page: the same form with the
 //   routine's settings, without the parts that only a new routine has. Its
 //   sentence names what changed, and Save sends only that (`ama routine
@@ -52,7 +52,7 @@ import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { routineAction } from "./routines-actions.ts";
 import { startReadback } from "./routines-text.ts";
-import { scheduleHelper } from "./schedule-helper.ts";
+import { scheduleBuilder } from "./schedule-builder.ts";
 import { dueEachDay, scheduleSays } from "./schedule-rules.ts";
 import { apply, store } from "./store.ts";
 
@@ -179,12 +179,36 @@ const startPart = (selector: string) =>
   startDialog.querySelector(selector) as HTMLElement;
 const startChecked = (name: string) =>
   field<HTMLInputElement>(startDialog, name).checked;
-/** The panel that builds the schedule field's text (schedule-helper.ts). */
-const helper = scheduleHelper(
-  startPart("[data-helper]"),
-  field<HTMLInputElement>(startDialog, "schedule"),
-  startPart("[data-pick]"),
-);
+/**
+ * The panel under the schedule field that "pick" shows: the segment
+ * builder (schedule-builder.ts), which writes the field's text. It starts
+ * anew from the field when it opens, and when he types in the field.
+ */
+const helper = (() => {
+  const panel = startPart("[data-helper]");
+  const toggle = startPart("[data-pick]");
+  const schedule = field<HTMLInputElement>(startDialog, "schedule");
+  const show = (open: boolean, focus = false) => {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (!open) return panel.replaceChildren();
+    const builder = scheduleBuilder({
+      value: { ...scheduleOf(schedule.value), by: null },
+      onChange(value) {
+        schedule.value = scheduleText(value);
+        showStart();
+      },
+    });
+    panel.replaceChildren(builder.element);
+    if (focus) builder.focus();
+  };
+  const open = () => !panel.hasAttribute("hidden");
+  toggle.addEventListener("click", () => show(!open(), true));
+  schedule.addEventListener("input", () => {
+    if (open()) show(true);
+  });
+  return { close: () => show(false), read: () => show(open()) };
+})();
 const startWay = () =>
   (startDialog.querySelector('[name="way"]:checked') as HTMLInputElement)
     .value as "schedule" | "keeper";

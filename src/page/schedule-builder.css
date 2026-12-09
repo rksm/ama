@@ -1,0 +1,131 @@
+/* The schedule's segment builder (schedule-builder.ts), inside the
+   routine's question box, wherever that opens: so no @scope. Segments are
+   small boxed values in the mono font, words between them dim, a day
+   strip a row of seven letters with the chosen days filled, and the
+   segment that does not read underlined in the warning color. */
+.schedule-builder {
+  display: grid;
+  gap: 8px;
+  padding: 8px 2px 2px;
+  font: 14px / 22px var(--mono);
+}
+.schedule-builder .sb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.schedule-builder .sb-word {
+  color: var(--dim);
+}
+.schedule-builder .sb-row.sb-word {
+  font-size: 12px;
+}
+.schedule-builder .sb-seg {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.schedule-builder .sb-seg:focus,
+.schedule-builder .sb-seg:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.schedule-builder .sb-seg.bad {
+  border-color: var(--needs);
+  box-shadow: inset 0 -2px 0 var(--needs);
+}
+.schedule-builder .sb-num {
+  width: auto;
+  padding: 0 0.4ch;
+  text-align: center;
+  field-sizing: content;
+  min-width: 2.6ch;
+}
+.schedule-builder .sb-clock,
+.schedule-builder .sb-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.schedule-builder .sb-cron {
+  flex: 1;
+  min-width: 22ch;
+  padding: 1px 1ch;
+}
+.schedule-builder :is(.sb-add, .sb-unit, .sb-drop) {
+  padding: 0 1ch;
+  cursor: pointer;
+}
+.schedule-builder .sb-add {
+  color: var(--dim);
+  border-style: dashed;
+}
+.schedule-builder .sb-drop {
+  padding: 0 0.5ch;
+  color: var(--dim);
+}
+/* The three kinds and a day strip: joined items, the chosen one filled. */
+.schedule-builder :is(.sb-kinds, .sb-days) {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+}
+.schedule-builder .sb-kinds [role="radio"] {
+  padding: 0 1.2ch;
+  color: var(--dim);
+  cursor: pointer;
+}
+.schedule-builder .sb-kinds [role="radio"] + [role="radio"] {
+  border-left: 1px solid var(--edge);
+}
+.schedule-builder
+  :is(.sb-kinds [aria-checked="true"], .sb-days [aria-checked="true"]) {
+  color: var(--ml-text);
+  background: var(--ml);
+  font-weight: 600;
+}
+.schedule-builder .sb-days {
+  gap: 2px;
+  padding: 1px;
+  border-color: transparent;
+  background: none;
+}
+.schedule-builder .sb-days [role="checkbox"] {
+  width: 2.6ch;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  cursor: pointer;
+}
+/* The weekend, set apart. */
+.schedule-builder .sb-days [data-day="5"] {
+  margin-left: 4px;
+}
+.schedule-builder .sb-says {
+  min-width: 9ch;
+  margin-left: 0.8ch;
+  font-size: 12px;
+  color: var(--dim);
+}
+.schedule-builder .sb-error {
+  margin: 0;
+  font: 13.5px / 19px var(--prose);
+  color: var(--needs);
+}
+.schedule-builder .sb-error:empty {
+  display: none;
+}
+@media (pointer: coarse) {
+  .schedule-builder :is(.sb-seg, .sb-days [role="checkbox"], .sb-drop) {
+    min-height: 32px;
+  }
+  .schedule-builder .sb-days [role="checkbox"] {
+    width: 4ch;
+    line-height: 30px;
+  }
+}
