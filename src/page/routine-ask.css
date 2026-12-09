@@ -4,9 +4,12 @@
    previews the active choice, and the keys on its last line. It lives in
    the page's body, outside the windows. The chrome, the values, and the
    fields are in the mono face; the prompt, the hints, and the warnings in
-   the prose face. */
+   the prose face. The task's text is in the prompt box's editor
+   (style.css's .text-editor), which grows with it while the box stays
+   within BOX_HEIGHT of routine-ask.ts. */
 
 #routine-ask {
+  width: min(1200px, calc(100vw - 32px));
   padding: 0;
   overflow: hidden;
 }
@@ -89,11 +92,8 @@
   border: 1px solid var(--edge);
   border-radius: 3px;
 }
-textarea.ask-field {
-  font-family: var(--prose);
-  resize: vertical;
-}
-.ask-field[hidden] {
+.ask-field[hidden],
+.ask-text[hidden] {
   display: none;
 }
 /* Why an answer waits. */

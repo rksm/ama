@@ -968,3 +968,47 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
     ],
   });
 });
+
+test("the task is written in the prompt box's editor: C-j and S-RET start a line, TAB indents, and the editor grows with the text within the window", async () => {
+  await startRoutine();
+  expect(
+    await js<boolean>(`!!${BOX}.querySelector(".ask-text .overtype-wrapper")`),
+  ).toBe(true);
+  await type("Read the front page.");
+  await press("C-j");
+  await type("Sum it up.");
+  await press("S-RET");
+  await press("TAB");
+  await type("Plainly.");
+  expect(await js<string>("document.activeElement.value")).toBe(
+    "Read the front page.\nSum it up.\n  Plainly.",
+  );
+  // A long text fills the box up to most of the window, and scrolls there.
+  const editor = `${BOX}.querySelector(".ask-text textarea")`;
+  const short = await js<number>(`${editor}.offsetHeight`);
+  await fill(
+    `${"A sentence of the task that wraps on its line. ".repeat(12)}\n`.repeat(
+      12,
+    ),
+  );
+  await until(`${editor}.offsetHeight > ${short} + 100`);
+  // The box takes the window's share (BOX_HEIGHT), and no more.
+  const [height, share] = await js<[number, number]>(
+    `[${BOX}.offsetHeight, innerHeight * 0.88]`,
+  );
+  expect(height).toBeGreaterThan(share - 4);
+  expect(height).toBeLessThan(share + 2);
+  expect(
+    await js<boolean>(`${editor}.scrollHeight > ${editor}.clientHeight`),
+  ).toBe(true);
+  await fill("Read the front page.\nSum it up.");
+  await press("RET");
+  await asks("What do we call it?");
+  await press("M-p");
+  await asks("What should it do?");
+  expect(await js<string>("document.activeElement.value")).toBe(
+    "Read the front page.\nSum it up.",
+  );
+  await press("C-c C-k");
+  await until(`!${BOX}.open`);
+});
