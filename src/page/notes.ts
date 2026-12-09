@@ -1182,7 +1182,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      */
     let writing: Promise<void> | null = null;
 
-    /** Whether the view may take a change of its cursor: it lives in the active window, and no modal dialog is open. */
+    /** Whether the view may act on its own, as after a wait: it lives in the active window, and no modal dialog is open. */
     const free = () =>
       !viewSignal.aborted &&
       inActiveWindow(root) &&
@@ -1263,7 +1263,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
             done.text +
             file.text.slice(done.to);
           const landed = (text: string) => {
-            if (!documentTarget.has() || !free()) return;
+            if (!documentTarget.has()) return;
             // The merge with changes on disk may have moved the place.
             const at = movePlace(edited, text)(done.cursor);
             doc.putAt(at, null);
@@ -1285,11 +1285,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           else write(path, file.text, edited, landed);
         });
       },
-      has: () =>
-        !viewSignal.aborted &&
-        inActiveWindow(root) &&
-        pane === "document" &&
-        edit.path() === null,
+      has: () => free() && pane === "document" && edit.path() === null,
     };
 
     /** In the document, M-← and M-→ act only on a heading's line: elsewhere they stay the app's Back and Forward. */

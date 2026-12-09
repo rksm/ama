@@ -2525,7 +2525,7 @@ test("in the document, a key while a write is on its way waits for it, and runs 
     expect(await js<string[]>("window.starts")).toEqual([OUTLINE_FILE, moved]);
   } finally {
     await js(
-      "window.fetch = window.sendBack; delete window.sendBack; delete window.starts; delete window.release",
+      "window.release(); window.fetch = window.sendBack; delete window.sendBack; delete window.starts; delete window.release",
     );
   }
 });
