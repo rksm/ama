@@ -174,6 +174,7 @@ import {
   tidyDue,
   tidyMemory,
   tidySettingText,
+  undidTidy,
 } from "./tidy.ts";
 import {
   machineSnapshot,
@@ -1540,9 +1541,25 @@ const COMMANDS: Record<string, Command> = {
     // A script change that the commit put in place is taken back.
     const full = (await git(m.repo, ["rev-parse", commit], m.env)).trim();
     await withLock(ctx.state, async () => {
+      let tidy = false;
       for (const change of await readChanges(ctx.state))
-        if (change.state === "applied" && full.startsWith(change.commit ?? "-"))
+        if (
+          change.state === "applied" &&
+          full.startsWith(change.commit ?? "-")
+        ) {
           await writeChange(ctx.state, { ...change, state: "undone" });
+          tidy ||= change.tidy !== undefined;
+        }
+      // A tidy's commit, its own or one that Robert applied.
+      const log = await readLines<LogEntry>(ctx.state, LOG);
+      if (
+        tidy ||
+        log.some(
+          (e) =>
+            e.kind === "change" && e.by === "tidy" && full.startsWith(e.commit),
+        )
+      )
+        await undidTidy(ctx, Date.now());
     });
     console.log(
       json

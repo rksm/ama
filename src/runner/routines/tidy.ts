@@ -588,6 +588,25 @@ export async function applyTidy(
 }
 
 /**
+ * After Robert's undo of a tidy's commit, under the routine's lock: he
+ * disagreed with the tidy, so the next one is due only once memory.md
+ * changes, not with the same proposal for the same file.
+ */
+export async function undidTidy(
+  ctx: Pick<RoutineContext, "name" | "folder" | "state" | "env">,
+  now: number,
+): Promise<void> {
+  const repo = join(ctx.folder, "..");
+  const blob = await blobAtHead(repo, `${ctx.name}/${MEMORY}`, ctx.env);
+  const record = await readRoutineRecord(ctx.state);
+  if (record && blob)
+    await writeRoutineRecord(ctx.state, {
+      ...record,
+      tidied: { at: now, blob },
+    });
+}
+
+/**
  * Commits the new memory.md from an index of ama's own, and puts it in
  * place, which land checked to hold the last commit's text. Call it under
  * withRepo. Throws when the routine's folder is a link, which a checkout
