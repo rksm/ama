@@ -38,13 +38,11 @@ import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
 import {
   clearApprover,
-  moveRoutine,
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
   pickTidySchedule,
   reloadRoutines,
-  removeRoutine,
   routineOf,
   runNow,
   showTimerLog,
@@ -54,8 +52,13 @@ import {
   toggleTidyMode,
   toggleTrial,
 } from "./routines-actions.ts";
-import { changeRoutine, renameRoutine } from "./routines-forms.ts";
+import { changeRoutine } from "./routines-forms.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
+import {
+  moveRoutine,
+  removeRoutine,
+  renameRoutine,
+} from "./routines-prompts.ts";
 import {
   batchNote,
   clock,
