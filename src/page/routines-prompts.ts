@@ -6,7 +6,9 @@
 // shows before he sends. An entry that refuses opens the box again with
 // what he typed, and so does a refusal of the machine (warn and override,
 // never lose input), whose entry then shows it and lets RET try again, as
-// it may pass. A section over those entries holds the question, as
+// it may pass. A refusal that comes after Robert opened another list or
+// box says itself in the echo area instead and leaves that one alone. A
+// section over those entries holds the question, as
 // the field's placeholder goes once he types. The move and the removal end
 // in a list of their yes and Cancel.
 
@@ -23,6 +25,7 @@ import { postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
 import {
+  keepResumable,
   openPalette,
   type PaletteEntry,
   paletteDialog,
@@ -67,6 +70,13 @@ function askTyped(
     ...options,
   });
 }
+
+/**
+ * Whether a modal shows, such as a palette or the question box that Robert
+ * opened while a request ran: a late refusal must not take its place and
+ * act on its typed text.
+ */
+const takenOver = () => document.querySelector("dialog:modal") !== null;
 
 /** An entry that refuses: it says why, and RET says it again and keeps the box open. */
 const refusal = (
@@ -159,9 +169,9 @@ function askName(
       echo(`Renamed ${view.name} to ${to}`, false, signal);
       go(root, routineAddress({ machine: view.machine, name: to }));
     } catch (err) {
-      const why = `${view.name}: ${errorMessage(err)}`;
+      const why = `Could not rename ${view.name} to ${to}: ${errorMessage(err)}`;
       echo(why, false, signal);
-      again(to, why);
+      if (!takenOver()) again(to, why);
     }
   };
   askTyped(question, question, typed, (to) => [entry(to)], { signal });
@@ -334,7 +344,7 @@ function askRule(
     } catch (err) {
       const why = `Could not allow ${rule}: ${errorMessage(err)}`;
       echo(why, false, signal);
-      again(rule, why);
+      if (!takenOver()) again(rule, why);
     }
   };
   askTyped(question, question, typed, (rule) => [entry(rule)], { signal });
@@ -355,6 +365,9 @@ export function askCorrection(
   askLine(view, run, signal, undefined);
 }
 
+const correctionQuestion = (view: RoutineView, run: number) =>
+  `What was wrong with run ${run} of ${view.name}?`;
+
 /** `typed` fills the field; without it, resume-list's line shows. */
 function askLine(
   view: RoutineView,
@@ -362,7 +375,7 @@ function askLine(
   signal: AbortSignal,
   typed: string | undefined,
 ): void {
-  const question = `What was wrong with run ${run} of ${view.name}?`;
+  const question = correctionQuestion(view, run);
   const found = view.runs.find((r) => r.n === run);
   const section = `Run ${run} of ${view.name}${found?.line ? `: ${found.line}` : ""}`;
   const keeper = view.record?.keeper ?? null;
@@ -456,7 +469,18 @@ async function sendCorrection(
     await post(view, "correct", { run, line, to }, signal);
     echo(`Sent the correction of run ${run}`, false, signal);
   } catch (err) {
-    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
-    askLine(view, run, signal, line);
+    const why = `${view.name}: ${errorMessage(err)}`;
+    if (!takenOver()) {
+      echo(why, false, signal);
+      askLine(view, run, signal, line);
+      return;
+    }
+    keepResumable(
+      correctionQuestion(view, run),
+      line,
+      () => askCorrection(view, run, signal),
+      signal,
+    );
+    echo(`${why} · s-R brings the correction back`, false, signal);
   }
 }

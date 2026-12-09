@@ -524,6 +524,20 @@ export function resumeOnOpen(state: PaletteState): void {
 }
 
 /**
+ * Makes a list that does not open now the one that resume-list opens next,
+ * with `typed` in its field, as a late refusal does while Robert works in
+ * another list.
+ */
+export function keepResumable(
+  placeholder: string,
+  typed: string,
+  resume: () => void,
+  signal?: AbortSignal,
+): void {
+  remember(placeholder, resume, signal).typed = typed;
+}
+
+/**
  * resume-state: brings back the words typed in the open list and its active
  * entry, as Robert left the list the time before. A list that keeps no
  * state, or that opens for the first time, stays as it is.
