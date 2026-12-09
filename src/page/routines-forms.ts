@@ -121,6 +121,8 @@ interface Answers {
   limits: Record<RoutineLimit, string>;
   /** The schedule that the segments built last, which the "When" question offers. */
   built: ScheduleValue | null;
+  /** Whether only a run on another harness keeps it out of the sandbox, which a run on Claude Code puts it back in. */
+  outside: boolean;
 }
 
 const same = (a: unknown, b: unknown) =>
@@ -140,6 +142,11 @@ const scheduleOfForm = (form: RoutineForm): ScheduleValue | null =>
   form.every || form.cron.length
     ? { every: form.every, cron: form.cron, by: form.by }
     : null;
+
+/** A routine's schedule, or a once routine's deadline alone. */
+const whenOfForm = (form: RoutineForm): ScheduleValue | null =>
+  scheduleOfForm(form) ??
+  (form.by ? { every: null, cron: [], by: form.by } : null);
 
 /** What a schedule writes into ROUTINE.md. */
 const writes = (value: ScheduleValue) =>
@@ -192,7 +199,7 @@ function keeperWords(): string {
     .join(" · ");
 }
 
-/** The settings that Change lists, each with its question's step; "by" is a once routine's deadline, which "when" shows. */
+/** The settings that Change lists, each with its question's step; "by" is the deadline, which comes after "when". */
 export type ChangeStep =
   | "task"
   | "when"
@@ -542,7 +549,8 @@ function whenQuestion(
           : `${n} a day`,
       preview: () => schedulePreview(a, value),
       take: () => take(value),
-      tab: () => build(value),
+      // The segments build a cadence: a reminder has none.
+      tab: value.every || value.cron.length ? () => build(value) : undefined,
     };
   };
   return question(
@@ -583,11 +591,18 @@ function whenQuestion(
               },
             });
         }
-        const now = scheduleOfForm(form);
-        const kept = a.keep && scheduleOfForm(a.keep.form);
+        const now = whenOfForm(form);
+        const kept = a.keep && whenOfForm(a.keep.form);
         if (a.built) out.push(offer("Built:", a.built));
         if (now) out.push(offer("Now:", now));
-        if (kept) out.push(offer("Keep:", kept));
+        if (kept)
+          out.push({
+            ...offer("Keep:", kept),
+            take: () => {
+              form.by = kept.by;
+              take(kept);
+            },
+          });
         // Presets that the typed words name, as "weekdays"; digits are a reading.
         const words = text.replace(/[^a-z\s]/gi, " ");
         for (const preset of SCHEDULE_PRESETS)
@@ -602,7 +617,7 @@ function whenQuestion(
       },
       start: (choices, text) => {
         if (text.trim()) return 0;
-        const now = scheduleOfForm(form);
+        const now = whenOfForm(form);
         const at = choices.findIndex(
           (c) => c.detail === (now ? writes(now) : "cron: 0 9 * * *"),
         );
@@ -668,6 +683,10 @@ function byQuestion(k: Asking, prompt: string, sub: string): Question {
           });
         return out;
       },
+      enter: () =>
+        askSay(
+          "Give a day and a time, as fri 18:00, tomorrow 9, or 12 dec 18:00.",
+        ),
     },
     [["RET", "take"]],
   );
@@ -821,7 +840,13 @@ function runsOnQuestion(k: Asking): Question {
             `${profileNote(r.profile)}${outside(r) ? `; its runs leave the sandbox, which only Claude Code has` : ""}`,
           tone: warning ? "warn" : undefined,
           take: () => {
-            if (outside(r)) form.sandbox = false;
+            if (outside(r)) {
+              form.sandbox = false;
+              a.outside = true;
+            } else if (a.outside && harnessOf(r.profile) === "claude") {
+              form.sandbox = true;
+              a.outside = false;
+            }
             Object.assign(form, r);
             k.done();
           },
@@ -831,7 +856,9 @@ function runsOnQuestion(k: Asking): Question {
         const named = presets.filter((r) => matchesWords(runsOnWords(r), text));
         const listed =
           read?.model === undefined ||
-          lists.some((l) => l.models.some((m) => m.id === read.model));
+          lists
+            .find((l) => l.program === harnessOf(read.run.profile))
+            ?.models.some((m) => m.id === read.model) === true;
         const reading = read
           ? [
               choice(
@@ -885,11 +912,17 @@ const LIMIT_WORDS: Record<RoutineLimit, string> = {
 };
 const LIMITS = Object.keys(LIMIT_WORDS) as RoutineLimit[];
 
+/** Whether a limit's field is a number above 0. */
+const limitNumber = (text: string): boolean => {
+  const n = Number(text);
+  return Number.isFinite(n) && n > 0;
+};
+
 /** The first limit's field that is no number above 0, or null. */
 const badLimit = (a: Answers): RoutineLimit | null =>
   LIMITS.find((limit) => {
     const text = a.limits[limit].trim();
-    return text !== "" && !(Number(text) > 0);
+    return text !== "" && !limitNumber(text);
   }) ?? null;
 
 const limitRefusal = (a: Answers, limit: RoutineLimit) =>
@@ -897,23 +930,21 @@ const limitRefusal = (a: Answers, limit: RoutineLimit) =>
 
 /**
  * Takes the limits' fields into the form: an empty one keeps the limit
- * that the routine had, or takes the machine's routines.new. While a field
- * is no number above 0, the form keeps its limits, and that field comes
- * back.
+ * that the routine had, or takes the machine's routines.new. A field that
+ * is no number above 0 keeps the form's limit, and comes back.
  */
 function takeLimits(a: Answers): RoutineLimit | null {
-  const bad = badLimit(a);
-  if (bad) return bad;
   const limits = { ...a.setup.form.limits };
   for (const limit of LIMITS) {
     const text = a.limits[limit].trim();
     const kept = a.keep?.form.limits[limit];
-    if (text !== "") limits[limit] = Number(text);
+    if (limitNumber(text)) limits[limit] = Number(text);
+    else if (text !== "") continue;
     else if (kept === undefined) delete limits[limit];
     else limits[limit] = kept;
   }
   a.setup.form.limits = limits;
-  return null;
+  return badLimit(a);
 }
 
 function limitsQuestion(k: Asking): Question {
@@ -947,11 +978,11 @@ function limitsQuestion(k: Asking): Question {
           : a.checks
             ? `This schedule checks ${plural(n, "time")} a day; a run wakes only when events pass the gate.`
             : `This schedule wakes ${plural(n, "time")} a day.`;
-    const runs = Number(a.limits["runs-per-day"]);
-    const over = !a.checks && n !== null && runs > 0 && n > runs;
+    // The runs a day in force: an empty field's is the kept one.
+    const over = overLimit(a);
     warn.hidden = !over;
     (warn.firstElementChild as HTMLElement).textContent =
-      `${value ? scheduleWords(value) : ""} is ${n} runs a day, and the limit is ${runs}.`;
+      `${value ? scheduleWords(value) : ""} is ${n} runs a day, and the limit is ${over?.limit}.`;
     allow.textContent = `Allow ${n}`;
   };
   // Each field goes into the form as he types, so that every way on from
@@ -1011,6 +1042,7 @@ function accessQuestion(k: Asking, keeper: boolean): Question {
   // routine runs on Claude Code until he picks its profile.
   const set = (sandbox: boolean, domains: string[]) => () => {
     form.sandbox = sandbox && (keeper || harness === "claude");
+    k.answers.outside = sandbox && !form.sandbox;
     form.domains = domains;
     k.done();
   };
@@ -1229,38 +1261,7 @@ function memoryQuestion(
       },
       marks: true,
       choices: (text) => {
-        const reading: Choice[] = [];
         const out: Choice[] = [];
-        // A time or cron lines, read as When reads them; the choices that
-        // the words match stay below, as "7" for every 7 d.
-        const read = /\d/.test(text) ? readSchedule(text, new Date()) : null;
-        const why =
-          read && "error" in read
-            ? read.error
-            : read?.value.by
-              ? "A tidy takes no deadline: give a time between tidies, or cron lines."
-              : null;
-        if (why)
-          reading.push({
-            label: why,
-            detail: "What you typed stays: keep typing.",
-            tone: "warn",
-            take: () => askSay(why),
-          });
-        else if (read && "value" in read) {
-          const { every, cron } = read.value;
-          const schedule = every ? { every } : { cron };
-          reading.push({
-            pre: "Your reading:",
-            name: "when",
-            label: tidySchedule(schedule),
-            detail: every ? `every ${every}` : cron.join("; "),
-            take: () => {
-              tidy.schedule = schedule;
-              k.done();
-            },
-          });
-        }
         if (now)
           out.push({
             label: "Tidy now",
@@ -1305,11 +1306,47 @@ function memoryQuestion(
               k.done();
             },
           });
+        const named = out.filter((c) =>
+          matchesWords(`${c.name ?? ""} ${c.label}`, text),
+        );
+        // A time or cron lines, read as When reads them, come first; the
+        // choices that the words match stay below, as "7" for every 7 d.
+        // Words without a digit, as auto, filter the choices, and what
+        // they do not read says why only when no choice is left.
+        const read = text.trim() ? readSchedule(text, new Date()) : null;
+        const why =
+          read && "error" in read
+            ? read.error
+            : read?.value.by
+              ? "A tidy takes no deadline: give a time between tidies, or cron lines."
+              : null;
+        if (why)
+          return /\d|^\s*@/.test(text) || !named.length
+            ? [
+                {
+                  label: why,
+                  detail: "What you typed stays: keep typing.",
+                  tone: "warn",
+                  take: () => askSay(why),
+                },
+                ...named,
+              ]
+            : named;
+        if (!read || "error" in read) return named;
+        const { every, cron } = read.value;
+        const schedule = every ? { every } : { cron };
         return [
-          ...reading,
-          ...out.filter((c) =>
-            matchesWords(`${c.name ?? ""} ${c.label}`, text),
-          ),
+          {
+            pre: "Your reading:",
+            name: "when",
+            label: tidySchedule(schedule),
+            detail: every ? `every ${every}` : cron.join("; "),
+            take: () => {
+              tidy.schedule = schedule;
+              k.done();
+            },
+          },
+          ...named,
         ];
       },
       start: (choices) =>
@@ -1631,6 +1668,8 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
             take: () => {
               s.wakes = w.id;
               s.checks = false;
+              // A routine on a schedule alone has no deadline.
+              if (w.id === "schedule") form.by = null;
               k.done();
             },
           })),
@@ -1891,9 +1930,13 @@ async function startIt(): Promise<void> {
     );
     if (start === s) start = null;
     if (shown === s) close();
+    // A Change that he opened meanwhile keeps its page.
+    const go = (address: string) => {
+      if (!shown) s.show(address);
+    };
     if (id !== null) {
       echo(`Started ${name}: its keeper ${id} builds it with you`);
-      s.show(conversationAddress(machine, id));
+      go(conversationAddress(machine, id));
       return;
     }
     // The tidy is the record's, which the routine has once it is on.
@@ -1909,7 +1952,7 @@ async function startIt(): Promise<void> {
         true,
       );
     else echo(`Started ${name}, without a keeper`);
-    s.show(routineAddress({ machine, name }));
+    go(routineAddress({ machine, name }));
   } catch (err) {
     echo("");
     const why = `Could not start ${name}: ${errorMessage(err)}`;
@@ -1972,6 +2015,7 @@ export function askStartRoutine(show: (address: string) => void): void {
     typed: {},
     limits: limitTexts(form),
     built: null,
+    outside: false,
     name: "",
     named: false,
     wakes: "schedule",
@@ -2001,6 +2045,15 @@ const changes = new Map<string, Change>();
 
 /** The Change that the box shows, or null. */
 const changing = (): Change | null => (shown && "view" in shown ? shown : null);
+
+/** Forgets the draft `c`, unless a newer one of its routine took its place. */
+function forget(c: Change): void {
+  const key = routineKey(c.view);
+  if (changes.get(key) === c) changes.delete(key);
+}
+
+/** What he typed in the questions and the limits' fields, which a setting may not hold yet. */
+const rawOf = (c: Change) => clone({ typed: c.typed, limits: c.limits });
 
 /** A routine's settings from its view: its ROUTINE.md and SANDBOX.yaml, and its record's switches. */
 const setupOf = (view: RoutineView, form: RoutineForm): Setup => ({
@@ -2047,7 +2100,7 @@ const changeFlow: Flow = {
   drop: () => {
     const c = changing();
     if (!c) return;
-    changes.delete(routineKey(c.view));
+    forget(c);
     close();
     echo(`Dropped the changes of ${c.view.name}`, false, c.signal);
   },
@@ -2055,24 +2108,24 @@ const changeFlow: Flow = {
     const c = changing();
     close();
     if (!c?.keep) return;
-    if (changeWords(c.keep, c.setup).length)
+    // A half answer stays too, as a limit's field that is no number yet.
+    if (
+      changeWords(c.keep, c.setup).length ||
+      Object.values(c.typed).some((t) => t.trim()) ||
+      !same(c.limits, limitTexts(c.keep.form))
+    )
       echo(
         `Your changes of ${c.view.name} stay: e brings them back, and C-c C-k there drops them`,
         false,
         c.signal,
       );
-    else changes.delete(routineKey(c.view));
+    else forget(c);
   },
 };
 
-function showChange(step: ChangeStep | "list"): void {
+function showChange(at: ChangeStep | "list"): void {
   const c = changing();
   if (!c?.keep) return;
-  // A reminder's schedule is its deadline alone.
-  const at =
-    step === "when" && c.setup.form.by && !scheduleOfForm(c.setup.form)
-      ? "by"
-      : step;
   if (RECORD_STEPS.includes(at as ChangeStep) && !c.view.record) {
     if (!askOpen()) showChange("list");
     askSay(
@@ -2086,7 +2139,7 @@ function showChange(step: ChangeStep | "list"): void {
   const k: Asking = {
     flow: changeFlow,
     answers: c,
-    // A once routine's deadline comes after its schedule.
+    // The deadline comes after the schedule.
     done: () =>
       at === "when" && c.setup.form.by ? showChange("by") : toList(),
     again: () => showChange(at),
@@ -2256,7 +2309,7 @@ async function save(c: Change): Promise<void> {
   }
   const words = changeWords(keep, c.setup);
   if (!words.length) {
-    changes.delete(routineKey(c.view));
+    forget(c);
     close();
     echo(`${name}: nothing changed`, false, c.signal);
     return;
@@ -2264,6 +2317,7 @@ async function save(c: Change): Promise<void> {
   const url = (action: string) =>
     `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/${action}`;
   const after = clone(c.setup);
+  const raw = rawOf(c);
   const memory = {
     ...(keep.tidy.mode !== after.tidy.mode && { mode: after.tidy.mode }),
     ...(!same(keep.tidy.schedule, after.tidy.schedule) && {
@@ -2337,15 +2391,15 @@ async function save(c: Change): Promise<void> {
       took();
       apply({ type: "routines", routines: json });
     }
-    if (!same(c.setup, after)) {
-      const why = `Changed ${name}: ${words.join(", ")}. What you changed meanwhile waits: C-c C-c saves it.`;
+    if (!same(c.setup, after) || !same(rawOf(c), raw)) {
+      const why = `Changed ${name}: ${words.join(", ")}. What you changed or typed meanwhile stays.`;
       if (shown === c && askOpen()) {
         askSay(why);
         askAgain();
       } else echo(why, false, c.signal);
       return;
     }
-    changes.delete(routineKey(c.view));
+    forget(c);
     if (shown === c) close();
     echo(`Changed ${name}: ${words.join(", ")}`, false, c.signal);
   } catch (err) {
@@ -2404,6 +2458,7 @@ export function changeRoutine(
     typed: {},
     limits: limitTexts(form),
     built: null,
+    outside: false,
     at: "list",
     busy: false,
   };
@@ -2415,7 +2470,7 @@ export function changeRoutine(
   signal.addEventListener(
     "abort",
     () => {
-      if (shown === c) close();
+      if (shown === c && c.signal === signal) close();
     },
     { once: true },
   );
