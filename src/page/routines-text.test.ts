@@ -115,6 +115,10 @@ test("the cost since the start, and of the week, say which models have no price"
     "$4.20 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage",
   );
   expect(weekCost(view).text).toBe("$1.50");
+  view.cost.dollars.tidy = 0.02;
+  expect(totalLine(view)).toBe(
+    "$4.22 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage and $0.02 tidy",
+  );
   view.cost.unpriced = ["gpt-x"];
   view.cost.weekUnpriced = ["gpt-x"];
   expect(totalLine(view)).toContain(

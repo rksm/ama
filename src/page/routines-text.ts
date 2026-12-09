@@ -326,21 +326,21 @@ export function routineFiles(view: RoutineView): string[] {
 
 /**
  * The dollars of all of a routine's calls of the last 7 days (its runs',
- * its triage's, and its approver's, as its weekly limit counts them), with
- * a "?" when a model has no price, and the title that says why.
+ * its triage's, its approver's, and its tidy's, as its weekly limit counts
+ * them), with a "?" when a model has no price, and the title that says why.
  */
 export function weekCost(view: RoutineView): { text: string; title: string } {
   const { week, weekUnpriced } = view.cost;
   return {
     text: `${dollars(week)}${weekUnpriced.length ? "?" : ""}`,
-    title: `All calls of the last 7 days: runs, triage, and approver${unknownNote(weekUnpriced)}`,
+    title: `All calls of the last 7 days: runs, triage, approver, and tidy${unknownNote(weekUnpriced)}`,
   };
 }
 
 /**
  * What a routine's calls cost since its first, such as "$4.20 since 6 Dec
- * in 31 runs and 120 triage calls, of which $0.31 triage", or null before
- * its first call.
+ * in 31 runs and 120 triage calls, of which $0.31 triage and $0.02 tidy",
+ * or null before its first call.
  */
 export function totalLine(view: RoutineView): string | null {
   const { since, dollars: by, triageCalls, unpriced } = view.cost;
@@ -355,12 +355,13 @@ export function totalLine(view: RoutineView): string | null {
   const parts = [
     by.triage ? `${dollars(by.triage)} triage` : "",
     by.approver ? `${dollars(by.approver)} approver` : "",
+    by.tidy ? `${dollars(by.tidy)} tidy` : "",
   ].filter(Boolean);
   const day = new Date(since).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
   });
-  return `${dollars(by.run + by.triage + by.approver)} since ${day} in ${counts.join(" and ")}${parts.length ? `, of which ${parts.join(" and ")}` : ""}${unknownNote(unpriced)}`;
+  return `${dollars(by.run + by.triage + by.approver + by.tidy)} since ${day} in ${counts.join(" and ")}${parts.length ? `, of which ${parts.join(" and ")}` : ""}${unknownNote(unpriced)}`;
 }
 
 /** What a cost leaves out: the calls of the models without a price. */
