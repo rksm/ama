@@ -423,6 +423,92 @@ test("C-x C-j goes one step up as q does: from a routine that a link opened to t
   await until(`document.querySelector(".window.active > .overview")`);
 });
 
+test("a link to a routine in a folded workspace unfolds it and puts the cursor on the routine once the routines arrive", async () => {
+  try {
+    await load(base);
+    await until(`document.querySelector(".overview #rows tr.agent")`);
+    // A fresh page, whose store has no routines yet as the Ledger mounts.
+    const detour = new URL("/not-a-page", base).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await js(
+      `localStorage.setItem("ama-routines-folded-workspaces", JSON.stringify(["infra", "mail"]))`,
+    );
+    await cdp("Page.navigate", {
+      url: new URL("routines#routine=local/infra-guard", base).href,
+    });
+    await until(`document.querySelector("${LEDGER} #rows .routine.selected")`);
+    expect(await selectedKey()).toBe("local/infra-guard");
+    expect(await rowKeys()).toContain("local/backup-check");
+    // The other folded workspace stays folded.
+    expect(await rowKeys()).not.toContain("local/mail-filer");
+  } finally {
+    await forgetOrder();
+  }
+});
+
+test("two windows on the Ledger share its folds, sort, and grouping, and a heading's ⋯ stays in its window as the routines change", async () => {
+  try {
+    await routinesPage();
+    await press("C-x 3");
+    const one = `.window[data-window="1"] ${LEDGER}`;
+    const two = `.window[data-window="2"] ${LEDGER}`;
+    await until(
+      `document.querySelector('${one} #rows .routine') && document.querySelector('${two} #rows .routine')`,
+    );
+    const keysIn = (part: string) => keysOf(`${part} #rows > [data-key]`);
+    // A fold in one window folds it in the other.
+    await js(
+      `document.querySelector('${one} .ws[data-key="workspace infra"] .name').click()`,
+    );
+    expect(await keysIn(one)).not.toContain("local/infra-guard");
+    expect(await keysIn(two)).not.toContain("local/infra-guard");
+    await js(
+      `document.querySelector('${one} .ws[data-key="workspace infra"] .name').click()`,
+    );
+    expect(await keysIn(two)).toContain("local/infra-guard");
+    // G and the sort too.
+    await press("G");
+    expect(await keysIn(one)).not.toContain("workspace infra");
+    expect(await keysIn(two)).not.toContain("workspace infra");
+    await press("G");
+    await press("t o");
+    await until(`document.getElementById("palette").open`);
+    await type("Name");
+    await press("RET");
+    await until(`!document.getElementById("palette").open`);
+    expect((await keysIn(one))[0]).toBe("workspace infra");
+    expect((await keysIn(two))[0]).toBe("workspace infra");
+
+    // The ⋯ of news in one window, while the other is on a routine: a
+    // read of the routines renders both, and the menu stays with news.
+    await js(
+      `document.querySelector('${two} [data-key="local/bike-watch"]').click()`,
+    );
+    await js(
+      `document.querySelector('${one} .ws[data-key="workspace news"] .ws-menu').click()`,
+    );
+    await until(`document.querySelector(".menu:popover-open")`);
+    await js(
+      `document.querySelectorAll("${LEDGER} #rows > [data-key]").forEach((r) => { r.dataset.old = "1"; })`,
+    );
+    await js(`fetch("/api/routines").then((r) => r.ok)`);
+    await until(`!document.querySelector("${LEDGER} #rows [data-old]")`);
+    await until(`document.querySelector(".menu:popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.includes("rename")).click()`,
+    );
+    await until(`document.getElementById("palette").open`);
+    expect(
+      await js<string>(`document.querySelector("#palette input").placeholder`),
+    ).toBe("Rename the workspace news to:");
+    await press("C-g");
+    await until(`!document.getElementById("palette").open`);
+  } finally {
+    await forgetOrder();
+  }
+});
+
 /** The windows' count. */
 const windowCount = () =>
   js<number>(`document.querySelectorAll(".windows > .window").length`);
@@ -789,6 +875,20 @@ test("the log book's scope switches between the selected routine and all routine
       `document.querySelector("${LOG} #scope")?.textContent === "local/slack-watch"`,
     );
     await reload(`document.querySelector("${LOG} #rows .entry")`);
+    expect(await scope()).toBe("local/slack-watch");
+    // On a heading, it shows every routine, also after a reload.
+    await press("u");
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual([
+      "workspace No workspace",
+    ]);
+    expect(await scope()).toBe("all routines");
+    await reload(`document.querySelector("${LOG} #rows .entry")`);
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual([
+      "workspace No workspace",
+    ]);
+    expect(await scope()).toBe("all routines");
+    expect(await text(`${LOG} #rows`)).toContain("mail-filer");
+    await press("n n");
     expect(await scope()).toBe("local/slack-watch");
     await press("t a");
     expect(await scope()).toBe("all routines");
@@ -2179,6 +2279,11 @@ test("a tidy that waits shows why it asks, the lines that it flagged, and its di
 });
 
 test("P on a heading pauses its routines with one question and names a routine that its machine refused, then resumes them all once all are paused; its ⋯ lists its actions, and c starts a routine there", async () => {
+  // An open run of feed-watch, which the pause stops only once Robert confirms.
+  const feed = backend.views.find((v) => v.name === "feed-watch")?.record;
+  if (!feed) throw new Error("no feed-watch record");
+  feed.openRun = 4;
+  await fetch(new URL("api/routines", base));
   await routinesPage();
   const news = heading("news");
   const pause = backend.pause;
@@ -2201,9 +2306,32 @@ test("P on a heading pauses its routines with one question and names a routine t
     await until(
       `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("Pause for an hour")`,
     );
+    expect(await text("#palette")).toContain(
+      "Stops run 4 of feed-watch immediately (asks first)",
+    );
     await type("hour");
     await press("RET");
+    const CONFIRM = `document.querySelector("dialog:has(#confirm-question)").open`;
+    await until(CONFIRM);
+    expect(await text("#confirm-question")).toBe(
+      "Pause news and stop run 4 of feed-watch?",
+    );
+    // No pause without its yes.
+    const sent = backend.sent.length;
+    await press("n");
+    await until(`!(${CONFIRM})`);
+    expect(backend.sent.length).toBe(sent);
+    expect(feed.openRun).toBe(4);
+    await press("P");
+    await until(
+      `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("Pause for an hour")`,
+    );
+    await type("hour");
+    await press("RET");
+    await until(CONFIRM);
+    await press("y");
     await echoes("Paused feed-watch");
+    expect(feed.openRun).toBeNull();
     expect(await text("#echo")).toStartWith(
       "Paused feed-watch for an hour; local refused rss-digest: ",
     );
@@ -2237,9 +2365,32 @@ test("P on a heading pauses its routines with one question and names a routine t
     "resume rss-digest true",
   ]);
 
-  // c on a heading starts a routine, which takes its workspace.
-  await press("c");
-  await until(FORM_SHOWN);
-  await press("C-c C-k");
-  await until(`!(${FORM_SHOWN})`);
+  // c on a heading starts a routine in its workspace, and c on a routine
+  // in the routine's.
+  /** Walks Start from c to its workspace question, and gives its active choice. */
+  const startsIn = async () => {
+    await press("c");
+    await until(ASKS("What should it do?"));
+    await type("Sum up the news.");
+    await press("RET");
+    await until(ASKS("What do we call it?"));
+    await js(
+      `(() => { const f = document.activeElement; f.value = "news-sum"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+    );
+    await press("RET");
+    await until(ASKS("Which workspace?"));
+    const choice = await js<string>(
+      `document.querySelector('#routine-ask .ask-list li[aria-selected="true"]')?.textContent ?? ""`,
+    );
+    await press("C-c C-k");
+    await until(`!(${FORM_SHOWN})`);
+    return choice;
+  };
+  expect(await selectedKey()).toBe("workspace news");
+  expect(await startsIn()).toStartWith("news");
+  await js(
+    `document.querySelector('${LEDGER} [data-key="local/mail-filer"]').click()`,
+  );
+  expect(await selectedKey()).toBe("local/mail-filer");
+  expect(await startsIn()).toStartWith("mail");
 });

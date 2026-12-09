@@ -32,6 +32,7 @@ import {
   type Workspace,
 } from "../view/routine-order.ts";
 import {
+  dayOf,
   NO_WORKSPACE,
   overNote,
   ROUTINE_STATES,
@@ -166,6 +167,9 @@ const writeFolded = (folded: Set<string>) =>
 /** A heading's selection key, which no routine's ("machine/name") can be. */
 const HEADING = "workspace ";
 const headingKey = (workspace: string) => `${HEADING}${workspace}`;
+/** The routine that a selection key names for the log book, or null on a heading. */
+const routineScope = (key: string | undefined) =>
+  key && !key.startsWith(HEADING) ? key : null;
 
 /** The counts of the routines by state in this order, each in its state's color, as "1 asks · 2 on". */
 function stateCounts(
@@ -187,9 +191,13 @@ function headingRow(ws: Workspace, folded: boolean, now: number): string {
   const machines = [...new Set(ws.routines.map((r) => r.machine))];
   const week = ws.routines.reduce((n, r) => n + r.cost.week, 0);
   const unpriced = ws.routines.some((r) => r.cost.weekUnpriced.length);
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  // The runs as the runs-a-day limit counts them: a view lists only the
+  // newest runs. lessismore: the machine's day meets the browser's, so a
+  // machine in another time zone counts 0 near midnight. Revisit when a view
+  // carries its machine's day.
+  const day = dayOf(now);
   const today = ws.routines.reduce(
-    (n, r) => n + r.runs.filter((run) => run.startedAt >= midnight).length,
+    (n, r) => n + (r.record?.use.day === day ? r.record.use.runs : 0),
     0,
   );
   const runs = today ? ` · ${today} ${today === 1 ? "run" : "runs"} today` : "";
@@ -301,7 +309,12 @@ export function openRoutines(
   const views = new Set<{
     changed(change?: Change): void;
     activated(): void;
+    render(): void;
   }>();
+  /** Renders every view, after a change of what the browser keeps for every Ledger. */
+  const renderAll = () => {
+    for (const v of views) v.render();
+  };
 
   function view(
     pageRoot: HTMLElement,
@@ -335,6 +348,9 @@ export function openRoutines(
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const rows = find("rows");
+    // A link to a routine shows it, also in a folded workspace, once the
+    // first read of the routines brought it.
+    let linked = routine;
 
     function render(): void {
       const now = Date.now();
@@ -357,12 +373,26 @@ export function openRoutines(
         find("notice-text").textContent = text;
         find("notice").hidden = !text;
       } else find("notice").hidden = true;
-      // A heading's menu shows again from its new ⋯.
-      const menuOf = menuAnchor()?.closest<HTMLElement>(".ws")?.dataset.key;
+      // A heading's menu of this view shows again from its new ⋯.
+      const anchor = menuAnchor();
+      const menuOf =
+        anchor && rows.contains(anchor)
+          ? anchor.closest<HTMLElement>(".ws")?.dataset.key
+          : undefined;
+      const link = store.routines.at ? linked : null;
+      const shown = routineOf(link);
+      if (shown) {
+        const folded = readFolded();
+        if (folded.delete(workspaceOf(shown))) writeFolded(folded);
+      }
       rows.innerHTML = routines.length
         ? ledger(routines, now)
         : `<p class="empty">${store.routines.at ? "No machine has routines yet. “Start routine” makes one, and its keeper builds it with you." : "Reading the routines…"}</p>`;
       updateSelection();
+      if (link) {
+        linked = null;
+        if (shown) select(link, true);
+      }
       if (menuOf) {
         const button = rows.querySelector<HTMLElement>(
           `.ws[data-key="${CSS.escape(menuOf)}"] .ws-menu`,
@@ -470,7 +500,7 @@ export function openRoutines(
       if (shut) folded.add(workspace);
       else folded.delete(workspace);
       writeFolded(folded);
-      render();
+      renderAll();
       select(headingKey(workspace), true);
     }
 
@@ -484,13 +514,13 @@ export function openRoutines(
         else folded.add(n);
       }
       writeFolded(folded);
-      render();
+      renderAll();
     }
 
     function toggleGrouping(): void {
       const was = readFlat();
       keep(FLAT, was ? null : "flat");
-      render();
+      renderAll();
       echo(
         was
           ? "The Ledger groups the routines by workspace"
@@ -512,7 +542,7 @@ export function openRoutines(
           checked: s === sort,
           run: () => {
             keep(SORT, s);
-            render();
+            renderAll();
           },
         })),
         {
@@ -653,14 +683,13 @@ export function openRoutines(
         items: "#rows > [data-key]",
         // The log book follows the cursor once t a switched it to one
         // routine; on a heading it shows every routine.
-        onSelect: (key) =>
-          log.follow(key && !key.startsWith(HEADING) ? key : null),
+        onSelect: (key) => log.follow(routineScope(key)),
         ...parts.keys,
       },
       signal,
     );
     // Beside the Ledger, the log book shows every routine (D77).
-    const log: LogBook = parts.logBook(place?.selected ?? null, true);
+    const log: LogBook = parts.logBook(routineScope(place?.selected), true);
     bindKeys(savedKeys("routines"), savedKeys("palette"));
     showCommandKeys();
 
@@ -717,15 +746,11 @@ export function openRoutines(
         log.changed(change);
       },
       activated: () => log.activated(),
+      render,
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
-    // A link to a routine shows it, also in a folded workspace.
-    const linked = routineOf(routine);
-    const folded = readFolded();
-    if (linked && folded.delete(workspaceOf(linked))) writeFolded(folded);
     render();
-    if (routine) select(routine, true);
     return parts.handle;
   }
 
