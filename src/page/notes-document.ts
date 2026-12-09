@@ -319,14 +319,25 @@ export function createDocument(options: {
       line.getBoundingClientRect().top - docEl.getBoundingClientRect().top;
   }
 
-  /** Puts the cursor at the start of a heading's line, and that line at the window's top. */
+  /**
+   * Scrolls `line` into the window only when it is out of it, and then to
+   * the window's middle, as Emacs does with a point that left the window.
+   */
+  function lineIntoView(line: Element): void {
+    const box = line.getBoundingClientRect();
+    const area = docEl.getBoundingClientRect();
+    if (box.top >= area.top && box.bottom <= area.bottom) return;
+    docEl.scrollTop += box.top - area.top - (area.height - box.height) / 2;
+  }
+
+  /** Puts the cursor at the start of a heading's line, and scrolls only when that line is out of view. */
   function toHeading(target: HTMLElement): void {
     const caret = rendered && caretOf(rendered, headingAt(target));
     if (!caret) return;
     reveal(caret.node);
     point.put([caret.node, caret.offset]);
     const line = target.querySelector(":scope > .org-h");
-    if (line) lineToTop(line);
+    if (line) lineIntoView(line);
   }
 
   /** The section of a heading of the shown file. */

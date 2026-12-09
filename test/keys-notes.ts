@@ -635,52 +635,62 @@ test("the tree hides the headings that the document's folds hide, and TAB and S-
   );
 });
 
+/** Waits until the tree selects the row `key`, as a move in the document makes it, wherever the document scrolled. */
+const untilRow = (key: string) =>
+  until(
+    `document.querySelector("#rows .row.selected")?.dataset.key === ${JSON.stringify(key)}`,
+  );
+
 test("n and p step through the headings in the document, and the tree follows", async () => {
   await press("n");
-  await untilShows("h:journal.org::*The relay", "The relay");
+  await untilRow("h:journal.org::*The relay");
   await press("n");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   expect(await cursor()).toBe(await sourceAt("journal.org", "Links"));
   await press("C-n p");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
+  expect(await cursor()).toBe(await sourceAt("journal.org", "Links"));
   await press("p p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
 });
 
-test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds", async () => {
+test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds, without a scroll while the heading shows, and C-l recenters", async () => {
   const RELAY = "h:journal.org::*The relay";
   const PLAIN = "h:journal.org::*Plain heading";
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  // The headings of the journal show at once, so no move scrolls.
+  const scroll = await docScroll();
   await press("C-c C-f");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("C-c C-f");
-  await untilShows(PLAIN, "Plain heading");
+  await untilRow(PLAIN);
   await press("C-c C-f");
   expect(await echoText()).toBe("No heading there");
   await press("C-u 2 C-c C-b");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
   await press("C-c C-n");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   // C-c C-p from inside a heading's text goes to its line first.
   await putCursor("It clicks", 3);
   await press("C-c C-p");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
   await press("C-c C-u");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   await press("C-c C-u");
   expect(await echoText()).toBe("No parent heading");
   // A folded Kiln timer hides the relay, and C-c C-n passes it by.
   await press("TAB");
   await press("C-c C-n");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("C-c C-p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   // M-j lists the headings by their outline paths, and its pick opens the
   // fold that hides the relay.
   await press("C-c C-f");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("M-j");
   await until(`document.getElementById("palette").open`);
   expect(await paletteLabels()).toEqual([
@@ -694,11 +704,27 @@ test("org's moves go between the headings in the document: C-c C-f and C-c C-b a
   );
   await type("relay");
   await press("RET");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   expect(await js<string>(`${section(KILN)}.dataset.fold`)).toBe("open");
   expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
   await press("p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  expect(await docScroll()).toBe(scroll);
+  // C-l puts the cursor's line in the middle of the document.
+  await press("C-c C-f");
+  await untilRow(LINKS);
+  await press("C-l");
+  await waitFor(async () => {
+    const top = await placeShown(LINKS);
+    const height = await js<number>(
+      `document.querySelector("#doc").clientHeight`,
+    );
+    return top !== null && Math.abs(top.y + 12 - height / 2) < 25;
+  }, "Links in the middle");
+  // Back to Kiln at the top, where the next test starts.
+  await press("C-c C-b");
+  await untilRow(KILN);
+  await js(`document.querySelector("#doc").scrollTop = 0`);
 });
 
 test("C-c C-c and a click on a box tick a task or clear it, in the file on disk", async () => {
