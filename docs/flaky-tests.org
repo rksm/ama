@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again"
+
+- File :: =src/runner/routines/messages.test.ts=, in ~just test~.
+- Seen :: [2026-12-09 Wed], once, on =live= at 3b6b0494, while ~just keys~ and ~just smoke~ ran beside ~just test~, at a load of about 4: line 444 expected the order ~["tell bike-watch: Proxy down", "triage"]~ and got one entry less. The file passed alone right after, 13 of 13. The commits under test changed the question form, notes, pins, and quota, not the routines.
+
 ** The four checks of =test/keys-waits.ts=, late in the evening
 
 - File :: =test/keys-waits.ts=, in ~just keys~.
