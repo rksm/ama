@@ -1182,7 +1182,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      */
     let writing: Promise<void> | null = null;
 
-    /** Runs `act` now, or once the write on its way ended, while the view still shows the same file in the active window. */
+    /** Whether the view may take a change of its cursor: it lives in the active window, and no modal dialog is open. */
+    const free = () =>
+      !viewSignal.aborted &&
+      inActiveWindow(root) &&
+      !document.querySelector("dialog:modal");
+
+    /** Runs `act` now, or once the write on its way ended, while the view is free and shows the same file. */
     function whenIdle(act: () => void): void {
       if (!writing) {
         act();
@@ -1190,8 +1196,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       }
       const path = place?.file;
       void writing.then(() => {
-        if (!viewSignal.aborted && place?.file === path && inActiveWindow(root))
-          whenIdle(act);
+        if (free() && place?.file === path) whenIdle(act);
       });
     }
 
@@ -1258,7 +1263,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
             done.text +
             file.text.slice(done.to);
           const landed = (text: string) => {
-            if (!documentTarget.has() || !inActiveWindow(root)) return;
+            if (!documentTarget.has() || !free()) return;
             // The merge with changes on disk may have moved the place.
             const at = movePlace(edited, text)(done.cursor);
             doc.putAt(at, null);
@@ -1280,7 +1285,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           else write(path, file.text, edited, landed);
         });
       },
-      has: () => pane === "document" && edit.path() === null,
+      has: () =>
+        !viewSignal.aborted &&
+        inActiveWindow(root) &&
+        pane === "document" &&
+        edit.path() === null,
     };
 
     /** In the document, M-← and M-→ act only on a heading's line: elsewhere they stay the app's Back and Forward. */
