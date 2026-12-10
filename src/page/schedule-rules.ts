@@ -188,7 +188,7 @@ function timeSays(hour: number, minute: number): string {
 }
 
 /** Days in words: "Every day", "Mon to Fri", "Sat and Sun". */
-export const daysSay = (days: boolean[]) =>
+const daysSay = (days: boolean[]) =>
   days.every(Boolean)
     ? "Every day"
     : listed(

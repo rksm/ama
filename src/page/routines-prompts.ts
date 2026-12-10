@@ -83,9 +83,9 @@ function askTyped(
 }
 
 /**
- * Whether a modal shows, such as a palette or the question box that Robert
- * opened while a request ran: a late refusal must not take its place and
- * act on its typed text.
+ * Whether a modal shows, such as a palette that Robert opened while a
+ * request ran: a late refusal must not take its place and act on its typed
+ * text.
  */
 const takenOver = () => document.querySelector("dialog:modal") !== null;
 
