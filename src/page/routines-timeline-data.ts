@@ -3,7 +3,7 @@
 // bun test runs it directly.
 //
 // Each routine becomes one swimlane spanning [rangeStart, rangeEnd] around
-// `now`: past runs, non-run watch/gate checks (quiet, filtered/triaged,
+// `now`: past runs, checks that woke no run (quiet, filtered/triaged,
 // failed, skipped, batched), silent/paused bands, snapshot history floor,
 // and projected future activations (cron in the routine's timezone, interval,
 // broken retries, and once deadlines). Contiguous quiet checks coalesce into
@@ -31,6 +31,7 @@ import {
   isReminder,
   schedule,
   sum,
+  triggerOf,
   waitsFor,
 } from "./routines-text.ts";
 import { type Cron, parseCron, scheduleSays } from "./schedule-rules.ts";
@@ -55,7 +56,7 @@ const BROKEN_WAIT = HOUR;
 export const ZOOMS = ["6h", "24h", "7d"] as const;
 export type ZoomLevel = (typeof ZOOMS)[number];
 
-/** Visibility of non-run watch/gate activations. */
+/** Visibility of the checks that woke no run. */
 export const WATCH_MODES = ["all", "filtered", "off"] as const;
 export type WatchMode = (typeof WATCH_MODES)[number];
 
@@ -254,7 +255,7 @@ export interface RunItem {
 
 export type CheckKind = "quiet" | "filtered" | "failed" | "skipped";
 
-/** A single watch/gate check that did not start a run (or failed/skipped/filtered alongside a wake). */
+/** A single check that did not start a run (or failed/skipped/filtered alongside a wake). */
 export interface CheckItem {
   kind: "check";
   id: string;
@@ -607,7 +608,11 @@ export function laneScheduleSummary(view: RoutineView): string {
   } else {
     parts.push(schedule(s));
   }
-  if (s.gate.triage) parts.push("triage");
+  // The trigger (D83) as the Ledger names it: on with its triage, or off.
+  const trigger = triggerOf(view);
+  if (trigger === "on")
+    parts.push(s.gate.triage ? "trigger · triage" : "trigger");
+  if (trigger === "off") parts.push("trigger off");
   if (s.gate.batch) parts.push(`batch ${shortSpan(s.gate.batch)}`);
   if (s.once) parts.push("once");
   return parts.join(" · ");
@@ -680,7 +685,7 @@ function heldReasonAt(
   const r = view.record;
   if (!r) return null;
   if (isPaused(r, at)) return "paused";
-  if (isSilent(r, at)) return "silent (watching only, no runs)";
+  if (isSilent(r, at)) return "silent (checking only, no runs)";
   if (r.openRun !== null) {
     const open = view.runs.find((x) => x.n === r.openRun);
     if (open?.verdict === "needs-you")
@@ -1110,7 +1115,7 @@ export function buildLane(
     }
   }
 
-  // 2. Non-run watch/gate checks, batched waiting events, and standalone pushed events.
+  // 2. Checks that woke no run, batched waiting events, and standalone pushed events.
   if (opts.watchMode !== "off") {
     const allEvents: EventRow[] = [
       ...(view.record?.waiting ?? []),
@@ -1512,7 +1517,7 @@ export function itemSummary(
         if (triaged) parts.push(`${triaged} triaged out`);
         if (c.triageFailed) parts.push(`${c.triageFailed} triage failed`);
         const outcome = c.woke !== null ? `woke run ${c.woke}` : "no run";
-        return `${routineName} watch (${clock(c.at, now)}): ${parts.join(", ")} · ${outcome}`;
+        return `${routineName} check (${clock(c.at, now)}): ${parts.join(", ")} · ${outcome}`;
       }
       return `${routineName} quiet check (${clock(c.at, now)}): ${c.events} seen, 0 new`;
     }

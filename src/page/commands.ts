@@ -697,6 +697,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "run-routine": { mx: "routine-run-now", section: "Routines" },
   "toggle-trial": { mx: "routine-toggle-trial", section: "Routines" },
   "toggle-limits": { mx: "routine-toggle-limits", section: "Routines" },
+  "toggle-trigger": { mx: "routine-toggle-trigger", section: "Routines" },
+  "change-trigger": { mx: "routine-trigger", section: "Routines" },
   "pick-approver": { mx: "routine-pick-approver", section: "Routines" },
   "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
   "tidy-memory": { mx: "routine-tidy-now", section: "Routines" },

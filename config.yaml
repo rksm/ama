@@ -1014,6 +1014,8 @@ keys:
     open-routine: [RET]
     toggle-trial: [t t]
     toggle-limits: [t l]
+    toggle-trigger: [t r]
+    change-trigger: []
     pick-approver: []
     clear-approver: []
     tidy-memory: []

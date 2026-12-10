@@ -3065,6 +3065,16 @@ export const ROUTINES = [
         keys: ["t l"],
       },
       {
+        name: "toggle-trigger",
+        label: "Toggle routine's trigger on or off",
+        keys: ["t r"],
+      },
+      {
+        name: "change-trigger",
+        label: "Add routine's trigger, or turn it off or on, or remove it",
+        keys: [],
+      },
+      {
         name: "pick-approver",
         label: "Pick routine's own approver of script changes",
         keys: [],
@@ -3221,7 +3231,8 @@ export const ROUTINES_TIMELINE = [
       { name: "jump-now", label: "Center timeline on now", keys: ["."] },
       {
         name: "cycle-watch",
-        label: "Cycle watch & gate layer (all, filtered, off)",
+        label:
+          "Cycle the layer of checks that woke no run (all, filtered, off)",
         keys: ["w"],
       },
       {

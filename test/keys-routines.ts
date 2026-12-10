@@ -1477,7 +1477,7 @@ test("o lists a routine's files in their order and opens the pick, on the Ledger
     );
   expect(await listed()).toEqual([
     `${folder}/ROUTINE.md`,
-    `${folder}/watch`,
+    `${folder}/trigger`,
     `${folder}/memory.md`,
     `${folder}/notes/`,
     `${folder}/test-events.jsonl`,
@@ -1885,7 +1885,7 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
     `document.querySelector("${OPENED} .state")?.textContent === "silent"`,
   );
   expect(await text(`${OPENED} .now.mode-silent`)).toContain(
-    "Watch scripts and listeners keep collecting events",
+    "Trigger scripts and listeners keep collecting events",
   );
   expect(await text(`${OPENED} .now.mode-silent`)).toContain(
     "Run 7 is still running and will finish",
@@ -2012,6 +2012,7 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
   expect(await keysOf(`${OPENED} [data-section="setup"] .setup`)).toEqual([
     "setup task",
     "setup when",
+    "setup trigger",
     "setup tells you",
     "setup runs on",
     "setup workspace",
@@ -2428,4 +2429,141 @@ test("P on a heading pauses its routines with one question and names a routine t
   );
   expect(await selectedKey()).toBe("local/mail-filer");
   expect(await startsIn()).toStartWith("mail");
+});
+
+test("the trigger's row shows none, on, or off: RET adds one through the keeper or offers its acts, an off over the runs a day offers Allow N, t r switches it, its removal asks yes, and the Ledger marks one that is off", async () => {
+  const row = `${OPENED} [data-key="setup trigger"]`;
+  const palette = (words: string) =>
+    until(
+      `document.getElementById("palette").open && document.getElementById("palette").textContent.includes(${JSON.stringify(words)})`,
+    );
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  // Off: morning-brief's row, and the mark beside its state.
+  await load(new URL("routines/local/morning-brief", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("off");
+  expect(await text(row)).toContain("each due time wakes a run");
+  expect(await text(`${OPENED} #state .trigger-off`)).toBe("trigger off");
+  await shot("trigger-setup-off", 1400, 900);
+
+  // On: mail-filer's row; RET offers its acts.
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("on");
+  await shot("trigger-setup-on", 1400, 900);
+  await js(`document.querySelector('${row}').click()`);
+  await palette("Turn the trigger off");
+  expect(await entries()).toEqual([
+    expect.stringContaining("Turn the trigger off"),
+    expect.stringContaining("Remove the trigger…"),
+    expect.stringContaining("Talk to its keeper"),
+  ]);
+  await shot("trigger-acts", 1400, 900);
+  // Every 5 min is 288 runs a day without the trigger: the machine
+  // refuses, and the palette offers Allow 288 first, and Change when.
+  await press("RET");
+  await palette("Allow 288 runs a day, and turn it off");
+  expect(await activeEntry()).toContain(
+    "Allow 288 runs a day, and turn it off",
+  );
+  expect(await entries()).toEqual([
+    expect.stringContaining("local refused to turn it off"),
+    expect.stringContaining("Allow 288"),
+    expect.stringContaining("Change when"),
+    expect.stringContaining("Cancel"),
+  ]);
+  await shot("trigger-off-refused", 1400, 900);
+  await press("RET");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("off")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "mail-filer",
+    args: [{ do: "off", runsPerDay: 288 }],
+  });
+  expect(await text(`${OPENED} #state .trigger-off`)).toBe("trigger off");
+  // t r turns it on again; "more ▾" names it too.
+  await press("t r");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("on")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "mail-filer",
+    args: [{ do: "on", runsPerDay: null }],
+  });
+  await js(`document.querySelector("${OPENED} #more").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await text(".menu:popover-open")).toContain("remove trigger…");
+  await press("ESC");
+
+  // The Ledger marks the trigger that is off, and t r on a row switches it.
+  await press("q");
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
+  const mark = (name: string) =>
+    js<boolean>(
+      `!!document.querySelector('${LEDGER} [data-key="local/${name}"] .trigger-off')`,
+    );
+  expect(await mark("morning-brief")).toBe(true);
+  expect(await mark("mail-filer")).toBe(false);
+  expect(
+    await text(`${LEDGER} [data-key="local/mail-filer"] .line2`),
+  ).toContain("trigger");
+  await shot("trigger-ledger", 1400, 900);
+  await js(
+    `document.querySelector('${LEDGER} [data-key="local/morning-brief"]').click()`,
+  );
+  await press("t r");
+  await until(
+    `!document.querySelector('${LEDGER} [data-key="local/morning-brief"] .trigger-off')`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "morning-brief",
+    args: [{ do: "on", runsPerDay: null }],
+  });
+
+  // The removal asks yes, without the keeper.
+  await press("RET");
+  await until(`document.querySelector('${row}')`);
+  await js(`document.querySelector('${row}').click()`);
+  await palette("Remove the trigger…");
+  await press("C-n RET");
+  await palette("Remove morning-brief's trigger");
+  await press("RET");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("none")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "morning-brief",
+    args: [{ do: "remove", runsPerDay: null }],
+  });
+
+  // None: RET asks what it should watch, and its keeper builds it.
+  await load(new URL("routines/local/backup-check", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("none");
+  await shot("trigger-setup-none", 1400, 900);
+  await press("t r");
+  await until(
+    `document.getElementById("echo").textContent.includes("backup-check has no trigger")`,
+  );
+  await js(`document.querySelector('${row}').click()`);
+  await palette("What it watches");
+  expect(
+    (await entries()).some((e) => e.includes("new mails in your inboxes")),
+  ).toBe(true);
+  await type("a new backup");
+  await press("RET");
+  await until(`location.pathname.includes("backup-check-keeper")`);
+  expect(await sentNext("keeper")).toEqual({
+    action: "keeper",
+    name: "backup-check",
+    args: ["a new backup"],
+  });
 });

@@ -122,7 +122,10 @@ import {
   allowCommand,
   moveRoutine,
   removeRoutine,
+  removeTrigger,
   renameRoutine,
+  toggleTrigger,
+  triggerActs,
 } from "./routines-prompts.ts";
 import {
   byText,
@@ -141,6 +144,7 @@ import {
   tidySays,
   tidySchedule,
   totalLine,
+  triggerOf,
   waitsFor,
   weekCost,
 } from "./routines-text.ts";
@@ -193,7 +197,7 @@ const MARKUP = `
       <button type="button" class="segment" data-command="pause-routine" id="pause"></button>
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="change-routine">change <kbd data-key="change-routine"></kbd></button>
-      <button type="button" class="segment" id="more" aria-haspopup="menu" aria-expanded="false" title="Keeper, trial, limits, files, rename, move, remove, and the timer log">more <span class="drop" aria-hidden="true">▾</span></button>
+      <button type="button" class="segment" id="more" aria-haspopup="menu" aria-expanded="false" title="Keeper, trigger, trial, limits, files, rename, move, remove, and the timer log">more <span class="drop" aria-hidden="true">▾</span></button>
     </span>
   </nav>
 </header>
@@ -587,7 +591,7 @@ export function openRoutine(
           "now mode",
           "quiet mode-paused",
           `Paused${until}`,
-          `<p class="now-text">Nothing runs: watch scripts and listeners are stopped, and no runs or outside messages happen.</p>`,
+          `<p class="now-text">Nothing runs: trigger scripts and listeners are stopped, and no runs or outside messages happen.</p>`,
           command("pause-routine", "resume"),
         );
       }
@@ -604,7 +608,7 @@ export function openRoutine(
           "now mode",
           "quiet mode-silent",
           `Silent${until}`,
-          `<p class="now-text">Watch scripts and listeners keep collecting events (with <code>AMA_ROUTINE_SILENT=1</code>), but no triage, runs, or outside messages happen.${esc(open)}</p>`,
+          `<p class="now-text">Trigger scripts and listeners keep collecting events (with <code>AMA_ROUTINE_SILENT=1</code>), but no triage, runs, or outside messages happen.${esc(open)}</p>`,
           command("pause-routine", "resume"),
         );
       }
@@ -637,10 +641,11 @@ export function openRoutine(
     };
 
     /**
-     * The routine's setup, a row per question: its task, when it wakes,
-     * how it tells Robert, what its runs are on, its workspace (D79), its
-     * limits, its access, the trial, the approver of its script changes
-     * (P25), its memory with the tidy (D75), and its keeper.
+     * The routine's setup, a row per question: its task, when it looks,
+     * its trigger (D83), how it tells Robert, what its runs are on, its
+     * workspace (D79), its limits, its access, the trial, the approver of
+     * its script changes (P25), its memory with the tidy (D75), and its
+     * keeper.
      */
     function setupSection(view: RoutineView, now: number): Part {
       const s = view.settings;
@@ -657,6 +662,7 @@ export function openRoutine(
         row("when", esc(whenWords(view)), esc(whenSub(view, now)), {
           step: "when",
         }),
+        triggerRow(view),
         row(
           "tells you",
           s.tell.at === "now"
@@ -709,6 +715,25 @@ export function openRoutine(
       };
     }
 
+    /**
+     * Its trigger (D83): none, on, or off, with what that makes of a due
+     * time. RET adds one through the keeper, or offers its acts.
+     */
+    function triggerRow(view: RoutineView): string {
+      const trigger = triggerOf(view);
+      const triage = view.settings?.gate.triage;
+      const sub =
+        trigger === "none"
+          ? "each due time wakes a run; a trigger looks first, and wakes one only for what it finds"
+          : trigger === "on"
+            ? `its script looks at each due time, and a run wakes only for what passes the gate${triage ? `; the triage wakes on ${triage.wakeOn.join(", ")}` : ""}`
+            : "each due time wakes a run, without its script, its listener, or the triage";
+      return row("trigger", trigger, esc(sub), {
+        command: "change-trigger",
+        verb: trigger === "none" ? "adds one" : "offers its acts",
+      });
+    }
+
     /** Its workspace (D79), with the other routines in it. */
     function workspaceRow(view: RoutineView): string {
       const name = workspaceOf(view);
@@ -724,17 +749,17 @@ export function openRoutine(
       return row("workspace", esc(name), esc(sub), { step: "workspace" });
     }
 
-    /** When it wakes, in words: "checks every 5 min", a cron line's words, a reminder's time, and a once routine's deadline. */
+    /** When it looks, in words: "checks every 5 min" while its trigger is on, a cron line's words, a reminder's time, and a once routine's deadline. */
     function whenWords(view: RoutineView): string {
       const s = view.settings;
       if (!s) return "";
       if (isReminder(view)) return `once, at ${byText(view)}`;
-      const watched = view.files.some((f) => /\/watch$/.test(f));
       const words = schedule(s);
       // "checks every day at 9am", but "checks Mon to Fri at 7am".
-      const lower = watched
-        ? `checks ${words.replace(/^Every\b/, "every")}`
-        : words;
+      const lower =
+        triggerOf(view) === "on"
+          ? `checks ${words.replace(/^Every\b/, "every")}`
+          : words;
       return `${lower}${s.once ? `, once, by ${byText(view)}` : ""}`;
     }
 
@@ -748,7 +773,6 @@ export function openRoutine(
         s.cron?.length ? `cron ${s.cron.join("; ")}` : "",
         s.tz && !times ? s.tz : "",
         s.late ? `late up to ${span(s.late)}` : "",
-        s.gate.triage ? `triage on ${s.gate.triage.wakeOn.join(", ")}` : "",
         s.gate.batch ? `batch ${span(s.gate.batch)}` : "",
       ]
         .filter(Boolean)
@@ -983,7 +1007,7 @@ export function openRoutine(
 
     function checkLine(c: CheckLine, now: number): string {
       const stderr = c.stderr
-        ? `<pre class="diff stderr" title="The end of what the watch script wrote to stderr"><span class="dim">stderr </span>${esc(c.stderr)}</pre>`
+        ? `<pre class="diff stderr" title="The end of what the trigger script wrote to stderr"><span class="dim">stderr </span>${esc(c.stderr)}</pre>`
         : "";
       return `<div class="check line${c.outcome === "ok" ? "" : ` ${c.outcome}`}" data-key="check ${c.at}"${c.woke === null ? "" : ` data-run="${c.woke}"`}><span class="t">${esc(clock(c.at, now))}</span><span>${checkText(c)}${stderr}</span></div>`;
     }
@@ -1093,7 +1117,13 @@ export function openRoutine(
       now: number,
     ): string {
       const { word, note } = fateOf(e, waits);
-      const extra = [note, e.source === "watch" ? "" : e.source]
+      // The trigger's events need no word: their source is "watch" from a
+      // machine before D83, and may be "trigger" after it.
+      const source: string = e.source;
+      const extra = [
+        note,
+        source === "watch" || source === "trigger" ? "" : source,
+      ]
         .filter(Boolean)
         .join(" · ");
       const open = opened.has(e.id);
@@ -1405,8 +1435,20 @@ export function openRoutine(
         ...(checked === undefined ? {} : { checked }),
         run: () => void RUN[name](),
       });
+      const trigger = view ? triggerOf(view) : "none";
       showMenu(more, [
         item("keeper", "talk-to-keeper"),
+        ...(trigger === "none"
+          ? [item("add trigger…", "change-trigger")]
+          : [
+              item("trigger", "toggle-trigger", trigger === "on"),
+              {
+                label: "remove trigger…",
+                run: () => {
+                  if (view) removeTrigger(view, signal);
+                },
+              },
+            ]),
         item("trial", "toggle-trial", !!view?.record?.trial),
         item("soft limits", "toggle-limits", !!view?.record?.soft),
         item("files", "open-link"),
@@ -1484,6 +1526,8 @@ export function openRoutine(
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
+      "toggle-trigger": withRoutine((view) => toggleTrigger(view, signal)),
+      "change-trigger": withRoutine((view) => triggerActs(root, view, signal)),
       "toggle-all-routines": () => log.switchAll(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),

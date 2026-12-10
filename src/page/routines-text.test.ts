@@ -10,6 +10,7 @@ import {
   TIDY_DEFAULT,
 } from "../view/routines.ts";
 import {
+  allowedRuns,
   batchNote,
   clock,
   counts,
@@ -27,9 +28,10 @@ import {
   tidySays,
   tidySchedule,
   totalLine,
-  trigger,
+  triggerOf,
   waitsFor,
   weekCost,
+  whenLine,
 } from "./routines-text.ts";
 
 const now = Date.now();
@@ -258,7 +260,7 @@ test("the events that wait say what they wait for", () => {
   record.paused = null;
   record.silent = { since: now, until: null };
   expect(waitsFor(mail, now)).toEqual(
-    says("1 event waits while silent (watching only; no runs or alerts)"),
+    says("1 event waits while silent (checking only; no runs or alerts)"),
   );
   record.silent = null;
   record.waiting = [];
@@ -325,11 +327,12 @@ test("runOf finds a run from before a rename by its agent, under the routine's n
   ).toBeUndefined();
 });
 
-test("a cron routine's trigger says its lines in words, and its next times show in its zone", () => {
+test("a cron routine's when says its lines in words, and its next times show in its zone", () => {
   const routines = fixtureRoutines(now);
   const brief = routines.find((r) => r.name === "morning-brief");
   if (!brief) throw new Error("no morning-brief");
-  expect(trigger(brief)).toBe("Mon to Fri at 7am; Sat and Sun at 9am");
+  brief.trigger = "none";
+  expect(whenLine(brief)).toBe("Mon to Fri at 7am; Sat and Sun at 9am");
   const at = Date.parse("2026-12-11T06:00:00Z");
   brief.schedule = {
     zone: "Europe/Berlin",
@@ -342,7 +345,38 @@ test("a cron routine's trigger says its lines in words, and its next times show 
   const old = routines.find((r) => r.name === "backup-check");
   if (!old) throw new Error("no backup-check");
   expect(nextTimes(old)).toBe("");
-  expect(trigger(old)).toBe("every 15 min");
+  old.trigger = "none";
+  expect(whenLine(old)).toBe("every 15 min");
+});
+
+test("a routine's trigger (D83): the Ledger names it while on, with its triage; an older machine's script or listener makes it on", () => {
+  const bike = fixtureRoutines(now).find((r) => r.name === "bike-watch");
+  if (!bike?.settings) throw new Error("no bike-watch");
+  bike.settings.gate.batch = 0;
+  // A machine before D83 sends no trigger: its script watch is one.
+  delete bike.trigger;
+  expect(triggerOf(bike)).toBe("on");
+  expect(whenLine(bike)).toBe("every 30 min · trigger · triage");
+  bike.files = bike.files.map((f) => f.replace(/\/watch$/, "/trigger"));
+  expect(triggerOf(bike)).toBe("on");
+  bike.files = bike.files.filter((f) => !f.endsWith("/trigger"));
+  expect(triggerOf(bike)).toBe("none");
+  // The view's word wins; off asks no triage, and the row's mark says off.
+  bike.trigger = "off";
+  expect(triggerOf(bike)).toBe("off");
+  expect(whenLine(bike)).toBe("every 30 min");
+});
+
+test("a refusal of the trigger's off names the runs a day that allow it", () => {
+  expect(
+    allowedRuns(
+      "the schedule is due 288 times a day, above its 12 runs a day: allow 288 with --runs-per-day 288, or change the schedule",
+    ),
+  ).toBe(288);
+  expect(allowedRuns("Allow 24 runs a day, or change when")).toBe(24);
+  expect(
+    allowedRuns("mail-filer has no every, cron, or by: give it a schedule"),
+  ).toBeNull();
 });
 
 test("a once routine with only by: reads as a one-time reminder", () => {
@@ -350,11 +384,12 @@ test("a once routine with only by: reads as a one-time reminder", () => {
   if (!parcel?.settings) throw new Error("no parcel-wait");
   expect(isReminder(parcel)).toBe(false);
   parcel.settings.every = null;
-  // Its watch script still makes it a watch.
+  // Its trigger still looks.
+  parcel.trigger = "on";
   expect(isReminder(parcel)).toBe(false);
-  parcel.files = parcel.files.filter((f) => !f.endsWith("/watch"));
+  parcel.trigger = "none";
   expect(isReminder(parcel)).toBe(true);
   parcel.schedule = { zone: "Europe/Berlin", next: [] };
   parcel.settings.by = Date.parse("2026-12-12T17:00:00Z");
-  expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
+  expect(whenLine(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
 });

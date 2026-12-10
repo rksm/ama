@@ -289,8 +289,9 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
-  // The questions: the task, the name, the workspace, a keeper (2), what it watches,
-  // the sandbox, and the review's start.
+  // The questions: the task, the name, the workspace, how it repeats, a
+  // trigger (1), what it watches, how often it looks, the sandbox, and the
+  // review's start.
   const asks = (prompt: string) =>
     until(
       `document.getElementById("routine-ask").open && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
@@ -303,9 +304,13 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
-  await press("2");
-  await asks("What does it watch?");
+  await asks("How does it repeat?");
+  await press("RET");
+  await asks("Add a trigger?");
+  await press("1");
+  await asks("What should the trigger watch?");
+  await press("RET");
+  await asks("How often should the trigger look?");
   await press("RET");
   await asks("Where should its runs work?");
   await press("RET");

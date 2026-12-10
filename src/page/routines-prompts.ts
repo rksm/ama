@@ -1,16 +1,19 @@
 // The short questions about a routine, asked in the palette (ROUTINES.org,
 // "The pages"): its new name, the machine it moves to, Robert's yes to its
 // removal, a command that its runs may run, a correction of a run's
-// result, and a workspace's new name. The typed text is the answer, and the entries are what RET does
-// with it: each says live what it would do, or why it waits, so a refusal
-// shows before he sends. An entry that refuses opens the box again with
-// what he typed, and so does a refusal of the machine (warn and override,
-// never lose input), whose entry then shows it and lets RET try again, as
-// it may pass. A refusal that comes after Robert opened another list or
-// box says itself in the echo area instead and leaves that one alone. A
-// section over those entries holds the question, as
-// the field's placeholder goes once he types. The move and the removal end
-// in a list of their yes and Cancel.
+// result, a workspace's new name, and the trigger's acts (D83): what a new
+// one should watch, its switch, and Robert's yes to its removal. The typed
+// text is the answer, and the entries are what RET does with it: each
+// says live what it would do, or why it waits, so a refusal shows before
+// he sends. An entry that refuses opens the box again with what he typed,
+// and so does a refusal of the machine (warn and override, never lose
+// input), whose entry then shows it and lets RET try again, as it may
+// pass. A refusal that comes after Robert opened another list or box says
+// itself in the echo area instead and leaves that one alone. A section
+// over those entries holds the question, as the field's placeholder goes
+// once he types. The move, the removal, and the trigger's removal end in a
+// list of their yes and Cancel; a refusal of the trigger's off or removal
+// shows with "Allow N" and "Change when".
 
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -21,11 +24,14 @@ import {
   routineAddress,
   routineKey,
   routineNameError,
+  type TriggerChange,
   workspaceProblem,
 } from "../view/routines.ts";
+import { conversationAddress } from "../view/view.ts";
 import { postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
+import { matchesWords } from "./keys.ts";
 import {
   keepResumable,
   openPalette,
@@ -33,8 +39,14 @@ import {
   paletteDialog,
   resumeOnOpen,
 } from "./palette.ts";
-import { keeperOpen, routineOf } from "./routines-actions.ts";
-import { workspaces, workspaceWords } from "./routines-forms.ts";
+import { keeperOpen, routineOf, talkToKeeper } from "./routines-actions.ts";
+import {
+  changeRoutine,
+  WATCHES,
+  workspaces,
+  workspaceWords,
+} from "./routines-forms.ts";
+import { allowedRuns, triggerOf } from "./routines-text.ts";
 import { apply, store } from "./store.ts";
 
 /** Posts an action of the routine, and puts the routines that the machine answers into the store at once. */
@@ -287,7 +299,7 @@ export function moveRoutine(
         ? {
             label: m.label,
             aside: m.status,
-            detail: "It runs the routine's watch script once first.",
+            detail: "It runs the routine's trigger script once first.",
             run: () => confirmMove(view, m.label, signal, after),
           }
         : {
@@ -325,7 +337,7 @@ function confirmMove(
     [
       {
         label: `Move ${view.name} to ${to}`,
-        detail: `Its folder, its SANDBOX.yaml entry, ama's record of it, and its repo's history move to ${to}, which first runs its watch script once and refuses the move when that fails. The conversations of its past runs stay on ${view.machine}, and the log book keeps their links. Logins and tools do not move: ${to} needs its own. Its keeper starts new on ${to}.`,
+        detail: `Its folder, its SANDBOX.yaml entry, ama's record of it, and its repo's history move to ${to}, which first runs its trigger script once and refuses the move when that fails. The conversations of its past runs stay on ${view.machine}, and the log book keeps their links. Logins and tools do not move: ${to} needs its own. Its keeper starts new on ${to}.`,
         run: () => void move(),
       },
       { label: "Cancel", run: () => echo("Nothing moved", false, signal) },
@@ -565,4 +577,236 @@ async function sendCorrection(
     );
     echo(`${why} · s-R brings the correction back`, false, signal);
   }
+}
+
+/**
+ * RET on the trigger's Setup row, and M-x routine-trigger (D83): a routine
+ * without a trigger asks what it should watch, for its keeper; one with a
+ * trigger offers its acts: its switch, its removal, and its keeper.
+ */
+export function triggerActs(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+): void {
+  const trigger = triggerOf(view);
+  if (trigger === "none") {
+    askTriggerHint(root, view, signal, undefined, null);
+    return;
+  }
+  const on = trigger === "on";
+  openPalette(
+    [
+      {
+        label: on ? "Turn the trigger off" : "Turn the trigger on",
+        detail: on
+          ? "Each due time then wakes a run, without its script, its listener, or the triage."
+          : "Its script looks at each due time again, and what it finds goes through the gate.",
+        run: () => switchTrigger(view, on ? "off" : "on", signal),
+      },
+      {
+        label: "Remove the trigger…",
+        detail:
+          "Deletes its script, its listener, and its triage; each due time then wakes a run",
+        run: () => removeTrigger(view, signal),
+      },
+      {
+        label: "Talk to its keeper",
+        detail: "It changes the trigger with you",
+        run: () => void talkToKeeper(root, view, signal),
+      },
+    ],
+    `${view.name}'s trigger is ${trigger}`,
+    { signal },
+  );
+}
+
+/**
+ * Asks what the new trigger should watch, as Start does, and hands it to
+ * the routine's keeper, which builds it while the routine runs on its
+ * schedule (D83); the keeper's conversation then shows. A refusal of the
+ * machine opens the box again with what he typed.
+ */
+function askTriggerHint(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+  typed: string | undefined,
+  refused: { hint: string; why: string } | null,
+): void {
+  const question = `What should ${view.name}'s trigger watch?`;
+  const add = async (hint: string) => {
+    echo(
+      `Waking the keeper of ${view.name} to add its trigger…`,
+      false,
+      signal,
+    );
+    try {
+      const { keeper } = await postJson<{ keeper: string }>(
+        `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/keeper`,
+        { addTrigger: hint },
+        signal,
+      );
+      echo(
+        `The keeper of ${view.name} builds its trigger with you; it runs on its schedule meanwhile`,
+        false,
+        signal,
+      );
+      go(root, conversationAddress(view.machine, keeper));
+    } catch (err) {
+      const why = `Could not add a trigger to ${view.name}: ${errorMessage(err)}`;
+      echo(why, false, signal);
+      if (!takenOver()) askTriggerHint(root, view, signal, hint, { hint, why });
+    }
+  };
+  const detail =
+    "The keeper writes the trigger with you, and turns it on once you agree; the routine runs on its schedule meanwhile.";
+  const entries = (text: string): PaletteEntry[] => {
+    // The machine's refusal may pass, as a lost connection does: RET tries again.
+    const was = (hint: string) =>
+      refused?.hint === hint
+        ? {
+            chip: { text: "refused", status: "blocked" },
+            detail: `${refused.why} · RET tries again`,
+          }
+        : {};
+    const kinds = WATCHES.filter(([kind, words]) =>
+      matchesWords(`${kind} ${words}`, text),
+    ).map(([kind, words]) => ({
+      label: kind,
+      detail: words,
+      run: () => void add(`${kind}: ${words}`),
+      ...was(`${kind}: ${words}`),
+    }));
+    if (kinds.length || !text) return kinds;
+    return [
+      {
+        label: text,
+        detail,
+        run: () => void add(text),
+        actsOnTyped: true,
+        ...was(text),
+      },
+    ];
+  };
+  if (typed !== undefined) resumeOnOpen({ placeholder: question, typed });
+  openPalette([], question, {
+    forTyped: (text) =>
+      entries(text.trim()).map((e) => ({
+        ...e,
+        section: `What it watches, a hint for the keeper. ${detail}`,
+      })),
+    signal,
+  });
+}
+
+/** Asks Robert's yes to the removal of the routine's trigger, without its keeper (D83). */
+export function removeTrigger(view: RoutineView, signal: AbortSignal): void {
+  openPalette(
+    [
+      {
+        label: `Remove ${view.name}'s trigger`,
+        detail:
+          "Its script, its listener, and the trigger: section of ROUTINE.md go in one commit, which the log book can undo, and its listener stops. Each due time then wakes a run.",
+        run: () => switchTrigger(view, "remove", signal),
+      },
+      { label: "Cancel", run: () => echo("Nothing removed", false, signal) },
+    ],
+    `Remove ${view.name}'s trigger?`,
+    { signal },
+  );
+}
+
+/**
+ * Turns the routine's trigger on or off, or removes it (D83). Off and the
+ * removal make each due time a run, so the machine refuses them for a
+ * routine without due times, and for a schedule that is due more often
+ * than its runs a day. The refusal shows in the palette with its ways on:
+ * "Allow N", which acts again with those runs a day, and "Change when".
+ */
+function switchTrigger(
+  view: RoutineView,
+  act: TriggerChange["do"],
+  signal: AbortSignal,
+  runsPerDay: number | null = null,
+): void {
+  const did =
+    act === "remove"
+      ? `Removed ${view.name}'s trigger: each due time wakes a run`
+      : act === "off"
+        ? `Turned ${view.name}'s trigger off: each due time wakes a run`
+        : `Turned ${view.name}'s trigger on`;
+  const change: TriggerChange = { do: act, runsPerDay };
+  void post(view, "trigger", change, signal).then(
+    () =>
+      echo(
+        runsPerDay === null ? did : `${did}, up to ${runsPerDay} a day`,
+        false,
+        signal,
+      ),
+    (err) => {
+      const why = errorMessage(err);
+      echo(`${view.name}: ${why}`, false, signal);
+      if (act !== "on" && !takenOver()) triggerRefused(view, act, why, signal);
+    },
+  );
+}
+
+/**
+ * A refusal of the trigger's off or removal, with "Allow N" where it names
+ * the runs a day that allow it, and "Change when"; "Allow N" comes first.
+ */
+function triggerRefused(
+  view: RoutineView,
+  act: "off" | "remove",
+  why: string,
+  signal: AbortSignal,
+): void {
+  const n = allowedRuns(why);
+  const verb = act === "off" ? "turn it off" : "remove it";
+  const again = () => triggerRefused(view, act, why, signal);
+  const entries: PaletteEntry[] = [
+    {
+      ...refusal(`${view.machine} refused to ${verb}`, again, why),
+      chip: { text: "refused", status: "blocked" },
+    },
+    ...(n === null
+      ? []
+      : [
+          {
+            label: `Allow ${n} runs a day, and ${verb}`,
+            detail: `Sets its runs a day to ${n} in ROUTINE.md in the same act`,
+            run: () => switchTrigger(view, act, signal, n),
+          },
+        ]),
+    {
+      label: "Change when",
+      detail: "Opens Change routine at When: fewer due times may fit",
+      run: () => changeRoutine(view, signal, "when"),
+    },
+    {
+      label: "Cancel",
+      run: () => echo(`${view.name}'s trigger stays as it is`, false, signal),
+    },
+  ];
+  openPalette(
+    entries,
+    `${act === "off" ? "Turn off" : "Remove"} ${view.name}'s trigger?`,
+    { start: 1, signal },
+  );
+}
+
+/**
+ * The switch's key (t r): turns the trigger off or on. A routine without
+ * one says where one is added.
+ */
+export function toggleTrigger(view: RoutineView, signal: AbortSignal): void {
+  const trigger = triggerOf(view);
+  if (trigger === "none")
+    echo(
+      `${view.name} has no trigger: RET on its Setup row "trigger", or M-x routine-trigger, adds one through its keeper`,
+      false,
+      signal,
+    );
+  else switchTrigger(view, trigger === "on" ? "off" : "on", signal);
 }
