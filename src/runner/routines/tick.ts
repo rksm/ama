@@ -860,9 +860,11 @@ const TRIGGER_RENAMED = "trigger-renamed";
  * the routine's error, which names the fix (readRoutineAtHead,
  * parseRoutine).
  *
- * lessismore: runs at each tick until the mark is there. Revisit when
- * storm's and agent-1's routines have moved: then this, its mark, and
- * movedTriage go.
+ * lessismore: runs at each tick until the mark is there, and a routine
+ * whose last commit has both `watch` and `trigger` shows git's refusal of
+ * the move as its problem until Robert removes one. Revisit when storm's
+ * and agent-1's routines have moved: then this, its mark, and movedTriage
+ * go.
  */
 async function renameOldTrigger(
   m: Machine,
