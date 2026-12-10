@@ -1527,7 +1527,7 @@ test("a question that comes while Robert types in the prompt box takes the focus
   await until(`document.querySelector("#dock .question-form").hidden`);
 });
 
-test("with immediate-send off, RET starts a new line, C-RET sends, the Send button is an outline, and the line under the box says so", async () => {
+test("with immediate-send off, RET starts a new line, C-RET and C-c RET work, the Send button is an outline, and the line under the box says so", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   const outline = () =>
@@ -1559,11 +1559,26 @@ test("with immediate-send off, RET starts a new line, C-RET sends, the Send butt
   // The other keys of send still send.
   await press("C-RET");
   await waitFor(async () => (await prompt()) === "", "the sent prompt");
-  // The toggle turns the mode on again, and immediate-send-on keeps it on.
-  await run(
-    "toggle immediate-send",
-    "immediate-send is on: RET sends the prompt",
+  // The toggle turns the mode on again, also from a key that ends in RET:
+  // the box keeps RET only when it ends no key sequence. The server checks
+  // config.yaml each second, so the check presses the key until it works.
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  await Bun.write(
+    file,
+    `${saved}keys:\n  conversation:\n    immediate-send: [C-c RET]\n`,
   );
+  try {
+    await waitFor(async () => {
+      await press("C-c RET");
+      return (
+        (await text("#echo")) === "immediate-send is on: RET sends the prompt"
+      );
+    }, "C-c RET to turn immediate-send on");
+    expect(await prompt()).toBe("");
+  } finally {
+    await Bun.write(file, saved);
+  }
   await run("immediate-send on", "immediate-send is on: RET sends the prompt");
   expect(await outline()).toBe(false);
   expect(await text("#dock .hints .keys")).toBe(

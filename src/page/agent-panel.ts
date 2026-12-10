@@ -92,6 +92,7 @@ import {
   drawCursors,
   markInsertion,
   PASS,
+  sequencePending,
   echo as showEcho,
 } from "./keyboard.ts";
 import {
@@ -1736,9 +1737,11 @@ export function createAgentPanel(options: {
   }
   promptBox.addEventListener("focus", loadPage);
   // The page's keys send on RET. With immediate-send off, RET types a new
-  // line instead: the box keeps the key from the page's keys.
+  // line instead: the box keeps the key from the page's keys, unless it
+  // ends a key sequence such as C-c RET.
   promptBox.addEventListener("keydown", (e) => {
-    if (keyName(e) === "RET" && !immediateSend()) e.stopPropagation();
+    if (keyName(e) === "RET" && !immediateSend() && !sequencePending())
+      e.stopPropagation();
   });
   const sendTitle = () =>
     immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";

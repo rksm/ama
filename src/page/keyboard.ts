@@ -4368,6 +4368,9 @@ export function resetPendingKeys(): void {
   resetKeys(true);
 }
 
+/** Whether a key sequence waits for its next key, as after C-c. */
+export const sequencePending = (): boolean => keyState.pending.length > 0;
+
 showTitle();
 
 /** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
