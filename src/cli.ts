@@ -1112,7 +1112,7 @@ async function openInApp(
 /**
  * How long `ama routine move` waits for the dashboard: longer than the
  * server's own limits of its steps over SSH (moveRoutine), of which
- * move-in takes up to 5 minutes, as it runs the routine's watch script.
+ * move-in takes up to 5 minutes, as it runs the routine's trigger script.
  */
 const MOVE_DEADLINE_MS = 15 * 60_000;
 

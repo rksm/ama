@@ -219,7 +219,7 @@ test("a run from its check to its commit, with a reminder and the verdict throug
     "agent",
     "prompt",
     "filer-r1",
-    `run echo learned >> memory.md\nrun echo 'exit 1' >> watch\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
+    `run echo learned >> memory.md\nrun echo 'exit 1' >> trigger\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
   ]);
   await idle("filer-r1");
   await ok(["routine", "tick"]);
@@ -241,7 +241,7 @@ test("a run from its check to its commit, with a reminder and the verdict throug
   );
   const log = await ok(["routine", "log", "filer"]);
   expect(log).toContain("run 1 done: filed the thing");
-  expect(log).toContain("undid run 1's change of watch");
+  expect(log).toContain("undid run 1's change of trigger");
   // The seen-list keeps the event from waking a second run.
   await ok(["routine", "run", "filer"]);
   expect((await run("filer", 2)).events.map((e) => e.id)).toEqual([
@@ -557,7 +557,7 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   ]);
   await idle("fixer-keeper");
   expect(await ok(["routine", "log", name])).toContain(
-    "keeper changed ROUTINE.md, watch",
+    "keeper changed ROUTINE.md, trigger",
   );
   await ok(["routine", "resume", name]);
   expect((await record(name)).keeper).toBe("fixer-keeper");

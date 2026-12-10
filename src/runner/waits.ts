@@ -75,7 +75,7 @@ export interface StoredWait extends Wait {
   sent: number | null;
 }
 
-/** How long a check may run (S18), as a watch script. */
+/** How long a check may run (S18), as a trigger script. */
 export const CHECK_MS = 60_000;
 /** How much of a check's output the prompt gives. */
 const OUTPUT_KEPT = 2000;
@@ -765,7 +765,7 @@ export async function runWaitCheck(
   const reader = child.stdout.getReader();
   let timedOut = false;
   // lessismore: the kill ends sh, not the programs that it started, as a
-  // watch script's. Revisit when a check leaves such programs.
+  // trigger script's. Revisit when a check leaves such programs.
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill("SIGKILL");

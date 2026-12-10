@@ -4,7 +4,7 @@
 // on Claude Code in the lean profile `routine` with Haiku at effort low,
 // and its triage asks gpt-6-luna at effort low through Codex.
 //
-// 1. Its watch script prints two events: the gate drops one by the script's
+// 1. Its trigger script prints two events: the gate drops one by the script's
 //    drop rule, and the triage labels the other, which wakes a run. The run
 //    reads its first prompt, which holds the skill `routine`, writes a line into
 //    memory.md, and ends with `ama routine done`. The next ticks take the
@@ -227,12 +227,12 @@ async function routine(
   name: string,
   front: string,
   text: string,
-  watch: string,
+  script: string,
   sandboxed = false,
 ): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(join(folder, "ROUTINE.md"), `---\n${front}---\n${text}\n`);
-  await writeFile(join(folder, "trigger"), `#!/bin/sh\n${watch}`);
+  await writeFile(join(folder, "trigger"), `#!/bin/sh\n${script}`);
   await chmod(join(folder, "trigger"), 0o755);
   if (sandboxed) return void (await ama(["routine", "resume", name]));
   await writeFile(
