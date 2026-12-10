@@ -1,9 +1,10 @@
 // The Routines pages over the machine's real side (ROUTINES.org, step 4), in
 // headless Chrome: a test dashboard reads a scratch repo of routines with
 // `ama routine list --json` (machineRoutines in src/server/routines.ts), and
-// the page's pause, run, trial switch, correction, undo, "Start routine",
-// talk to the keeper, "allow for this routine", the mark of an unknown
-// action, and apply of a script change run `ama routine` there.
+// the page's pause, run, trial switch, correction, undo, the routine
+// editor's start of a routine with a trigger, talk to the keeper, "allow
+// for this routine", the mark of an unknown action, and apply of a script
+// change run `ama routine` there.
 //
 // The repo ($AMA_ROUTINES_DIR) holds one made-up routine, errand, whose
 // trigger script finds nothing, and whose runs are fake agents outside the
@@ -242,7 +243,7 @@ async function finish(n: number, script = ""): Promise<void> {
 const slowly = (expression: string) =>
   waitFor(() => js<boolean>(expression), expression, 30_000);
 
-test("a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper", async () => {
+test("a correction from the page reopens the run, u undoes what it learned, and the routine editor's start with a trigger opens the new keeper", async () => {
   await routine("resume", "errand");
   await finish(1);
   expect((await routineView())?.record?.openRun).toBeNull();
@@ -284,38 +285,33 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
     `fetch("/api/routines").then((r) => r.json()).then((j) => j.routines.find((v) => v.name === "errand")?.memory === "")`,
   );
 
-  // Start routine makes chores and opens its keeper's conversation.
+  // Start routine makes chores with a trigger in the routine editor, and
+  // opens its keeper's conversation.
   await press("M-x");
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
-  // The questions: the task, the name, the workspace, how it repeats, a
-  // trigger (1), what it watches, how often it looks, the sandbox, and the
-  // review's start.
-  const asks = (prompt: string) =>
-    until(
-      `document.getElementById("routine-ask").open && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
-    );
-  await asks("What should it do?");
+  const editor = ".window.active .routine-editor";
+  await until(
+    `location.pathname === "/routines/new" && document.activeElement?.closest("${editor} .task-editor")`,
+  );
   await type("Do the chores.");
-  await press("RET");
-  await asks("What do we call it?");
-  await type("chores");
-  await press("RET");
-  await asks("Which workspace?");
-  await press("RET");
-  await asks("How does it repeat?");
-  await press("RET");
-  await asks("Add a trigger?");
-  await press("1");
-  await asks("What should the trigger watch?");
-  await press("RET");
-  await asks("How often should the trigger look?");
-  await press("RET");
-  await asks("Where should its runs work?");
-  await press("RET");
-  await asks("Start chores with a keeper?");
-  await press("RET");
+  await js(`(() => {
+    const name = document.querySelector('${editor} [data-field="name"]');
+    name.focus();
+    name.value = "chores";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await js(
+    `document.querySelector('${editor} [data-act="want-trigger"][data-arg="1"]').click()`,
+  );
+  await js(
+    `document.querySelector('${editor} [data-act="hint"][data-arg="mail"]').click()`,
+  );
+  expect(await text(`${editor} [data-out="commit-label"]`)).toBe(
+    "Start & open keeper",
+  );
+  await press("C-c C-c");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(
     join(process.env.AMA_ROUTINES_DIR ?? "", "chores"),

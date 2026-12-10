@@ -10,6 +10,7 @@
 
 import {
   fixtureEvents,
+  record as fixtureRecord,
   fixtureRoutines,
   MACHINE_APPROVER,
 } from "../../view/fixtures/routines.ts";
@@ -292,13 +293,23 @@ export function fixtureRoutinesBackend(
       if (target.id !== first || !off) throw new Error("no machine for it");
       const { workspace } = routine;
       const made = structuredClone(off);
-      views.push({
+      // As the machine: one with a schedule and no trigger turns on at once.
+      const on = routine.schedule !== null && routine.trigger === null;
+      const view: RoutineView = {
         ...made,
         name,
         folder: `${name}/`,
         workspace,
         form: made.form && { ...made.form, workspace },
-      });
+        record: on
+          ? fixtureRecord(name, Date.now(), {
+              trial: routine.schedule?.trial ? { since: Date.now() } : null,
+              keeper: null,
+            })
+          : null,
+      };
+      restate(view);
+      views.push(view);
       return {
         keeper:
           routine.schedule && routine.trigger === null
@@ -398,6 +409,11 @@ export function fixtureRoutinesBackend(
       if (!view.form) throw new Error(`${name}'s ROUTINE.md does not parse`);
       const before = view.form;
       view.form = withChange(before, change);
+      // As the machine reads ROUTINE.md again: the runs a day that a
+      // switch of the trigger checks.
+      const runs = view.form.limits["runs-per-day"];
+      if (view.settings && runs !== undefined)
+        view.settings.budget.runsPerDay = runs;
       view.workspace = view.form.workspace;
       view.sandbox = {
         ...view.sandbox,

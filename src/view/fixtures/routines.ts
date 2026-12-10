@@ -50,7 +50,8 @@ function settings(over: Partial<RoutineSettings>): RoutineSettings {
   };
 }
 
-function record(
+/** A routine's record of now, as a made-up routine's or a started one's (src/server/fixtures/routines.ts). */
+export function record(
   name: string,
   now: number,
   over: Partial<RoutineRecord>,
