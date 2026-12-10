@@ -50,6 +50,7 @@ beforeEach(async () => {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
     AMA_RUNTIME_DIR: join(dir, "run"),
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
