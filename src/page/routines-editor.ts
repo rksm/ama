@@ -43,25 +43,15 @@ import {
   type BufferHandle,
   go,
   inActiveWindow,
+  openAllNotes,
+  openAllPins,
   setAddress,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
 import { ACCEPT_BUTTON, esc } from "./html.ts";
 import { echo, registerKeys } from "./keyboard.ts";
-import {
-  COPILOT,
-  EDITING,
-  EVERYWHERE,
-  HELP,
-  type KeyConfig,
-  LINES,
-  MULTIPLE_CURSORS,
-  type PrefixArg,
-  type Table,
-  WINDOWS,
-  WRITING,
-} from "./keys.ts";
+import { COPILOT, type PrefixArg, ROUTINE_EDITOR } from "./keys.ts";
 import { routineOf, talkToKeeper, tidyNow } from "./routines-actions.ts";
 import {
   addHosts,
@@ -121,6 +111,7 @@ import {
 import { savedCompletion, savedKeys } from "./start.ts";
 import { apply, store } from "./store.ts";
 
+export { editRoutineAddress, newRoutineAddress } from "../view/routines.ts";
 export {
   profileLabel,
   type RoutineEditFocus,
@@ -128,17 +119,7 @@ export {
 } from "./routines-editor-state.ts";
 
 // ---------------------------------------------------------------------------
-// Addresses and the Ledger's workspaces
-
-/** The editor of a new routine, in `workspace` when one is given. */
-export const newRoutineAddress = (workspace?: string | null): string =>
-  `/routines/new${workspace ? `#workspace=${encodeURIComponent(workspace)}` : ""}`;
-
-/** The editor of a routine, at the part that `focus` names. */
-export const editRoutineAddress = (
-  view: { machine: string; name: string },
-  focus?: import("./routines-editor-state.ts").RoutineEditFocus,
-): string => `${routineAddress(view)}/edit${focus ? `#focus=${focus}` : ""}`;
+// The Ledger's workspaces
 
 /** The workspaces of the routines by name, each with its routines. */
 export function workspaces(): Map<string, RoutineView[]> {
@@ -153,74 +134,6 @@ export function workspaces(): Map<string, RoutineView[]> {
 /** A workspace's routines and their machines, as "rss-digest, feed-watch · storm, agent-1". */
 export const workspaceWords = (views: RoutineView[]): string =>
   `${views.map((v) => v.name).join(", ")} · ${[...new Set(views.map((v) => v.machine))].join(", ")}`;
-
-// ---------------------------------------------------------------------------
-// Keys
-
-/**
- * The editor's bindings: its own commands work in every field, the writing
- * aids in the task's editor, and q and RET on the rows.
- * lessismore: a table of the module's own until keys.ts holds the editor's
- * section; config.yaml rebinds only the writing aids, as the conversation's.
- * Revisit when keys.ts names this table.
- */
-export const ROUTINE_EDITOR_KEYS = [
-  {
-    title: "Editing a routine, also in its fields",
-    context: "everywhere",
-    commands: [
-      {
-        name: "commit-routine",
-        label: "Start the new routine, or save the changes",
-        keys: ["C-c C-c"],
-      },
-      {
-        name: "drop-routine",
-        label: "Drop the new routine, or the changes, and go back",
-        keys: ["C-c C-k"],
-      },
-      {
-        name: "toggle-yaml",
-        label: "Show the properties as a form or as YAML",
-        keys: ["C-c v"],
-      },
-    ],
-  },
-  WRITING,
-  MULTIPLE_CURSORS,
-  LINES,
-  {
-    title: "The editor's rows",
-    context: "list",
-    commands: [
-      {
-        name: "enter-row",
-        label: "Go into the selected row's first field",
-        keys: ["RET"],
-      },
-      {
-        name: "quit-routine-editor",
-        label: "Go back; the draft stays for the next open",
-        keys: ["q", "C-x C-j"],
-      },
-      HELP,
-    ],
-  },
-  EVERYWHERE,
-  WINDOWS,
-  EDITING,
-] as const satisfies Table;
-
-/** The writing aids' keys of config.yaml, which the editor takes from the conversation's section. */
-const BORROWED = new Set<string>(
-  [WRITING, MULTIPLE_CURSORS, LINES].flatMap((s) =>
-    s.commands.map((c) => c.name),
-  ),
-);
-const borrowed = (keys: KeyConfig): KeyConfig =>
-  Object.fromEntries(
-    Object.entries(keys).filter(([name]) => BORROWED.has(name)),
-  );
 
 // ---------------------------------------------------------------------------
 // The drafts and the machines' models
@@ -456,7 +369,7 @@ const MARKUP = `
 <header class="re-top">
   <nav class="mode-line" aria-label="Routine editor">
     <span class="zone">
-      <button type="button" class="segment" data-command="quit-routine-editor" title="Back; the draft stays">◀ <span data-out="back"></span> <kbd data-key="quit-routine-editor"></kbd></button>
+      <button type="button" class="segment" data-command="quit" title="Back; the draft stays">◀ <span data-out="back"></span> <kbd data-key="quit"></kbd></button>
       <span class="segment re-title" data-out="title"></span>
     </span>
     <span class="spacer"></span>
@@ -1271,6 +1184,11 @@ function editorView(
       restoreFocus(focused);
       keys.updateSelection();
     }
+    if (pendingFocus) {
+      const target = pendingFocus;
+      pendingFocus = null;
+      requestAnimationFrame(() => !signal.aborted && goTo(target));
+    }
   }
 
   function writeOutputs(out: Record<string, string>): void {
@@ -1712,26 +1630,16 @@ function editorView(
       entry.yaml = !entry.yaml;
       render();
     },
-    "quit-routine-editor": quit,
-    "enter-row": () => {
-      const k = keys.selectedItem()?.key;
-      if (k) goTo(k);
-    },
+    quit,
+    pins: openAllPins,
+    "list-notes": openAllNotes,
     // The writing aids, in the task's editor.
     newline: (arg?: PrefixArg) => text.newline(arg),
-    edit: () =>
-      echo(
-        "$EDITOR opens a conversation's prompt; write the task here",
-        false,
-        signal,
-      ),
     "complete-word": () => text.completeWord(),
-    "complete-file": () => text.completeFile(),
     ...(Object.fromEntries(
       COPILOT.map(({ name }) => [name, () => text.copilotCommands[name]()]),
     ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
     "insert-snippet": () => void text.insertSnippet(),
-    "new-snippet": () => text.newSnippet(),
     "insert-date": () => text.insertDate(),
     "insert-note-links": () => text.insertNoteLinks(),
     indent: () => text.shiftLines("in"),
@@ -1741,7 +1649,7 @@ function editorView(
   const keys = registerKeys(
     root,
     {
-      table: ROUTINE_EDITOR_KEYS,
+      table: ROUTINE_EDITOR,
       place: start.place,
       run: RUN,
       items: "[data-item]",
@@ -1750,7 +1658,7 @@ function editorView(
     },
     signal,
   );
-  keys.bindKeys(borrowed(savedKeys("conversation")), savedKeys("palette"));
+  keys.bindKeys(savedKeys("routine-editor"), savedKeys("palette"));
   keys.showCommandKeys();
   const log = parts?.logBook(key) ?? null;
 
@@ -1808,12 +1716,12 @@ function editorView(
     { signal },
   );
 
+  // #focus= names the part to go to (applied once the draft is ready), and a
+  // new routine starts at its task.
+  let pendingFocus = hash.get("focus");
   render();
   ready = true;
-  // #focus= names the part to go to, and a new routine starts at its task.
-  const focus = hash.get("focus");
-  if (focus) requestAnimationFrame(() => !signal.aborted && goTo(focus));
-  else if (!editing && inActiveWindow(root))
+  if (!pendingFocus && !hash.get("focus") && !editing && inActiveWindow(root))
     text.box.focus({ preventScroll: true });
 
   return {
@@ -1826,7 +1734,7 @@ function editorView(
         render();
       if (change?.type === "config")
         keys.bindKeys(
-          borrowed(change.config.keys.conversation),
+          change.config.keys["routine-editor"],
           change.config.keys.palette,
         );
       log?.changed(change);

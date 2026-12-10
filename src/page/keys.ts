@@ -4420,50 +4420,6 @@ export const PALETTE = [
   },
 ] as const satisfies Table;
 
-/**
- * The keys of the question box that starts and changes a routine
- * (routine-ask.ts), the same on every page. Like the palette's, they apply
- * in its text field, so none may type a character. A key that the box
- * leaves goes to its field, as S-RET's new line in the task does.
- */
-export const ROUTINE_ASK = [
-  {
-    title: "In a routine's questions",
-    context: "everywhere",
-    commands: [
-      { name: "next-choice", label: "Select next answer", keys: ["↓", "C-n"] },
-      {
-        name: "previous-choice",
-        label: "Select previous answer",
-        keys: ["↑", "C-p"],
-      },
-      { name: "take-choice", label: "Take the answer", keys: ["RET"] },
-      {
-        name: "edit-choice",
-        label: "Edit the answer (the schedule in segments)",
-        keys: ["TAB"],
-      },
-      { name: "previous-step", label: "Previous question", keys: ["M-p"] },
-      { name: "next-step", label: "Next question", keys: ["M-n"] },
-      {
-        name: "commit-answers",
-        label: "Start the routine, or save the changes",
-        keys: ["C-c C-c"],
-      },
-      {
-        name: "drop-answers",
-        label: "Drop the answers or the changes",
-        keys: ["C-c C-k"],
-      },
-      {
-        name: "leave-ask",
-        label: "Close the editor, or leave (the answers stay)",
-        keys: ["C-g", "ESC"],
-      },
-    ],
-  },
-] as const satisfies Table;
-
 // ---------------------------------------------------------------------------
 // Configured keys. config.yaml's keys section rebinds each page's commands,
 // and the palette's, by name. src/server/config.ts checks it with these

@@ -18,6 +18,7 @@
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  editRoutineAddress,
   maySays,
   NO_WORKSPACE,
   type RoutineView,
@@ -40,12 +41,7 @@ import {
   resumeOnOpen,
 } from "./palette.ts";
 import { keeperOpen, routineOf, talkToKeeper } from "./routines-actions.ts";
-import {
-  changeRoutine,
-  WATCHES,
-  workspaces,
-  workspaceWords,
-} from "./routines-forms.ts";
+import { WATCHES, workspaces, workspaceWords } from "./routines-editor.ts";
 import { allowedRuns, triggerOf } from "./routines-text.ts";
 import { apply, store } from "./store.ts";
 
@@ -602,13 +598,13 @@ export function triggerActs(
         detail: on
           ? "Each due time then wakes a run, without its script, its listener, or the triage."
           : "Its script looks at each due time again, and what it finds goes through the gate.",
-        run: () => switchTrigger(view, on ? "off" : "on", signal),
+        run: () => switchTrigger(root, view, on ? "off" : "on", signal),
       },
       {
         label: "Remove the trigger…",
         detail:
           "Deletes its script, its listener, and its triage; each due time then wakes a run",
-        run: () => removeTrigger(view, signal),
+        run: () => removeTrigger(root, view, signal),
       },
       {
         label: "Talk to its keeper",
@@ -701,14 +697,18 @@ function askTriggerHint(
 }
 
 /** Asks Robert's yes to the removal of the routine's trigger, without its keeper (D83). */
-export function removeTrigger(view: RoutineView, signal: AbortSignal): void {
+export function removeTrigger(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+): void {
   openPalette(
     [
       {
         label: `Remove ${view.name}'s trigger`,
         detail:
           "Its script, its listener, and the trigger: section of ROUTINE.md go in one commit, which the log book can undo, and its listener stops. Each due time then wakes a run.",
-        run: () => switchTrigger(view, "remove", signal),
+        run: () => switchTrigger(root, view, "remove", signal),
       },
       { label: "Cancel", run: () => echo("Nothing removed", false, signal) },
     ],
@@ -725,6 +725,7 @@ export function removeTrigger(view: RoutineView, signal: AbortSignal): void {
  * "Allow N", which acts again with those runs a day, and "Change when".
  */
 function switchTrigger(
+  root: HTMLElement,
   view: RoutineView,
   act: TriggerChange["do"],
   signal: AbortSignal,
@@ -747,7 +748,8 @@ function switchTrigger(
     (err) => {
       const why = errorMessage(err);
       echo(`${view.name}: ${why}`, false, signal);
-      if (act !== "on" && !takenOver()) triggerRefused(view, act, why, signal);
+      if (act !== "on" && !takenOver())
+        triggerRefused(root, view, act, why, signal);
     },
   );
 }
@@ -757,6 +759,7 @@ function switchTrigger(
  * the runs a day that allow it, and "Change when"; "Allow N" comes first.
  */
 function triggerRefused(
+  root: HTMLElement,
   view: RoutineView,
   act: "off" | "remove",
   why: string,
@@ -764,7 +767,7 @@ function triggerRefused(
 ): void {
   const n = allowedRuns(why);
   const verb = act === "off" ? "turn it off" : "remove it";
-  const again = () => triggerRefused(view, act, why, signal);
+  const again = () => triggerRefused(root, view, act, why, signal);
   const entries: PaletteEntry[] = [
     {
       ...refusal(`${view.machine} refused to ${verb}`, again, why),
@@ -776,13 +779,13 @@ function triggerRefused(
           {
             label: `Allow ${n} runs a day, and ${verb}`,
             detail: `Sets its runs a day to ${n} in ROUTINE.md in the same act`,
-            run: () => switchTrigger(view, act, signal, n),
+            run: () => switchTrigger(root, view, act, signal, n),
           },
         ]),
     {
       label: "Change when",
-      detail: "Opens Change routine at When: fewer due times may fit",
-      run: () => changeRoutine(view, signal, "when"),
+      detail: "Opens the routine editor at schedule: fewer due times may fit",
+      run: () => go(root, editRoutineAddress(view, "when")),
     },
     {
       label: "Cancel",
@@ -800,7 +803,11 @@ function triggerRefused(
  * The switch's key (t r): turns the trigger off or on. A routine without
  * one says where one is added.
  */
-export function toggleTrigger(view: RoutineView, signal: AbortSignal): void {
+export function toggleTrigger(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+): void {
   const trigger = triggerOf(view);
   if (trigger === "none")
     echo(
@@ -808,5 +815,5 @@ export function toggleTrigger(view: RoutineView, signal: AbortSignal): void {
       false,
       signal,
     );
-  else switchTrigger(view, trigger === "on" ? "off" : "on", signal);
+  else switchTrigger(root, view, trigger === "on" ? "off" : "on", signal);
 }

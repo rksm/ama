@@ -34,7 +34,9 @@ import {
 } from "../view/routine-order.ts";
 import {
   dayOf,
+  editRoutineAddress,
   NO_WORKSPACE,
+  newRoutineAddress,
   overNote,
   ROUTINE_STATES,
   type RoutineState,
@@ -75,7 +77,6 @@ import {
   toggleTidyMode,
   toggleTrial,
 } from "./routines-actions.ts";
-import { askStartRoutine, changeRoutine } from "./routines-forms.ts";
 import {
   type LogBook,
   type OverviewPanes,
@@ -685,9 +686,9 @@ export function openRoutines(
       "start-routine": () => {
         const workspace =
           selectedWorkspace() ?? selected()?.workspace ?? undefined;
-        askStartRoutine(
-          (address) => go(root, address),
-          workspace === NO_WORKSPACE ? undefined : workspace,
+        go(
+          root,
+          newRoutineAddress(workspace === NO_WORKSPACE ? undefined : workspace),
         );
       },
       "sort-routines": pickSort,
@@ -700,7 +701,9 @@ export function openRoutines(
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
-      "toggle-trigger": withRoutine((view) => toggleTrigger(view, signal)),
+      "toggle-trigger": withRoutine((view) =>
+        toggleTrigger(root, view, signal),
+      ),
       "change-trigger": withRoutine((view) => triggerActs(root, view, signal)),
       "toggle-all-routines": () => log.switchAll(),
       "toggle-log-book": () => parts.toggleLog(),
@@ -717,7 +720,7 @@ export function openRoutines(
       ),
       "change-routine": onEither(
         (workspace) => renameWorkspace(workspace, signal),
-        (view) => changeRoutine(view, signal),
+        (view) => go(root, editRoutineAddress(view)),
       ),
       "rename-routine": onEither(
         (workspace) => renameWorkspace(workspace, signal),

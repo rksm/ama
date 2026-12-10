@@ -1,8 +1,6 @@
 // A routine's schedule as the page reads, writes, and says it (ROUTINES.org,
-// "The pages"): what Robert types, such as "weekdays 7" or "every 15 min
-// from 9 to 17", read as ROUTINE.md's every:, cron:, and by:; the segment
-// builder's shape of a schedule (schedule-builder.ts); the presets; and a
-// schedule in words, with its next due times and how often a day it wakes.
+// "The pages"): the schedule draft's shape (routines-editor-state.ts), deadlines,
+// and a schedule in words, with its next due times and how often a day it wakes.
 // ROUTINE.md's text stays the one truth: these rules only read and write
 // it. No DOM, so its test runs without a page.
 //
@@ -645,7 +643,7 @@ export interface TimesSet {
 }
 
 /**
- * A schedule as the segment builder holds it (schedule-builder.ts): times
+ * A schedule as the editor's draft holds it (routines-editor-state.ts): times
  * of day on sets of days, a time between checks (only between two times or
  * on some days, it is a cron line), or cron lines as typed. Its numbers
  * stay text, so that what he typed stays while it does not read yet.
@@ -906,28 +904,6 @@ function dayName(word: string): number | null {
   return i < 0 ? null : i;
 }
 
-/** Days from cron's number `a` to `b`, round the week's end, as flags in DAYS' order. */
-function dayRange(a: number, b: number): boolean[] {
-  const on = new Set<number>();
-  for (let d = a; ; d = (d + 1) % 7) {
-    on.add(d);
-    if (d === b) break;
-  }
-  return DAYS.map((day) => on.has(day.cron));
-}
-
-/** A word of days, such as "weekdays", "daily", "mon", or "mon-fri", as flags in DAYS' order, or null. */
-function dayWord(word: string): boolean[] | null {
-  if (word === "daily") return ALL_DAYS();
-  if (/^(week|work)days?$/.test(word)) return WEEKDAYS();
-  if (/^weekends?$/.test(word)) return WEEKENDS();
-  const [a = "", b, more] = word.split(/[-–]/);
-  const first = dayName(a);
-  const last = b === undefined ? first : dayName(b);
-  if (first === null || last === null || more !== undefined) return null;
-  return dayRange(first, last);
-}
-
 /** A time of day, such as "7", "07", "7:30", "0730", "7am", "6:30pm", or "noon", as a clock, or null. */
 function timeWord(word: string): Clock | null {
   if (word === "noon") return { h: "12", m: "00" };
@@ -942,233 +918,6 @@ function timeWord(word: string): Clock | null {
   return h > 23 || Number(minute) > 59
     ? null
     : { h: two(h), m: two(Number(minute)) };
-}
-
-/** Words that join others and say nothing by themselves. */
-const FILLERS = new Set([
-  "at",
-  "on",
-  "and",
-  "every",
-  "each",
-  "&",
-  "from",
-  "between",
-]);
-
-const sayDays = (days: boolean[]) =>
-  days.every(Boolean) ? "every day" : daysSay(days);
-
-/** One part of what he typed, in words, as the builder's draft, or why it does not read. */
-function readWords(text: string): ScheduleDraft | { error: string } {
-  const s = ` ${text} `
-    .replace(/,/g, " ")
-    .replace(/(\d)\s+(am|pm)\b/g, "$1$2")
-    // A window such as 9-17 reads as 9 to 17; a day range stays one word.
-    .replace(/(\d(?:am|pm)?)\s*[-–]\s*(\d)/g, "$1 to $2")
-    .replace(/ (?:every|each) day /g, " daily ")
-    .replace(/ hourly /g, " every 1 h ")
-    .replace(/ every (second|minute|hour) /g, " every 1 $1 ")
-    .replace(/\s+/g, " ");
-  const unknown = (word: string) => ({
-    error: `I can't read "${word}" yet: try weekdays 7, 9 12 19, every 15 min, 2h, or a cron line`,
-  });
-  const words = (rest: string) => rest.trim().split(" ").filter(Boolean);
-  // A day range with "to", as "mon to fri", is one word.
-  const joined = (list: string[]) => {
-    const out: string[] = [];
-    for (let i = 0; i < list.length; i++) {
-      const [a = "", to, b = ""] = list.slice(i, i + 3);
-      if (to === "to" && dayName(a) !== null && dayName(b) !== null) {
-        out.push(`${a}-${b}`);
-        i += 2;
-      } else out.push(a);
-    }
-    return out;
-  };
-
-  const interval =
-    / (?:every )?(\d+) ?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?) /.exec(
-      s,
-    );
-  if (interval) {
-    const [found = "", n = "", unit = ""] = interval;
-    const list = joined(words(s.replace(found, " ")));
-    let days: boolean[] | null = null;
-    let window: { from: Clock; to: Clock } | null = null;
-    for (let i = 0; i < list.length; i++) {
-      const word = list[i] ?? "";
-      if (FILLERS.has(word)) continue;
-      const d = dayWord(word);
-      if (d) {
-        days = days ? days.map((on, k) => on || d[k] === true) : d;
-        continue;
-      }
-      const [to = "", end = ""] = list.slice(i + 1, i + 3);
-      const from = timeWord(word);
-      // A window may end at 24, as midnight does.
-      const until = /^24(?::00)?$/.test(end)
-        ? { h: "00", m: "00" }
-        : timeWord(end);
-      if (from && until && /^(to|and|until|till)$/.test(to)) {
-        if (window)
-          return {
-            error:
-              "A time between runs takes one window: put ; between two, as every 15 min 9-12; every 15 min 14-17",
-          };
-        // A window that ends at midnight ends at 24.
-        window = {
-          from,
-          to:
-            until.h === "00" && until.m === "00" ? { h: "24", m: "00" } : until,
-        };
-        i += 2;
-        continue;
-      }
-      return unknown(word);
-    }
-    return {
-      kind: "every",
-      n,
-      unit: unit[0] as Unit,
-      window,
-      days: days ?? ALL_DAYS(),
-    };
-  }
-
-  const sets: TimesSet[] = [];
-  let set: { days: boolean[] | null; times: Clock[] } = {
-    days: null,
-    times: [],
-  };
-  const close = () => {
-    if (set.times.length)
-      sets.push({ days: set.days ?? ALL_DAYS(), times: set.times });
-  };
-  // Days after times start a set of their own, as "weekdays 7 weekends 9",
-  // unless they go on a list of days, as "7 on mon wed fri". A set whose
-  // days came after its times ends with them, so a time after them starts
-  // the next set, as "7 on weekdays and 9 on weekends".
-  let lastWasDay = false;
-  let daysAfterTimes = false;
-  for (const word of joined(words(s))) {
-    if (FILLERS.has(word)) continue;
-    const d = dayWord(word);
-    if (d) {
-      if (set.times.length && set.days && !lastWasDay) {
-        close();
-        set = { days: d, times: [] };
-      } else {
-        if (set.times.length && !set.days) daysAfterTimes = true;
-        set.days = set.days ? set.days.map((on, k) => on || d[k] === true) : d;
-      }
-      lastWasDay = true;
-      continue;
-    }
-    lastWasDay = false;
-    const time = timeWord(word);
-    if (!time) return unknown(word);
-    if (daysAfterTimes) {
-      close();
-      set = { days: null, times: [] };
-      daysAfterTimes = false;
-    }
-    set.times.push(time);
-  }
-  if (!set.times.length && set.days)
-    return {
-      error: `At what time, ${sayDays(set.days)}? Add one, as in weekdays 7`,
-    };
-  close();
-  return sets.length ? { kind: "times", sets } : unknown(text);
-}
-
-/** One part of what he typed, between ;, as cron lines or a time between checks, or why it does not read. */
-function readPart(part: string): ScheduleValue | { error: string } {
-  const fields = part.split(/\s+/);
-  // Five fields with a * or a /, or that read as cron, are a cron line, as
-  // 0 9 1 1 1; five times of day, as 7 9 12 15 18, are none.
-  const asCron =
-    part.startsWith("@") ||
-    (fields.length === 5 &&
-      (fields.some((f) => /[*/]/.test(f)) ||
-        typeof parseCron(part) !== "string"));
-  const read = asCron
-    ? draftValue({ kind: "cron", text: part }, null)
-    : (() => {
-        const draft = readWords(part.toLowerCase());
-        return "error" in draft ? draft : draftValue(draft, null);
-      })();
-  return "error" in read ? { error: read.error } : read.value;
-}
-
-/**
- * What he typed as a schedule, with its words, or why it does not read:
- * times of day ("7", "7:30", "6:30pm", "9 12 19"), on days ("weekdays 7",
- * "weekdays at 7:30 and 18", "mon wed fri 18", "daily at 9"), a time
- * between checks ("hourly", "every 5 min", "5m", "2h"), between two times
- * or on days ("every 15 min from 9 to 17 on weekdays"), cron lines ("@daily",
- * "0 7 * * 1-5"), parts with ; between them, a deadline ("every 10 min
- * until fri 18:00"), and a reminder ("once fri 18:00").
- */
-export function readSchedule(
-  text: string,
-  now: Date,
-): { value: ScheduleValue; words: string } | { error: string } {
-  // Words read in lower case; a cron line keeps its case, as MON-FRI.
-  const t = text.trim();
-  const done = (value: ScheduleValue) => ({
-    value,
-    words: scheduleWords(value),
-  });
-  const once = /^once\b(?:\s+(?:at|on))?\s*(.*)$/i.exec(t);
-  if (once) {
-    const by = readDeadline(once[1] ?? "", now);
-    return "error" in by ? by : done({ every: null, cron: [], by: by.by });
-  }
-  // A deadline after the last "until" or "by"; "from 9 until 17" is a window.
-  const until = /^(.*)\s+(?:until|till|by)\s+(.+)$/i.exec(t);
-  const deadline = until && readDeadline(until[2] ?? "", now);
-  const read = readParts(deadline && "by" in deadline ? (until?.[1] ?? "") : t);
-  // When neither reads, an "until" right after "from 9" ends a window, as
-  // from 9 until 17:30, and the window's error says more.
-  if ("error" in read)
-    return deadline &&
-      "error" in deadline &&
-      !/\bfrom\s+\S+$/i.test(until?.[1] ?? "")
-      ? deadline
-      : read;
-  return done({
-    ...read,
-    by: deadline && "by" in deadline ? deadline.by : null,
-  });
-}
-
-/** Parts with ; between them as one schedule: cron lines, or one time between checks. */
-function readParts(
-  text: string,
-): Pick<ScheduleValue, "every" | "cron"> | { error: string } {
-  const parts = text.split(/\s*;\s*/).filter(Boolean);
-  if (!parts.length)
-    return {
-      error:
-        "Say when it runs, as weekdays 7, every 15 min, 2h, or a cron line",
-    };
-  const read: ScheduleValue[] = [];
-  for (const part of parts) {
-    const one = readPart(part);
-    if ("error" in one) return one;
-    read.push(one);
-  }
-  const [first] = read;
-  if (read.length === 1 && first)
-    return { every: first.every, cron: first.cron };
-  if (read.some((r) => r.every !== null))
-    return {
-      error:
-        "A time between checks takes no other parts: write it as a cron line, as */15 * * * *",
-    };
-  return { every: null, cron: read.flatMap((r) => r.cron) };
 }
 
 /**
@@ -1271,30 +1020,3 @@ export function readDeadline(
   if (weekday && at <= now) at.setDate(at.getDate() + 7);
   return found(at);
 }
-
-// ---------------------------------------------------------------------------
-// The presets
-
-const at = (...lines: string[]): ScheduleValue => ({
-  every: null,
-  cron: lines,
-  by: null,
-});
-const every = (time: string): ScheduleValue => ({
-  every: time,
-  cron: [],
-  by: null,
-});
-
-/** Common schedules, which the When step offers before he types. */
-export const SCHEDULE_PRESETS: { label: string; value: ScheduleValue }[] = [
-  { label: "Every 5 min", value: every("5m") },
-  { label: "Every 15 min", value: every("15m") },
-  { label: "Every hour", value: every("1h") },
-  { label: "Every day at 09:00", value: at("0 9 * * *") },
-  { label: "Weekdays at 07:00", value: at("0 7 * * 1-5") },
-  { label: "Weekdays every 15 min 09–17", value: at("*/15 9-16 * * 1-5") },
-  { label: "Mon Wed Fri at 18:00", value: at("0 18 * * 1,3,5") },
-  { label: "Twice a day 09:00 and 18:00", value: at("0 9,18 * * *") },
-  { label: "Mondays at 08:00", value: at("0 8 * * 1") },
-];

@@ -11,6 +11,7 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
   type EventRow,
+  editRoutineAddress,
   ROUTINE_STATES,
   type RoutineState,
   type RoutineView,
@@ -46,7 +47,6 @@ import {
   runNow,
   talkToKeeper,
 } from "./routines-actions.ts";
-import { changeRoutine } from "./routines-forms.ts";
 import { askCorrection } from "./routines-prompts.ts";
 import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
 import {
@@ -1438,7 +1438,7 @@ export function mountTimeline(
     "toggle-fold": () => toggleInspectorEvent(),
     "run-routine": withLane((rv) => runNow(rv, signal)),
     "pause-routine": withLane((rv) => pauseOrResume(rv, signal)),
-    "change-routine": withLane((rv) => changeRoutine(rv, signal)),
+    "change-routine": withLane((rv) => go(root, editRoutineAddress(rv))),
     "talk-to-keeper": withLane((rv) => void talkToKeeper(root, rv, signal)),
     reload: () => void reloadRoutines(signal),
     "toggle-log-book": () => {
@@ -1897,7 +1897,8 @@ export function mountTimeline(
         if (picked) zoomIntoCluster(picked.item);
       } else if (act === "run-routine") runNow(lane.view, signal);
       else if (act === "pause-routine") pauseOrResume(lane.view, signal);
-      else if (act === "change-routine") changeRoutine(lane.view, signal);
+      else if (act === "change-routine")
+        go(root, editRoutineAddress(lane.view));
       else if (act === "talk-to-keeper")
         void talkToKeeper(root, lane.view, signal);
     },

@@ -48,12 +48,14 @@ import {
   EVENTS_LISTED,
   type EventLine,
   type EventRow,
+  editRoutineAddress,
   isPaused,
   isSilent,
   keeperId,
   maySays,
   missingLimits,
   NO_WORKSPACE,
+  newRoutineAddress,
   type RoutineRun,
   type RoutineView,
   routineAddress,
@@ -111,12 +113,10 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import {
-  askStartRoutine,
-  type ChangeStep,
-  changeRoutine,
   profileLabel,
+  type RoutineEditFocus,
   workspaces,
-} from "./routines-forms.ts";
+} from "./routines-editor.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
   allowCommand,
@@ -626,7 +626,7 @@ export function openRoutine(
       value: string,
       sub: string,
       does:
-        | { step: ChangeStep }
+        | { step: RoutineEditFocus }
         | { command: string; verb: string }
         | { say: string },
       prose = false,
@@ -1350,7 +1350,8 @@ export function openRoutine(
       if (d.run) showRun(view, Number(d.run));
       else if (d.change) askChange(view, d.change);
       else if (d.unknown) askUnknown(view, d.unknown);
-      else if (d.step) changeRoutine(view, signal, d.step as ChangeStep);
+      else if (d.step)
+        go(root, editRoutineAddress(view, d.step as RoutineEditFocus));
       else if (d.command) runCommand(d.command);
       else if (d.file) openFile(view, d.file);
       else if (d.may) void takeOut(view, d.may);
@@ -1445,7 +1446,7 @@ export function openRoutine(
               {
                 label: "remove trigger…",
                 run: () => {
-                  if (view) removeTrigger(view, signal);
+                  if (view) removeTrigger(root, view, signal);
                 },
               },
             ]),
@@ -1517,16 +1518,15 @@ export function openRoutine(
       "previous-view": () => stepSection(-1),
       "start-routine": () => {
         const view = routineOf(key);
-        askStartRoutine(
-          (address) => go(root, address),
-          view ? workspaceOf(view) : undefined,
-        );
+        go(root, newRoutineAddress(view ? workspaceOf(view) : undefined));
       },
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
-      "toggle-trigger": withRoutine((view) => toggleTrigger(view, signal)),
+      "toggle-trigger": withRoutine((view) =>
+        toggleTrigger(root, view, signal),
+      ),
       "change-trigger": withRoutine((view) => triggerActs(root, view, signal)),
       "toggle-all-routines": () => log.switchAll(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
@@ -1539,7 +1539,9 @@ export function openRoutine(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
-      "change-routine": withRoutine((view) => changeRoutine(view, signal)),
+      "change-routine": withRoutine((view) =>
+        go(root, editRoutineAddress(view)),
+      ),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
       ),
@@ -1614,7 +1616,10 @@ export function openRoutine(
           return;
         }
         if (button?.dataset.step) {
-          changeRoutine(view, signal, button.dataset.step as ChangeStep);
+          go(
+            root,
+            editRoutineAddress(view, button.dataset.step as RoutineEditFocus),
+          );
           return;
         }
         // A click on a section's heading folds or unfolds the section.

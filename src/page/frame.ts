@@ -74,6 +74,7 @@ import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { HealthIssue } from "../shared/status.ts";
+import { newRoutineAddress } from "../view/routines.ts";
 import {
   agentAddress,
   agentName,
@@ -150,7 +151,7 @@ import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import { openRoutines } from "./routines.ts";
-import { askStartRoutine } from "./routines-forms.ts";
+import { openEditRoutine, openNewRoutine } from "./routines-editor.ts";
 import { openRoutine } from "./routines-open.ts";
 import { openRoutinesTimeline } from "./routines-timeline.ts";
 import { openSearch } from "./search.ts";
@@ -234,9 +235,8 @@ const OPENS: Record<BufferKind, Open> = {
   routines: openRoutines,
   "routines-timeline": openRoutinesTimeline,
   routine: openRoutine,
-  // TODO(integration): openNewRoutine and openEditRoutine of routines-editor.ts.
-  "routine-new": openRoutines,
-  "routine-edit": openRoutine,
+  "routine-new": openNewRoutine,
+  "routine-edit": openEditRoutine,
   search: openSearch,
   notes: openNotes,
   status: openStatus,
@@ -1212,7 +1212,7 @@ const BUFFER_COMMANDS: Partial<
   quota: () => show(active, "/quota"),
   routines: () => show(active, "/routines"),
   "routines-timeline": () => show(active, "/routines/timeline"),
-  "routine-start": () => askStartRoutine((address) => show(active, address)),
+  "routine-start": () => show(active, newRoutineAddress()),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   // The new agent's conversation shows in the active window.
