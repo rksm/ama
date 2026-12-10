@@ -1244,6 +1244,8 @@ const BUFFER_COMMANDS: Partial<
     else echo("No next buffer in this window");
   },
   "kill-buffer": () => {
+    // In Clippy's box, the box's buffer is Clippy: C-x k closes it.
+    if (boxActive) return clippyCommand("clippy-close");
     const window = activeWindow();
     if (!window) return;
     const name = bufferOf(window.address);

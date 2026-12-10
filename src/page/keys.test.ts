@@ -629,7 +629,7 @@ describe("lookup", () => {
         { key: "→", label: "Switch to next buffer" },
         {
           key: "k",
-          label: "Close current buffer",
+          label: "Close current buffer, or Clippy in its box",
         },
       ],
     });

@@ -511,7 +511,7 @@ export const WINDOWS = {
     },
     {
       name: "kill-buffer",
-      label: "Close current buffer",
+      label: "Close current buffer, or Clippy in its box",
       keys: ["C-x k"],
     },
     { name: "agent-start-meta", label: "Start meta agent", keys: [] },
