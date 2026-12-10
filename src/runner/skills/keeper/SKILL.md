@@ -42,6 +42,8 @@ Only Robert renames, removes, or moves a routine to another machine, with `ama r
 
 Every routine has a schedule: `every:`, `cron:`, or a once routine's `by:`. Without a trigger, each due time wakes a run. A trigger decides which due times and pushed events wake one: the trigger script `trigger`, the listener `listen`, and the triage under `trigger:` in `ROUTINE.md`. A routine has a trigger while its last commit has any of the three. Give it one when most looks would find nothing worth a run.
 
+Robert turns the trigger off and on with `ama routine trigger NAME off|on`, and removes it with `ama routine trigger NAME remove`. While it is off, each due time wakes a run, without the script, the listener, or the triage. Switch it only on his word.
+
 The names are `trigger` and `trigger.triage`. Before D83 they were `watch` and `gate.triage`, which now break the routine.
 
 ## The trigger script

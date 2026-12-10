@@ -20,6 +20,7 @@ import {
   unwrittenText,
   withAddedEntry,
   withMayCommands,
+  withoutTrigger,
   withRoutineChange,
   withSandboxSettings,
 } from "./files.ts";
@@ -129,7 +130,7 @@ test("an error in ROUTINE.md names the file's line", () => {
   );
 });
 
-test("the trigger's triage, and its old place under gate: (D83)", async () => {
+test("the trigger's triage, its old place under gate:, and its removal (D83)", async () => {
   const error = (text: string) => {
     try {
       parseRoutine(text);
@@ -172,6 +173,19 @@ test("the trigger's triage, and its old place under gate: (D83)", async () => {
   ).toThrow(
     "ama cannot move gate.triage to trigger.triage (gate is written on one line): move it by hand, and commit it",
   );
+
+  // The removal takes the section's lines and no other.
+  const without = MAIL_FILER.replace(/trigger:\n( {2}.*\n)+/, "");
+  expect(withoutTrigger(MAIL_FILER)).toBe(without);
+  expect(parseRoutine(without).settings.gate).toEqual({
+    batch: 900_000,
+    triage: null,
+  });
+  const flow = MAIL_FILER.replace(
+    /trigger:\n( {2}.*\n)+/,
+    "trigger: {triage: {ask: x, wake-on: [y]}}\n",
+  );
+  expect(withoutTrigger(flow)).toBe(without);
 
   // A trigger script of the old name breaks the routine with the fix.
   const repo = join(dir, "storm");

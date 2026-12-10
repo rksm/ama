@@ -33,6 +33,11 @@
 // copy of that commit's scripts (scriptCopy), so a file that a run planted
 // in the working folder runs nowhere.
 //
+// While Robert's switch of the trigger is off (D83), the trigger rests: the
+// tick runs no trigger script, so each due time is a schedule event; it
+// stops the listener and starts none; it asks no triage, and leaves the
+// inbox and the events that wait for the triage alone.
+//
 // The gate's results go into the files before the run starts, so a crash
 // at any point leaves the seen-list to make a second look harmless, and the
 // run's fixed ID to keep its start from running twice.
@@ -421,9 +426,13 @@ async function tickOn(
       ...(silent ? { AMA_ROUTINE_SILENT: "1" } : {}),
     },
   };
-  const hasScript = copy !== null && existsSync(join(copy, TRIGGER));
-  const hasListen = copy !== null && existsSync(join(copy, LISTEN));
-  // Also for a routine that Robert paused, removed, or renamed.
+  const triggerOn = !record.triggerOff;
+  const hasScript =
+    triggerOn && copy !== null && existsSync(join(copy, TRIGGER));
+  const hasListen =
+    triggerOn && copy !== null && existsSync(join(copy, LISTEN));
+  // Also for a routine that Robert paused, removed, or renamed, or whose
+  // trigger he turned off.
   if (!hasListen || paused) await seams.stopListener(ctx);
 
   // The seen-list file takes the IDs that the last tick kept in the record.
@@ -651,8 +660,9 @@ async function tickOn(
     tells.push(...after.tell);
   }
 
-  // 4. The events of the check and of the inbox.
-  const inbox = await takeInbox(ctx.state);
+  // 4. The events of the check and of the inbox, which waits while the
+  // trigger is off: what it holds goes through the gate once it is on.
+  const inbox = triggerOn ? await takeInbox(ctx.state) : [];
   items.push(
     ...inbox.map((line) => ({
       line,
@@ -688,8 +698,10 @@ async function tickOn(
         run: null,
         key: `over ${over.key}`,
       });
-  const triage = settings.gate.triage;
-  let pending = addNew(record.pending, sorted.fresh);
+  const triage = triggerOn ? settings.gate.triage : null;
+  // The events that wait for the triage wait on while the trigger is off.
+  const resting = triggerOn ? [] : record.pending;
+  let pending = addNew(triggerOn ? record.pending : [], sorted.fresh);
   const decided: RoutineEvent[] = [...sorted.dropped];
   const triaged: Record<string, number> = {};
   const failed: RoutineEvent[] = [];
@@ -755,7 +767,7 @@ async function tickOn(
   }
   record = {
     ...record,
-    pending: [...pending, ...failed],
+    pending: [...pending, ...failed, ...resting],
     waiting: addNew(record.waiting, passed),
     unseen: sorted.newIds,
   };

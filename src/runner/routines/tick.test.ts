@@ -32,7 +32,7 @@ import {
   routineState,
 } from "../../view/routines.ts";
 import { routineCommand, routineView } from "./commands.ts";
-import { createRoutine, readRoutine } from "./files.ts";
+import { createRoutine, parseRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import { takeAction } from "./once.ts";
 import { outboxDir } from "./outbox.ts";
@@ -749,6 +749,76 @@ test("a failed triage call ends the tick's triage, and its event goes last", asy
   expect(r.waiting.map((e) => e.id)).toEqual(["b", "a"]);
 });
 
+test("while Robert's switch of the trigger is off, each due time is a schedule event, and the inbox and the triage's events wait (D83)", async () => {
+  await writeSnapshot();
+  const marker = join(dir, "trigger-ran");
+  const folder = await routine(
+    `every: 5m\ngate:\n  batch: 1h\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
+    `touch ${JSON.stringify(marker)}; echo '{"id":"a"}'`,
+  );
+  await Bun.write(join(folder, "listen"), "#!/bin/sh\nsleep 60\n");
+  await chmod(join(folder, "listen"), 0o755);
+  expect(
+    await routineCommand(["commit", "bike-watch", "-m", "add listen"], m.env),
+  ).toBe(0);
+  let ensured = 0;
+  let stopped = 0;
+  let down = true;
+  const asked: string[] = [];
+  const watching: Seams = {
+    ...seams,
+    async ensureListener() {
+      ensured++;
+      return "runs";
+    },
+    async stopListener() {
+      stopped++;
+    },
+    async triage(_ctx, _triage, event) {
+      asked.push(event.id);
+      if (down) throw new Error("the model is down");
+      return "bike";
+    },
+  };
+  const due = async () =>
+    writeRoutineRecord(state(), { ...(await record()), nextCheck: 1 });
+  // On: the script's event waits for the triage, which is down.
+  await tickRoutine(m, "bike-watch", watching);
+  expect([ensured, asked]).toEqual([1, ["a"]]);
+  expect((await record()).pending.map((e) => e.id)).toEqual(["a"]);
+
+  // Off: no script, no listener, no triage, and the inbox stays.
+  await rm(marker);
+  await writeRoutineRecord(state(), {
+    ...(await record()),
+    triggerOff: { since: Date.now() },
+  });
+  await writeFile(join(state(), INBOX), '{"id":"pushed"}\n');
+  await due();
+  stopped = 0;
+  await tickRoutine(m, "bike-watch", watching);
+  expect(existsSync(marker)).toBe(false);
+  expect([ensured, stopped, asked]).toEqual([1, 1, ["a"]]);
+  let r = await record();
+  expect(r.pending.map((e) => e.id)).toEqual(["a"]);
+  expect(r.waiting.map((e) => e.source)).toEqual(["schedule"]);
+  expect(await readLines(state(), INBOX)).toEqual([{ id: "pushed" }]);
+
+  // On again: what waited goes through the gate as usual.
+  down = false;
+  await writeRoutineRecord(state(), { ...(await record()), triggerOff: null });
+  await due();
+  await tickRoutine(m, "bike-watch", watching);
+  expect(existsSync(marker)).toBe(true);
+  expect(ensured).toBe(2);
+  r = await record();
+  expect(r.pending).toEqual([]);
+  expect(r.waiting.map((e) => e.id).sort()).toEqual(
+    ["a", "pushed", r.waiting[0]?.id ?? ""].sort(),
+  );
+  expect(await readLines(state(), INBOX)).toEqual([]);
+});
+
 test("the tick renames a routine's watch to trigger and gate.triage to trigger.triage once, in one commit, after an open run and uncommitted changes (D83)", async () => {
   const folder = await routine(
     `every: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\n${LIMITS}`,
@@ -811,6 +881,122 @@ test("the tick renames a routine's watch to trigger and gate.triage to trigger.t
   expect(await subject()).toBe("an old name\n");
   expect((await routineView(m, "bike-watch", Date.now())).error).toContain(
     "the file watch is the trigger script's name from before D83",
+  );
+});
+
+test("ama routine trigger turns the trigger off and on, refuses what would wake too many runs, and removes it in one commit (D83)", async () => {
+  const folder = await routine(
+    `every: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\n${LIMITS}`,
+    "true",
+  );
+  const trigger = async (...args: string[]) => {
+    let code = 0;
+    const said = await captured(async () => {
+      code = await routineCommand(["trigger", "bike-watch", ...args], m.env);
+    });
+    return { code, said: said.trim() };
+  };
+  const refused = async (...args: string[]) =>
+    (
+      await captured(
+        () => routineCommand(["trigger", "bike-watch", ...args], m.env),
+        "error",
+      )
+    ).trim();
+  const shown = async () =>
+    (await routineView(m, "bike-watch", Date.now())).trigger;
+  const subject = () => git(m.repo, ["log", "-1", "--format=%s"], m.env);
+  const lastLog = async () => (await readLines<LogEntry>(state(), LOG)).at(-1);
+
+  expect(await shown()).toBe("on");
+  expect(await refused("off")).toBe(
+    "ama routine trigger: without its trigger, each due time wakes a run, and the schedule is due 288 times a day, above the 3 runs a day that bike-watch gets: allow 288 with --runs-per-day 288, or change the schedule first",
+  );
+  expect(await refused("sideways")).toStartWith(
+    "ama: give on, off, or remove after the routine's name",
+  );
+  expect(await refused("on", "--runs-per-day", "5")).toStartWith(
+    "ama: --runs-per-day goes with off or remove",
+  );
+  expect(
+    await routineCommand(["trigger", "bike-watch", "off"], {
+      ...m.env,
+      AMA_ROUTINE_OUTBOX: join(dir, "outbox"),
+    }),
+  ).toBe(1);
+  expect((await record()).triggerOff).toBeFalsy();
+
+  // Off with the runs a day that it needs, in the same act.
+  expect(await trigger("off", "--runs-per-day", "288")).toEqual({
+    code: 0,
+    said: "bike-watch: Turned the trigger off, with 288 runs a day: each due time wakes a run, without the trigger script, the listener, or the triage.",
+  });
+  expect((await record()).triggerOff).not.toBeNull();
+  expect(await shown()).toBe("off");
+  expect(await lastLog()).toMatchObject({ kind: "you", action: "trigger-off" });
+  expect(
+    parseRoutine(await Bun.file(join(folder, "ROUTINE.md")).text()).settings
+      .budget.runsPerDay,
+  ).toBe(288);
+  expect(await trigger("on")).toMatchObject({ code: 0 });
+  expect((await record()).triggerOff).toBeNull();
+  expect(await shown()).toBe("on");
+
+  // Without due times, nothing would wake a run.
+  const dense = await Bun.file(join(folder, "ROUTINE.md")).text();
+  const settle = (text: string) =>
+    Bun.write(join(folder, "ROUTINE.md"), text).then(() =>
+      routineCommand(["commit", "bike-watch", "-m", "every"], m.env),
+    );
+  expect(await settle(dense.replace("every: 5m\n", ""))).toBe(0);
+  expect(await refused("off")).toBe(
+    "ama routine trigger: bike-watch has no every, cron, or by: without its trigger, nothing would wake a run. Give it a schedule first",
+  );
+  expect(await settle(dense)).toBe(0);
+
+  // The removal waits for a run's end and for the folder's commit.
+  await writeRoutineRecord(state(), { ...(await record()), openRun: 2 });
+  expect(await refused("remove")).toBe(
+    "ama routine trigger: run 2 of bike-watch is open: remove its trigger after the run's end",
+  );
+  await writeRoutineRecord(state(), { ...(await record()), openRun: null });
+  await writeFile(join(folder, "notes", "draft.md"), "draft\n");
+  expect(await refused("remove")).toBe(
+    "ama routine trigger: bike-watch's folder has changes that are not committed: commit them with ama routine commit bike-watch, or take them back, first",
+  );
+  await rm(join(folder, "notes", "draft.md"));
+
+  const before = await Bun.file(join(folder, "ROUTINE.md")).text();
+  const { code, said } = await trigger("remove");
+  expect(code).toBe(0);
+  const commit = (
+    await git(m.repo, ["log", "-1", "--format=%h"], m.env)
+  ).trim();
+  expect(said).toBe(
+    `bike-watch: removed its trigger in ${commit}. Each due time wakes a run from now on. git -C ${m.repo} revert ${commit} brings it back.`,
+  );
+  expect(await subject()).toBe("Remove the trigger of bike-watch\n");
+  expect(existsSync(join(folder, "trigger"))).toBe(false);
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(
+    before.replace(/trigger:\n( {2}.*\n)+/, ""),
+  );
+  const book = await readLines<LogEntry>(state(), LOG);
+  expect(book.slice(-2)).toMatchObject([
+    {
+      kind: "change",
+      by: "you",
+      commit,
+      files: ["ROUTINE.md", "trigger"],
+      text: "removed the trigger",
+    },
+    { kind: "you", action: "trigger-remove" },
+  ]);
+  expect(await shown()).toBe("none");
+  expect(await refused("remove")).toBe(
+    "ama routine trigger: bike-watch has no trigger",
+  );
+  expect(await refused("off")).toBe(
+    "ama routine trigger: bike-watch has no trigger",
   );
 });
 

@@ -99,13 +99,22 @@ import {
   SANDBOX_FILE,
   stagedRoutineError,
   TRIGGER,
+  triggerAtHead,
   withMayCommands,
   withOldTrigger,
+  withoutTrigger,
   withRoutineChange,
   withSandboxSettings,
 } from "./files.ts";
 import { afterPause, firstCheck } from "./gate.ts";
-import { commitDiff, commitStaged, commitTexts, git, withRepo } from "./git.ts";
+import {
+  commitDiff,
+  commitStaged,
+  commitTexts,
+  git,
+  uncommitted,
+  withRepo,
+} from "./git.ts";
 import {
   type AgentChoice,
   createWithKeeper,
@@ -326,6 +335,19 @@ export const USAGE = `Usage:
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
       quiet runs show in the log book too.
+  ama routine trigger NAME on|off|remove [--runs-per-day N]
+      Switches the trigger of a routine that is on, or removes it (D83): its
+      trigger script, its listener, and its triage. While it is off, the
+      tick runs no trigger script, so each due time wakes a run; it stops
+      the listener and starts none, asks no triage, and leaves the inbox
+      alone. Turned on again, what the script finds and what the inbox
+      holds go through the gate as usual. remove deletes trigger, listen,
+      and the section trigger: of ROUTINE.md in one commit, which the log
+      book shows with its undo, stops the listener, and refuses as remove
+      does. off and remove refuse a routine without every, cron, or by,
+      and a schedule that is due more often than its runs a day, since
+      each due time then wakes a run; --runs-per-day N sets the runs a day
+      in the same act. A run cannot switch or remove its trigger.
   ama routine limits NAME soft|hard
       Switches the limits between runs of a routine that is on. Hard, as a
       new routine starts, holds it once it reached its runs per day, its
@@ -421,8 +443,8 @@ export const USAGE = `Usage:
       of these in ROUTINE.md and in the routine's entry of SANDBOX.yaml,
       commits them, and writes the change into the log book. It keeps the
       lines of the other settings, such as trigger: and gate:. It refuses a
-      schedule that is due more often than a routine without its trigger
-      may run, a sandboxed routine on another
+      schedule that is due more often than a routine without its trigger,
+      or with its trigger off, may run, a sandboxed routine on another
       harness than Claude Code, and a file whose settings are not written
       as a block. The change holds from the next check and run on (P27).
   ama routine rehearse NAME [--format json]
@@ -430,7 +452,8 @@ export const USAGE = `Usage:
       last two weeks, and the test events of test-events.jsonl, and prints
       the funnel, the events that would wake a run, the test events that
       the gate gets wrong, and the cost per week. It starts no run and
-      changes no record. It runs the working folder's trigger script.
+      changes no record. It runs the working folder's trigger script, also
+      while the routine's trigger is off.
   ama routine correct NAME RUN [--to run|keeper|new] [--profile P]
                       [--model M] [--effort E] [--format json] LINE...
       Sends Robert's correction LINE of the run RUN: by default to the run,
@@ -1100,6 +1123,55 @@ const COMMANDS: Record<string, Command> = {
       return mode === "on"
         ? "On trial: quiet runs show in the log book too."
         : "Off trial.";
+    });
+  },
+
+  async trigger(m, values, positionals, env) {
+    const [given, act, ...extra] = positionals;
+    if (act !== "on" && act !== "off" && act !== "remove")
+      throw new UsageError("give on, off, or remove after the routine's name");
+    const name = await oneName(m, [given ?? "", ...extra]);
+    const flag = values["runs-per-day"];
+    const runsPerDay = flag === undefined ? null : Number(flag);
+    if (
+      runsPerDay !== null &&
+      !(Number.isInteger(runsPerDay) && runsPerDay > 0)
+    )
+      throw new UsageError(
+        `--runs-per-day must be a whole number above 0, not ${flag}`,
+      );
+    if (runsPerDay !== null && act === "on")
+      throw new UsageError("--runs-per-day goes with off or remove");
+    // Without its trigger each due time wakes a run: Robert's to decide.
+    refuseRun(env, "switch or remove its routine's trigger");
+    if (act === "remove") {
+      console.log(`${name}: ${await removeTrigger(m, name, runsPerDay)}`);
+      return 0;
+    }
+    return change(m, name, `trigger-${act}`, async (record, now) => {
+      if (act === "on") {
+        record.triggerOff = null;
+        return "Turned the trigger on: the next due time runs its script, the listener starts, and what they find goes through the gate.";
+      }
+      const { settings, error } = await readRoutineAtHead(m.repo, name, m.env);
+      if (!settings)
+        throw new Error(`${name} does not turn its trigger off: ${error}`);
+      if (!(await triggerAtHead(m.repo, name, settings, m.env)))
+        throw new Error(`${name} has no trigger`);
+      const refused = withoutTriggerRefusal(name, settings, runsPerDay, now);
+      if (refused) throw new Error(refused);
+      const set =
+        runsPerDay !== null && runsPerDay !== settings.budget.runsPerDay;
+      if (set)
+        await changeSettings(
+          m,
+          name,
+          { limits: { "runs-per-day": runsPerDay } },
+          now,
+        );
+      record.triggerOff ??= { since: now };
+      await stopListener(m.session, name, routineContext(m, name).state, m.env);
+      return `Turned the trigger off${set ? `, with ${runsPerDay} runs a day` : ""}: each due time wakes a run, without the trigger script, the listener, or the triage.`;
     });
   },
 
@@ -1882,6 +1954,8 @@ async function change(
     | "resume"
     | "trial-on"
     | "trial-off"
+    | "trigger-on"
+    | "trigger-off"
     | "limits-soft"
     | "limits-hard"
     | "approver"
@@ -2004,17 +2078,14 @@ async function changeSettings(
           `a sandboxed routine runs on Claude Code, and the profile ${profile} runs ${harness}: take the routine out of the sandbox too`,
         );
     }
-    // Without a script, each due time wakes a run.
-    const scripts = await Promise.all(
-      [TRIGGER, LISTEN].map((script) =>
-        atHead(m.repo, join(name, script), m.env),
-      ),
-    );
+    // Without its trigger, or with it off, each due time wakes a run.
+    const record = await readRoutineRecord(routineContext(m, name).state);
     const perDay = overDue(settings, now);
     if (
       perDay !== null &&
-      scripts.every((script) => script === null) &&
-      (moved("every", "cron") || "runs-per-day" in (change.limits ?? {}))
+      (moved("every", "cron") || "runs-per-day" in (change.limits ?? {})) &&
+      (record?.triggerOff ||
+        !(await triggerAtHead(m.repo, name, settings, m.env)))
     )
       throw new Error(
         `the schedule is due ${perDay} times a day, above the ${settings.budget.runsPerDay} runs a day that the routine gets: allow ${perDay} with "Runs a day", or change the schedule`,
@@ -2126,6 +2197,126 @@ async function commitEdit(
   for (const [other, otherText] of Object.entries(others))
     await writeFile(join(m.repo, other), otherText);
   return { commit, text: edited };
+}
+
+/**
+ * Why the routine may not run without its trigger at `now` (D83), or null:
+ * each due time then wakes a run, so it needs due times, and no more of
+ * them a day than its runs a day, or than `runsPerDay`, which Robert sets in
+ * the same act. The count is create's and set's (overDue).
+ */
+function withoutTriggerRefusal(
+  name: string,
+  settings: RoutineSettings,
+  runsPerDay: number | null,
+  now: number,
+): string | null {
+  if (settings.every === null && settings.cron === null && settings.by === null)
+    return `${name} has no every, cron, or by: without its trigger, nothing would wake a run. Give it a schedule first`;
+  const most = runsPerDay ?? settings.budget.runsPerDay;
+  const perDay = overDue(
+    { ...settings, budget: { ...settings.budget, runsPerDay: most } },
+    now,
+  );
+  return perDay === null
+    ? null
+    : `without its trigger, each due time wakes a run, and the schedule is due ${perDay} times a day, above the ${most} runs a day that ${name} gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule first`;
+}
+
+/**
+ * Removes the routine's trigger (D83): deletes its trigger script, its
+ * listener, and the section trigger: of ROUTINE.md, with `runsPerDay` when
+ * Robert sets it, in one commit that the log book shows with its diff and
+ * its undo. Clears the switch and stops the listener. Refuses as a removal
+ * of the routine does (refuseMove), and as turning the trigger off does.
+ * Returns what it did.
+ */
+async function removeTrigger(
+  m: Machine,
+  name: string,
+  runsPerDay: number | null,
+): Promise<string> {
+  const ctx = routineContext(m, name);
+  return withLock(ctx.state, async () => {
+    const record = await readRoutineRecord(ctx.state);
+    if (record?.openRun)
+      throw new Error(
+        `run ${record.openRun} of ${name} is open: remove its trigger after the run's end`,
+      );
+    // An open keeper may be at work on the trigger.
+    const keeper = await shownRecord(m.session, keeperId(name), m.env);
+    if (keeper && !keeper.closed)
+      throw new Error(
+        `its keeper ${keeperId(name)} is open: remove the trigger once the keeper is closed`,
+      );
+    const now = Date.now();
+    const made = await withRepo(m.repo, async () => {
+      // The commit takes the working folder, which must be the last commit's.
+      if ((await uncommitted(m.repo, name, m.env)).length > 0)
+        throw new Error(
+          `${name}'s folder has changes that are not committed: commit them with ama routine commit ${name}, or take them back, first`,
+        );
+      const { settings, error } = await readRoutineAtHead(m.repo, name, m.env);
+      if (!settings) throw new Error(`${name} keeps its trigger: ${error}`);
+      const scripts = await filesAtHead(m.repo, name, [TRIGGER, LISTEN], m.env);
+      if (scripts.length === 0 && settings.gate.triage === null)
+        throw new Error(`${name} has no trigger`);
+      const refused = withoutTriggerRefusal(name, settings, runsPerDay, now);
+      if (refused) throw new Error(refused);
+      const file = join(m.repo, name, ROUTINE_FILE);
+      const before = await readFile(file, "utf8");
+      let after = withoutTrigger(before);
+      if (runsPerDay !== null)
+        after = withRoutineChange(after, {
+          limits: { "runs-per-day": runsPerDay },
+        });
+      if (scripts.length > 0)
+        await git(
+          m.repo,
+          ["rm", "--quiet", "--", ...scripts.map((f) => join(name, f))],
+          m.env,
+        );
+      if (after !== before) {
+        await writeFile(file, after);
+        await git(m.repo, ["add", "--", join(name, ROUTINE_FILE)], m.env);
+      }
+      return commitStaged(
+        m.repo,
+        [name],
+        `Remove the trigger of ${name}`,
+        m.env,
+      );
+    });
+    const done = `removed its trigger${made.commit ? ` in ${made.commit}` : ""}`;
+    const set =
+      runsPerDay === null ? "" : `, and set its runs a day to ${runsPerDay}`;
+    if (made.commit)
+      await addLog(ctx.state, [
+        {
+          at: now,
+          routine: name,
+          kind: "change",
+          by: "you",
+          run: null,
+          files: made.files.map((f) => relative(name, f)),
+          commit: made.commit,
+          text: `removed the trigger${set}`,
+        },
+      ]);
+    await addLog(ctx.state, [
+      {
+        at: now,
+        routine: name,
+        kind: "you",
+        action: "trigger-remove",
+        text: `Removed the trigger${made.commit ? ` in ${made.commit}` : ""}: each due time wakes a run.`,
+      },
+    ]);
+    if (record?.triggerOff)
+      await writeRoutineRecord(ctx.state, { ...record, triggerOff: null });
+    await stopListener(m.session, name, ctx.state, m.env);
+    return `${done}. Each due time wakes a run from now on.${made.commit ? ` git -C ${m.repo} revert ${made.commit} brings it back.` : ""}`;
+  });
 }
 
 /**
@@ -2291,9 +2482,13 @@ export async function routineView(
     machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
-    filesAtHead(m.repo, name, [OLD_TRIGGER], m.env),
+    filesAtHead(m.repo, name, [TRIGGER, LISTEN, OLD_TRIGGER], m.env),
   ]);
   const read = withOldTrigger(routineOf(head), scripts.includes(OLD_TRIGGER));
+  const triggered =
+    scripts.includes(TRIGGER) ||
+    scripts.includes(LISTEN) ||
+    Boolean(read.settings?.gate.triage);
   const profiles = withRoutineProfile(machineConfig(m.env).profiles);
   const profile =
     read.settings && Object.hasOwn(profiles, read.settings.run.profile)
@@ -2350,6 +2545,7 @@ export async function routineView(
         ? routineForm(head, sandbox.sandbox)
         : null,
     workspace: routineWorkspace(head),
+    trigger: triggered ? (record?.triggerOff ? "off" : "on") : "none",
     asks: profile
       ? {
           harness: profile.harness,

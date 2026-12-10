@@ -132,6 +132,21 @@ export async function filesAtHead(
 }
 
 /**
+ * Whether the routine has a trigger as of the repo's last commit (D83): its
+ * trigger script, its listener, or the triage of `settings`, which are the
+ * settings there.
+ */
+export async function triggerAtHead(
+  repo: string,
+  name: string,
+  settings: RoutineSettings | null,
+  env: Env,
+): Promise<boolean> {
+  if (settings?.gate.triage) return true;
+  return (await filesAtHead(repo, name, [TRIGGER, LISTEN], env)).length > 0;
+}
+
+/**
  * The copy of a routine's scripts as of the repo's last commit (P27), in
  * the routine's record folder, or null when that commit has no such
  * routine. The tick runs `trigger` and `listen` only from here: a file that
@@ -772,6 +787,29 @@ export function withRoutineChange(text: string, change: RoutineChange): string {
   };
   if (differs(others(text), others(result)))
     throw fail("it would change another setting");
+  return result;
+}
+
+/**
+ * ROUTINE.md's text without its section trigger: (D83), and every other
+ * line as it is. Throws when the text does not parse, or when the result
+ * would change another setting than the triage.
+ */
+export function withoutTrigger(text: string): string {
+  const before = parseRoutine(text).settings;
+  const lines = text.split("\n");
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  const yaml = withKey(lines.slice(1, end), ["trigger"], null);
+  const result = [lines[0], ...yaml, ...lines.slice(end)].join("\n");
+  const want = { ...before, gate: { ...before.gate, triage: null } };
+  let after: RoutineSettings | null = null;
+  try {
+    after = parseRoutine(result).settings;
+  } catch {}
+  if (!Bun.deepEquals(after, want))
+    throw new Error(
+      `ama cannot take the section trigger: out of ${ROUTINE_FILE}: take it out by hand, and commit it`,
+    );
   return result;
 }
 
