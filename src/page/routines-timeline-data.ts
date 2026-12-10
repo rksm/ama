@@ -31,6 +31,7 @@ import {
   isReminder,
   schedule,
   sum,
+  triggerOf,
   waitsFor,
 } from "./routines-text.ts";
 import { type Cron, parseCron, scheduleSays } from "./schedule-rules.ts";
@@ -607,7 +608,11 @@ export function laneScheduleSummary(view: RoutineView): string {
   } else {
     parts.push(schedule(s));
   }
-  if (s.gate.triage) parts.push("triage");
+  // The trigger (D83) as the Ledger names it: on with its triage, or off.
+  const trigger = triggerOf(view);
+  if (trigger === "on")
+    parts.push(s.gate.triage ? "trigger · triage" : "trigger");
+  if (trigger === "off") parts.push("trigger off");
   if (s.gate.batch) parts.push(`batch ${shortSpan(s.gate.batch)}`);
   if (s.once) parts.push("once");
   return parts.join(" · ");
