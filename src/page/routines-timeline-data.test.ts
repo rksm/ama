@@ -635,6 +635,35 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     }
   });
 
+  test("a scheduled time's tooltip names the end of its late window", () => {
+    const at = Date.UTC(2026, 11, 10, 8, 0); // 09:00 in Berlin
+    const scheduled = (graceMs: number, customGrace: boolean) =>
+      itemSummary(
+        {
+          kind: "future",
+          id: "local/prom:cron:1",
+          routineKey: "local/prom",
+          at,
+          futureKind: "cron",
+          graceMs,
+          customGrace,
+          held: false,
+          heldReason: null,
+          stepCount: 1,
+          label: "0 9 * * *",
+        },
+        "prom",
+        NOW,
+        "Europe/Berlin",
+      );
+    expect(scheduled(12 * HOUR, true)).toContain(
+      "if missed, it may still run until",
+    );
+    expect(scheduled(12 * HOUR, true)).toContain("21:00");
+    // The default grace draws no visible window, so the tooltip leaves it out.
+    expect(scheduled(5 * MINUTE, false)).not.toContain("if missed");
+  });
+
   test("a finished run's answered waits are spans, not work", () => {
     const base = structuredClone(
       fixtures.find((r) => r.name === "mail-filer") as RoutineView,
