@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_SANDBOX, type RoutineSettings } from "../../view/routines.ts";
-import { harnessRefusal, loadedOrHiding, runStart } from "./sandbox.ts";
+import {
+  harnessRefusal,
+  loadedOrHiding,
+  ownCommandRefusal,
+  runStart,
+} from "./sandbox.ts";
 
 const folder = "/home/r/projects/ai/routines/storm/mail-filer";
 const place = {
@@ -206,4 +211,24 @@ test("a sandboxed routine runs only on Claude Code", () => {
   expect(
     harnessRefusal({ ...DEFAULT_SANDBOX, sandbox: false }, "pi"),
   ).toBeNull();
+});
+
+test("a question about a run's own command gets ama's refusal with the way out (D82)", () => {
+  // Run 4 of hyper-activity on 2026-12-10: the ; split the line, and the run
+  // waited for Robert.
+  const line =
+    "ama routine done done Sorted 308 items (https://x/2026-11-30.html); 3485 old items still wait";
+  expect(ownCommandRefusal("Bash", { command: line })).toContain("--file");
+  expect(
+    ownCommandRefusal("Bash", {
+      command: "ama routine change watch n --reason 'a$b'",
+    }),
+  ).toContain("--reason");
+  expect(
+    ownCommandRefusal("Bash", { command: "ama routine once k -- ./mail" }),
+  ).toBeNull();
+  expect(
+    ownCommandRefusal("Bash", { command: "./activity pending; ls" }),
+  ).toBeNull();
+  expect(ownCommandRefusal("Write", { command: line })).toBeNull();
 });

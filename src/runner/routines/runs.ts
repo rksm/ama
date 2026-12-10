@@ -963,7 +963,7 @@ ${jsonBlock(events)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-End the run with its verdict and its one line, as "End the run" above says: ama routine done quiet|done|needs-you|failed, with the line as plain words or in a file of notes/ (--file).`;
+End the run with its verdict and its one line, as "End the run" above says: ama routine done quiet|done|needs-you|failed, with the line in a file of notes/ (--file), or as words when it holds only letters, digits, spaces, and . , : -.`;
 }
 
 const REMINDER =

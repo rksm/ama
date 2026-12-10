@@ -453,7 +453,8 @@ export const USAGE = `Usage:
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
-      With --file, the line is the text of FILE, as for tell.
+      With --file, the line is the text of FILE, and words are for one
+      short plain line, as for tell.
   ama routine once KEY -- COMMAND...
       For a run only: runs COMMAND once per KEY and routine, an outside
       action such as a sent mail (P8). It writes the intent first and the
@@ -480,9 +481,10 @@ export const USAGE = `Usage:
       1 to 100 letters, digits, and . _ : -, with a letter or digit first,
       as once's KEY. The tick sends it within a minute. With --file, the
       text is that of FILE, a file in notes/ of the run's folder, which the
-      command removes once it took it. Words are for one short plain line:
-      Claude Code asks before a command whose quoted text has a line that
-      starts with #.
+      command removes once it took it. Words are for one short plain line,
+      of letters, digits, spaces, and . , : - only: the shell splits or
+      expands other words, and a run on Claude Code then gets the command
+      declined.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
