@@ -197,6 +197,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 export type SharedCommand =
   | "help"
   | typeof SUB_AGENTS.name
+  | typeof SET_STALE_AGE.name
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
   | Commands<[typeof EDITING]>
@@ -344,11 +345,6 @@ export const EVERYWHERE = {
     {
       name: "edit-snippet",
       label: "Edit snippet in $EDITOR",
-      keys: [],
-    },
-    {
-      name: "set-stale-age",
-      label: "Set stale age (overrides config)",
       keys: [],
     },
     {
@@ -973,6 +969,16 @@ export const SUB_AGENTS = {
   name: "sub-agents",
   label: "Toggle sub-agents visibility",
   keys: ["t a"],
+} as const;
+
+/**
+ * The stale age dialog, which overrides config.yaml's stale-days. The overview
+ * binds it, since only the overview hides stale agents, and keyboard.ts runs it.
+ */
+export const SET_STALE_AGE = {
+  name: "set-stale-age",
+  label: "Set stale age (overrides config)",
+  keys: ["t S"],
 } as const;
 
 /**
@@ -1694,6 +1700,7 @@ export const OVERVIEW = [
         label: "Toggle hiding stale agents",
         keys: ["t s"],
       },
+      SET_STALE_AGE,
       SUB_AGENTS,
       { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
       { name: "show-cache", label: "Show cache", keys: ["t C"] },
