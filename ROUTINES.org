@@ -1057,7 +1057,7 @@ How the work runs:
 - [X] Screenshots for Robert before the apply, which he gave on 2026-12-09 (live as 16a48c5); and =docs/keys.org= (=BRIEF.org= lists no routine keys).
 - Result: three review rounds (Gemini, checked by Codex) found 15, 8, and 2 problems, none blocking after the first; workers of the meta agent and the meta agent fixed 21. The larger ones: a name with =#= or a quote lost part of its line in =ROUTINE.md=; a workspace's pause stopped runs that had started while its list showed; a rename's echo of the routines that kept the old name went when he left the Ledger; a link into a folded workspace left the other split Ledgers stale. Left out (a lessismore): a move to a machine on older code goes through, and the routine's checks fail there until that machine's live sync; a link whose machine failed the first read selects nothing; a workspace's pause acts on the routines that its palette named, not on those that joined the workspace while it showed; =M-x routine-start= from the log book's part starts in No workspace.
 
-** TODO 21: The trigger [1/3]
+** DOING 21: The trigger [2/3]
 - Needs: D83
 - Who: the meta agent ~ama-lucid-marten-dqyar~ wrote the contract (=src/view/routines.ts=, =src/server/routines.ts=), and two of its workers build on it side by side on 2026-12-10: ~trigger-machine~ and ~trigger-pages~.
 - [X] The machine: the rename of =watch= and ~gate.triage~ with the tick's one-time move, the switch, ~ama routine trigger~, the keeper's ~--add-trigger~, ~create --trigger~, the view's ~trigger~, and the skills.

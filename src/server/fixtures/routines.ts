@@ -185,8 +185,8 @@ export function fixtureRoutinesBackend(
         view,
         "silent",
         until === null
-          ? "Silenced for good (watching only, no runs or alerts)."
-          : "Silenced (watching only, no runs or alerts).",
+          ? "Silenced for good (checking only, no runs or alerts)."
+          : "Silenced (checking only, no runs or alerts).",
       );
     },
     pause: async (target, name, until) => {
@@ -333,12 +333,12 @@ export function fixtureRoutinesBackend(
           : s.cron?.length || null;
         if (perDay === null && s.by === null)
           throw new Error(
-            `${name} has no every, cron, or by: without its trigger it would never run; give it a schedule first`,
+            `${name} has no every, cron, or by: without its trigger, nothing would wake a run. Give it a schedule first`,
           );
         const most = change.runsPerDay ?? s.budget.runsPerDay;
         if (perDay !== null && most !== null && perDay > most)
           throw new Error(
-            `the schedule is due ${perDay} times a day, above the ${most} runs a day that the routine gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule`,
+            `without its trigger, each due time wakes a run, and the schedule is due ${perDay} times a day, above the ${most} runs a day that ${name} gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule first`,
           );
         if (change.runsPerDay !== null) {
           s.budget.runsPerDay = change.runsPerDay;

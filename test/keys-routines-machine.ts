@@ -6,7 +6,7 @@
 // action, and apply of a script change run `ama routine` there.
 //
 // The repo ($AMA_ROUTINES_DIR) holds one made-up routine, errand, whose
-// watch script finds nothing, and whose runs are fake agents outside the
+// trigger script finds nothing, and whose runs are fake agents outside the
 // sandbox. It is on, on trial, and one tick has checked it. This process points HOME,
 // AMA_CONFIG, and AMA_ROUTINES_DIR at the session's folder, so the
 // dashboard's machine commands read nothing of Robert's.
@@ -94,8 +94,8 @@ beforeAll(async () => {
     join(folder, "ROUTINE.md"),
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nDo the errand.\n",
   );
-  await writeFile(join(folder, "watch"), "#!/bin/sh\n");
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), "#!/bin/sh\n");
+  await chmod(join(folder, "trigger"), 0o755);
   await routine("resume", "errand");
   // Only Claude Code keeps a sandbox (P19), so errand runs outside it.
   await appendFile(join(repo, "SANDBOX.yaml"), "errand:\n  sandbox: off\n");
@@ -387,12 +387,12 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
 
   // The run asks for a script change, and its outside action loses its
   // result: the once command dies after the intent.
-  const watch = join(session.dir, "new-watch");
+  const trigger = join(session.dir, "new-trigger");
   await finish(
     2,
     [
-      `run printf '#!/bin/sh\\necho new\\n' > ${watch}`,
-      `run ${AMA} routine change watch ${watch} --reason 'Say new'`,
+      `run printf '#!/bin/sh\\necho new\\n' > ${trigger}`,
+      `run ${AMA} routine change trigger ${trigger} --reason 'Say new'`,
       `run ${AMA} routine once mail-1 -- sh -c 'kill -9 $PPID'`,
     ].join("\n"),
   );
@@ -429,7 +429,7 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
     "applied",
   ]);
   const repo = process.env.AMA_ROUTINES_DIR ?? "";
-  expect(await Bun.$`git -C ${repo} show HEAD:errand/watch`.text()).toBe(
+  expect(await Bun.$`git -C ${repo} show HEAD:errand/trigger`.text()).toBe(
     "#!/bin/sh\necho new\n",
   );
 }, 240_000);
@@ -520,12 +520,12 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
     yonderConfig,
     `routines:\n  telegram:\n    token-file: ${token}\n    chat: 1\n`,
   );
-  // Yonder runs the watch script once, and an earlier test made it print
+  // Yonder runs the trigger script once, and an earlier test made it print
   // what is no event.
   await move();
-  await echoes("errands's watch script fails on this machine: not-json");
+  await echoes("errands's trigger script fails on this machine: not-json");
   const repo = process.env.AMA_ROUTINES_DIR ?? "";
-  await writeFile(join(repo, "errands", "watch"), "#!/bin/sh\n");
+  await writeFile(join(repo, "errands", "trigger"), "#!/bin/sh\n");
   await routine("commit", "errands");
   await move();
   await slowly(`location.pathname === "/routines/yonder/errands"`);

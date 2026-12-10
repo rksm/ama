@@ -1063,7 +1063,7 @@ const COMMANDS: Record<string, Command> = {
         record.openRun !== null
           ? ` (run ${record.openRun} is still running and will finish)`
           : "";
-      return `Silenced ${span} (watching only, no runs or alerts)${running}.`;
+      return `Silenced ${span} (checking only, no runs or alerts)${running}.`;
     });
   },
 

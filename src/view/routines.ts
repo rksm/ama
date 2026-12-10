@@ -1255,7 +1255,7 @@ export function isPaused(
   return record?.paused != null && (record.paused.until ?? Infinity) > now;
 }
 
-/** Whether the routine is currently silent (watching only; no runs or alerts). */
+/** Whether the routine is currently silent (checking only; no runs or alerts). */
 export function isSilent(
   record: RoutineRecord | null | undefined,
   now: number,
