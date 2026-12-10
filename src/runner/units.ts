@@ -543,7 +543,7 @@ export async function ensureListener(
   // macOS (seen on airy). A tick that a shell started, such as `ama routine
   // run`, passes on that shell's PATH until the listener's next start.
   // `folder` is the copy of the scripts (P27), and AMA_ROUTINE_FOLDER names
-  // the routine's working folder, as for a watch script.
+  // the routine's working folder, as for a trigger script.
   const vars: Record<string, string> = {
     ...unitVars(env),
     AMA_SESSION: session,

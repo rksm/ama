@@ -73,7 +73,7 @@ test("the requests come back oldest first, and a file that breaks the rules goes
     writeRequest(box, {
       kind: "change",
       at: 4,
-      file: "watch",
+      file: "trigger",
       text: "x".repeat(64_000),
       reason: "r",
     }),
@@ -175,9 +175,9 @@ test("each kind parses strictly, and paths stay in the routine's folder", () => 
   ).toBeNull();
   const change = (file: string, text: unknown = "#!/bin/sh\n") =>
     error({ kind: "change", at: 1, file, text, reason: "faster" });
-  expect(change("watch")).toBeNull();
+  expect(change("trigger")).toBeNull();
   expect(change("../SANDBOX.yaml")).toContain("file");
   expect(change("/etc/passwd")).toContain("file");
   expect(change("notes/../../x")).toContain("file");
-  expect(change("watch", null)).toContain("change needs text");
+  expect(change("trigger", null)).toContain("change needs text");
 });

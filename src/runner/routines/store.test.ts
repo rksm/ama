@@ -120,7 +120,7 @@ test("readChanges gives all changes, or those that wait and the newest others, o
     const change: ScriptChange = {
       id: `c-${i}`,
       run: i,
-      file: "watch",
+      file: "trigger",
       reason: "",
       diff: "",
       at: 1000 + i,

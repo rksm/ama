@@ -57,13 +57,13 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 /** The settings on top of a routine's ROUTINE.md (P1, "The repo and a routine's folder"). */
 export interface RoutineSettings {
   /**
-   * How often the tick runs the watch script, or null for a routine with
+   * How often the tick runs the trigger script, or null for a routine with
    * `cron` or one that only has a listener or the inbox. Never beside `cron`.
    */
   every: number | null;
   /**
    * The routine's clock schedule (ROUTINES.org, "Cron times"): 5-field cron lines, each
-   * of which names times when the tick runs the watch script, or null.
+   * of which names times when the tick runs the trigger script, or null.
    * Absent in the view of a machine whose ama predates it.
    */
   cron: string[] | null;
@@ -86,7 +86,10 @@ export interface RoutineSettings {
   /** A once routine's deadline, in ms, which `by:` names in `tz`; null for another routine. */
   by: number | null;
   gate: {
-    /** The triage, or null when every event that the script keeps passes. */
+    /**
+     * The triage, ROUTINE.md's trigger.triage (D83), or null when every
+     * event that the script keeps passes.
+     */
     triage: { ask: string; wakeOn: string[] } | null;
     /** How long passed events wait for more after the first of them, 0 for no wait. */
     batch: number;
@@ -398,7 +401,7 @@ export const RUN_WRITABLE = ["ROUTINE.md", "memory.md", "notes/"] as const;
 // ---------------------------------------------------------------------------
 // Events and checks
 
-/** One event, as the watch script prints it or the inbox holds it (P3). */
+/** One event, as the trigger script prints it or the inbox holds it (P3). */
 export interface EventLine {
   /** Required. The same thing has the same ID at every check. */
   id: string;
@@ -411,7 +414,10 @@ export interface EventLine {
   [field: string]: unknown;
 }
 
-/** Where an event came from. */
+/**
+ * Where an event came from. "watch" is the trigger script, by its name
+ * before D83, which events.jsonl and the records on the machines hold.
+ */
 export type EventSource = "watch" | "inbox" | "schedule" | "deadline";
 
 /** What became of an event in the gate. */
@@ -445,7 +451,7 @@ export interface RoutineEvent {
   fate: EventFate;
 }
 
-/** How a check failed (P3, "The watch script"). */
+/** How a check failed (P3, "The trigger script"). */
 export const CHECK_FAILURES = [
   /** The script exited with another code than 0, or a signal ended it. */
   "exit",
@@ -494,7 +500,7 @@ export interface CheckLine {
   urgent: number;
   /** The run that this tick started, or null. */
   woke: number | null;
-  /** The end of what the watch script wrote to stderr, when it wrote any (at most STDERR_KEPT characters). */
+  /** The end of what the trigger script wrote to stderr, when it wrote any (at most STDERR_KEPT characters). */
   stderr?: string;
 }
 
@@ -560,7 +566,7 @@ export interface RoutineRecord {
   /** Robert's pause: nothing runs until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
   /**
-   * Robert's silence: watch scripts and listeners still run (with
+   * Robert's silence: trigger scripts and listeners still run (with
    * AMA_ROUTINE_SILENT=1) and collect events, but no triage, run, or external
    * notification happens. Absent on records written before silent existed.
    */
@@ -883,7 +889,7 @@ export interface ScriptChange {
   id: string;
   /** The run that asked, or that changed the file itself (P18). */
   run: number | null;
-  /** The file in the routine's folder, such as "watch". */
+  /** The file in the routine's folder, such as "trigger". */
   file: string;
   reason: string;
   diff: string;

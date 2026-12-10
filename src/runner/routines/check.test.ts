@@ -15,7 +15,7 @@ afterEach(async () => {
 const limits = { ms: 1_000, bytes: 2_000, events: 5 };
 
 async function check(script: string): Promise<CheckResult> {
-  const file = join(dir, "watch");
+  const file = join(dir, "trigger");
   await writeFile(file, `#!/bin/sh\n${script}\n`);
   await chmod(file, 0o755);
   return runCheck(file, dir, process.env, limits);
@@ -70,7 +70,7 @@ test("each kind of failed check", async () => {
 });
 
 test("a missing program of the #! line names that line", async () => {
-  const file = join(dir, "watch");
+  const file = join(dir, "trigger");
   await writeFile(file, "#!/no/such/bash\necho hi\n");
   await chmod(file, 0o755);
   const r = await runCheck(file, dir, process.env, limits);

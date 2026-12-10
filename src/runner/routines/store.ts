@@ -433,7 +433,7 @@ export async function readSeen(dir: string): Promise<Set<string>> {
 export async function addSeen(dir: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await mkdir(dir, { recursive: true });
-  // An ID is one line: the watch script's IDs hold no line breaks (gate.ts).
+  // An ID is one line: the trigger script's IDs hold no line breaks (gate.ts).
   await appendText(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
 }
 

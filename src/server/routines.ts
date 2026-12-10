@@ -74,7 +74,7 @@ export interface RoutinesBackend {
   diff(target: Target, name: string, commit: string): Promise<string>;
   /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
   stats(target: Target): Promise<RoutineStatsJson[]>;
-  /** Robert's silence: watch scripts and listeners still run (with AMA_ROUTINE_SILENT=1), no triage, runs, or external alerts. */
+  /** Robert's silence: trigger scripts and listeners still run (with AMA_ROUTINE_SILENT=1), no triage, runs, or external alerts. */
   silent(target: Target, name: string, until: number | null): Promise<void>;
   /** Robert's pause: stops everything immediately until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
@@ -575,7 +575,7 @@ export async function moveRoutine(
 }
 
 /**
- * How long the target's move-in may take: it runs the routine's watch
+ * How long the target's move-in may take: it runs the routine's trigger
  * script once, for up to 60 s, beside the git fetch and the writes.
  */
 const MOVE_IN_MS = 300_000;
@@ -956,7 +956,7 @@ export class Routines {
       )
     )
       return errorResponse(404, `No routine ${params.name} on ${target.label}`);
-    // An ID of the watch script is one line (check.ts, parseLines).
+    // An ID of the trigger script is one line (check.ts, parseLines).
     const id = new URL(req.url).searchParams.get("id") ?? "";
     if (!id || /[\n\r]/.test(id))
       return errorResponse(400, "id must be an event's ID");

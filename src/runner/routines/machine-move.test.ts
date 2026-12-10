@@ -101,11 +101,11 @@ const atHead = (m: Machine, path: string) =>
   git(m.repo, ["show", `HEAD:${path}`], m.env).catch(() => null);
 
 /**
- * The routine mail on `a`, on, with two closed runs, a watch script that
+ * The routine mail on `a`, on, with two closed runs, a trigger script that
  * counts its checks in state/, an entry in SANDBOX.yaml, and a told key.
- * `watch` replaces the script.
+ * `script` replaces the script.
  */
-async function mail(watch?: string): Promise<void> {
+async function mail(script?: string): Promise<void> {
   const folder = await createRoutine(a.repo, "mail", a.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
@@ -113,8 +113,8 @@ async function mail(watch?: string): Promise<void> {
     '---\nevery: 1h\nrun:\n  profile: routine-fake\n  max-minutes: 5\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nworkspace: "Haus & Garten: 2"\n---\nFile the mail.\n',
   );
   await writeFile(
-    join(folder, "watch"),
-    watch ??
+    join(folder, "trigger"),
+    script ??
       '#!/bin/sh\nn=$(cat state/n 2>/dev/null || echo 0)\necho $((n + 1)) > state/n\necho \'{"id": "m1", "title": "a mail"}\'\n',
     { mode: 0o755 },
   );
@@ -185,7 +185,7 @@ test("a move takes the folder, its entry, the record, the history, and the journ
   expect((await git(b.repo, ["log", "-1", "--format=%s"], b.env)).trim()).toBe(
     "Move the routine mail in from ay",
   );
-  expect(existsSync(join(b.repo, "mail", "watch"))).toBe(true);
+  expect(existsSync(join(b.repo, "mail", "trigger"))).toBe(true);
   expect((await git(b.repo, ["status", "--porcelain"], b.env)).trim()).toBe("");
   const aHead = (await git(a.repo, ["rev-parse", "HEAD~1"], a.env)).trim();
   // The source's old commits open on the target, for the log book's diffs.
@@ -278,7 +278,7 @@ test("each step of a move that a crash cut finishes when it runs again", async (
   expect((await listRemoved(a.session, a.env)).length).toBe(1);
 });
 
-test("the target refuses a routine whose watch script fails there, before it writes, and the source keeps it", async () => {
+test("the target refuses a routine whose trigger script fails there, before it writes, and the source keeps it", async () => {
   await mail(
     "#!/bin/sh\necho 'slackcli: not logged in' >&2\necho 'more' >&2\nexit 3\n",
   );
@@ -289,21 +289,21 @@ test("the target refuses a routine whose watch script fails there, before it wri
   const refused = await moveIn(b, "ay", bundle).catch((err) => err);
   expect(refused).toBeInstanceOf(Error);
   expect(refused).toBeInstanceOf(RefusedMove);
-  expect(String(refused)).toContain("watch script fails on this machine");
+  expect(String(refused)).toContain("trigger script fails on this machine");
   expect(String(refused)).toContain("slackcli: not logged in");
   expect(existsSync(join(b.repo, ".git"))).toBe(false);
   expect(await readRoutineRecord(state(b))).toBeNull();
 
-  await moveOutUndo(a, "mail", "bee", "its watch script fails");
+  await moveOutUndo(a, "mail", "bee", "its trigger script fails");
   expect(await readMove(state(a))).toBeNull();
   const log = await readLines<{ text?: string }>(state(a), LOG);
   expect(log.at(-1)?.text).toBe(
-    "Stays here: the move to bee did not happen: its watch script fails.",
+    "Stays here: the move to bee did not happen: its trigger script fails.",
   );
   expect(existsSync(join(a.repo, "mail"))).toBe(true);
 });
 
-test("the watch check runs on a copy: no cursor in state/ moves on either machine", async () => {
+test("the trigger check runs on a copy: no cursor in state/ moves on either machine", async () => {
   await mail();
   await move();
   expect(await readFile(join(state(b), "state", "n"), "utf8")).toBe("7\n");
@@ -356,7 +356,7 @@ test("readBundle refuses what does not belong to the routine's record", () => {
     "../x",
     "state/../../x",
     "/etc/passwd",
-    "copy/1/watch",
+    "copy/1/trigger",
     "lock",
     "move.json",
     "state//n",

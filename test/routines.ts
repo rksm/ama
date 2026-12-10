@@ -150,7 +150,7 @@ async function ok(args: string[], extra: Record<string, string> = {}) {
 }
 
 /**
- * A routine that runs on the fake harness, with a watch script that prints
+ * A routine that runs on the fake harness, with a trigger script that prints
  * one event, turned on. Only Claude Code keeps a sandbox (P19), so it runs
  * outside it unless `sandboxed`.
  */
@@ -161,10 +161,10 @@ async function routine(name: string, sandboxed = false): Promise<void> {
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
   await writeFile(
-    join(folder, "watch"),
+    join(folder, "trigger"),
     `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
   );
-  await chmod(join(folder, "watch"), 0o755);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok(["routine", "resume", name]);
   if (!sandboxed) {
     await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
@@ -219,7 +219,7 @@ test("a run from its check to its commit, with a reminder and the verdict throug
     "agent",
     "prompt",
     "filer-r1",
-    `run echo learned >> memory.md\nrun echo 'exit 1' >> watch\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
+    `run echo learned >> memory.md\nrun echo 'exit 1' >> trigger\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
   ]);
   await idle("filer-r1");
   await ok(["routine", "tick"]);
@@ -236,12 +236,12 @@ test("a run from its check to its commit, with a reminder and the verdict throug
   expect(
     await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
   ).toBe("filer run 1: done: filed the thing\n\nfiler/memory.md\n");
-  expect(await Bun.file(join(repo, "filer", "watch")).text()).not.toContain(
+  expect(await Bun.file(join(repo, "filer", "trigger")).text()).not.toContain(
     "exit 1",
   );
   const log = await ok(["routine", "log", "filer"]);
   expect(log).toContain("run 1 done: filed the thing");
-  expect(log).toContain("undid run 1's change of watch");
+  expect(log).toContain("undid run 1's change of trigger");
   // The seen-list keeps the event from waking a second run.
   await ok(["routine", "run", "filer"]);
   expect((await run("filer", 2)).events.map((e) => e.id)).toEqual([
@@ -545,10 +545,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFix the thing.\n",
   );
   await writeFile(
-    join(folder, "watch"),
+    join(folder, "trigger"),
     `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
   );
-  await chmod(join(folder, "watch"), 0o755);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok([
     "agent",
     "prompt",
@@ -557,7 +557,7 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   ]);
   await idle("fixer-keeper");
   expect(await ok(["routine", "log", name])).toContain(
-    "keeper changed ROUTINE.md, watch",
+    "keeper changed ROUTINE.md, trigger",
   );
   await ok(["routine", "resume", name]);
   expect((await record(name)).keeper).toBe("fixer-keeper");
@@ -713,6 +713,98 @@ test("a routine from a schedule and a task runs without a keeper, and gets one l
   expect(refused.stderr).toContain("no flag's value: session");
 }, 120_000);
 
+test("create with --trigger and a schedule leaves the routine off for its keeper, and --add-trigger turns the trigger off while the keeper builds it (D83)", async () => {
+  // The schedule says how often the trigger that the keeper builds looks.
+  const made = await ama(
+    ["routine", "create", "rain", "--stdin"],
+    {},
+    JSON.stringify({
+      task: "Tell me to take an umbrella.",
+      trigger: "Rain in the forecast of the next hours.",
+      every: "2h",
+      profile: "routine-fake",
+      "no-sandbox": true,
+    }),
+  );
+  expect(made).toMatchObject({ code: 0, stderr: "" });
+  expect(await Bun.file(join(repo, "rain", "ROUTINE.md")).text()).toContain(
+    "\nevery: 2h\n",
+  );
+  expect(await readRoutineRecord(state("rain"))).toBeNull();
+  await idle("rain-keeper");
+  const first = await prompts("rain-keeper");
+  expect(first).toContain("Tell me to take an umbrella.");
+  expect(first).toContain("Rain in the forecast of the next hours.");
+  expect(first).toContain("as how often the trigger looks:");
+  expect(first).toContain("fake: every: 2h\n");
+  await ok(["agent", "close", "rain-keeper"]);
+  // The keeper proposes the limits.
+  const limits = await ama([
+    "routine",
+    "create",
+    "hail",
+    "--task",
+    "x",
+    "--trigger",
+    "y",
+    "--every",
+    "1h",
+    "--runs-per-day",
+    "3",
+  ]);
+  expect(limits.code).toBe(2);
+  expect(limits.stderr).toContain(
+    "--runs-per-day is for a routine that ama makes without a keeper: with --trigger, the keeper proposes it",
+  );
+
+  // A routine that runs on its schedule gets a trigger: it rests until
+  // Robert's word, and the keeper learns the order of the switch.
+  await ok([
+    "routine",
+    "create",
+    "news",
+    "--every",
+    "1d",
+    "--task",
+    "Sum up the news.",
+    "--no-sandbox",
+    "--profile",
+    "routine-fake",
+  ]);
+  const added = await ama(
+    ["routine", "keeper", "news", "--add-trigger", "--profile", "routine-fake"],
+    {},
+    "A new story on the front page.\n",
+  );
+  expect(added).toMatchObject({ code: 0, stderr: "" });
+  expect((await record("news")).triggerOff).not.toBeNull();
+  await idle("news-keeper");
+  const asked = await prompts("news-keeper");
+  expect(asked).toContain("A new story on the front page.");
+  expect(asked).toContain("ama routine trigger news on");
+  await ok(["agent", "close", "news-keeper"]);
+  const empty = await ama(["routine", "keeper", "news", "--add-trigger"]);
+  expect(empty.code).toBe(2);
+  expect(empty.stderr).toContain(
+    "--add-trigger reads what the trigger should watch from stdin, and takes no LINE",
+  );
+  await writeFile(join(repo, "news", "trigger"), "#!/bin/sh\n");
+  await chmod(join(repo, "news", "trigger"), 0o755);
+  await ok(["routine", "commit", "news", "-m", "a trigger"]);
+  const again = await ama(
+    ["routine", "keeper", "news", "--add-trigger"],
+    {},
+    "More.\n",
+  );
+  expect(again.code).toBe(1);
+  expect(again.stderr).toContain(
+    "news has a trigger: talk to its keeper to change it, or remove it first with ama routine trigger news remove",
+  );
+  // Later ticks of this file start no run of them.
+  await ok(["routine", "remove", "news"]);
+  await ok(["routine", "remove", "rain"]);
+}, 120_000);
+
 test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
   const folder = await createRoutine(repo, "pings", env);
   await writeFile(
@@ -793,8 +885,8 @@ test("a move to a machine that refuses keeps the routine, and a move cut after e
     join(folder, "ROUTINE.md"),
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
-  await writeFile(join(folder, "watch"), `#!/bin/sh\ncat ${events}\n`);
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), `#!/bin/sh\ncat ${events}\n`);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok(["routine", "resume", name]);
   await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
   await ok(["routine", "commit", name, "--sandbox"]);

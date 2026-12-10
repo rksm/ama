@@ -9,6 +9,7 @@ import {
   freshRoutineText,
   listRoutines,
   mayCommands,
+  movedTriage,
   parseRoutine,
   parseSandbox,
   readRoutine,
@@ -19,6 +20,7 @@ import {
   unwrittenText,
   withAddedEntry,
   withMayCommands,
+  withoutTrigger,
   withRoutineChange,
   withSandboxSettings,
 } from "./files.ts";
@@ -34,10 +36,11 @@ afterEach(async () => {
 
 const MAIL_FILER = `---
 every: 5m
-gate:
+trigger:
   triage:
     ask: Does this mail carry a document worth keeping?
     wake-on: [invoice, contract, tax, insurance, official]
+gate:
   batch: 15m
 run:
   profile: routine
@@ -101,17 +104,17 @@ test("an error in ROUTINE.md names the file's line", () => {
   );
   expect(
     error(MAIL_FILER.replace("  max-minutes: 10", "  max-minutez: 10")),
-  ).toStartWith("line 12: no setting run.max-minutez");
+  ).toStartWith("line 13: no setting run.max-minutez");
   expect(
     error(MAIL_FILER.replace("dollars-per-week: 5", "dollars-per-week: -1")),
-  ).toBe("line 19: dollars-per-week must be a number above 0");
+  ).toBe("line 20: dollars-per-week must be a number above 0");
   expect(
     error(MAIL_FILER.replace("tell: digest 18:00", "tell: [later")),
-  ).toStartWith("line 16: ");
+  ).toStartWith("line 17: ");
   expect(
     error(MAIL_FILER.replace("tell: digest 18:00", "tell: digest 25:00")),
   ).toBe(
-    'line 16: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+    'line 17: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
   );
   expect(error("every: 5m\n")).toStartWith("line 1: ");
   expect(error("---\nevery: 5m\n")).toBe(
@@ -124,6 +127,73 @@ test("an error in ROUTINE.md names the file's line", () => {
     error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
   ).toBe(
     'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
+  );
+});
+
+test("the trigger's triage, its old place under gate:, and its removal (D83)", async () => {
+  const error = (text: string) => {
+    try {
+      parseRoutine(text);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(parseRoutine(MAIL_FILER).settings.gate).toMatchObject({
+    batch: 900_000,
+    triage: { ask: "Does this mail carry a document worth keeping?" },
+  });
+  // The old place, and a key that is no setting, name the fix.
+  const old = MAIL_FILER.replace(
+    "trigger:\n  triage:",
+    "gate:\n  triage:",
+  ).replace("gate:\n  batch: 15m", "  batch: 15m");
+  expect(error(old)).toBe(
+    "line 4: gate.triage is trigger.triage since D83: move triage under a section trigger:",
+  );
+  expect(error(MAIL_FILER.replace("  batch: 15m", "  batches: 15m"))).toBe(
+    "line 8: no setting gate.batches: use batch",
+  );
+  expect(error(MAIL_FILER.replace("  triage:", "  triages:"))).toStartWith(
+    "line 4: no setting trigger.triages: use triage",
+  );
+
+  // The tick's one-time move puts the triage's lines in gate's place, and
+  // keeps batch under gate.
+  expect(movedTriage(old)).toBe(MAIL_FILER);
+  const alone = old.replace("  batch: 15m\n", "");
+  expect(movedTriage(alone)).toBe(
+    MAIL_FILER.replace("gate:\n  batch: 15m\n", ""),
+  );
+  expect(movedTriage(MAIL_FILER)).toBe(MAIL_FILER);
+  expect(() =>
+    movedTriage(
+      "---\nevery: 5m\ngate: {triage: {ask: x, wake-on: [y]}}\n---\n",
+    ),
+  ).toThrow(
+    "ama cannot move gate.triage to trigger.triage (gate is written on one line): move it by hand, and commit it",
+  );
+
+  // The removal takes the section's lines and no other.
+  const without = MAIL_FILER.replace(/trigger:\n( {2}.*\n)+/, "");
+  expect(withoutTrigger(MAIL_FILER)).toBe(without);
+  expect(parseRoutine(without).settings.gate).toEqual({
+    batch: 900_000,
+    triage: null,
+  });
+  const flow = MAIL_FILER.replace(
+    /trigger:\n( {2}.*\n)+/,
+    "trigger: {triage: {ask: x, wake-on: [y]}}\n",
+  );
+  expect(withoutTrigger(flow)).toBe(without);
+
+  // A trigger script of the old name breaks the routine with the fix.
+  const repo = join(dir, "storm");
+  const folder = await createRoutine(repo, "mail", process.env);
+  await Bun.write(join(folder, "ROUTINE.md"), MAIL_FILER);
+  await Bun.write(join(folder, "watch"), "#!/bin/sh\n");
+  expect((await readRoutine(folder)).error).toBe(
+    "the file watch is the trigger script's name from before D83: rename it to trigger, and commit it",
   );
 });
 
@@ -443,7 +513,7 @@ test("a change of the form's settings moves their lines only", () => {
     "cron:",
     '  - "0 7 * * 1-5"',
     '  - "0 12 * * 6"',
-    "gate:",
+    "trigger:",
   ]);
   expect(routineForm(changed)).toMatchObject({
     every: null,
@@ -544,11 +614,11 @@ test("a routine's workspace: its line, its read also from a broken file, its cha
   // A workspace that is no name stops the routine, at its line.
   const bad = (value: string) =>
     MAIL_FILER.replace("keep:", `workspace: ${value}\nkeep:`);
-  expect(error(bad("''"))).toBe("line 20: a workspace's name is not empty");
+  expect(error(bad("''"))).toBe("line 21: a workspace's name is not empty");
   expect(error(bad("No Workspace"))).toBe(
-    'line 20: "No workspace" is where routines without a workspace are',
+    'line 21: "No workspace" is where routines without a workspace are',
   );
-  expect(error(bad("2026"))).toStartWith("line 20: workspace must be a name");
+  expect(error(bad("2026"))).toStartWith("line 21: workspace must be a name");
   expect(routineWorkspace(bad("2026"))).toBeNull();
   // Another wrong setting leaves the workspace to the Ledger.
   const broken = named.replace("every: 5m", "every: often");
@@ -577,7 +647,7 @@ test("a routine's workspace: its line, its read also from a broken file, its cha
   }
   // A new line goes after the other settings, quoted only where YAML needs it.
   const line = (name: string) =>
-    lines(withRoutineChange(MAIL_FILER, { workspace: name }))[21];
+    lines(withRoutineChange(MAIL_FILER, { workspace: name }))[22];
   expect(line("news")).toBe("workspace: news");
   expect(line("Haus & Garten: 2")).toBe('workspace: "Haus & Garten: 2"');
   const mine = MAIL_FILER.replace("keep:", "workspace: mail # mine\nkeep:");
@@ -592,7 +662,7 @@ test("a routine's workspace: its line, its read also from a broken file, its cha
     ['a"b', `"a\\"b"`],
   ] as const) {
     const once = withRoutineChange(mine, { workspace: name });
-    expect(lines(once)[19]).toBe(`workspace: ${written} # mine`);
+    expect(lines(once)[20]).toBe(`workspace: ${written} # mine`);
     expect(routineForm(once).workspace).toBe(name);
     expect(withRoutineChange(once, { workspace: "news" })).toBe(
       mine.replace("workspace: mail # mine", "workspace: news # mine"),

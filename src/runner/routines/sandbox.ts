@@ -40,7 +40,7 @@ export const HARNESS_FILES = [
  * do not exist: the scripts that the tick runs (D14), the scripts' own
  * notes, git, and the harnesses' files.
  */
-const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
+const CLOSED = ["trigger", "listen", "state", ".git", ...HARNESS_FILES];
 
 /**
  * Whether a path in a routine's folder is one that a harness loads, also
