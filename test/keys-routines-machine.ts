@@ -542,7 +542,8 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
   );
 
   // Moving back from the routine editor's machine menu: picks local, shows the
-  // move note, and C-c C-c moves the routine and applies follow-up edits there.
+  // move note, shows local's refusal in the footer while keeping the draft,
+  // and once local has a bot and quota snapshot, C-c C-c moves the routine back.
   await load(new URL("routines/yonder/errands/edit", base).href);
   await until(
     `document.querySelector('.window.active .routine-editor [data-field="machine"]')?.value === "yonder"`,
@@ -560,6 +561,23 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
   })()`);
   await until(
     `document.querySelector('.window.active .routine-editor [data-out="move-note"]')?.textContent.includes("Moves errands from yonder to local")`,
+  );
+  await press("C-c C-c");
+  await slowly(
+    `document.querySelector('.window.active .routine-editor [data-out="footer-error"]')?.textContent.includes("local refused errands")`,
+  );
+  const localConfig = join(session.dir, "machine-config.yaml");
+  await appendFile(
+    localConfig,
+    `routines:\n  telegram:\n    token-file: ${token}\n    chat: 1\n`,
+  );
+  await mkdir(join(session.dir, "ama-run"), { recursive: true });
+  await writeFile(
+    join(session.dir, "ama-run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
   );
   await press("C-c C-c");
   await slowly(`location.pathname === "/routines/local/errands"`);
