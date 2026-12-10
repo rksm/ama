@@ -255,7 +255,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // A guard marks a routine's run, which never waits for Robert on the
     // words of its own command.
     const refusal = guard ? ownCommandRefusal(tool, input) : null;
-    if (refusal) return { behavior: "deny", message: refusal };
+    if (refusal) {
+      onEvent({
+        type: "note",
+        text: "declined Claude's question about the run's own ama routine command, whose words the shell splits or expands",
+      });
+      return { behavior: "deny", message: refusal };
+    }
     const asked = askOf(tool, input, context);
     if (!asked) {
       onEvent({
