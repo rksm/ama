@@ -352,6 +352,8 @@ export const EVERYWHERE = {
       label: "Reset stale age to config",
       keys: [],
     },
+    { name: "agent-start-meta", label: "Start meta agent", keys: [] },
+    { name: "agent-start-scratch", label: "Start scratch agent", keys: [] },
   ],
 } as const satisfies Section;
 

@@ -123,7 +123,6 @@ import {
   postJson,
   type TextEditor,
 } from "./agent-panel.ts";
-import { agentStartEntries } from "./agent-starts.ts";
 import { renderAnsi } from "./ansi.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
@@ -7321,9 +7320,6 @@ export function openConversation(
         },
         run: RUN,
         items: ITEMS,
-        // Clippy's box shows only Clippy's conversation.
-        paletteEntries: () =>
-          boxed ? [] : agentStartEntries(view, lastingNotice, signal),
         panel: byId("dock"),
         hasKeys: () => !log?.hasKeys(),
         focusPanel: () => {

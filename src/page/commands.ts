@@ -222,6 +222,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
 
   // Agents
   "new-agent": { mx: "agent-new", section: "Agents" },
+  "agent-start-meta": { mx: "agent-start-meta", section: "Agents" },
+  "agent-start-scratch": { mx: "agent-start-scratch", section: "Agents" },
   close: { mx: "agent-close", section: "Agents" },
   "close-and-cleanup": { mx: "agent-close-and-cleanup", section: "Agents" },
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },

@@ -95,7 +95,6 @@ import {
   post,
   postJson,
 } from "./agent-panel.ts";
-import { agentStartEntries } from "./agent-starts.ts";
 import { agentEntry, line } from "./buffer-menu.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
@@ -4332,7 +4331,6 @@ export function openOverview(
           run: unsilenceAll,
         });
       entries.push(
-        ...agentStartEntries(root, notice, signal),
         {
           label: "agent-resume-by-id",
           doc: "Resume session by ID",
