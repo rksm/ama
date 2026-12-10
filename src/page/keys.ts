@@ -953,6 +953,17 @@ export const MOVE_AGENT = {
   keys: [],
 } as const;
 
+/**
+ * Lists the agent's models, efforts, and other profiles in the palette. The
+ * conversation page binds it in the list and in the panel, where only C-c m
+ * runs it, as C-c f runs new-branch.
+ */
+const MODEL = {
+  name: "model",
+  label: "Switch agent model, effort, or harness",
+  keys: ["m", "C-c m"],
+} as const;
+
 /** Switch a runner's agent to another permission mode, in the palette. */
 export const PERMISSION_MODE = {
   name: "permission-mode",
@@ -2486,11 +2497,7 @@ export const CONVERSATION = [
     title: "The agent",
     context: "list",
     commands: [
-      {
-        name: "model",
-        label: "Switch agent model, effort, or harness",
-        keys: ["m"],
-      },
+      MODEL,
       {
         name: "refresh-summary",
         label: "Force-refresh conversation summary",
@@ -2614,6 +2621,7 @@ export const CONVERSATION = [
       CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
+      MODEL,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
       ...MARGIN_NOTES,

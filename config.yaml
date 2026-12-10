@@ -937,7 +937,7 @@ keys:
     agent-link-other-window: [M-RET]
     back: [q]
     subagents: [s]
-    model: [m]
+    model: [m, C-c m]
     refresh-summary: [g]
     edit-block: [e]
     rewind: [r]
