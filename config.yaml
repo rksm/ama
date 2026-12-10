@@ -579,9 +579,11 @@ labels:
 # left out keeps its default keys. The general section binds a command on
 # each page that has it, and in the palette. A page's own section overrides
 # it there. Quote a key that YAML reads as something else, such as "?" or
-# "1", and a chord. The overview applies a change at once. The other pages
-# take the keys that the overview last saw, at their next load. The y and n
-# of the Close and Rewind dialogs stay fixed.
+# "1", and a chord. A sequence that starts with C-x works everywhere, also
+# in text fields such as the prompt box, so it runs a command of the list
+# from there too, as C-x d for back would. The overview applies a change at
+# once. The other pages take the keys that the overview last saw, at their
+# next load. The y and n of the Close and Rewind dialogs stay fixed.
 keys:
   # The commands that more than one page has, with the same default keys.
   general:
