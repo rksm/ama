@@ -1071,11 +1071,13 @@ keys:
     open-routine: [o]
     quit: [q, C-x C-j]
   # The search of all sessions at /search.
+  # C-n, C-p, ←, →, ↑, ↓, Home, End, and C-s act on the cursor in the
+  # lines' text, as in a conversation's blocks.
   search:
-    next-row: [n, C-n, ↓]
-    previous-row: [p, C-p, ↑]
-    first-row: [M-<, Home]
-    last-row: [M->, End]
+    next-row: [n]
+    previous-row: [p]
+    first-row: [M-<]
+    last-row: [M->]
     conversation: [v, RET]
     copy-file: [w f]
     copy-file-line: [w l]
@@ -1086,7 +1088,8 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
-    search: [/, C-s]
+    search: [/]
+    export-results: [E]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
     next-row: [n]

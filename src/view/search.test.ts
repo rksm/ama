@@ -2,11 +2,14 @@ import { expect, test } from "bun:test";
 import {
   buildSearchRegex,
   DEFAULT_SEARCH_LIMIT,
+  EXPORT_LINE_CHARS,
   PREVIEW_SNIPPETS,
   parseSearchQuery,
   previewSnippetIndices,
   type SearchQuery,
+  type SearchResultJson,
   type SearchSnippetKind,
+  searchExportText,
   searchQueryParams,
   searchRegexError,
 } from "./search.ts";
@@ -234,4 +237,84 @@ test("previewSnippetIndices puts prompts and replies before thinking and tool ru
   expect(previewSnippetIndices(snippets)).toEqual([0, 1, 2, 6, 8]);
   expect(previewSnippetIndices(snippets, 2)).toEqual([6, 8]);
   expect(previewSnippetIndices(snippets, 1)).toEqual([6]);
+});
+
+test("searchExportText writes a grep buffer: a heading per session, a file:line: line per match, cut to EXPORT_LINE_CHARS", () => {
+  const long = `${"x".repeat(1000)} needle ${"y".repeat(1000)}`;
+  const session = (
+    machine: string,
+    snippets: SearchResultJson["snippets"],
+  ): SearchResultJson => ({
+    key: `${machine}:a`,
+    machine,
+    target: machine,
+    state: "closed",
+    agentId: "a",
+    parentId: null,
+    name: "fix\nthe build",
+    harness: "claude",
+    model: "opus",
+    workspace: null,
+    cwd: "/src",
+    configDir: null,
+    work: null,
+    switched: null,
+    closedAt: null,
+    modifiedAt: "2026-12-10T07:00:00Z",
+    address: null,
+    amaLink: `ama:${machine}:a`,
+    resumeCommand: null,
+    matches: snippets.length,
+    snippets,
+  });
+  const snippet = (text: string, file?: string, line?: number) => ({
+    kind: "reply" as const,
+    time: null,
+    block: null,
+    address: null,
+    amaLink: null,
+    text,
+    ...(file ? { file, line } : {}),
+  });
+  const text = searchExportText(
+    {
+      q: "needle",
+      regex: false,
+      word: false,
+      case: "ignore",
+      machine: "all",
+      state: "all",
+      harness: "all",
+    },
+    [
+      session("storm", [
+        snippet("a needle\nhere", "/t/a.jsonl", 3),
+        snippet("no file needle"),
+      ]),
+      session("agent-1", [snippet(long, "/t/b.jsonl", 12)]),
+    ],
+    (machine, file) => (machine === "storm" ? file : `/ssh:${machine}:${file}`),
+    new Date("2026-12-10T07:00:00Z"),
+  );
+  const lines = text.split("\n");
+  expect(lines[0]).toBe("-*- mode: grep -*-");
+  expect(lines[1]).toStartWith(
+    'ama search for "needle" (literal, case ignore, state all, harness all, all machines) at 2026-12-10',
+  );
+  expect(lines).toContain(
+    "fix the build · storm · claude opus · closed · /src · 2 matches · ama:storm:a",
+  );
+  expect(lines).toContain("/t/a.jsonl:3:reply a needle here");
+  expect(lines).toContain("  reply no file needle");
+  const far = lines.find((l) => l.startsWith("/ssh:agent-1:/t/b.jsonl:12:"));
+  // The text starts a little before the match, and stops at the cap.
+  expect(far?.slice("/ssh:agent-1:/t/b.jsonl:12:".length)).toHaveLength(
+    EXPORT_LINE_CHARS,
+  );
+  expect(far).toContain("needle");
+  expect(far).toEndWith("…");
+  // No text of a transcript stands after the last form feed, where Emacs reads local variables.
+  expect(text.slice(text.lastIndexOf("\f"))).toBe(
+    "\f\n3 matches in 2 sessions\n",
+  );
 });

@@ -123,7 +123,7 @@ import { machineRoutines, Routines, type RoutinesBackend } from "./routines.ts";
 import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
-import { answerSearch, type SearchSessions } from "./search.ts";
+import { answerSearch, exportSearch, type SearchSessions } from "./search.ts";
 import {
   answerSessions,
   listSessions,
@@ -1160,6 +1160,10 @@ export function serve(options: ServeOptions): Server<undefined> {
           closed,
           options.searchSessions,
         ),
+      "/api/search/export": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        exportSearch(req, targets, editor),
       "/api/stats": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.stats?.respond(req, store.getConfig().stats.prices) ??

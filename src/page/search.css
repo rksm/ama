@@ -18,8 +18,34 @@
   .mode-line h1 {
     margin: 0;
   }
+  /* The cursor in the lines' text (point.ts), as on the conversation page:
+     it measures from main and scrolls with the text. */
   main {
+    position: relative;
     padding: 0 0 48px;
+  }
+  .point {
+    position: absolute;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
+  }
+  :scope.keys-elsewhere .point,
+  .window:not(.active) :scope .point {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .point {
+      display: none;
+    }
+  }
+  :root[data-emacs-selection] :scope .point {
+    width: max(var(--char), 0.5em);
+    opacity: 0.4;
+  }
+  /* The fold's mark is no text of a line, and a region leaves it out. */
+  .fold {
+    user-select: none;
   }
 
   /* The controls, as the header of a deadgrep buffer: words to click, with their keys. */
@@ -189,7 +215,7 @@
   /* The heading takes the match lines' columns, and its state spans the kind
      and the time, so the longest status, "■ not summarized", fits, and the
      session's name starts where a match's text does. */
-  .head {
+  .heading {
     grid-template-columns: var(--c1) var(--c2) 6ch minmax(0, 1fr) auto;
     grid-template-areas:
       "fold state state name count"
@@ -198,54 +224,54 @@
     padding-top: 3px;
     padding-bottom: 2px;
   }
-  .head .fold {
+  .heading .fold {
     grid-area: fold;
     color: var(--dim);
     font-size: 11px;
   }
   /* A wider state cuts off rather than runs into the name. */
-  .head .state {
+  .heading .state {
     grid-area: state;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .head .state .tag {
+  .heading .state .tag {
     margin-left: 0;
     vertical-align: 1px;
   }
-  .head .state .badge {
+  .heading .state .badge {
     padding: 0;
   }
-  .head .name {
+  .heading .name {
     grid-area: name;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
   /* An outside session has no name: its first prompt stands for it, in the prose face. */
-  .head .name.title {
+  .heading .name.title {
     font: 600 15px / 21px var(--prose);
   }
   /* An agent's labels, as on the overview: ":ama:urgent:". */
-  .head .name .labels {
+  .heading .name .labels {
     margin-left: 1ch;
     color: var(--dim);
     font: 400 13px / 1.4 var(--mono);
   }
-  .head .count {
+  .heading .count {
     grid-area: count;
     color: var(--dim);
     white-space: nowrap;
   }
-  .head .sub {
+  .heading .sub {
     grid-area: sub;
     margin: 0;
     color: var(--dim);
     font-size: 13px;
     line-height: 19px;
   }
-  .head .work {
+  .heading .work {
     grid-area: work;
     color: var(--dim);
     font: 14px / 20px var(--prose);
@@ -292,9 +318,12 @@
   .more .text {
     grid-column: 4;
   }
+  /* The selected line shows all its text, where the cursor can go. */
+  .match.selected .text,
   .cmd.selected .text {
     white-space: normal;
     overflow-wrap: anywhere;
+    -webkit-line-clamp: none;
   }
   mark {
     color: inherit;
@@ -320,7 +349,7 @@
     .line {
       grid-template-columns: var(--c1) minmax(0, 1fr);
     }
-    .head {
+    .heading {
       grid-template-columns: var(--c1) minmax(0, 1fr) auto;
       grid-template-areas:
         "fold name count"

@@ -2497,16 +2497,17 @@ The selected item is a line of the grep buffer: a session's heading, a match, th
 
 | Keys | Command |
 |------+---------|
-| =n=, =C-n=, =↓= | next line |
-| =p=, =C-p=, =↑= | previous line |
+| =n= | next line |
+| =p= | previous line |
 | =M-n=, =M-p=, =C-↓=, =C-↑= | next or previous session |
 | =u= | the line's session |
-| =M-<=, =Home= | first line, with the page scrolled to its top, so the query and the tally show |
-| =M->=, =End= | last line |
+| =M-<= | first line, with the page scrolled to its top, so the query and the tally show |
+| =M->= | last line |
+| =C-n=, =C-p=, =C-f=, =C-b=, =M-f=, =M-b=, =C-a=, =C-e=, the arrows, =Home=, =End=, =C-SPC=, =M-w=, =C-s=, =C-r=, =h ,=, =m h=, =C-'= | the cursor in the lines' text, as in a conversation's blocks |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | scroll the page one screen down or up, and leave the selection |
-| =C-l= | scroll the line to the center, then the top, then the bottom |
+| =C-l= | scroll the cursor's line to the center, then the top, then the bottom |
 | =TAB= | fold or unfold the session |
-| =S-TAB= | fold all sessions, or unfold all when all are folded |
+| =S-TAB= | fold all sessions, also those that machines answer later, or unfold all when all are folded |
 | =v=, =RET= | open the session at the match, show all of a session's matches or fewer, or copy an outside session's resume command |
 | =M-RET= | open the session at the match in the other window, and focus it |
 | =C-o= | show the session in the other window |
@@ -2517,7 +2518,8 @@ The selected item is a line of the grep buffer: a session's heading, a match, th
 | =w= then =a= | copy the =ama:= link to the agent |
 | =w= then =r= | copy the resume command, as on the Recently closed page |
 | =g= | run the search again |
-| =/=, =C-s= | go to the query |
+| =/= | go to the query |
+| =E= | export the sessions as a grep buffer into =$EDITOR= |
 | =t= then =r= | match the query literally, or as a regex |
 | =t= then =w= | match whole words only, or any part |
 | =t= then =c= | case: ignore, smart, or sensitive, in turn |
@@ -3295,7 +3297,11 @@ What the answer holds:
 
 The page =/search= is a buffer of the frame, as a grep buffer in Emacs. Its address holds the query and its switches. A search runs only on =RET=, Search, =g=, or a switch that changes while the query holds text, never while Robert types. It asks ~GET /api/search~ once per machine, side by side, and shows each machine's sessions as they come, newest first. Each session is a heading, its matches, and an outside session's resume command, one line each. A session shows at most 5 matches at first, its prompts and replies before its thinking and tool runs, in their order, newest first. A line under them, such as "▸ 3 more matches", shows all of the session's snippets on =v=, =RET=, or a click, and then "▾ Show fewer matches" goes back to the five. When the machine kept fewer snippets than the session has matches, the line says how many of them it shows. The heading shows the agent's labels after its name as Org writes tags, =:ama:urgent:=, as the overview does, with the AI's alone in italics. =v= or =RET= opens a match's block, or copies an outside session's resume command. =w= starts the copies: the match's file (=f=), the file with the match's line (=l=), the =ama:= link to the match (=m=) or to its agent (=a=), and the resume command (=r=). =o= offers the session file, which opens with ~file-opener~ at the match's line, and the match of an agent of ama, which opens in the other window. The address of a match's block carries the query after the block part, as =#block=81234.0.mif3k2l9&q=foo=, with the parameters =q=, =regex=, =word=, and =case=. There the conversation page shows the block also where tool calls, thinking, or context hide, opens its fold, and puts the point on the first match in the block's text, in the middle of the view, and the prompt box does not take the keys. Where the page shows the text otherwise than the transcript holds it, as Markdown does, the point goes to the block's start. The copied =ama:= link stays without the query. The tab keeps its last search in its =sessionStorage= when the search buffer ends. So the way back to the same query, by =C-x ←=, Back, or the buffer menu, shows the answers again at once, with the sessions that showed all their matches, with the match line selected, and runs no new search (=g= does). A search that still ran when the window left runs again, and the match line takes the selection back once its machine answers. The page follows "Show sub-agents" as every page does: while it is off, the page hides the sessions of sub-agents, and the tally counts them as hidden, with the key that shows them. The answers keep them, so the switch shows them without a new search. The command ~search-sessions~ (=M-s r=, on every page and in text fields), the menu of =ama= in the overview's mode line, and the buffer menu open it, and the Recently closed page's "Search transcripts" hands it the search field's text. Its keys are in [[*The search page]].
 
-=src/view/search.ts= holds what the server, the machines, the page, and the CLI share: the query parameters and their checks, the JS regex, the JSON that a machine reads and answers, and the JSON of ~GET /api/search~.
+Since 2026-12-10 the lines have a cursor in their text, as a conversation's blocks have ([[*The cursor in a block's text]]): the same moves, marks, region, copy, =C-s= and =C-r=, the chords =h ,= and =m h=, and avy, over the text of all lines as the page shows them. The selected line is the cursor's line, and the selected match shows all its text, wrapped. The fold's mark is no text. A render that brings the same lines keeps them, so a machine's late answer moves neither the cursor nor a region. =S-TAB= that folds all sessions while machines still search folds the sessions that they answer later too, also on =g=, until =S-TAB= unfolds them all or =s-k= starts over.
+
+=E= (~export-results~), or Export in the tally, opens the shown sessions with all their matches, folded or not, in Robert's =$EDITOR= as a grep buffer of Emacs (~POST /api/search/export~). The server writes the file =search-<time>.grep= into this machine's runtime folder: a first line =-*- mode: grep -*-=, the query, and for each session a heading line and a line =<file>:<line>:<kind> <time> <text>= per match, so =RET= in grep-mode opens the transcript at the match's line. A file of another machine goes as =/ssh:<SSH target>:<path>=, which Emacs reads through TRAMP. A line keeps at most 500 characters of text after =<file>:<line>:=, around the match, since a transcript's line can be very long. A match without its file and line stays as a plain line. The tally ends the file after a form feed, where Emacs looks for local variables, so no text of a transcript can set them.
+
+=src/view/search.ts= holds what the server, the machines, the page, and the CLI share: the query parameters and their checks, the JS regex, the JSON that a machine reads and answers, the JSON of ~GET /api/search~, a snippet's excerpt, and the text of the export.
 
 ** Stats
 

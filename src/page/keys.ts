@@ -1763,8 +1763,9 @@ export const OVERVIEW = [
 ] as const satisfies Table;
 
 /**
- * The editing commands whose keys also apply in the conversation page's
- * list, where they act on the cursor in a block's text (point.ts). C-x C-x
+ * The editing commands whose keys also apply in the lists of the
+ * conversation page, the notes page, and the search page, where they act on
+ * the cursor in the text (point.ts). C-x C-x
  * and C-x h need no place here: a C-x sequence applies everywhere.
  */
 const POINT: readonly string[] = [
@@ -2055,9 +2056,9 @@ const PROMPT_MOVES = [
 const ISEARCH: readonly string[] = ["isearch-forward", "isearch-backward"];
 
 /**
- * Avy (avy-ui.ts), on the conversation page, the notes page, and the log: a
- * jump to text on screen, in the blocks, the notes, the log's rows, and the
- * text fields.
+ * Avy (avy-ui.ts), on the conversation page, the notes page, the search
+ * page, and the log: a jump to text on screen, in the blocks, the notes,
+ * the search's lines, the log's rows, and the text fields.
  */
 const AVY = {
   title: "Avy: jump to text on screen, in the text and the text fields",
@@ -3361,12 +3362,9 @@ export const SEARCH = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Select next line", keys: ["n", "C-n", "↓"] },
-      {
-        name: "previous-row",
-        label: "Select previous line",
-        keys: ["p", "C-p", "↑"],
-      },
+      // C-n, C-p, and the arrows move the cursor in the lines' text.
+      { name: "next-row", label: "Select next line", keys: ["n"] },
+      { name: "previous-row", label: "Select previous line", keys: ["p"] },
       {
         name: "next-group",
         label: "Select next session",
@@ -3382,8 +3380,8 @@ export const SEARCH = [
         label: "Jump to enclosing session header",
         keys: ["u"],
       },
-      { name: "first-row", label: "Jump to first line", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Jump to last line", keys: ["M->", "End"] },
+      { name: "first-row", label: "Jump to first line", keys: ["M-<"] },
+      { name: "last-row", label: "Jump to last line", keys: ["M->"] },
       // As on the quota page, these scroll the page and leave the selection.
       {
         name: "page-down",
@@ -3397,7 +3395,7 @@ export const SEARCH = [
       },
       {
         name: "recenter",
-        label: "Recenter selected line (center, top, bottom)",
+        label: "Recenter cursor line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -3452,7 +3450,13 @@ export const SEARCH = [
     context: "list",
     commands: [
       { name: "reload", label: "Rerun search", keys: ["g"] },
-      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
+      // C-s searches the lines' text, as in a conversation's blocks.
+      { name: "search", label: "Focus search field", keys: ["/"] },
+      {
+        name: "export-results",
+        label: "Export sessions as a grep buffer into $EDITOR",
+        keys: ["E"],
+      },
       {
         name: "toggle-regex",
         label: "Toggle regex matching",
@@ -3475,6 +3479,19 @@ export const SEARCH = [
       },
     ],
   },
+  {
+    title:
+      "The cursor in the selected line's text (also the arrows, Home, and End)",
+    context: "list",
+    // A line is one paragraph, and C-↓ and C-↑ go from session to session.
+    commands: EDITING.commands.filter(
+      (c) =>
+        POINT.includes(c.name) &&
+        c.name !== "forward-paragraph" &&
+        c.name !== "backward-paragraph",
+    ),
+  },
+  AVY,
   {
     title: "The search, also in the query field",
     context: "everywhere",
