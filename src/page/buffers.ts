@@ -25,6 +25,8 @@ export type BufferKind =
   | "routines"
   | "routines-timeline"
   | "routine"
+  | "routine-new"
+  | "routine-edit"
   | "search"
   | "notes"
   | "status"
@@ -42,7 +44,10 @@ const KINDS: [RegExp, BufferKind][] = [
   // The log book's old address shows the Ledger (routines.ts).
   [/^\/routines\/log$/, "routines"],
   [/^\/routines\/timeline$/, "routines-timeline"],
+  // The routine editor (ROUTINES.org, D85), of a new routine and of one.
+  [/^\/routines\/new$/, "routine-new"],
   [/^\/routines\/[^/]+\/[^/]+$/, "routine"],
+  [/^\/routines\/[^/]+\/[^/]+\/edit$/, "routine-edit"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
   [/^\/status$/, "status"],
@@ -429,8 +434,9 @@ export interface MenuBuffers {
 /**
  * The addresses of the buffer menu's entries, whose kind bufferKind tells.
  * The menu lists the overview, the pages, the open agents,
- * the recently closed agents, and each subagent that the recent order holds
- * while its agent is open. The buffers shown before come first, the most
+ * the recently closed agents, each subagent that the recent order holds
+ * while its agent is open, and each routine editor that it holds, which may
+ * keep a draft. The buffers shown before come first, the most
  * recent first, and then the others in the order of that list. The buffers
  * that a window shows go last, as in helm-buffers-list.
  */
@@ -456,6 +462,8 @@ export function rankBuffers({
   const isListed = (address: string) =>
     listed.has(address) ||
     bufferKind(address) === "status-log" ||
+    bufferKind(address) === "routine-new" ||
+    bufferKind(address) === "routine-edit" ||
     (bufferKind(address) === "subagent" &&
       open.includes(address.slice(0, address.indexOf("/subagents/"))));
   const order = [...new Set([...recent.filter(isListed), ...listed])];

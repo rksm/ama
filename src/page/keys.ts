@@ -3380,6 +3380,68 @@ export const ROUTINES_LOG = [
 ] as const satisfies Table;
 
 /**
+ * The bindings of the routine editor (routines-editor.ts, ROUTINES.org,
+ * D85) at /routines/new and /routines/<machine>/<name>/edit. Its first
+ * section holds in the whole buffer, also in its fields and in the task's
+ * text editor. The page names that editor as its block editor
+ * (KeyPage.editor), so the writing keys work there as in a note's edit.
+ */
+export const ROUTINE_EDITOR = [
+  {
+    title: "In the whole editor, also in its fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "commit-routine",
+        label: "Start the routine, or save the changes",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "drop-routine",
+        label: "Discard the draft or unsaved changes",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "toggle-yaml",
+        label: "Toggle Form / Preview YAML",
+        keys: ["C-c v"],
+      },
+    ],
+  },
+  {
+    title: "Writing the task",
+    context: "writing",
+    commands: [
+      NEWLINE,
+      COMPLETE_WORD,
+      ...COPILOT,
+      INSERT_SNIPPET,
+      INSERT_DATE,
+      INSERT_NOTE_LINKS,
+      ...INDENT,
+    ],
+  },
+  MULTIPLE_CURSORS,
+  LINES,
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      {
+        name: "quit",
+        label: "Back to the routine or the Ledger (unsaved edits stay)",
+        keys: ["q", "C-x C-j"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The search page's bindings (search.ts). See BRIEF.org, "Keyboard". The
  * moves take the overview's names, so they are Moves too. The selected item
  * is a line: a session's heading, a match, or an outside session's resume
@@ -4417,6 +4479,7 @@ export const TABLES = {
   routines: ROUTINES,
   "routines-log": ROUTINES_LOG,
   "routines-timeline": ROUTINES_TIMELINE,
+  "routine-editor": ROUTINE_EDITOR,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,

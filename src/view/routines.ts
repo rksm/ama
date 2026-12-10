@@ -1338,6 +1338,25 @@ export const routineAddress = (r: { machine: string; name: string }) =>
   `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
 
 /**
+ * The routine editor of a new routine (ROUTINES.org, D85), with the
+ * workspace that a Start from a workspace's heading or a routine gives it.
+ */
+export const newRoutineAddress = (workspace?: string | null) =>
+  workspace && workspace !== NO_WORKSPACE
+    ? `/routines/new#workspace=${encodeURIComponent(workspace)}`
+    : "/routines/new";
+
+/**
+ * The routine editor of a routine (ROUTINES.org, D85). `focus` names the
+ * property that it scrolls to and focuses, as a Setup row's.
+ */
+export const editRoutineAddress = (
+  routine: Pick<RoutineView, "machine" | "name">,
+  focus?: string,
+) =>
+  `${routineAddress(routine)}/edit${focus ? `#focus=${encodeURIComponent(focus)}` : ""}`;
+
+/**
  * The log book of one routine, or of all with null: the Routines page with
  * the log book's keys, at the log book's old address, which messages name.
  */

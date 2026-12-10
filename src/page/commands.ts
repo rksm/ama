@@ -15,6 +15,7 @@ import {
   OUTLINE,
   OVERVIEW,
   QUOTA,
+  ROUTINE_EDITOR,
   ROUTINES,
   ROUTINES_LOG,
   ROUTINES_TIMELINE,
@@ -104,6 +105,7 @@ export type PageTableName =
   | "routines"
   | "routines-log"
   | "routines-timeline"
+  | "routine-editor"
   | "search"
   | "notes"
   | "status"
@@ -129,6 +131,7 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   routines: "Routines",
   "routines-log": "Routines",
   "routines-timeline": "Routines",
+  "routine-editor": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -761,6 +764,9 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "routine-toggle-event-lines",
     section: "Routines",
   },
+  "commit-routine": { mx: "routine-editor-commit", section: "Routines" },
+  "drop-routine": { mx: "routine-editor-discard", section: "Routines" },
+  "toggle-yaml": { mx: "routine-editor-toggle-yaml", section: "Routines" },
   "view-overview": { mx: "routine-section-setup", section: "Routines" },
   "view-runs": { mx: "routine-section-runs", section: "Routines" },
   "view-events": { mx: "routine-section-events", section: "Routines" },
@@ -955,6 +961,9 @@ const PAGE_OVERRIDES: Partial<
   "routines-timeline": {
     quit: { mx: "routine-quit", section: "Routines" },
   },
+  "routine-editor": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },
@@ -987,6 +996,7 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [ROUTINES, "routines"],
   [ROUTINES_LOG, "routines-log"],
   [ROUTINES_TIMELINE, "routines-timeline"],
+  [ROUTINE_EDITOR, "routine-editor"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],

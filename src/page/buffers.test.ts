@@ -33,6 +33,9 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/stats")).toBe("stats");
   expect(bufferKind("/search")).toBe("search");
   expect(bufferKind("/notes")).toBe("notes");
+  expect(bufferKind("/routines/storm/mail")).toBe("routine");
+  expect(bufferKind("/routines/new")).toBe("routine-new");
+  expect(bufferKind("/routines/storm/mail/edit")).toBe("routine-edit");
   expect(bufferKind("/status")).toBe("status");
   expect(bufferKind("/status/log/runner/storm/a-1")).toBe("status-log");
   expect(bufferKind("/status/log/server/storm")).toBe("status-log");
@@ -48,6 +51,8 @@ test("an address names a buffer by its path alone", () => {
     "/status/log/",
     "/status/log/nope/storm",
     "/status/log/runner/storm/a-1?source=unit",
+    "/routines/new#workspace=home",
+    "/routines/storm/mail/edit/x",
     "x",
   ]) {
     expect(bufferKind(address)).toBeUndefined();
@@ -439,6 +444,19 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
     B,
     A,
   ]);
+});
+
+test("the buffer menu lists the routine editors that the recent order holds", () => {
+  const edit = "/routines/storm/mail/edit";
+  const ranked = rankBuffers({
+    recent: [edit, "/routines/new", "/routines/storm/mail"],
+    shown: new Set(),
+    open: [],
+    closed: [],
+  });
+  expect(ranked.slice(0, 3)).toEqual([edit, "/routines/new", "/"]);
+  // The opened routine is no entry of the menu.
+  expect(ranked).not.toContain("/routines/storm/mail");
 });
 
 describe("the buffers of the agents that closed", () => {

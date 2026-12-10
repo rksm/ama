@@ -1076,6 +1076,14 @@ keys:
     open-item: [RET]
     open-routine: [o]
     quit: [q, C-x C-j]
+  # The routine editor at /routines/new and /routines/<machine>/<name>/edit.
+  # Its C-c keys work also in its fields and in the task's text, and the
+  # writing keys of general in the task's text, as in a note's edit.
+  routine-editor:
+    commit-routine: [C-c C-c]
+    drop-routine: [C-c C-k]
+    toggle-yaml: [C-c v]
+    quit: [q, C-x C-j]
   # The search of all sessions at /search.
   # C-n, C-p, ←, →, ↑, ↓, Home, End, and C-s act on the cursor in the
   # lines' text, as in a conversation's blocks.

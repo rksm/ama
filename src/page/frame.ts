@@ -234,6 +234,9 @@ const OPENS: Record<BufferKind, Open> = {
   routines: openRoutines,
   "routines-timeline": openRoutinesTimeline,
   routine: openRoutine,
+  // TODO(integration): openNewRoutine and openEditRoutine of routines-editor.ts.
+  "routine-new": openRoutines,
+  "routine-edit": openRoutine,
   search: openSearch,
   notes: openNotes,
   status: openStatus,

@@ -19,6 +19,7 @@ import {
   OVERVIEW,
   prefixNumericValue,
   ROUTINE_ASK,
+  ROUTINE_EDITOR,
   type ShownRow,
   STATUS,
   STATUS_LOG,
@@ -213,6 +214,31 @@ describe("the binding tables", () => {
 
 test("the routine questions' keys can reach their commands, and take no key from a text field", () => {
   expect(keyProblems(ROUTINE_ASK)).toEqual([]);
+});
+
+test("the routine editor starts, discards, and shows YAML from its fields too, and q types there", () => {
+  const list: Context[] = ["list", "everywhere"];
+  const field: Context[] = ["text", "everywhere"];
+  const task: Context[] = ["editor", "writing", "text", "everywhere"];
+  for (const where of [list, field, task]) {
+    expect(feed(ROUTINE_EDITOR, ["C-c", "C-c"], where)).toMatchObject({
+      command: "commit-routine",
+    });
+    expect(feed(ROUTINE_EDITOR, ["C-c", "C-k"], where)).toMatchObject({
+      command: "drop-routine",
+    });
+    expect(feed(ROUTINE_EDITOR, ["C-c", "v"], where)).toMatchObject({
+      command: "toggle-yaml",
+    });
+    expect(feed(ROUTINE_EDITOR, ["C-x", "C-j"], where)).toMatchObject({
+      command: "quit",
+    });
+  }
+  expect(feed(ROUTINE_EDITOR, ["q"], list)).toMatchObject({ command: "quit" });
+  expect(feed(ROUTINE_EDITOR, ["q"], field)?.type).toBe("unbound");
+  expect(feed(ROUTINE_EDITOR, ["S-RET"], task)).toMatchObject({
+    command: "newline",
+  });
 });
 
 describe("configured keys", () => {

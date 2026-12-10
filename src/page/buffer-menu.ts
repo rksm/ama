@@ -1,8 +1,9 @@
 // The buffer menu, as Emacs's switch-to-buffer with Helm (BRIEF.org,
 // "Frame and buffers"): the palette's list of the buffers that a window can show.
 // It lists the overview, the Recently closed page, every open agent, the
-// agents closed in the last 7 days, and each Claude subagent that a window
-// of the tab showed while its agent is open, in buffers.ts's rankBuffers
+// agents closed in the last 7 days, each Claude subagent that a window of
+// the tab showed while its agent is open, and each routine editor that a
+// window of the tab showed, in buffers.ts's rankBuffers
 // order, and in sections, as Helm's helm-multi-files: Recent holds the
 // buffers shown before, and the others go into their kind's section. The
 // frame opens it for C-x b and C-x 4 b, and shows the pick. It opens at
@@ -50,6 +51,8 @@ const KIND_SECTION: Record<BufferKind, string> = {
   routines: "Pages",
   "routines-timeline": "Pages",
   routine: "Pages",
+  "routine-new": "Pages",
+  "routine-edit": "Pages",
   search: "Pages",
   notes: "Pages",
   status: "Pages",
@@ -143,7 +146,8 @@ export function openBufferMenu(
     entries.set(address, entry);
   }
 
-  // A subagent's conversation, named after its agent, and standalone log buffers.
+  // A subagent's conversation, named after its agent, standalone log
+  // buffers, and the routine editors.
   for (const address of recent) {
     const kind = bufferKind(address);
     if (kind === "subagent") {
@@ -163,6 +167,17 @@ export function openBufferMenu(
           chip: { text: "Log" },
           aside: "machine" in spec ? spec.machine : undefined,
         });
+    } else if (kind === "routine-new") {
+      entries.set(address, { label: "New routine", chip: { text: "Routine" } });
+    } else if (kind === "routine-edit") {
+      const [, , machine = "", name = ""] = address
+        .split("/")
+        .map(decodeURIComponent);
+      entries.set(address, {
+        label: `Edit ${name}`,
+        chip: { text: "Routine" },
+        aside: machine,
+      });
     }
   }
 
