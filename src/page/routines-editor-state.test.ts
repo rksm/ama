@@ -117,10 +117,10 @@ test("cron lines: added, edited, deleted, checked, and said in words", () => {
   expect(cronLineSays("0 7 * * 1-5")).toEqual({ words: "Mon to Fri at 7am" });
   expect(cronLineSays("  ")).toBeNull();
   s.lines.splice(1, 1);
-  // A blank line and a twice-typed line count once.
+  // Blank lines are ignored; duplicate lines stay as written in ROUTINE.md.
   s.lines.push("", " 0 7 * * 1-5 ");
   expect(read(s)).toEqual({
-    value: { every: null, cron: ["0 7 * * 1-5"], by: null },
+    value: { every: null, cron: ["0 7 * * 1-5", "0 7 * * 1-5"], by: null },
   });
   s.lines = [""];
   expect(read(s)).toMatchObject({ at: "cron0" });
@@ -707,4 +707,41 @@ test("the YAML preview adds and drops a block's heading with the whole block", (
     { text: "  model: sonnet", kind: "del" },
     { text: "  effort: medium", kind: "del" },
   ]);
+});
+
+test("rebaseSchedule keeps an unchecked deadline gone and adopts external deadline updates in Once mode", () => {
+  // 1. User unchecks "until a deadline" (leaving stale byText), and external cadence disappears.
+  const prev = setup({
+    form: form({ every: "1h", cron: [], by: "2026-12-20 09:00" }),
+  });
+  const d1 = draftOfSetup(prev, "storm", "hn");
+  d1.schedule.hasBy = false;
+  const nextOnce = setup({
+    form: form({ every: null, cron: [], by: "2026-12-25 09:00" }),
+  });
+  const r1 = rebaseDraft(d1, prev, nextOnce, now);
+  expect(r1.schedule.kind).toBe("none");
+  expect(r1.schedule.hasBy).toBe(false);
+  expect(r1.schedule.byText).toBe("");
+  expect(compileDraft(r1, nextOnce, ctx).setup.form.by).toBeNull();
+
+  // 2. User switches repeating-with-deadline routine to Once, and external deadline moves.
+  const d2 = draftOfSetup(prev, "storm", "hn");
+  d2.schedule = switchKind(d2.schedule, "once");
+  const nextMoved = setup({
+    form: form({ every: "1h", cron: [], by: "2026-12-25 09:00" }),
+  });
+  const r2 = rebaseDraft(d2, prev, nextMoved, now);
+  expect(r2.schedule.kind).toBe("once");
+  expect(r2.schedule.byText).toBe("2026-12-25 09:00");
+  expect(compileDraft(r2, nextMoved, ctx).setup.form.by).toBe(
+    "2026-12-25 09:00",
+  );
+  // 3. Duplicate cron lines in ROUTINE.md stay untouched and clean on open.
+  const dup = setup({
+    form: form({ every: null, cron: ["0 7 * * 1-5", "0 7 * * 1-5"] }),
+  });
+  const d3 = draftOfSetup(dup, "storm", "hn");
+  expect(d3.schedule.kind).toBe("cron");
+  expect(diffSections(dup, compileDraft(d3, dup, ctx).setup)).toEqual([]);
 });

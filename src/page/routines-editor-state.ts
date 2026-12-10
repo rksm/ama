@@ -309,10 +309,9 @@ function cadenceOf(s: ScheduleEdit): ScheduleValue | null {
   return "value" in read ? read.value : null;
 }
 
-/** The schedule's cron lines that say something, trimmed, each once. */
-const cronLines = (lines: string[]) => [
-  ...new Set(lines.map((l) => l.trim()).filter(Boolean)),
-];
+/** The schedule's cron lines that say something, trimmed, in their order. */
+const cronLines = (lines: string[]) =>
+  lines.map((l) => l.trim()).filter(Boolean);
 
 /** The schedule as ROUTINE.md's every:, cron:, and by:, or why it does not read. */
 export function compileSchedule(
@@ -1053,23 +1052,17 @@ function rebaseSchedule(
     "value" in cadence &&
     cadence.value.every === p.every &&
     same(cadence.value.cron, p.cron);
-  const by =
-    s.kind === "once" || (repeats(s.kind) && s.hasBy)
-      ? readBy(s.byText, now, p.by)
-      : { by: null };
+  const wantBy = s.kind === "once" || (repeats(s.kind) && s.hasBy);
+  const by = wantBy ? readBy(s.byText, now, p.by) : { by: null };
   const sameBy = "by" in by && by.by === p.by;
   if (sameCadence && sameBy) return clone(next);
   if (sameCadence)
     // His deadline on the routine's cadence now.
     return {
       ...clone(next),
-      kind: repeats(next.kind)
-        ? next.kind
-        : s.byText.trim()
-          ? "once"
-          : next.kind,
-      hasBy: repeats(next.kind) ? s.hasBy || s.kind === "once" : false,
-      byText: s.byText,
+      kind: repeats(next.kind) ? next.kind : wantBy ? "once" : "none",
+      hasBy: repeats(next.kind) ? wantBy : false,
+      byText: wantBy ? s.byText : "",
     };
   // His cadence with the routine's deadline now, where a once routine's
   // time is a deadline too.
@@ -1079,6 +1072,8 @@ function rebaseSchedule(
       hasBy: next.hasBy || next.kind === "once",
       byText: next.byText,
     };
+  if (sameBy && s.kind === "once" && (next.hasBy || next.kind === "once"))
+    return { ...clone(s), byText: next.byText };
   return clone(s);
 }
 
