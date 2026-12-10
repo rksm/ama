@@ -154,8 +154,6 @@ interface Entry {
   more: boolean;
   /** While a start or a save runs, no view of the draft edits, starts, saves, or drops it. */
   busy: boolean;
-  /** While the keeper hears of a trigger to add, which takes up to two minutes. */
-  askingKeeper: boolean;
   /** The machine's last refusal, and whether he tried to start or save. */
   refusal: string | null;
   tried: boolean;
@@ -176,7 +174,6 @@ const entryOfDraft = (draft: EditorDraft, keep: EditorSetup | null): Entry => ({
   yaml: false,
   more: keep !== null,
   busy: false,
-  askingKeeper: false,
   refusal: null,
   tried: false,
   addingTrigger: false,
@@ -186,6 +183,8 @@ const entryOfDraft = (draft: EditorDraft, keep: EditorSetup | null): Entry => ({
 /** The mounted views of each draft, by its key (see the header). */
 const mounted = new Map<string, Set<ViewHooks>>();
 const viewsOf = (key: string): ViewHooks[] => [...(mounted.get(key) ?? [])];
+/** Routines whose "Open the keeper" request is in flight, across entry teardowns. */
+const askingKeepers = new Set<string>();
 
 /** The models of each machine by harness, as far as it listed them; the editor works without them. */
 const models = new Map<string, ApproverModels>();
@@ -249,7 +248,6 @@ function restore(key: string, mode: "new" | "edit", saved: unknown): void {
     rev: entry.rev ?? (entry.touched ? 1 : 0),
     addingTrigger: entry.addingTrigger ?? d.triggerHint.trim() !== "",
     busy: false,
-    askingKeeper: false,
   });
 }
 
@@ -321,7 +319,6 @@ interface ViewHooks {
   leave(to?: string): void;
   /** Whether this view sits in the active window. */
   active(): boolean;
-  signal: AbortSignal;
 }
 
 function openEditor(
@@ -628,6 +625,7 @@ function editorView(
     "compositionend",
     () => {
       composingTask = false;
+      render();
     },
     { signal },
   );
@@ -804,9 +802,9 @@ function editorView(
                 : ""
             }`;
     } else
-      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${entry.addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger">+ Add trigger via keeper</button>`}</div>${
+      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${entry.addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger"${askingKeepers.has(key) ? " disabled" : ""}>+ Add trigger via keeper</button>`}</div>${
         entry.addingTrigger
-          ? `${watchChips()}<div class="re-line">${hintField}<button type="button" class="re-mini" data-act="ask-keeper"${entry.askingKeeper ? " disabled" : ""}>Open the keeper</button><button type="button" class="re-mini" data-act="add-trigger">Cancel</button></div><div class="re-info">The keeper writes the trigger with you and turns it on once you agree; the routine runs on its schedule meanwhile.</div>`
+          ? `${watchChips()}<div class="re-line">${hintField}<button type="button" class="re-mini" data-act="ask-keeper"${askingKeepers.has(key) ? " disabled" : ""}>Open the keeper</button><button type="button" class="re-mini" data-act="add-trigger"${askingKeepers.has(key) ? " disabled" : ""}>Cancel</button></div><div class="re-info">The keeper writes the trigger with you and turns it on once you agree; the routine runs on its schedule meanwhile.</div>`
           : ""
       }`;
     return row(
@@ -1557,6 +1555,7 @@ function editorView(
         d.removeTrigger = false;
         return;
       case "add-trigger":
+        if (askingKeepers.has(key)) return;
         // Its Cancel drops the hint too.
         entry.addingTrigger = !entry.addingTrigger;
         if (!entry.addingTrigger) d.triggerHint = "";
@@ -1601,7 +1600,7 @@ function editorView(
   /** Hands what the new trigger should watch to the routine's keeper, and shows its conversation (D83). */
   async function askKeeper(view: RoutineView): Promise<void> {
     const entry = drafts.get(key);
-    if (!entry || entry.askingKeeper) return;
+    if (!entry || askingKeepers.has(key)) return;
     const hint = triggerHintText(entry.draft.triggerHint);
     if (!hint) {
       entry.refusal =
@@ -1610,7 +1609,7 @@ function editorView(
       goTo("trigger", "hint");
       return;
     }
-    entry.askingKeeper = true;
+    askingKeepers.add(key);
     renderAll();
     echo(
       `Waking the keeper of ${view.name} to add its trigger…`,
@@ -1619,8 +1618,8 @@ function editorView(
     );
     try {
       // No view signal: the server does not cancel a keeper wake on client
-      // disconnect, so keeping askingKeeper true until it settles prevents
-      // duplicate prompts after leaving or closing a split view.
+      // disconnect, so keeping askingKeepers populated until it settles
+      // prevents duplicate prompts across quits, discards, saves, and splits.
       const { keeper } = await postJson<{ keeper: string }>(
         `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/keeper`,
         { addTrigger: hint },
@@ -1628,15 +1627,14 @@ function editorView(
       if (!signal.aborted) {
         echo(
           `The keeper of ${view.name} builds its trigger with you; your draft here stays`,
-          false,
-          signal,
         );
         go(root, conversationAddress(view.machine, keeper));
       }
     } catch (err) {
-      entry.refusal = `Could not add a trigger: ${errorMessage(err)}`;
+      const live = drafts.get(key);
+      if (live) live.refusal = `Could not add a trigger: ${errorMessage(err)}`;
     } finally {
-      entry.askingKeeper = false;
+      askingKeepers.delete(key);
       renderAll();
     }
   }
@@ -1802,14 +1800,15 @@ function editorView(
     drafts.delete(key);
     const others = viewsOf(key).filter((v) => v !== hooks);
     if (!signal.aborted) {
-      if (announce) echo(announce.text, announce.stay ?? false, signal);
+      // Omit `signal`: `go()` synchronously aborts the leaving view's signal,
+      // which would otherwise immediately clear a sticky `announce` warning.
+      if (announce) echo(announce.text, announce.stay ?? false);
       for (const view of others) view.leave();
       go(root, to);
       return;
     }
     const primary = others.find((v) => v.active()) ?? others[0];
-    if (primary && announce)
-      echo(announce.text, announce.stay ?? false, primary.signal);
+    if (primary && announce) echo(announce.text, announce.stay ?? false);
     for (const view of others) view.leave(view === primary ? to : undefined);
   }
 
@@ -2003,7 +2002,6 @@ function editorView(
     render,
     leave: (to?: string) => go(root, to ?? back()),
     active: () => inActiveWindow(root),
-    signal,
   };
   return hooks;
 }
