@@ -105,6 +105,7 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 Elsewhere:
 
 - `src/view/routines.ts`: the shapes that the machine, the server, the pages, and the CLI share (`RoutineSettings`, `RoutineRecord`, `RoutineRun`, `RoutineView`, the log book's `LogEntry`), and pure rules such as `routineState` and `routineNameError`. `src/view/fixtures/routines.ts` holds made-up routines in every state.
+- `src/page/routines-editor.ts`: the routine editor, the buffer at `/routines/new` and `/routines/<machine>/<name>/edit` that starts a routine or saves its changes (ROUTINES.org, D85), with its state in `routines-editor-state.ts` and its look in `routines-editor.css`. Its keys are `ROUTINE_EDITOR` in `keys.ts`, and `newRoutineAddress` and `editRoutineAddress` in `src/view/routines.ts` build its addresses. The short questions (rename, move, remove, allow, the correction, and the trigger's acts) stay in the palette (`routines-prompts.ts`).
 - `src/runner/skills/routine/SKILL.md`: what a run does and how it ends. A run's first prompt holds its text, and no plugin lists it. `ama skill routine` prints it.
 - `src/runner/skills/keeper/SKILL.md`: how a keeper builds and fixes a routine. The keeper's first prompt has it read with `ama skill keeper`.
 - `src/runner/units.ts`: a routine's listener unit, `ama-listen-<session>_<routine>` (`ensureListener`, `stopListener`).
