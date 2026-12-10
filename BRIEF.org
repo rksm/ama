@@ -247,7 +247,7 @@ Robert confirmed these defaults for Ama, the desktop app, on 2026-12-01:
 The meta agent ~ama-rosy-iguana-guj6d~ made these picks for agent waits on 2026-12-08, which Robert saw and may overrule:
 
 - A run of a routine cannot set an agent wait, since the tick runs a wait's check outside every sandbox. A run that needs a wait uses a once routine.
-- A wait's check runs in the agent's folder and may take 60 s, as a watch script may.
+- A wait's check runs in the agent's folder and may take 60 s, as a trigger script may.
 - An agent may have several waits.
 
 * Features
@@ -3345,7 +3345,7 @@ The page (=src/page/stats.ts=) does all the counting, so a filter asks the serve
   - "Routine cost" opens into columns stacked by routine, with splits by routine, by kind of call, by model, and by machine. A model without a price counts nothing, and the section's last row names it.
   - "Runs" opens into columns stacked by how a run ended: done, quiet, needs-you, failed, unknown, or still open.
   - "Failed runs" (failed or unknown, less is better), with its share of all runs under it.
-  - "Failed checks": the checks of the routines' watch scripts that failed.
+  - "Failed checks": the checks of the routines' trigger scripts that failed.
   - "Cost per run" and "Time per run", medians. A run's time leaves out how long it waited for Robert's answer.
   - Facts: "Quiet runs" (the share of runs that ended with nothing to say), "Events to runs" (the events found, how many passed the gate, and the runs), "Runs that waited for you" (the questions, how long a run waited for Robert's answers in the median, and the runs that wait now, also those that started before the range; the tick records the wait only since 2026-12-07), "Corrections" (results marked wrong and changes undone), and "Messages" (sent, kept for the digest, and not sent).
 - "Routines in this span" lists each routine with its machine, a link to its page, its state, its runs in the range with a bar by how they ended, its failed checks, its new events, its cost in the range and since its start, its cost per run, and its last run, the costliest in the range first. RET on a row opens the routine's page.
