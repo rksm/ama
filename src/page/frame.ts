@@ -140,7 +140,7 @@ import {
   windmove,
   windows,
 } from "./layout.ts";
-import { openOverview } from "./main.ts";
+import { openOverview, overviewRows } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { captureNote, findNote, noteAddress } from "./note-commands.ts";
 import { openNotes } from "./notes.ts";
@@ -708,6 +708,7 @@ function sendMarks(): void {
   const next = tabMarks(
     windows(layout).map((window) => window.address),
     store.targets,
+    overviewRows,
   );
   if (
     lastMarks &&
@@ -940,6 +941,8 @@ export function setAddress(root: HTMLElement, address: string): void {
   }));
   // Not render: a buffer may call it while it mounts, inside render.
   saveLayout();
+  // The overview's address holds its filters, which choose the agents that it marks.
+  sendMarks();
 }
 
 /**

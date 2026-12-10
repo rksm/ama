@@ -381,8 +381,9 @@ test("without the bridge, app-only keys stay with the browser and the palette sa
 });
 
 test("the frame sends saved after saveLayout, marks when counts change, and writes ama-reload on snapshot", async () => {
+  // The overview lists only done agents, and none is done: it marks nothing.
   await withNewDocScript(BRIDGE_SCRIPT, async () => {
-    await load(base);
+    await load(`${base}?show=done`);
     await until(
       `window.__appCalls.some((c) => c.command === "marks" && c.args.unread === 0 && c.args.blocked === 0)`,
     );
@@ -403,10 +404,9 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   await until(`document.querySelectorAll(".windows > .window").length === 2`);
   expect(await countSaved()).toBeGreaterThan(savedBefore);
 
-  // Showing the blocked agent updates marks to { unread: 0, blocked: 1, working: 0 }.
-  await js(
-    `document.querySelector('a[href="${agentAddress(agents.blocked)}"]').click()`,
-  );
+  // The active window's overview turns to the filter "all", which lists
+  // blocked-b: marks follow the filter to { unread: 0, blocked: 1, working: 0 }.
+  await press("1");
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.blocked === 1`,
   );
@@ -416,12 +416,19 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
     working: 0,
   });
 
+  // Showing the blocked agent in that window counts it once more, so marks stay.
+  const marksBeforeShow = (await marksHistory()).length;
+  await js(
+    `document.querySelector('a[href="${agentAddress(agents.blocked)}"]').click()`,
+  );
+
   // Splitting again onto the same blocked agent does not double-count or resend marks.
   // Leave the question form first so its 1-9 option picker does not take "3".
   await until(
     `document.querySelector('.window.active .buffer .question-page') !== null`,
   );
   await press("ESC");
+  expect((await marksHistory()).length).toBe(marksBeforeShow);
   const marksCountBeforeDup = (await marksHistory()).length;
   await press("C-x 3");
   await until(`document.querySelectorAll(".windows > .window").length === 3`);
@@ -471,6 +478,17 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   expect(snapshot?.parts.windows).toBeTruthy();
   expect(snapshot?.parts.places).toBeTruthy();
 
+  // The filter "all" lists blocked-b, whose blocked mark the overview adds.
+  await press("1");
+  await until(
+    `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.blocked === 1`,
+  );
+  expect((await marksHistory()).at(-1)).toEqual({
+    unread: 0,
+    blocked: 1,
+    working: 0,
+  });
+
   // Show open-a in the other window while the overview stays active, then make
   // open-a finish a turn so it becomes unread: marks reports unread: 1.
   await js(
@@ -484,7 +502,7 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   );
   expect((await marksHistory()).at(-1)).toEqual({
     unread: 1,
-    blocked: 0,
+    blocked: 1,
     working: 0,
   });
 
@@ -495,7 +513,7 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   );
   expect((await marksHistory()).at(-1)).toEqual({
     unread: 0,
-    blocked: 0,
+    blocked: 1,
     working: 0,
   });
 });
