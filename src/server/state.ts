@@ -17,6 +17,7 @@ import type { HealthIssue } from "../shared/status.ts";
 import type { OrgChangeJson } from "../view/org.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
 import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
+import { isKeeperId } from "../view/routines.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
@@ -1227,7 +1228,7 @@ export class Store {
    * The labels of config.yaml's rules, and the store's own (OWN_LABELS):
    * worker for an agent that another agent started, which the page lists
    * only with the sub-agents, ama for a meta agent, which "Start meta agent"
-   * starts with the profile meta (meta.ts), and scratch for an agent whose
+   * starts with the profile meta (meta.ts), and for a routine's keeper, and scratch for an agent whose
    * folder is under scratch-dir, where "Start scratch agent" starts one
    * (scratch.ts).
    */
@@ -1243,7 +1244,8 @@ export class Store {
     );
     // A worker that a meta agent started has its profile, and is none.
     if (record.runner.parent !== null) labels.push("worker");
-    else if (isMetaProfile(record.runner.profile)) labels.push("ama");
+    else if (isMetaProfile(record.runner.profile) || isKeeperId(record.id))
+      labels.push("ama");
     return [...new Set(labels)].sort();
   }
 

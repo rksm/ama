@@ -600,7 +600,7 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
   expect(labels()).toEqual(["", ""]);
 });
 
-test("a meta agent carries the label ama and a worker the label worker, besides the labels of the rules", () => {
+test("a meta agent and a routine's keeper carry the label ama, a worker the label worker, besides the labels of the rules", () => {
   const { store } = storeWithLog();
   store.setConfig(
     {
@@ -632,8 +632,12 @@ test("a meta agent carries the label ama and a worker the label worker, besides 
       // A worker that the meta agent started, with its profile and folder.
       agent("w1:p3", { cwd: "/src/ama.meta-x", runner: runner("meta", "p1") }),
       agent("w1:p4", { cwd: "/scratch/p4", runner: runner("claude") }),
+      agent("mail-keeper", { cwd: "/r/mail", runner: runner("claude") }),
+      agent("mail-r1", { cwd: "/r/mail", runner: runner("claude") }),
     ],
   });
+  expect(store.agent("local", "mail-keeper")?.ruleLabels).toEqual(["ama"]);
+  expect(store.agent("local", "mail-r1")?.ruleLabels).toEqual([]);
   expect(store.agent("local", "w1:p4")?.ruleLabels).toEqual(["scratch"]);
   expect(store.agent("local", "w1:p1")?.ruleLabels).toEqual(["ama", "dev"]);
   expect(store.agent("local", "w1:p2")?.ruleLabels).toEqual(["dev"]);

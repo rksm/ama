@@ -1455,6 +1455,11 @@ export function keeperId(routine: string): string {
   return `${routine}-keeper`;
 }
 
+/** Whether an agent's ID is a routine's keeper's (keeperId). */
+export function isKeeperId(id: string): boolean {
+  return id.endsWith(keeperId(""));
+}
+
 /** The day of a time, as YYYY-MM-DD in the local time zone. */
 export function dayOf(time: number): string {
   const d = new Date(time);
