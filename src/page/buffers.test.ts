@@ -572,17 +572,22 @@ describe("tabMarks", () => {
     ],
   ]);
 
+  /** The overview's list (main.ts, overviewRows), which these tests do not need. */
+  const none = () => [];
+
   test("counts distinct unread, blocked, and working agents among the shown buffers", () => {
     expect(
       tabMarks(
-        ["/", "/closed", "/stats", "/quota", "/closed/storm/c1"],
+        ["/closed", "/stats", "/quota", "/closed/storm/c1"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
       tabMarks(
         ["/agents/storm/u", "/agents/storm/b", "/agents/storm/w"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 1, blocked: 1, working: 1 });
     // Two splits on the same agent, by label and ID, or with its subagent, count once.
@@ -596,6 +601,7 @@ describe("tabMarks", () => {
           "/agents/storm/b#block=1.0.a",
         ],
         targets,
+        none,
       ),
     ).toEqual({ unread: 1, blocked: 1, working: 0 });
   });
@@ -605,10 +611,43 @@ describe("tabMarks", () => {
       tabMarks(
         ["/agents/storm/s", "/agents/storm/m", "/agents/storm/i"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
-      tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
+      tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets, none),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
+  });
+
+  test("an overview window adds the unread and blocked agents of its filtered list, not its working ones", () => {
+    const local = targets.get("local");
+    if (!local) throw new Error("no machine local");
+    const listed = (address: string) =>
+      address === "/?show=all"
+        ? ["u", "b", "w"].flatMap((id) => {
+            const agent = local.agents.get(id);
+            return agent ? [{ target: local.info, agent }] : [];
+          })
+        : [];
+    expect(tabMarks(["/?show=all"], targets, listed)).toEqual({
+      unread: 1,
+      blocked: 1,
+      working: 0,
+    });
+    // An agent both listed and shown in a conversation window counts once,
+    // and the window counts it as working.
+    expect(
+      tabMarks(
+        ["/?show=all", "/agents/storm/u", "/agents/storm/w"],
+        targets,
+        listed,
+      ),
+    ).toEqual({ unread: 1, blocked: 1, working: 1 });
+    // An overview whose filters list no agent marks nothing.
+    expect(tabMarks(["/?show=done"], targets, listed)).toEqual({
+      unread: 0,
+      blocked: 0,
+      working: 0,
+    });
   });
 });

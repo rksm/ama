@@ -127,6 +127,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-09 Wed], once, in the full ~just keys~ run on =live= at 16a48c5 (715 of 717 passed), at a load of about 2: after the mouse moved onto the block, the button was still hidden (line 3996). Run alone with ~-t~ it failed the same way, as it needs the file's earlier checks; the whole file passed right after, 103 of 103. The commits under test changed only the routines pages and the runner's keepers.
+- Seen :: [2026-12-10 Thu], once more, in the full ~just keys~ run on =live= at 8dac2c1e (729 of 730 passed), at a load of about 2.5. Here the clipboard never held the code: it timed out waiting for =navigator.clipboard.readText()= to give "just test\njust check". Run alone with ~-t~ it failed the same way, also at 7c0c4dc5 without the commits under test, and the whole file passed right after, 103 of 103. The commits under test changed the start commands and the prompt box's =RET=.
 
 ** "each window steps through its own buffers with C-x ←, C-x →, Back, and Forward, and the address bar follows the active window"
 

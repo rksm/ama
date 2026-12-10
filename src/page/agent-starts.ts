@@ -1,4 +1,5 @@
-// "Start meta agent" and "Start scratch agent" in the palette of every page.
+// agent-start-meta and agent-start-scratch, window commands of every page
+// (keys.ts, WINDOWS), which the frame runs.
 // The server starts a meta agent on this machine in a worktree of
 // config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), and a
 // scratch agent on the picked machine (or this machine when there is only one)
@@ -13,88 +14,90 @@ import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
 import { postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
-import { openPalette, type PaletteEntry } from "./palette.ts";
+import { openPalette } from "./palette.ts";
 import { store } from "./store.ts";
 
 /**
- * The palette's entries: "Start meta agent" while config.yaml names a
- * meta-repo, and "Start scratch agent". A failure shows in `notice`, the
- * calling page's. After the view's `signal` aborted, the window stays where
- * it went.
+ * agent-start-meta: starts a meta agent, after a palette of the meta profiles
+ * when config.yaml has more than one. Needs config.yaml's meta-repo.
+ * `root` is the root of the page whose window shows the new agent, and
+ * after `signal` aborted, the window stays where it went.
  */
-export function agentStartEntries(
-  root: HTMLElement,
-  notice: (text: string) => void,
-  signal: AbortSignal,
-): PaletteEntry[] {
+export function startMetaAgent(root: HTMLElement, signal?: AbortSignal): void {
   const config = store.config;
-  if (!config) return [];
-  const start = (kind: string, url: string, body: object) =>
-    void startAgent(root, notice, signal, kind, url, body);
+  if (!config) return;
+  if (!config.metaRepo) {
+    echo("A meta agent needs meta-repo in config.yaml");
+    return;
+  }
   const startMeta = (profile: string) =>
-    start("a meta agent", "/api/meta-agents", {
+    void startAgent(root, signal, "a meta agent", "/api/meta-agents", {
       id: agentId("", { meta: true }),
       workspaceId: randomId(),
       profile,
     });
   const metas = metaProfileNames(config);
-  const meta: PaletteEntry = {
-    label: "agent-start-meta",
-    doc: "Start meta agent",
-    section: "Agents",
-    run: () => {
-      if (metas.length <= 1) {
-        startMeta(metas[0] ?? META_PROFILE);
-        return;
-      }
-      openPalette(
-        metas.map((profile) => ({
-          label: profile,
-          aside: config.profiles[profile]?.harness,
-          run: () => startMeta(profile),
-        })),
-        "Start a meta agent with the profile",
-        { signal },
-      );
-    },
-  };
-  const pickScratchProfile = (machine?: string) =>
+  if (metas.length <= 1) {
+    startMeta(metas[0] ?? META_PROFILE);
+    return;
+  }
+  openPalette(
+    metas.map((profile) => ({
+      label: profile,
+      aside: config.profiles[profile]?.harness,
+      run: () => startMeta(profile),
+    })),
+    "Start a meta agent with the profile",
+    { signal },
+  );
+}
+
+/**
+ * agent-start-scratch: starts a scratch agent after palettes of the machine
+ * (when there is more than one) and the profile. `root` and `signal` as for
+ * startMetaAgent.
+ */
+export function startScratchAgent(
+  root: HTMLElement,
+  signal?: AbortSignal,
+): void {
+  const config = store.config;
+  if (!config) return;
+  const pickProfile = (machine?: string) =>
     openPalette(
       profileNames(config).map((profile) => ({
         label: profile,
         run: () =>
-          start("a scratch agent", "/api/scratch-agents", {
-            id: agentId("scratch"),
-            workspaceId: randomId(),
-            profile,
-            ...(machine ? { machine } : {}),
-          }),
+          void startAgent(
+            root,
+            signal,
+            "a scratch agent",
+            "/api/scratch-agents",
+            {
+              id: agentId("scratch"),
+              workspaceId: randomId(),
+              profile,
+              ...(machine ? { machine } : {}),
+            },
+          ),
       })),
       "Start a scratch agent with the profile",
       { signal },
     );
-  const scratch: PaletteEntry = {
-    label: "agent-start-scratch",
-    doc: "Start scratch agent",
-    section: "Agents",
-    run: () => {
-      const machines = [...store.targets.values()].map((t) => t.info);
-      if (machines.length <= 1) {
-        pickScratchProfile();
-        return;
-      }
-      openPalette(
-        machines.map((m) => ({
-          label: m.label,
-          aside: m.status === "online" ? undefined : m.status,
-          run: () => pickScratchProfile(m.id),
-        })),
-        "Start a scratch agent on the machine",
-        { signal },
-      );
-    },
-  };
-  return config.metaRepo ? [meta, scratch] : [scratch];
+  const machines = [...store.targets.values()].map((t) => t.info);
+  if (machines.length <= 1) {
+    pickProfile();
+    return;
+  }
+  openPalette(
+    machines.map((m) => ({
+      label: m.label,
+      aside: m.status === "online" ? undefined : m.status,
+      run: () => pickProfile(m.id),
+    })),
+    "Start a scratch agent on the machine",
+    { signal },
+  );
 }
 
 /** The meta profiles of config.yaml, `meta` first, then the others in config order. */
@@ -113,8 +116,7 @@ function profileNames({ profiles, defaultAgent }: Config): string[] {
 
 async function startAgent(
   root: HTMLElement,
-  notice: (text: string) => void,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   kind: string,
   url: string,
   body: object,
@@ -132,9 +134,8 @@ async function startAgent(
     );
     // The hash tells the page that the agent is new, so its prompt box takes
     // the focus (conversation.ts).
-    if (conversation && !signal.aborted) go(root, `${conversation}#started`);
+    if (conversation && !signal?.aborted) go(root, `${conversation}#started`);
   } catch (err) {
-    echo("", false, signal);
-    notice(`Starting ${kind} failed: ${errorMessage(err)}`);
+    echo(`Starting ${kind} failed: ${errorMessage(err)}`, true, signal);
   }
 }

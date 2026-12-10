@@ -11,6 +11,7 @@ import {
   conversationAddress,
   findMachine,
   isUnread,
+  type Row,
   statusOf,
 } from "../view/view.ts";
 import { logSpecOfBufferPath } from "./agent-links.ts";
@@ -521,35 +522,46 @@ export function closedBuffers(
 }
 
 /**
- * Counts the distinct unread and blocked open agents among the buffers that a
- * tab's windows show, reading status and unread from the store as the overview
- * does (BRIEF.org, "Tabs and the strip"). A subagent window counts its parent
- * agent, and workers hidden while "Show sub-agents" is off are absent from the
- * store, as on the overview.
+ * Counts the distinct unread, blocked, and working open agents that a tab's
+ * windows show, reading status and unread from the store as the overview
+ * does (BRIEF.org, "Tabs and the strip"). A conversation window shows its
+ * agent, and a subagent window its parent agent. An overview window shows
+ * the agents that `listed` gives for its address, those that pass its
+ * filters, of which only the unread and blocked ones count: its working
+ * agents would mark nearly every tab. Workers hidden while "Show sub-agents"
+ * is off are absent from the store, as on the overview.
  */
 export function tabMarks(
   addresses: readonly string[],
   targets: StoreTargets,
+  listed: (address: string) => readonly Pick<Row, "target" | "agent">[],
 ): TabMarks {
   const infos = [...targets.values()].map((t) => t.info);
-  const seen = new Set<string>();
-  let unread = 0;
-  let blocked = 0;
-  let working = 0;
+  const unread = new Set<string>();
+  const blocked = new Set<string>();
+  const working = new Set<string>();
+  const mark = (target: string, agent: AgentView, countWorking: boolean) => {
+    const key = `${target}\0${agent.record.id}`;
+    if (isUnread(agent)) unread.add(key);
+    const status = statusOf(agent);
+    if (status === "blocked") blocked.add(key);
+    if (countWorking && status === "working") working.add(key);
+  };
   for (const address of addresses) {
+    if (bufferKind(bufferOf(address)) === "overview") {
+      for (const row of listed(address)) mark(row.target.id, row.agent, false);
+      continue;
+    }
     const ref = conversationAgent(address);
     if (!ref) continue;
     const machine = findMachine(infos, ref.machine);
     if (!machine) continue;
     const agent = targets.get(machine.id)?.agents.get(ref.id);
-    if (!agent) continue;
-    const key = `${machine.id}\0${agent.record.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (isUnread(agent)) unread += 1;
-    const status = statusOf(agent);
-    if (status === "blocked") blocked += 1;
-    if (status === "working") working += 1;
+    if (agent) mark(machine.id, agent, true);
   }
-  return { unread, blocked, working };
+  return {
+    unread: unread.size,
+    blocked: blocked.size,
+    working: working.size,
+  };
 }

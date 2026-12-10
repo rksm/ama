@@ -82,6 +82,7 @@ import {
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
+import { startMetaAgent, startScratchAgent } from "./agent-starts.ts";
 import { appBridge } from "./app-bridge.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
@@ -140,7 +141,7 @@ import {
   windmove,
   windows,
 } from "./layout.ts";
-import { openOverview } from "./main.ts";
+import { openOverview, overviewRows } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { captureNote, findNote, noteAddress } from "./note-commands.ts";
 import { openNotes } from "./notes.ts";
@@ -708,6 +709,7 @@ function sendMarks(): void {
   const next = tabMarks(
     windows(layout).map((window) => window.address),
     store.targets,
+    overviewRows,
   );
   if (
     lastMarks &&
@@ -940,6 +942,8 @@ export function setAddress(root: HTMLElement, address: string): void {
   }));
   // Not render: a buffer may call it while it mounts, inside render.
   saveLayout();
+  // The overview's address holds its filters, which choose the agents that it marks.
+  sendMarks();
 }
 
 /**
@@ -1208,6 +1212,15 @@ const BUFFER_COMMANDS: Partial<
   "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
+  // The new agent's conversation shows in the active window.
+  "agent-start-meta": () => {
+    const buffer = shown.get(active);
+    if (buffer) startMetaAgent(buffer.root, buffer.unmount.signal);
+  },
+  "agent-start-scratch": () => {
+    const buffer = shown.get(active);
+    if (buffer) startScratchAgent(buffer.root, buffer.unmount.signal);
+  },
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
   "winner-redo": winnerRedo,

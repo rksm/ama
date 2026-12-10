@@ -690,6 +690,8 @@ keys:
     edit-config: []
     edit-snippet: []
     reset-stale-age: []
+    agent-start-meta: []
+    agent-start-scratch: []
     split-window-right: [C-x 3]
     split-window-below: [C-x 2]
     delete-window: [C-x 0]
