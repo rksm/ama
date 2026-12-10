@@ -112,13 +112,38 @@
   .re-pill.dirty {
     border-color: var(--progress);
   }
-  .re-pill:focus-within {
+  .re-pill.re-bad {
+    border-color: var(--blocked);
+  }
+  .re-pill:focus-within,
+  .re-pill:focus {
     outline: 2px solid var(--focus);
     outline-offset: -1px;
+  }
+  .re-pill.re-menu-btn {
+    cursor: pointer;
+  }
+  .re-pill.re-menu-btn:hover,
+  .re-pill.re-menu-btn[aria-expanded="true"] {
+    background: var(--sel);
   }
   .re-k {
     color: var(--dim);
     font-size: 11.5px;
+  }
+  .re-v {
+    max-width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .re-placeholder {
+    color: var(--dim);
+  }
+  .re-caret {
+    color: var(--dim);
+    font-size: 11px;
+    margin-left: 1px;
   }
   .re-pill :is(select, input) {
     padding: 0;
@@ -234,6 +259,25 @@
     background: var(--bg);
     border: 1px solid var(--edge);
     border-radius: 3px;
+  }
+  .re-select.re-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .re-select.re-menu-btn:hover:not(:disabled),
+  .re-select.re-menu-btn[aria-expanded="true"] {
+    background: var(--sel);
+  }
+  .re-select.re-menu-btn:disabled {
+    color: var(--dim);
+    cursor: default;
+  }
+  .re-model-btn {
+    min-width: 16ch;
+    justify-content: space-between;
   }
   :is(.re-input, .re-select):focus {
     outline: 2px solid var(--focus);

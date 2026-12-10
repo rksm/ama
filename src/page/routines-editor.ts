@@ -31,6 +31,7 @@ import type { RoutinesJson } from "../server/routines.ts";
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  editRoutineAddress,
   NO_WORKSPACE,
   type RoutineLimit,
   type RoutineView,
@@ -38,6 +39,7 @@ import {
   routineKey,
   type TidySetting,
   workspaceOf,
+  workspaceProblem,
 } from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
 import { createTextEditor, getJson, postJson } from "./agent-panel.ts";
@@ -55,6 +57,7 @@ import {
 import { ACCEPT_BUTTON, esc } from "./html.ts";
 import { echo, registerKeys } from "./keyboard.ts";
 import { COPILOT, type PrefixArg, ROUTINE_EDITOR } from "./keys.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { routineOf, talkToKeeper, tidyNow } from "./routines-actions.ts";
 import {
   addHosts,
@@ -225,6 +228,7 @@ const context = (): CompileContext => ({
     store.routines.routines.some(
       (r) => r.machine === machine && r.name === name,
     ),
+  machineStatus: (machine) => store.targets.get(machine)?.info.status,
 });
 
 /**
@@ -241,9 +245,13 @@ function restore(key: string, mode: "new" | "edit", saved: unknown): void {
   const d = entry.draft;
   if (d?.mode !== mode || !d.schedule || !d.limits || entry.keep === undefined)
     return;
+  const keep = entry.keep
+    ? { ...entry.keep, machine: entry.keep.machine ?? d.machine }
+    : null;
   drafts.set(key, {
-    ...entryOfDraft(d, entry.keep),
+    ...entryOfDraft(d, keep),
     ...entry,
+    keep,
     draft: { ...d, hostText: d.hostText ?? "" },
     rev: entry.rev ?? (entry.touched ? 1 : 0),
     addingTrigger: entry.addingTrigger ?? d.triggerHint.trim() !== "",
@@ -316,7 +324,7 @@ interface ViewHooks {
   /** Draws the view from the draft, as after an edit in any view of it. */
   render(): void;
   /** Goes to `to` or back, as after a start, a save, or a drop in another view. */
-  leave(to?: string): void;
+  leave(to?: string, redirect?: { from: string; to: string }): void;
   /** Whether this view sits in the active window. */
   active(): boolean;
 }
@@ -451,6 +459,7 @@ const MARKUP = `
   <div class="re-notice" data-out="notice"></div>
   <div class="re-headbox"></div>
   <div class="re-error" data-out="err-head"></div>
+  <div data-out="move-note"></div>
   <section class="re-props">
     <div class="re-props-head">
       <span>Properties</span>
@@ -475,15 +484,14 @@ const MARKUP = `
     <button type="button" class="re-secondary" data-command="drop-routine"><span data-out="drop-label"></span> <kbd data-key="drop-routine"></kbd></button>
     <button type="button" class="re-primary" data-command="commit-routine"><span data-out="commit-label"></span> <kbd data-key="commit-routine"></kbd></button>
   </span>
-</footer>
-<div class="re-lists" data-out="lists" hidden></div>`;
+</footer>`;
 
 /** The problems that show before he tried to start or save: not those of what he has not written yet. */
 const QUIET_UNTIL_TRIED = new Set(["task", "trigger"]);
 
 /** The row whose error line shows a problem. */
 const errorPlace = (p: Problem): string =>
-  p.focus === "name" || p.focus === "workspace"
+  p.focus === "name" || p.focus === "workspace" || p.focus === "machine"
     ? "err-head"
     : p.focus === "by"
       ? "err-when"
@@ -508,7 +516,6 @@ function editorView(
   if (!editing && start.address.hash) setAddress(root, start.address.pathname);
   root.classList.add("routine-editor");
   root.innerHTML = MARKUP;
-  const id = `re-${crypto.randomUUID()}`;
   const headBox = root.querySelector(".re-headbox") as HTMLElement;
   const rowsBox = root.querySelector(".re-rows") as HTMLElement;
   const taskHost = root.querySelector(".task-editor") as HTMLElement;
@@ -524,6 +531,11 @@ function editorView(
   const lastFieldValues = new Map<string, string>();
   /** Editing a routine with a trigger: whether the row asks its yes to remove it. */
   let confirmingRemove = false;
+  /** Whether the workspace or model picker currently shows a text field for a new/custom entry. */
+  let typingWorkspace = false;
+  let workspaceBeforeTyping = "";
+  let typingModel = false;
+  let modelBeforeTyping: string | null = null;
 
   /** The view's draft, which a new routine's view makes and an edit's makes from the routine. */
   function entryOf(): Entry | undefined {
@@ -630,6 +642,8 @@ function editorView(
     { signal },
   );
   signal.addEventListener("abort", () => {
+    const anchor = menuAnchor();
+    if (anchor && root.contains(anchor)) closeMenu(false);
     text.reset();
     text.destroy();
   });
@@ -672,13 +686,15 @@ function editorView(
   }
 
   function headHtml(d: EditorDraft): string {
-    const machines = machinesOf();
-    if (!machines.includes(d.machine)) machines.unshift(d.machine);
+    const ws = d.workspace.trim();
+    const wsControl = typingWorkspace
+      ? `<label class="re-pill" data-section="workspace" data-dirty="workspace"><i class="re-pip"></i><span class="re-k">workspace</span><input data-field="workspace" placeholder="new workspace" spellcheck="false" autocomplete="off"></label>`
+      : `<button type="button" class="re-pill re-menu-btn" data-act="pick-workspace" data-field="workspace" value="${esc(d.workspace)}" data-section="workspace" data-dirty="workspace" aria-label="Workspace" aria-haspopup="menu" aria-expanded="false"><i class="re-pip"></i><span class="re-k">workspace</span><span class="re-v${ws ? "" : " re-placeholder"}">${esc(ws || "none")}</span><span class="re-caret" aria-hidden="true">▾</span></button>`;
     return `<div class="re-head" data-row="head">
   <input class="re-name" data-field="name" aria-label="The routine's name" spellcheck="false" autocomplete="off"${editing ? " readonly" : ""}>
   <span class="re-pills">
-    <label class="re-pill"><span class="re-k">machine</span><select data-field="machine"${editing ? " disabled" : ""}>${machines.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}</select></label>
-    <label class="re-pill" data-section="workspace" data-dirty="workspace"><i class="re-pip"></i><span class="re-k">workspace</span><input data-field="workspace" list="${id}-ws" placeholder="none" spellcheck="false" autocomplete="off"></label>
+    <button type="button" class="re-pill re-menu-btn" data-act="pick-machine" data-field="machine" value="${esc(d.machine)}" data-section="machine" data-dirty="machine" aria-label="Machine" aria-haspopup="menu" aria-expanded="false"><i class="re-pip"></i><span class="re-k">machine</span><span class="re-v">${esc(d.machine || "—")}</span><span class="re-caret" aria-hidden="true">▾</span></button>
+    ${wsControl}
   </span>
 </div>`;
   }
@@ -816,9 +832,7 @@ function editorView(
 
   function runsRow(d: EditorDraft, lists: ApproverModels): string {
     const profiles = profilesOf();
-    const keys = profileKeys(profiles);
     const shown = d.profile ?? "routine";
-    if (!keys.includes(shown)) keys.push(shown);
     const harness = harnessOf(d.profile, profiles);
     const efforts = [
       ...new Set([
@@ -829,10 +843,13 @@ function editorView(
         ...(d.effort ? [d.effort] : []),
       ]),
     ];
+    const modelControl = typingModel
+      ? `<input class="re-input re-model" data-field="model" placeholder="its own model" aria-label="Model" spellcheck="false" autocomplete="off">`
+      : `<button type="button" class="re-select re-menu-btn re-model-btn" data-act="pick-model" data-field="model" value="${esc(d.model ?? "")}" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span class="re-v${d.model ? "" : " re-placeholder"}">${esc(d.model || "its own model")}</span><span class="re-caret" aria-hidden="true">▾</span></button>`;
     return row(
       "runs-on",
       "runs on",
-      `<div class="re-line"><select class="re-select" data-field="profile" aria-label="Profile">${keys.map((k) => `<option value="${esc(k)}">${esc(profileLabel(k))}</option>`).join("")}</select><input class="re-input re-model" data-field="model" list="${id}-models" placeholder="its own model" aria-label="Model" spellcheck="false" autocomplete="off">${seg(
+      `<div class="re-line"><button type="button" class="re-select re-menu-btn" data-act="pick-profile" data-field="profile" value="${esc(shown)}" aria-label="Profile" aria-haspopup="menu" aria-expanded="false"><span class="re-v">${esc(profileLabel(shown))}</span><span class="re-caret" aria-hidden="true">▾</span></button>${modelControl}${seg(
         "effort",
         [["", "own"], ...efforts.map((e): [string, string] => [e, e])],
         d.effort ?? "",
@@ -902,12 +919,6 @@ function editorView(
       ? `<div class="re-dim">These switches are ama's record of a routine that is on: they wait until it is.</div>`
       : "";
     const tidy = tidyKey(d.tidy.schedule);
-    const tidies = TIDY_PICKS.some(([k]) => k === tidy)
-      ? TIDY_PICKS
-      : [
-          ...TIDY_PICKS,
-          [tidy, tidySchedule(d.tidy.schedule)] as [string, string],
-        ];
     const rows: [string, string][] = [
       toggle,
       [
@@ -931,7 +942,7 @@ function editorView(
         row(
           "memory",
           "memory",
-          `<div class="re-line"><select class="re-select" data-field="tidy" aria-label="When memory.md is tidied"${recordless ? " disabled" : ""}>${tidies.map(([k, words]) => `<option value="${esc(k)}">tidy ${esc(words)}</option>`).join("")}</select>${seg(
+          `<div class="re-line"><button type="button" class="re-select re-menu-btn" data-act="pick-tidy" data-field="tidy" value="${esc(tidy)}" aria-label="When memory.md is tidied" aria-haspopup="menu" aria-expanded="false"${recordless ? " disabled" : ""}><span class="re-v">tidy ${esc(tidySchedule(d.tidy.schedule))}</span><span class="re-caret" aria-hidden="true">▾</span></button>${seg(
             "tidy-mode",
             [
               ["auto", "Lands by itself"],
@@ -944,24 +955,17 @@ function editorView(
       ],
     ];
     if (editing) {
-      const choices = lists.flatMap((l) =>
-        l.models.flatMap((m) =>
-          (m.efforts.length ? m.efforts : ["medium"]).map((e) =>
-            approverKey({ model: m.id, effort: e }),
-          ),
-        ),
-      );
       const own = approverKey(d.approver);
-      if (own && !choices.includes(own)) choices.unshift(own);
       rows.push([
         "approver",
         row(
           "approver",
           "approver",
-          `<div class="re-line"><select class="re-select" data-field="approver" aria-label="The approver of its script changes"${recordless ? " disabled" : ""}><option value="">the machine's</option>${choices.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select><span class="re-dim">approves its script changes</span></div>${off}`,
+          `<div class="re-line"><button type="button" class="re-select re-menu-btn" data-act="pick-approver" data-field="approver" value="${esc(own)}" aria-label="The approver of its script changes" aria-haspopup="menu" aria-expanded="false"${recordless ? " disabled" : ""}><span class="re-v">${esc(own || "the machine's")}</span><span class="re-caret" aria-hidden="true">▾</span></button><span class="re-dim">approves its script changes</span></div>${off}`,
         ),
       ]);
     }
+    void lists;
     return rows;
   }
 
@@ -1100,9 +1104,9 @@ function editorView(
   function syncValues(d: EditorDraft, entry: Entry): void {
     const rebased = syncedRebase !== entry.rebaseRev;
     syncedRebase = entry.rebaseRev;
-    for (const el of root.querySelectorAll<
-      HTMLInputElement | HTMLSelectElement
-    >("[data-field]")) {
+    for (const el of root.querySelectorAll<HTMLElement>("[data-field]")) {
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement))
+        continue;
       const field = el.dataset.field ?? "";
       if (el instanceof HTMLInputElement && el.type === "checkbox") {
         const value = d.schedule.hasBy ? "1" : "0";
@@ -1152,7 +1156,9 @@ function editorView(
     out.title = editing ? `Edit ${esc(routine.name)}` : "New routine";
     out.status = entry.busy
       ? editing
-        ? "saving…"
+        ? entry.keep && d.machine !== entry.keep.machine
+          ? "moving…"
+          : "saving…"
         : "starting…"
       : editing
         ? changes.length
@@ -1165,18 +1171,10 @@ function editorView(
         : keeper
           ? "built by its keeper"
           : "turns on at once";
-    // The lists of the fields that complete.
+    if (editing && entry.keep && d.machine !== entry.keep.machine)
+      out["move-note"] =
+        `<div class="re-warn">Moves <b>${esc(routine.name)}</b> from <b>${esc(entry.keep.machine)}</b> to <b>${esc(d.machine)}</b> on Save: ${esc(d.machine)} tests its trigger script first; logins and tools stay on ${esc(entry.keep.machine)}, past runs stay there, and its keeper starts new on ${esc(d.machine)}.</div>`;
     const lists = listsOf(d);
-    const harness = harnessOf(d.profile, profilesOf());
-    out.lists = `<datalist id="${id}-ws">${[...workspaces()]
-      .filter(([w]) => w !== NO_WORKSPACE)
-      .map(
-        ([w, views]) =>
-          `<option value="${esc(w)}">${esc(workspaceWords(views))}</option>`,
-      )
-      .join(
-        "",
-      )}</datalist><datalist id="${id}-models">${(lists.find((l) => l.program === harness)?.models ?? []).map((m) => `<option value="${esc(m.id)}">${esc(m.model)}</option>`).join("")}</datalist>`;
     // The schedule: in words, its next times, and how often a day.
     const sum = c.schedule;
     if (sum.value) {
@@ -1297,6 +1295,11 @@ function editorView(
       (p) => entry.tried || !QUIET_UNTIL_TRIED.has(p.focus),
     );
     const focused = placeOfFocus();
+    const openAnchor = menuAnchor();
+    const openMenuAct =
+      openAnchor && root.contains(openAnchor)
+        ? (openAnchor.dataset.act ?? null)
+        : null;
     let moved = reconcile(headBox, [["head", headHtml(d)]]);
     moved =
       reconcile(
@@ -1357,7 +1360,15 @@ function editorView(
     root.inert = entry.busy;
     if (entry.busy && root.contains(document.activeElement))
       (document.activeElement as HTMLElement).blur();
-    if (moved) restoreFocus(focused);
+    if (openMenuAct) {
+      const btn = entry.busy
+        ? null
+        : root.querySelector<HTMLButtonElement>(
+            `[data-act="${CSS.escape(openMenuAct)}"]`,
+          );
+      if (btn && !btn.disabled) openPicker(openMenuAct, btn, entry, false);
+      else closeMenu(false);
+    } else if (moved) restoreFocus(focused);
     if (pendingFocus) {
       const target = pendingFocus;
       pendingFocus = null;
@@ -1371,7 +1382,7 @@ function editorView(
       if (written.get(el) === html) continue;
       el.innerHTML = html;
       written.set(el, html);
-      if (el.dataset.out !== "lists") el.hidden = html === "";
+      el.hidden = html === "";
     }
   }
 
@@ -1430,7 +1441,12 @@ function editorView(
   function goTo(section: string, at?: string): void {
     const entry = drafts.get(key);
     if (!entry) return;
-    if (entry.yaml && section !== "name" && section !== "workspace") {
+    if (
+      entry.yaml &&
+      section !== "name" &&
+      section !== "workspace" &&
+      section !== "machine"
+    ) {
       entry.yaml = false;
       renderAll();
     }
@@ -1587,6 +1603,261 @@ function editorView(
     }
   }
 
+  /** Opens ama's popover menu for a picker button; returns true if `name` is a picker. */
+  function openPicker(
+    name: string,
+    button: HTMLElement,
+    entry: Entry,
+    toggle = true,
+  ): boolean {
+    if (!name.startsWith("pick-")) return false;
+    if (toggle && menuAnchor() === button) {
+      closeMenu(true);
+      return true;
+    }
+    const d = entry.draft;
+    if (name === "pick-machine") {
+      const targets = [...store.targets.values()].map((t) => t.info);
+      if (d.machine && !targets.some((t) => t.label === d.machine))
+        targets.unshift({
+          label: d.machine,
+          status: "online",
+        } as (typeof targets)[number]);
+      const items: MenuItem[] = editing
+        ? targets.map((m) =>
+            m.label === routine.machine
+              ? {
+                  label: m.label,
+                  checked: d.machine === m.label,
+                  detail: "current machine",
+                  run: () => {
+                    d.machine = m.label;
+                    edited(entry);
+                  },
+                }
+              : m.status === "online"
+                ? {
+                    label: m.label,
+                    checked: d.machine === m.label,
+                    detail: "online · moves routine on Save",
+                    run: () => {
+                      d.machine = m.label;
+                      edited(entry);
+                    },
+                  }
+                : {
+                    label: m.label,
+                    checked: d.machine === m.label,
+                    disabled: true,
+                    detail: `${m.status} · needs the machine connected`,
+                    run: () => {},
+                  },
+          )
+        : targets.map((m) => ({
+            label: m.label,
+            checked: d.machine === m.label,
+            detail: m.status === "online" ? undefined : m.status,
+            run: () => {
+              d.machine = m.label;
+              edited(entry);
+            },
+          }));
+      showMenu(button, items, {
+        ...(editing && {
+          note:
+            targets.length > 1
+              ? "Moving runs the routine's trigger script once on the target machine first. Logins and tools do not move; its keeper starts new there."
+              : "The dashboard has no other machine.",
+        }),
+      });
+      return true;
+    }
+    if (name === "pick-workspace") {
+      const current = d.workspace.trim();
+      const none =
+        !current || current.toLowerCase() === NO_WORKSPACE.toLowerCase();
+      const existing = [...workspaces()]
+        .filter(([w]) => w !== NO_WORKSPACE)
+        .sort(([a], [b]) => a.localeCompare(b));
+      const items: MenuItem[] = [];
+      if (!none && !existing.some(([w]) => w === current))
+        items.push({
+          label: current,
+          detail: "new workspace",
+          checked: true,
+          run: () => {
+            d.workspace = current;
+            edited(entry);
+          },
+        });
+      for (const [w, views] of existing)
+        items.push({
+          label: w,
+          detail: workspaceWords(views),
+          checked: !none && current === w,
+          run: () => {
+            d.workspace = w;
+            edited(entry);
+          },
+        });
+      items.push({
+        label: NO_WORKSPACE,
+        className: items.length ? "part" : undefined,
+        checked: none,
+        run: () => {
+          d.workspace = "";
+          edited(entry);
+        },
+      });
+      items.push({
+        label: "New workspace…",
+        className: "part",
+        run: () => {
+          workspaceBeforeTyping = d.workspace;
+          typingWorkspace = true;
+          render();
+          focusField("workspace");
+        },
+      });
+      showMenu(button, items);
+      return true;
+    }
+    if (name === "pick-profile") {
+      const profiles = profilesOf();
+      const keys = profileKeys(profiles);
+      const shown = d.profile ?? "routine";
+      if (!keys.includes(shown)) keys.push(shown);
+      showMenu(
+        button,
+        keys.map((k) => ({
+          label: profileLabel(k),
+          detail: profileNote(k === "routine" ? null : k, profiles),
+          checked: shown === k,
+          run: () => {
+            setProfile(
+              d,
+              profileOfKey(k, entry.keep?.form.profile),
+              profilesOf(),
+              freshOf(),
+            );
+            edited(entry);
+          },
+        })),
+      );
+      return true;
+    }
+    if (name === "pick-model") {
+      const lists = listsOf(d);
+      const harness = harnessOf(d.profile, profilesOf());
+      const available = lists.find((l) => l.program === harness)?.models ?? [];
+      const current = d.model ?? "";
+      const items: MenuItem[] = [
+        {
+          label: "Profile's own model",
+          checked: current === "",
+          run: () => {
+            d.model = null;
+            edited(entry);
+          },
+        },
+        ...available.map((m) => ({
+          label: m.id,
+          detail: m.model !== m.id ? m.model : undefined,
+          checked: current === m.id,
+          run: () => {
+            d.model = m.id;
+            edited(entry);
+          },
+        })),
+      ];
+      if (current && !available.some((m) => m.id === current))
+        items.push({
+          label: current,
+          detail: "custom model",
+          checked: true,
+          run: () => {
+            d.model = current;
+            edited(entry);
+          },
+        });
+      items.push({
+        label: "Other model…",
+        className: "part",
+        run: () => {
+          modelBeforeTyping = d.model;
+          typingModel = true;
+          render();
+          focusField("model");
+        },
+      });
+      showMenu(button, items);
+      return true;
+    }
+    if (name === "pick-tidy") {
+      const tidy = tidyKey(d.tidy.schedule);
+      const tidies = TIDY_PICKS.some(([k]) => k === tidy)
+        ? TIDY_PICKS
+        : [
+            ...TIDY_PICKS,
+            [tidy, tidySchedule(d.tidy.schedule)] as [string, string],
+          ];
+      showMenu(
+        button,
+        tidies.map(([k, words]) => ({
+          label: `tidy ${words}`,
+          checked: tidy === k,
+          run: () => {
+            d.tidy.schedule = tidyOfKey(k);
+            edited(entry);
+          },
+        })),
+      );
+      return true;
+    }
+    if (name === "pick-approver") {
+      const lists = listsOf(d);
+      const own = approverKey(d.approver);
+      const items: MenuItem[] = [
+        {
+          label: "the machine's",
+          checked: own === "",
+          run: () => {
+            d.approver = null;
+            edited(entry);
+          },
+        },
+      ];
+      const listed = new Set<string>();
+      for (const l of lists)
+        for (const m of l.models)
+          for (const e of m.efforts.length ? m.efforts : ["medium"]) {
+            const c = approverKey({ model: m.id, effort: e });
+            listed.add(c);
+            items.push({
+              label: c,
+              section: l.program,
+              checked: own === c,
+              run: () => {
+                d.approver = approverOfKey(c);
+                edited(entry);
+              },
+            });
+          }
+      if (own && !listed.has(own))
+        items.splice(1, 0, {
+          label: own,
+          checked: true,
+          run: () => {
+            d.approver = approverOfKey(own);
+            edited(entry);
+          },
+        });
+      showMenu(button, items);
+      return true;
+    }
+    return false;
+  }
+
   /** The acts that leave the draft alone and go elsewhere. */
   function goOut(name: string): boolean {
     const view = routineOf(key);
@@ -1701,25 +1972,61 @@ function editorView(
     entry.busy = true;
     renderAll();
     // The posts go on when he leaves the editor: the save is his.
+    let target = machine;
+    if (keep.machine !== c.setup.machine)
+      echo(`Moving ${name} to ${c.setup.machine}…`, false, signal);
     try {
       for (const step of steps) {
         const json = await postJson<RoutinesJson>(
-          url(machine, name, step.action),
+          url(target, name, step.action),
           step.body,
         );
         apply({ type: "routines", routines: json });
+        if (step.action === "move") target = step.body.to;
       }
     } catch (err) {
       entry.busy = false;
       entry.refusal = `Could not save ${name}: ${errorMessage(err)}`;
+      if (target !== machine) {
+        // The move succeeded before a follow-up step failed: carry the draft to
+        // the routine's new machine so the editor keeps working there.
+        const movedKey = routineKey({ machine: target, name });
+        const movedView = routineOf(movedKey);
+        if (movedView?.form) {
+          const next = setupOf(movedView, movedView.form);
+          entry.draft = rebaseDraft(entry.draft, keep, next, new Date());
+          entry.keep = next;
+          entry.rebaseRev++;
+        } else {
+          entry.draft.machine = target;
+        }
+        drafts.delete(key);
+        drafts.set(movedKey, entry);
+        end(
+          editRoutineAddress({ machine: target, name }),
+          { text: entry.refusal, stay: true },
+          undefined,
+          true,
+        );
+        return;
+      }
       // What went through is the routine's now, and the rest stays his.
       rebaseOnStore(key);
       renderAll();
       return;
     }
-    finish(entry, rev, back(), {
-      text: `Changed ${name}: ${words.join(", ")}`,
-    });
+    const oldAddr = routineAddress({ machine, name });
+    const newAddr = routineAddress({ machine: target, name });
+    const redirect =
+      target !== machine ? { from: oldAddr, to: newAddr } : undefined;
+    const dest = back();
+    finish(
+      entry,
+      rev,
+      redirect && dest === redirect.from ? redirect.to : dest,
+      { text: `Changed ${name}: ${words.join(", ")}` },
+      redirect,
+    );
   }
 
   async function startNew(entry: Entry): Promise<void> {
@@ -1785,9 +2092,11 @@ function editorView(
     rev: number,
     to: string,
     announce?: { text: string; stay?: boolean },
+    redirect?: { from: string; to: string },
   ): void {
     entry.busy = false;
-    if (drafts.get(key) === entry && entry.rev === rev) end(to, announce);
+    if (drafts.get(key) === entry && entry.rev === rev)
+      end(to, announce, redirect);
     else {
       if (announce) echo(announce.text, announce.stay ?? false, signal);
       rebaseOnStore(key);
@@ -1796,20 +2105,26 @@ function editorView(
   }
 
   /** Drops the draft, and each view of it goes back; the primary view goes to `to`. */
-  function end(to = back(), announce?: { text: string; stay?: boolean }): void {
-    drafts.delete(key);
+  function end(
+    to = back(),
+    announce?: { text: string; stay?: boolean },
+    redirect?: { from: string; to: string },
+    keepDraft = false,
+  ): void {
+    if (!keepDraft) drafts.delete(key);
     const others = viewsOf(key).filter((v) => v !== hooks);
     if (!signal.aborted) {
       // Omit `signal`: `go()` synchronously aborts the leaving view's signal,
       // which would otherwise immediately clear a sticky `announce` warning.
       if (announce) echo(announce.text, announce.stay ?? false);
-      for (const view of others) view.leave();
+      for (const view of others) view.leave(undefined, redirect);
       go(root, to);
       return;
     }
     const primary = others.find((v) => v.active()) ?? others[0];
     if (primary && announce) echo(announce.text, announce.stay ?? false);
-    for (const view of others) view.leave(view === primary ? to : undefined);
+    for (const view of others)
+      view.leave(view === primary ? to : undefined, redirect);
   }
 
   /** Where q and a drop go: where the window came from, else the routine or the Ledger. */
@@ -1938,10 +2253,83 @@ function editorView(
     (e) => {
       const el = e.target as HTMLElement;
       const entry = drafts.get(key);
-      if (e.key !== "Enter" || !entry || entry.busy || !el.matches(HOST))
+      if (!entry || entry.busy) return;
+      if (
+        e.key === "ArrowDown" &&
+        el.matches(".re-menu-btn") &&
+        el.dataset.act
+      ) {
+        e.preventDefault();
+        openPicker(el.dataset.act, el, entry);
         return;
+      }
+      if (typingWorkspace && el.matches('input[data-field="workspace"]')) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const ws = entry.draft.workspace.trim();
+          const empty = !ws || ws.toLowerCase() === NO_WORKSPACE.toLowerCase();
+          if (empty || !workspaceProblem(ws)) {
+            if (empty) entry.draft.workspace = "";
+            typingWorkspace = false;
+            edited(entry);
+            root
+              .querySelector<HTMLElement>('[data-field="workspace"]')
+              ?.focus();
+          }
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          entry.draft.workspace = workspaceBeforeTyping;
+          typingWorkspace = false;
+          edited(entry);
+          root.querySelector<HTMLElement>('[data-field="workspace"]')?.focus();
+          return;
+        }
+      }
+      if (typingModel && el.matches('input[data-field="model"]')) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          typingModel = false;
+          render();
+          root.querySelector<HTMLElement>('[data-field="model"]')?.focus();
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          entry.draft.model = modelBeforeTyping;
+          typingModel = false;
+          edited(entry);
+          root.querySelector<HTMLElement>('[data-field="model"]')?.focus();
+          return;
+        }
+      }
+      if (e.key !== "Enter" || !el.matches(HOST)) return;
       e.preventDefault();
       addTypedHosts(entry, el as HTMLInputElement);
+    },
+    { signal },
+  );
+  root.addEventListener(
+    "focusout",
+    (e) => {
+      const el = e.target as HTMLElement;
+      const entry = drafts.get(key);
+      if (!entry || entry.busy) return;
+      if (typingWorkspace && el.matches('input[data-field="workspace"]')) {
+        const ws = entry.draft.workspace.trim();
+        const empty = !ws || ws.toLowerCase() === NO_WORKSPACE.toLowerCase();
+        if (empty || !workspaceProblem(ws)) {
+          if (empty) entry.draft.workspace = "";
+          typingWorkspace = false;
+          render();
+        }
+      } else if (typingModel && el.matches('input[data-field="model"]')) {
+        typingModel = false;
+        render();
+      }
     },
     { signal },
   );
@@ -1957,6 +2345,7 @@ function editorView(
       // the deadline from a pick, shows its new value.
       if (document.activeElement !== button)
         button.focus({ preventScroll: true });
+      if (openPicker(name, button, entry)) return;
       if (goOut(name)) return;
       const field = act(entry, name, button.dataset.arg ?? "");
       if (name === "view" || name === "more") renderAll();
@@ -2000,7 +2389,10 @@ function editorView(
     },
     activated: () => log?.activated(),
     render,
-    leave: (to?: string) => go(root, to ?? back()),
+    leave: (to?: string, redirect?: { from: string; to: string }) => {
+      const dest = to ?? back();
+      go(root, redirect && dest === redirect.from ? redirect.to : dest);
+    },
     active: () => inActiveWindow(root),
   };
   return hooks;

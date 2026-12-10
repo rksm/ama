@@ -57,6 +57,7 @@ const form = (over: Partial<RoutineForm> = {}): RoutineForm => ({
 });
 
 const setup = (over: Partial<EditorSetup> = {}): EditorSetup => ({
+  machine: "storm",
   form: form(),
   trial: false,
   soft: false,
@@ -744,4 +745,60 @@ test("rebaseSchedule keeps an unchecked deadline gone and adopts external deadli
   const d3 = draftOfSetup(dup, "storm", "hn");
   expect(d3.schedule.kind).toBe("cron");
   expect(diffSections(dup, compileDraft(d3, dup, ctx).setup)).toEqual([]);
+});
+
+test("changing machine while editing plans a move first, checks target status and conflicts, and survives rebase", () => {
+  const keep = setup({ machine: "agent-1" });
+  const d = draftOfSetup(keep, "agent-1", "hyper-activity");
+  d.machine = "storm";
+  d.workspace = "ops";
+  const onlineCtx = {
+    ...ctx,
+    machineStatus: (m: string) => (m === "storm" ? "online" : "offline"),
+    exists: (m: string, n: string) => m === "agent-1" && n === "hyper-activity",
+  };
+  const compiled = compileDraft(d, keep, onlineCtx);
+  expect(compiled.problems).toEqual([]);
+  expect(diffSections(keep, compiled.setup)).toEqual(["machine", "workspace"]);
+  expect(changeWords(keep, compiled.setup)).toEqual([
+    "machine agent-1 → storm",
+    "workspace No workspace → ops",
+  ]);
+  expect(buildEditPlan(keep, compiled.setup)).toEqual([
+    { action: "move", body: { to: "storm" } },
+    { action: "set", body: { change: { workspace: "ops" } } },
+  ]);
+  expect(buildYamlPreview(d, keep, onlineCtx).slice(0, 3)).toEqual([
+    { text: "# move", kind: "header" },
+    { text: "machine: agent-1", kind: "del" },
+    { text: "machine: storm", kind: "add" },
+  ]);
+  // Rebase keeps the chosen destination machine while taking external edits.
+  const next = setup({
+    machine: "agent-1",
+    form: form({ every: "2h", cron: [] }),
+  });
+  const rebased = rebaseDraft(d, keep, next, now);
+  expect(rebased.machine).toBe("storm");
+  expect(rebased.workspace).toBe("ops");
+  expect(rebased.schedule.every.n).toBe("2");
+  // An offline target machine or duplicate routine name blocks the save.
+  const offline = compileDraft(d, keep, {
+    ...ctx,
+    machineStatus: () => "offline",
+  });
+  expect(offline.problems).toEqual([
+    {
+      focus: "machine",
+      error: "storm is offline: the move needs the machine connected.",
+    },
+  ]);
+  const taken = compileDraft(d, keep, {
+    ...ctx,
+    machineStatus: () => "online",
+    exists: (m, n) => m === "storm" && n === "hyper-activity",
+  });
+  expect(taken.problems).toEqual([
+    { focus: "machine", error: "storm has a routine hyper-activity already" },
+  ]);
 });

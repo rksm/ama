@@ -540,4 +540,31 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
   await until(
     `document.querySelector("${OPENED}")?.textContent.includes("errands is now on yonder")`,
   );
+
+  // Moving back from the routine editor's machine menu: picks local, shows the
+  // move note, and C-c C-c moves the routine and applies follow-up edits there.
+  await load(new URL("routines/yonder/errands/edit", base).href);
+  await until(
+    `document.querySelector('.window.active .routine-editor [data-field="machine"]')?.value === "yonder"`,
+  );
+  await js(
+    `document.querySelector('.window.active .routine-editor [data-field="machine"]').click()`,
+  );
+  await until(`document.querySelector(".menu:popover-open .menu-item")`);
+  await js(`(() => {
+    const item = [...document.querySelectorAll(".menu:popover-open .menu-item")].find(
+      (b) => b.querySelector(".label")?.childNodes[0]?.textContent?.trim() === "local",
+    );
+    if (!item) throw new Error("no local item in machine menu");
+    item.click();
+  })()`);
+  await until(
+    `document.querySelector('.window.active .routine-editor [data-out="move-note"]')?.textContent.includes("Moves errands from yonder to local")`,
+  );
+  await press("C-c C-c");
+  await slowly(`location.pathname === "/routines/local/errands"`);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
+  );
+  expect((await routineView("errands"))?.machine).toBe("local");
 }, 120_000);

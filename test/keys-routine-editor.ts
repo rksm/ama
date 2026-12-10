@@ -170,7 +170,7 @@ const yaml = (kind: string) =>
     `[...document.querySelectorAll("${ED} .re-yaml .re-y-${kind}")].map((l) => l.textContent.slice(2))`,
   );
 
-/** Puts text into a field as a paste would, and leaves the focus there. A select gets its value. */
+/** Puts text into a field as a paste would, and leaves the focus there. */
 async function fill(name: string, text: string): Promise<void> {
   await js(`(() => {
     const el = document.querySelector(${JSON.stringify(FIELD(name))});
@@ -179,6 +179,29 @@ async function fill(name: string, text: string): Promise<void> {
     el.value = ${JSON.stringify(text)};
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+}
+/** The labels of ama's open popover menu (.menu:popover-open). */
+const menuItems = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".menu:popover-open .menu-item .label")].map((el) => el.childNodes[0]?.textContent?.trim() ?? "")`,
+  );
+/** Opens the picker menu of `name` and clicks the item whose label matches `label`. */
+async function pick(name: string, label: string): Promise<void> {
+  await click(FIELD(name));
+  await until(`document.querySelector(".menu:popover-open .menu-item")`);
+  await js(`(() => {
+    const items = [...document.querySelectorAll(".menu:popover-open .menu-item")];
+    const target = items.find((b) => {
+      const l = b.querySelector(".label");
+      const head = l?.childNodes[0]?.textContent?.trim() ?? "";
+      return head === ${JSON.stringify(label)};
+    });
+    if (!target) {
+      const got = items.map((b) => b.querySelector(".label")?.childNodes[0]?.textContent?.trim());
+      throw new Error("no menu item " + ${JSON.stringify(label)} + " in " + JSON.stringify(got));
+    }
+    target.click();
   })()`);
 }
 /** Focuses a field with its text selected, so that typing replaces it. */
@@ -608,7 +631,7 @@ test("Start routine without a trigger: Codex leaves the sandbox with a warning a
 
   // lean (Codex) has no sandbox: the runs go outside it, with a warning,
   // and take the profile's own model and effort.
-  await fill("profile", "routine-codex");
+  await pick("profile", "lean (Codex)");
   expect(await value("model")).toBe("");
   expect(await onIn("effort")).toBe("");
   expect(await text(`${ED} [data-row="access"] .re-warn`)).toStartWith(
@@ -621,7 +644,7 @@ test("Start routine without a trigger: Codex leaves the sandbox with a warning a
   await press("C-c v");
   // Back on Claude Code, the sandbox holds again, with its hosts, and
   // routines.new's model and effort.
-  await fill("profile", "routine");
+  await pick("profile", "lean (Claude Code)");
   expect(await value("model")).toBe("sonnet");
   expect(await onIn("effort")).toBe("low");
   expect(await has(`${ED} [data-row="access"] .re-warn`)).toBe(false);
@@ -641,7 +664,7 @@ test("Start routine without a trigger: Codex leaves the sandbox with a warning a
     "memory",
   ]);
   await click(ACT("trial", "0"));
-  await fill("tidy", "every 30d");
+  await pick("tidy", "tidy every 30 days");
   await click(ACT("tidy-mode", "ask"));
   expect(await out("more-words")).toBe(
     "trial off · memory every 30 d, asks first",
@@ -733,7 +756,7 @@ test("a refused start shows in the footer and keeps every answer, and a refusal 
     };
     await openNew("Water the plants.");
     await fill("name", "plants");
-    await fill("model", "opus");
+    await pick("model", "opus");
     await press("C-c C-c");
     await until(
       `document.querySelector('${ED} [data-out="footer-error"]').textContent.includes("disk is full")`,
@@ -785,7 +808,8 @@ test("e on the Ledger and on the opened routine opens the editor beside the log 
   ).toBe(true);
   expect(
     await js<boolean>(`document.querySelector('${FIELD("machine")}').disabled`),
-  ).toBe(true);
+  ).toBe(false);
+  expect(await value("machine")).toBe("local");
   expect(await value("workspace")).toBe("news");
   // The log book of the routine is beside it, and More properties is open.
   expect(await text(`${LOG} #scope`)).toBe("local/morning-brief");
@@ -893,13 +917,13 @@ test("an edit marks each changed property, reads the changes back, shows them in
   expect(await out("commit-label")).toBe("Save 1 change");
   await shot("edit-wide", 1440, 900);
 
-  await fill("model", "opus");
+  await pick("model", "opus");
   await click(ACT("effort", "high"));
   await fill("dollars-per-week", "8");
   await click(ACT("soft", "1"));
   await click(ACT("trial", "1"));
   await click(ACT("tidy-mode", "ask"));
-  await fill("approver", "opus · high");
+  await pick("approver", "opus · high");
   await toTaskEnd();
   await type(" Add the weather.");
   await click(ACT("trigger-state", "on"));
@@ -1017,10 +1041,10 @@ test("Off over the runs a day offers Allow N in place, and a save with more chan
   await click(ACT("allow", "288"));
   expect(await value("runs-per-day")).toBe("288");
   expect(await out("over")).toBe("");
-  await fill("model", "opus");
+  await pick("model", "opus");
   await click(ACT("trial", "1"));
   await click(ACT("soft", "0"));
-  await fill("approver", "opus · low");
+  await pick("approver", "opus · low");
   await click(ACT("tidy-mode", "ask"));
 
   const from = backend.sent.length;
@@ -1150,7 +1174,7 @@ test("an editor in a narrow window stacks over its log book and never scrolls si
         const root = document.querySelector("${ED}");
         const box = root.getBoundingClientRect();
         return [...root.querySelectorAll("*")]
-          .filter((el) => !el.closest(".re-yaml, datalist, [hidden]"))
+          .filter((el) => !el.closest(".re-yaml, [hidden]"))
           .filter((el) => {
             const b = el.getBoundingClientRect();
             return b.width > 0 && (b.left < box.left - 1 || b.right > box.right + 1);
@@ -1195,7 +1219,7 @@ test("two windows of an editor show one draft: an edit in either shows in both, 
     const otherTask = () =>
       js<string>(`${inOther(".task-editor textarea")}.value`);
     // An edit in the active window shows in the other.
-    await fill("model", "opus");
+    await pick("model", "opus");
     expect(await otherValue("model")).toBe("opus");
     await toTaskEnd();
     await type(" Twice.");
@@ -1252,7 +1276,7 @@ test("while a save runs, no window edits, saves, or drops the draft, and an edit
     };
     await load(new URL("routines/local/bike-watch/edit", base).href);
     await ready("/routines/local/bike-watch/edit");
-    await fill("model", "opus");
+    await pick("model", "opus");
     const from = backend.sent.length;
     await press("C-c C-c");
     await until(
@@ -1263,7 +1287,8 @@ test("while a save runs, no window edits, saves, or drops the draft, and an edit
     );
     // An edit does not take, C-c C-c sends nothing more, and C-c C-k asks
     // nothing.
-    await fill("model", "haiku");
+    await click(FIELD("model"));
+    expect(await has(".menu:popover-open")).toBe(false);
     await press("C-c C-c");
     await press("C-c C-k");
     expect(await js<boolean>(CONFIRM)).toBe(false);
@@ -1410,7 +1435,7 @@ test("a word in the host field that is no host name keeps a new routine from sta
 // ---------------------------------------------------------------------------
 // Workspaces
 
-test("the Setup row workspace opens the editor at the workspace, whose list offers the workspaces, and a save sends the new one, or none", async () => {
+test("the Setup row workspace opens the editor at the workspace, whose ama menu offers every workspace and New workspace…, and a save sends the new one, or none", async () => {
   const row = `${OPENED} [data-key="setup workspace"]`;
   await load(new URL("routines/local/mail-filer", base).href);
   await until(`document.querySelector('${row}')`);
@@ -1419,12 +1444,40 @@ test("the Setup row workspace opens the editor at the workspace, whose list offe
   await ready("/routines/local/mail-filer/edit");
   await until(`document.activeElement?.dataset.field === "workspace"`);
   expect(await value("workspace")).toBe("mail");
-  expect(
-    await js<string[]>(
-      `[...document.getElementById(document.querySelector('${FIELD("workspace")}').getAttribute("list")).options].map((o) => o.value)`,
-    ),
-  ).toEqual(expect.arrayContaining(["infra", "mail", "news"]));
-  await fill("workspace", "news");
+  // Clicking the workspace pill opens ama's menu showing all workspaces, not
+  // just the currently selected one, plus No workspace and New workspace….
+  await click(FIELD("workspace"));
+  await until(`document.querySelector(".menu:popover-open .menu-item")`);
+  expect(await menuItems()).toEqual(
+    expect.arrayContaining([
+      "infra",
+      "mail",
+      "news",
+      NO_WORKSPACE,
+      "New workspace…",
+    ]),
+  );
+  // Close with ESC, then pick New workspace… and cancel with ESC, then type a
+  // custom name and confirm with Enter, then pick an existing one from the menu.
+  await press("ESC");
+  await until(`!document.querySelector(".menu:popover-open")`);
+  await pick("workspace", "New workspace…");
+  await until(
+    `document.activeElement?.matches('input[data-field="workspace"]')`,
+  );
+  await select("workspace");
+  await type("draft-ws");
+  await press("ESC");
+  expect(await value("workspace")).toBe("mail");
+  await pick("workspace", "New workspace…");
+  await until(
+    `document.activeElement?.matches('input[data-field="workspace"]')`,
+  );
+  await select("workspace");
+  await type("team-ops");
+  await press("RET");
+  expect(await value("workspace")).toBe("team-ops");
+  await pick("workspace", "news");
   expect(await dirty()).toEqual(["workspace"]);
   expect(await out("readback")).toBe("1 change: workspace mail → news");
   await press("C-c C-c");
@@ -1435,11 +1488,11 @@ test("the Setup row workspace opens the editor at the workspace, whose list offe
     args: [{ workspace: "news" }],
   });
   await until(`document.querySelector('${row}')?.textContent.includes("news")`);
-  // An empty workspace, or No workspace, takes the line out.
+  // Picking No workspace from the menu takes the line out.
   await click(row);
   await ready("/routines/local/mail-filer/edit");
   await until(`document.activeElement?.dataset.field === "workspace"`);
-  await fill("workspace", NO_WORKSPACE);
+  await pick("workspace", NO_WORKSPACE);
   expect(await out("readback")).toBe("1 change: workspace news → No workspace");
   await press("C-c C-c");
   await at("/routines/local/mail-filer");

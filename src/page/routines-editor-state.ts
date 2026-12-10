@@ -71,6 +71,7 @@ const clone = <T>(value: T): T => structuredClone(value);
 /** The parts of the editor that an address's #focus= names, each a property row or field. */
 export type RoutineEditFocus =
   | "task"
+  | "machine"
   | "when"
   | "by"
   | "trigger"
@@ -453,6 +454,7 @@ export type TriggerState = "none" | "on" | "off";
 
 /** A routine's settings that the editor sets: its ROUTINE.md and SANDBOX.yaml (the form), and its record's switches. */
 export interface EditorSetup {
+  machine: string;
   form: RoutineForm;
   trial: boolean;
   soft: boolean;
@@ -519,6 +521,7 @@ const limitTexts = (
 
 /** A routine's settings from its view: its ROUTINE.md and SANDBOX.yaml, and its record's switches. */
 export const setupOf = (view: RoutineView, form: RoutineForm): EditorSetup => ({
+  machine: view.machine,
   // A machine whose ama predates D79 sends no workspace: null, as "No
   // workspace" sets, so that only a name is a change it gets.
   form: { ...clone(form), workspace: form.workspace ?? null },
@@ -714,8 +717,10 @@ export interface CompileContext {
   now: Date;
   /** config.yaml's profiles, for the harness that has the sandbox. */
   profiles: Profiles;
-  /** Whether the routine `name` exists on `machine`, for a new routine's name. */
+  /** Whether the routine `name` exists on `machine`, for a new routine's name or a move. */
   exists?: (machine: string, name: string) => boolean;
+  /** The connection status of `machine` (e.g. "online"), for moving an existing routine. */
+  machineStatus?: (machine: string) => string | undefined;
 }
 
 /** The most characters of a new routine's task that its start takes (src/server/routines.ts). */
@@ -766,6 +771,18 @@ export function compileDraft(
         ? `${d.machine} has a routine ${name} already`
         : null);
     if (bad) problems.push({ focus: "name", error: `The name: ${bad}` });
+  } else if (keep && d.machine !== keep.machine) {
+    const status = ctx.machineStatus?.(d.machine);
+    if (status !== undefined && status !== "online")
+      problems.push({
+        focus: "machine",
+        error: `${d.machine} is ${status}: the move needs the machine connected.`,
+      });
+    else if (ctx.exists?.(d.machine, d.name))
+      problems.push({
+        focus: "machine",
+        error: `${d.machine} has a routine ${d.name} already`,
+      });
   }
   const workspace = readWorkspace(d.workspace);
   if (workspace !== null && typeof workspace === "object")
@@ -831,6 +848,7 @@ export function compileDraft(
         "Without its trigger, each due time wakes a run: give it a schedule or a deadline first.",
     });
   const setup: EditorSetup = {
+    machine: d.machine,
     form: {
       task: d.task,
       every: value.every,
@@ -902,6 +920,7 @@ export function allowRuns(d: EditorDraft, n: number): void {
 
 /** The editor's sections, in its order, each a row with a dirty mark. */
 const SECTIONS = [
+  "machine",
   "workspace",
   "when",
   "trigger",
@@ -924,6 +943,7 @@ export function diffSections(
   const a = before.form;
   const b = after.form;
   const differs: Record<DiffSection, boolean> = {
+    machine: before.machine !== after.machine,
     workspace: a.workspace !== b.workspace,
     when: a.every !== b.every || !same(a.cron, b.cron) || a.by !== b.by,
     trigger: before.trigger !== after.trigger,
@@ -949,6 +969,8 @@ const approverWords = (a: ModelEffort | null) =>
 /** What changed, as a few words each, such as "schedule 1h → 1d", for the footer, the echo, and the commit. */
 export function changeWords(before: EditorSetup, after: EditorSetup): string[] {
   const words = formChanges(before.form, after.form);
+  if (before.machine !== after.machine)
+    words.unshift(`machine ${before.machine} → ${after.machine}`);
   if (before.trigger !== after.trigger)
     words.push(
       after.trigger === "none"
@@ -994,6 +1016,7 @@ export function rebaseDraft(
   const p = prev.form;
   const n = next.form;
   const out = clone(d);
+  out.machine = onTop(d.machine, prev.machine, next.machine);
   if (d.task.trim() === p.task.trim()) out.task = n.task;
   out.schedule = rebaseSchedule(d.schedule, prev, fresh.schedule, now);
   const runsOn = (x: { profile: unknown; model: unknown; effort: unknown }) => [
@@ -1082,6 +1105,7 @@ function rebaseSchedule(
 
 /** One request of a save: an action of the routine and its body (src/server/routines.ts). */
 export type EditStep =
+  | { action: "move"; body: { to: string } }
   | { action: "set"; body: { change: RoutineChange } }
   | { action: "trigger"; body: TriggerChange }
   | { action: "trial"; body: { on: boolean } }
@@ -1093,19 +1117,23 @@ export type EditStep =
   | { action: "memory"; body: Partial<TidySetting> };
 
 /**
- * The requests that make `after` of `before`, in a safe order. A trigger
- * that turns on goes first: its due times are checks then, which the runs
- * a day do not hold back, so the machine takes a denser schedule after it.
- * A trigger that turns off or goes goes after `set`, which can raise the
- * runs a day or thin the schedule that the machine then checks against
- * them; when the runs a day are the only change, they go with the trigger
- * in one act. The record's switches follow.
+ * The requests that make `after` of `before`, in a safe order. A move to
+ * another machine goes first so a target's refusal leaves the source
+ * untouched, and every change after it goes to the new machine. A trigger
+ * that turns on goes before `set`: its due times are checks then, which
+ * the runs a day do not hold back, so the machine takes a denser schedule
+ * after it. A trigger that turns off or goes goes after `set`, which can
+ * raise the runs a day or thin the schedule that the machine then checks
+ * against them; when the runs a day are the only change, they go with the
+ * trigger in one act. The record's switches follow.
  */
 export function buildEditPlan(
   before: EditorSetup,
   after: EditorSetup,
 ): EditStep[] {
   const steps: EditStep[] = [];
+  if (before.machine !== after.machine)
+    steps.push({ action: "move", body: { to: after.machine } });
   const change = formDelta(before.form, after.form);
   const trigger: TriggerChange["do"] | null =
     before.trigger === after.trigger
@@ -1337,6 +1365,12 @@ export function buildYamlPreview(
     lines(headed(now), was && headed(was));
   };
   const name = draftName(d);
+  if (before && d.machine !== before.machine) {
+    header("# move");
+    out.push({ text: `machine: ${before.machine}`, kind: "del" });
+    out.push({ text: `machine: ${d.machine}`, kind: "add" });
+    plain("");
+  }
   header(`# ROUTINE.md · ${d.machine}/${name}`);
   plain("---");
   const wsLine = (w: string | null) =>
