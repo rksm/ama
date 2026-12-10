@@ -23,6 +23,7 @@ import {
   keysOf,
   load,
   press,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -586,7 +587,7 @@ test("Start routine without a trigger: Codex leaves the sandbox with a warning a
   await openNew("Read the Hacker News front page.");
   await fill("name", "hn-brief");
   // Hosts: an address reads as its host, a word that is none stays.
-  await js(`document.querySelector("${ED} [data-host]").focus()`);
+  await js(`document.querySelector('${FIELD("host")}').focus()`);
   await type("https://news.ycombinator.com/news");
   await press("RET");
   await type("hn.algolia.com localhost");
@@ -596,19 +597,13 @@ test("Start routine without a trigger: Codex leaves the sandbox with a warning a
       `[...document.querySelectorAll("${ED} .re-host")].map((h) => h.firstChild.textContent)`,
     );
   expect(await hosts()).toEqual(["news.ycombinator.com", "hn.algolia.com"]);
-  expect(
-    await js<string>(`document.querySelector("${ED} [data-host]").value`),
-  ).toBe("localhost");
+  expect(await value("host")).toBe("localhost");
   expect(await out("err-access")).toBe(
     "localhost: no host name, as news.ycombinator.com",
   );
   await click(`${ED} [data-act="del-host"][data-arg="hn.algolia.com"]`);
   expect(await hosts()).toEqual(["news.ycombinator.com"]);
-  await js(`(() => {
-    const field = document.querySelector("${ED} [data-host]");
-    field.value = "";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
+  await fill("host", "");
   expect(await out("err-access")).toBe("");
 
   // lean (Codex) has no sandbox: the runs go outside it, with a warning,
@@ -1184,6 +1179,232 @@ test("an editor in a narrow window stacks over its log book and never scrolls si
   } finally {
     await viewport(WIDTH, HEIGHT);
   }
+});
+
+test("two windows of an editor show one draft: an edit in either shows in both, and a save sends both back", async () => {
+  await load(new URL("routines/local/slack-watch/edit", base).href);
+  await ready("/routines/local/slack-watch/edit");
+  const other = await splitWindow();
+  /** The element of the other window's editor that `selector` names, as a JS expression. */
+  const inOther = (selector: string) =>
+    `document.querySelector(${JSON.stringify(`.window[data-window="${other}"] .routine-editor ${selector}`)})`;
+  try {
+    await until(inOther('.re-rows [data-row="when"]'));
+    const otherValue = (name: string) =>
+      js<string>(`${inOther(`[data-field="${name}"]`)}.value`);
+    const otherTask = () =>
+      js<string>(`${inOther(".task-editor textarea")}.value`);
+    // An edit in the active window shows in the other.
+    await fill("model", "opus");
+    expect(await otherValue("model")).toBe("opus");
+    await toTaskEnd();
+    await type(" Twice.");
+    expect(await otherTask()).toBe("What a run of slack-watch does. Twice.");
+    // And one in the other window shows in the active one, without its
+    // task's editor writing an older text back.
+    await js(`document.activeElement.blur()`);
+    await js(`(() => {
+      const el = ${inOther('[data-field="dollars-per-week"]')};
+      el.value = "9";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      const box = ${inOther(".task-editor textarea")};
+      box.value += " Thrice.";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    expect(await value("dollars-per-week")).toBe("9");
+    expect(await task()).toBe("What a run of slack-watch does. Twice. Thrice.");
+    expect(await out("status")).toBe(
+      await js<string>(`${inOther('[data-out="status"]')}.textContent`),
+    );
+    // A save from one window sends both back.
+    const from = backend.sent.length;
+    await press("C-c C-c");
+    await at("/routines/local/slack-watch");
+    await until(`!document.querySelector(".routine-editor")`);
+    expect(backend.sent.slice(from)).toEqual([
+      {
+        action: "set",
+        name: "slack-watch",
+        args: [
+          {
+            task: "What a run of slack-watch does. Twice. Thrice.",
+            model: "opus",
+            limits: { "dollars-per-week": 9 },
+          },
+        ],
+      },
+    ]);
+  } finally {
+    await press("C-x 1");
+  }
+});
+
+test("while a save runs, no window edits, saves, or drops the draft, and an editor opened again waits for it and goes back with it", async () => {
+  const set = backend.set;
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  try {
+    backend.set = async (...args) => {
+      await held;
+      return set(...args);
+    };
+    await load(new URL("routines/local/bike-watch/edit", base).href);
+    await ready("/routines/local/bike-watch/edit");
+    await fill("model", "opus");
+    const from = backend.sent.length;
+    await press("C-c C-c");
+    await until(
+      `document.querySelector('${ED} [data-out="status"]').textContent === "saving…"`,
+    );
+    expect(await js<boolean>(`document.querySelector("${ED}").inert`)).toBe(
+      true,
+    );
+    // An edit does not take, C-c C-c sends nothing more, and C-c C-k asks
+    // nothing.
+    await fill("model", "haiku");
+    await press("C-c C-c");
+    await press("C-c C-k");
+    expect(await js<boolean>(CONFIRM)).toBe(false);
+    // q leaves the save running; e opens the editor again, which waits.
+    await press("q");
+    await at("/routines/local/bike-watch");
+    await until(
+      `document.querySelector('${OPENED} [data-key="setup runs on"]')`,
+    );
+    await press("e");
+    await ready("/routines/local/bike-watch/edit");
+    expect(await out("status")).toBe("saving…");
+    expect(await js<boolean>(`document.querySelector("${ED}").inert`)).toBe(
+      true,
+    );
+    release();
+    await until(`!document.querySelector("${ED}")`);
+    await at("/routines/local/bike-watch");
+    expect(backend.sent.slice(from)).toEqual([
+      { action: "set", name: "bike-watch", args: [{ model: "opus" }] },
+    ]);
+  } finally {
+    release();
+    backend.set = set;
+  }
+});
+
+test("a parked draft takes the routine's changes that came while no window showed it, and keeps a trigger's hint", async () => {
+  await load(new URL("routines/local/slack-watch/edit", base).href);
+  await ready("/routines/local/slack-watch/edit");
+  await toTaskEnd();
+  await type(" Parked.");
+  await press("C-x C-j");
+  await echoes("Your draft of slack-watch stays");
+  await at("/routines/local/slack-watch");
+  // Another page sets its runs a day.
+  expect(
+    await js<boolean>(
+      `fetch("/api/routines/local/slack-watch/set", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ change: { limits: { "runs-per-day": 7 } } }) }).then((r) => r.ok)`,
+    ),
+  ).toBe(true);
+  await until(
+    `document.querySelector('${OPENED} [data-key="setup limits"]')?.textContent.includes("7 a day")`,
+  );
+  await press("e");
+  await ready("/routines/local/slack-watch/edit");
+  expect(await value("runs-per-day")).toBe("7");
+  expect(await task()).toEndWith(" Parked.");
+  expect(await dirty()).toEqual(["task"]);
+  await press("C-c C-k");
+  await until(CONFIRM);
+  await press("y");
+  await at("/routines/local/slack-watch");
+
+  // A hint for a trigger to add is a draft too: photo-sorter has no trigger.
+  await load(new URL("routines/local/photo-sorter/edit", base).href);
+  await ready("/routines/local/photo-sorter/edit");
+  await click(ACT("add-trigger"));
+  await type("new photos in the inbox");
+  await press("C-x C-j");
+  await echoes("Your draft of photo-sorter stays");
+  await at("/routines/local/photo-sorter");
+  await press("C-x <left>");
+  await ready("/routines/local/photo-sorter/edit");
+  expect(await value("hint")).toBe("new photos in the inbox");
+  expect(
+    await js<boolean>(
+      `document.querySelector('${ACT("ask-keeper")}').disabled`,
+    ),
+  ).toBe(false);
+  await press("C-c C-k");
+  await until(CONFIRM);
+  await press("y");
+  await at("/routines/local/photo-sorter");
+});
+
+test("#focus=by goes to the deadline's field, on a routine that repeats until a deadline and on a once routine", async () => {
+  await load(new URL("routines/local/parcel-wait/edit#focus=by", base).href);
+  await ready("/routines/local/parcel-wait/edit");
+  await until(`document.activeElement?.dataset.field === "by"`);
+  expect(await onIn("kind")).toBe("every");
+
+  // bike-watch becomes a once routine.
+  await load(new URL("routines/local/bike-watch/edit", base).href);
+  await ready("/routines/local/bike-watch/edit");
+  await click(ACT("kind", "once"));
+  await type("fri 18:00");
+  await press("C-c C-c");
+  await at("/routines/local/bike-watch");
+  await load(new URL("routines/local/bike-watch/edit#focus=by", base).href);
+  await ready("/routines/local/bike-watch/edit");
+  expect(await onIn("kind")).toBe("once");
+  await until(`document.activeElement?.dataset.field === "by"`);
+});
+
+test("a routine whose ROUTINE.md does not parse says why", async () => {
+  await load(new URL("routines/local/feed-watch/edit", base).href);
+  await until(
+    `document.querySelector('${ED} [data-out="notice"]')?.textContent`,
+  );
+  expect(await out("notice")).toBe(
+    `feed-watch's ROUTINE.md does not parse: ROUTINE.md, line 3: every must be a duration such as 5m, not "often"`,
+  );
+});
+
+test("a word in the host field that is no host name keeps a new routine from starting, also after C-c v, and a host there counts without RET", async () => {
+  await openNew("Check the shop for the blue kettle.");
+  await fill("name", "kettle-check");
+  // The key column holds its longest key on one line.
+  await click(ACT("want-trigger", "1"));
+  expect(
+    await js<boolean>(`(() => {
+      const height = (row) => document.querySelector('${ED} [data-row="' + row + '"] .re-key').getBoundingClientRect().height;
+      return height("runs") === height("access");
+    })()`),
+  ).toBe(true);
+  await click(ACT("want-trigger", "0"));
+  await js(`document.querySelector('${FIELD("host")}').focus()`);
+  await type("github");
+  await press("C-c v");
+  await until(`document.querySelector("${ED} .re-yaml")`);
+  await press("C-c v");
+  await until(`document.querySelector('${FIELD("host")}')`);
+  expect(await value("host")).toBe("github");
+  expect(await out("err-access")).toBe(
+    "github: no host name, as news.ycombinator.com",
+  );
+  const from = backend.sent.length;
+  await press("C-c C-c");
+  await until(
+    `document.querySelector('${ED} [data-out="footer-error"]').textContent.includes("github: no host name")`,
+  );
+  expect(await focusedField()).toBe("host");
+  expect(backend.sent.length).toBe(from);
+  await select("host");
+  await type("github.com");
+  await press("C-c C-c");
+  await at("/routines/local/kettle-check");
+  expect(await sentNext("start")).toMatchObject({
+    args: [{ schedule: { domains: ["github.com"] } }],
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,9 @@
 // trip to the keeper keep them, and the reload snapshot keeps them too. The
 // frame's contract keeps no state at module level; the drafts break it on
 // purpose, since a buffer ends with its last view and his draft must not.
+// So do the views of each draft: an edit in one window draws every window
+// that shows the draft, and a start or a save, which goes on after its
+// window left, ends the draft in each of them.
 //
 // The rows are drawn from the draft's shape (which kind, how many times,
 // which switch is on), never from typed text, and a row whose markup stays
@@ -91,10 +94,10 @@ import {
   runsLimit,
   type ScheduleKind,
   setProfile,
-  setSandbox,
   setupOf,
   suggestName,
   switchKind,
+  takesHosts,
   triggerHintText,
   WATCHES,
 } from "./routines-editor-state.ts";
@@ -111,7 +114,6 @@ import {
 import { savedCompletion, savedKeys } from "./start.ts";
 import { apply, store } from "./store.ts";
 
-export { editRoutineAddress, newRoutineAddress } from "../view/routines.ts";
 export {
   profileLabel,
   type RoutineEditFocus,
@@ -138,19 +140,49 @@ export const workspaceWords = (views: RoutineView[]): string =>
 // ---------------------------------------------------------------------------
 // The drafts and the machines' models
 
-/** A draft as the module keeps it: by "new", or by the routine's key. */
+/** A draft as the module keeps it, by "new" or by the routine's key, with what every view of it shows. */
 interface Entry {
   draft: EditorDraft;
   /** The routine's settings that the draft started from, or was rebased onto; null for a new routine. */
   keep: EditorSetup | null;
-  /** Whether he changed a new routine's draft. */
-  touched: boolean;
+  /** How many edits he made: a new routine's draft without one follows the page, and a start or a save ends only the draft that it sent. */
+  rev: number;
+  /** A new routine's draft: whether it has the page's machines and routines.new, which come after the first render. */
+  seeded: boolean;
   /** Whether the Properties box shows YAML, and whether More is open. */
   yaml: boolean;
   more: boolean;
+  /** While a start or a save runs, no view of the draft edits, starts, saves, or drops it. */
+  busy: boolean;
+  /** While the keeper hears of a trigger to add, which takes up to two minutes. */
+  askingKeeper: boolean;
+  /** The machine's last refusal, and whether he tried to start or save. */
+  refusal: string | null;
+  tried: boolean;
+  /** Editing a routine without a trigger: whether the row asks what a new one should watch. */
+  addingTrigger: boolean;
 }
 
 const drafts = new Map<string, Entry>();
+
+/** A draft's entry as it starts. More starts open on a routine that exists, so its switches show. */
+const entryOfDraft = (draft: EditorDraft, keep: EditorSetup | null): Entry => ({
+  draft,
+  keep,
+  rev: 0,
+  seeded: true,
+  yaml: false,
+  more: keep !== null,
+  busy: false,
+  askingKeeper: false,
+  refusal: null,
+  tried: false,
+  addingTrigger: false,
+});
+
+/** The mounted views of each draft, by its key (see the header). */
+const mounted = new Map<string, Set<ViewHooks>>();
+const viewsOf = (key: string): ViewHooks[] => [...(mounted.get(key) ?? [])];
 
 /** The models of each machine by harness, as far as it listed them; the editor works without them. */
 const models = new Map<string, ApproverModels>();
@@ -186,6 +218,7 @@ const machinesOf = () =>
   [...store.targets.values()].map(({ info }) => info.label);
 const context = (): CompileContext => ({
   now: new Date(),
+  profiles: profilesOf(),
   exists: (machine, name) =>
     store.routines.routines.some(
       (r) => r.machine === machine && r.name === name,
@@ -193,21 +226,28 @@ const context = (): CompileContext => ({
 });
 
 /**
- * Takes a draft from the reload snapshot, unless the module holds one.
+ * Takes a draft from the reload snapshot, unless the module holds one. A
+ * start or a save in flight ended with the page, and a snapshot of an
+ * older page lacks the newer parts, which take their start values.
  * lessismore: the check reads only the draft's mode and two of its parts,
  * as the snapshot is this module's own. Revisit when the draft's shape
  * changes in a way that an older snapshot breaks.
  */
 function restore(key: string, mode: "new" | "edit", saved: unknown): void {
   if (drafts.has(key) || typeof saved !== "object" || saved === null) return;
-  const entry = saved as Partial<Entry>;
-  if (
-    entry.draft?.mode === mode &&
-    entry.draft.schedule &&
-    entry.draft.limits &&
-    entry.keep !== undefined
-  )
-    drafts.set(key, entry as Entry);
+  const entry = saved as Partial<Entry> & { touched?: boolean };
+  const d = entry.draft;
+  if (d?.mode !== mode || !d.schedule || !d.limits || entry.keep === undefined)
+    return;
+  drafts.set(key, {
+    ...entryOfDraft(d, entry.keep),
+    ...entry,
+    draft: { ...d, hostText: d.hostText ?? "" },
+    rev: entry.rev ?? (entry.touched ? 1 : 0),
+    addingTrigger: entry.addingTrigger ?? d.triggerHint.trim() !== "",
+    busy: false,
+    askingKeeper: false,
+  });
 }
 
 /** Puts an edit's draft on top of the routine's settings now, as after a save or a run that wrote ROUTINE.md. */
@@ -221,13 +261,26 @@ function rebaseOnStore(key: string): void {
   entry.keep = next;
 }
 
-/** Whether a draft holds something that a quit would lose. */
+/** Whether a draft holds something that a quit would lose, or a start or a save of it runs. */
 function isDirty(entry: Entry): boolean {
-  if (entry.draft.mode === "new") return entry.touched;
+  if (entry.busy) return true;
+  if (entry.draft.mode === "new") return entry.rev > 0;
   if (!entry.keep) return false;
+  // The hint of a trigger to add is his text too, though no setting.
+  if (entry.keep.trigger === "none" && entry.draft.triggerHint.trim())
+    return true;
   const c = compileDraft(entry.draft, entry.keep, context());
   return c.problems.length > 0 || diffSections(entry.keep, c.setup).length > 0;
 }
+
+/**
+ * Why an existing routine has no settings to edit: its ROUTINE.md does not
+ * parse (form null), or its machine's ama predates them (form absent).
+ */
+const noFormNotice = (view: RoutineView): string =>
+  view.form === undefined
+    ? `${esc(view.name)}'s machine sends no settings to edit: update ama there.`
+    : `${esc(view.name)}'s ROUTINE.md does not parse: ${esc(view.error ?? "unknown error")}`;
 
 // ---------------------------------------------------------------------------
 // The buffers
@@ -254,6 +307,10 @@ interface ViewHooks {
   handle: ViewHandle;
   changed(change?: Change): void;
   activated(): void;
+  /** Draws the view from the draft, as after an edit in any view of it. */
+  render(): void;
+  /** Goes back, as after a start, a save, or a drop in another view. */
+  leave(): void;
 }
 
 function openEditor(
@@ -267,12 +324,13 @@ function openEditor(
     .map(decodeURIComponent);
   const key = mode === "new" ? "new" : routineKey({ machine, name });
   restore(key, mode, saved);
+  // A draft that waited while no window showed it missed the routine's changes.
+  rebaseOnStore(key);
   // A clean draft goes with the buffer; one with changes waits for him.
   bufferSignal.addEventListener("abort", () => {
     const entry = drafts.get(key);
     if (entry && !isDirty(entry)) drafts.delete(key);
   });
-  const views = new Set<ViewHooks>();
   return {
     title: () =>
       mode === "new" ? "New routine · Routines" : `Edit ${name} · Routines`,
@@ -281,18 +339,23 @@ function openEditor(
         machine,
         name,
       });
+      const views = mounted.get(key) ?? new Set();
       views.add(hooks);
-      signal.addEventListener("abort", () => views.delete(hooks));
+      mounted.set(key, views);
+      signal.addEventListener("abort", () => {
+        views.delete(hooks);
+        if (!views.size && mounted.get(key) === views) mounted.delete(key);
+      });
       return hooks.handle;
     },
     live: () => drafts.get(key),
     snapshot: () => drafts.get(key),
     changed(change) {
       if (!change || change.type === "routines") rebaseOnStore(key);
-      for (const view of views) view.changed(change);
+      for (const view of viewsOf(key)) view.changed(change);
     },
     activated() {
-      for (const view of views) view.activated();
+      for (const view of viewsOf(key)) view.activated();
     },
   };
 }
@@ -363,7 +426,7 @@ const dayStrip = (act: string, days: boolean[], at: string, set?: number) =>
 
 /** A property row: its key with the dirty mark, and its value. */
 const row = (section: string, label: string, body: string, dirty = section) =>
-  `<div class="re-row" data-row="${section}" data-section="${section}" data-dirty="${dirty}" data-item data-key="${section}"><div class="re-key"><i class="re-pip"></i>${esc(label)}</div><div class="re-val">${body}</div></div>`;
+  `<div class="re-row" data-row="${section}" data-section="${section}" data-dirty="${dirty}"><div class="re-key"><i class="re-pip"></i>${esc(label)}</div><div class="re-val">${body}</div></div>`;
 
 const MARKUP = `
 <header class="re-top">
@@ -391,7 +454,7 @@ const MARKUP = `
     </div>
     <div class="re-rows"></div>
   </section>
-  <section class="re-task-section" data-section="task" data-dirty="task" data-item data-key="task">
+  <section class="re-task-section" data-section="task" data-dirty="task">
     <div class="re-task-head"><span class="re-label"><i class="re-pip"></i>Task</span><small data-out="counts"></small></div>
     <div class="task-editor text-editor" data-at="task"></div>
     <div class="re-error" data-out="err-task"></div>
@@ -442,38 +505,39 @@ function editorView(
   const rowsBox = root.querySelector(".re-rows") as HTMLElement;
   const taskHost = root.querySelector(".task-editor") as HTMLElement;
 
-  /** Busy while a start or a save runs; the machine's last refusal; whether he tried to commit. */
-  let busy = false;
   /** Whether the task's editor holds the draft's task: it reports an empty text while it starts. */
   let ready = false;
-  let refusal: string | null = null;
-  let tried = false;
-  /** Editing a routine without a trigger: whether the row asks what a new one should watch. */
-  let addingTrigger = false;
+  /** Whether the view puts the draft's task into the task's editor, which reports it as a change. */
+  let settingTask = false;
   /** Editing a routine with a trigger: whether the row asks its yes to remove it. */
   let confirmingRemove = false;
-  /** The words of the host field that are no host name. */
-  let badHosts: string[] = [];
 
   /** The view's draft, which a new routine's view makes and an edit's makes from the routine. */
   function entryOf(): Entry | undefined {
     const known = drafts.get(key);
     if (!editing) {
-      if (known?.touched) return known;
-      // Until he changes it, a new routine's draft follows what the page
-      // learns: the machines and routines.new come after the first render,
-      // and the workspace with the address.
-      const entry: Entry = {
-        draft: newDraft(
-          machinesOf()[0] ?? "local",
-          hash.get("workspace"),
-          freshOf(),
-        ),
-        keep: null,
-        touched: false,
-        yaml: known?.yaml ?? false,
-        more: known?.more ?? false,
-      };
+      const machines = machinesOf();
+      const fresh = freshOf();
+      const entry = known ?? entryOfDraft(newDraft("", null, null), null);
+      if (entry.rev === 0) {
+        // Until he edits it, a new routine's draft follows what the page
+        // learns: the machines and routines.new come after the first render,
+        // and the workspace with the address.
+        entry.draft = newDraft(machines[0] ?? "", hash.get("workspace"), fresh);
+        entry.seeded = machines.length > 0 && fresh !== null;
+      } else if (!entry.seeded && machines[0] !== undefined && fresh) {
+        // He typed before they came: they fill what he left as it started.
+        const d = entry.draft;
+        const seed = newDraft(machines[0], null, fresh);
+        if (!machines.includes(d.machine)) d.machine = seed.machine;
+        if (d.profile === null) {
+          d.model ??= seed.model;
+          d.effort ??= seed.effort;
+        }
+        for (const limit of LIMITS)
+          if (!d.limits[limit].trim()) d.limits[limit] = seed.limits[limit];
+        entry.seeded = true;
+      }
       drafts.set(key, entry);
       return entry;
     }
@@ -481,17 +545,24 @@ function editorView(
     const view = routineOf(key);
     if (!view?.form) return undefined;
     const keep = setupOf(view, view.form);
-    // More starts open on a routine that exists, so its switches show.
-    const entry: Entry = {
-      draft: draftOfSetup(keep, routine.machine, routine.name),
+    const entry = entryOfDraft(
+      draftOfSetup(keep, routine.machine, routine.name),
       keep,
-      touched: false,
-      yaml: false,
-      more: true,
-    };
+    );
     drafts.set(key, entry);
     return entry;
   }
+
+  /** Marks an edit of his, and draws every view of the draft. */
+  function edited(entry: Entry): void {
+    entry.rev += 1;
+    entry.refusal = null;
+    renderAll();
+  }
+
+  const renderAll = () => {
+    for (const view of viewsOf(key)) view.render();
+  };
 
   // The task's editor, the prompt box's.
   taskHost.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div>${ACCEPT_BUTTON}`;
@@ -502,19 +573,18 @@ function editorView(
       "What each run should do, as you would prompt an agent. Markdown.",
     onChange: (value) => {
       const entry = drafts.get(key);
-      // Only his typing changes the task: the editor's own start and a
-      // setValue happen without the focus.
+      // Only his typing changes the task: not the editor's own start, nor
+      // the draft's task that the view puts in.
       if (
         !ready ||
-        document.activeElement !== text.box ||
+        settingTask ||
         !entry ||
+        entry.busy ||
         entry.draft.task === value
       )
         return;
       entry.draft.task = value;
-      entry.touched = true;
-      refusal = null;
-      render();
+      edited(entry);
     },
     // No agent: the completion offers the text's words and the snippets.
     agent: () => null,
@@ -523,7 +593,8 @@ function editorView(
     minHeight: () => 220,
     maxHeight: () => Math.max(320, root.clientHeight * 0.7),
     acceptButton: taskHost.querySelector("button.accept") as HTMLButtonElement,
-    refusal: () => (busy ? "The routine is being saved" : null),
+    refusal: () =>
+      drafts.get(key)?.busy ? "The routine is being saved" : null,
     owner: () => key,
   });
   taskHost.prepend(text.completion.node);
@@ -700,9 +771,9 @@ function editorView(
                 : ""
             }`;
     } else
-      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger">+ Add trigger via keeper</button>`}</div>${
-        addingTrigger
-          ? `${watchChips()}<div class="re-line">${hintField}<button type="button" class="re-mini" data-act="ask-keeper">Open the keeper</button><button type="button" class="re-mini" data-act="add-trigger">Cancel</button></div><div class="re-info">The keeper writes the trigger with you and turns it on once you agree; the routine runs on its schedule meanwhile.</div>`
+      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${entry.addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger">+ Add trigger via keeper</button>`}</div>${
+        entry.addingTrigger
+          ? `${watchChips()}<div class="re-line">${hintField}<button type="button" class="re-mini" data-act="ask-keeper"${entry.askingKeeper ? " disabled" : ""}>Open the keeper</button><button type="button" class="re-mini" data-act="add-trigger">Cancel</button></div><div class="re-info">The keeper writes the trigger with you and turns it on once you agree; the routine runs on its schedule meanwhile.</div>`
           : ""
       }`;
     return row(
@@ -759,12 +830,11 @@ function editorView(
 
   function accessRow(d: EditorDraft, keeper: boolean): string {
     const harness = harnessOf(d.profile, profilesOf());
-    const hosts =
-      d.wantSandbox && !keeper
-        ? `<span class="re-hosts">${d.domains.map((h) => `<span class="re-host">${esc(h)}<button type="button" class="re-x" data-act="del-host" data-arg="${esc(h)}" title="Remove ${esc(h)}" aria-label="Remove ${esc(h)}">×</button></span>`).join("")}<input class="re-input re-host-field" data-host placeholder="+ host, RET" aria-label="Add hosts" spellcheck="false" autocomplete="off"></span>`
-        : d.wantSandbox
-          ? `<span class="re-dim">The keeper adds the hosts that its trigger needs.</span>`
-          : "";
+    const hosts = takesHosts(d)
+      ? `<span class="re-hosts">${d.domains.map((h) => `<span class="re-host">${esc(h)}<button type="button" class="re-x" data-act="del-host" data-arg="${esc(h)}" title="Remove ${esc(h)}" aria-label="Remove ${esc(h)}">×</button></span>`).join("")}<input class="re-input re-host-field" data-field="host" placeholder="+ host, RET" aria-label="Add hosts" spellcheck="false" autocomplete="off"></span>`
+      : d.wantSandbox
+        ? `<span class="re-dim">The keeper adds the hosts that its trigger needs.</span>`
+        : "";
     const warning =
       !keeper && d.wantSandbox && harness !== "claude"
         ? `<div class="re-warn">Only Claude Code has a sandbox: a run on ${esc(harness)} starts outside it, with all your rights. The hosts stay for a way back.</div>`
@@ -870,7 +940,7 @@ function editorView(
     view: RoutineView | undefined,
   ): [string, string][] {
     const keeper = byKeeper(d);
-    const lists = modelsOf(d.machine, () => !signal.aborted && render());
+    const lists = listsOf(d);
     const recordless = editing && !view?.record;
     const showTrigger =
       d.schedule.kind !== "once" || (editing && entry.keep?.trigger !== "none");
@@ -898,6 +968,12 @@ function editorView(
       ...(keeper ? [] : moreRows(d, entry, lists, recordless)),
     ];
   }
+
+  /** The draft's machine's models, once the page knows the machine. */
+  const listsOf = (d: EditorDraft): ApproverModels =>
+    machinesOf().includes(d.machine)
+      ? modelsOf(d.machine, () => !signal.aborted && render())
+      : [];
 
   function yamlHtml(d: EditorDraft, entry: Entry): string {
     const lines = buildYamlPreview(d, entry.keep, context());
@@ -934,6 +1010,8 @@ function editorView(
         return s.byText;
       case "hint":
         return d.triggerHint;
+      case "host":
+        return d.hostText;
       case "profile":
         return d.profile ?? "routine";
       case "model":
@@ -970,6 +1048,7 @@ function editorView(
     else if ((field === "from" || field === "to") && s.every.window)
       s.every.window[field] = clockOfText(value);
     else if (field === "hint") d.triggerHint = value;
+    else if (field === "host") d.hostText = value;
     else if (field === "profile")
       setProfile(
         d,
@@ -996,8 +1075,14 @@ function editorView(
         if (el.value !== value) el.value = value;
       }
     }
-    if (text.box !== document.activeElement && text.box.value !== d.task)
-      text.editor.setValue(d.task);
+    if (text.box !== document.activeElement && text.box.value !== d.task) {
+      settingTask = true;
+      try {
+        text.editor.setValue(d.task);
+      } finally {
+        settingTask = false;
+      }
+    }
   }
 
   /** The texts of the [data-out] places, as last written, so that an unchanged one stays. */
@@ -1017,19 +1102,21 @@ function editorView(
     const changes = entry.keep ? changeWords(entry.keep, c.setup) : [];
     out.back = editing ? esc(routine.name) : "Routines";
     out.title = editing ? `Edit ${esc(routine.name)}` : "New routine";
-    out.status = busy
+    out.status = entry.busy
       ? editing
         ? "saving…"
         : "starting…"
       : editing
         ? changes.length
           ? `${changes.length} changed`
-          : "no changes"
+          : visible.length
+            ? `${visible.length} problem${visible.length === 1 ? "" : "s"}`
+            : "no changes"
         : keeper
           ? "built by its keeper"
           : "turns on at once";
     // The lists of the fields that complete.
-    const lists = modelsOf(d.machine, () => !signal.aborted && render());
+    const lists = listsOf(d);
     const harness = harnessOf(d.profile, profilesOf());
     out.lists = `<datalist id="${id}-ws">${[...workspaces()]
       .filter(([w]) => w !== NO_WORKSPACE)
@@ -1076,9 +1163,6 @@ function editorView(
     out["limits-note"] = d.soft
       ? "Soft: a run past a limit goes on, and tells you."
       : "Hard: a limit holds the routine until the day or the week ends.";
-    if (badHosts.length)
-      out["err-access"] =
-        `${esc(badHosts.join(", "))}: no host name, as news.ycombinator.com`;
     out["more-words"] = esc(
       `trial ${d.trial ? "on" : "off"} · memory ${tidySchedule(d.tidy.schedule)}, ${d.tidy.mode === "auto" ? "lands by itself" : "asks first"}${editing ? ` · approver ${d.approver ? approverKey(d.approver) : "the machine's"}` : ""}`,
     );
@@ -1100,8 +1184,9 @@ function editorView(
       : keeper
         ? `Creates <b>${esc(name)}</b> on <b>${esc(d.machine)}</b>, and opens its keeper to build the trigger with you.`
         : `Creates and starts <b>${esc(name)}</b> on <b>${esc(d.machine)}</b>${sum.words ? ` · ${esc(sum.words)}` : ""}`;
+    const { refusal } = entry;
     const n = refusal ? allowedRuns(refusal) : null;
-    const first = tried ? c.problems[0] : undefined;
+    const first = entry.tried ? c.problems[0] : undefined;
     out["footer-error"] = refusal
       ? `${esc(refusal)}${n ? ` <button type="button" class="re-mini" data-act="allow" data-arg="${n}">Allow ${n}</button>` : ""}`
       : first
@@ -1109,13 +1194,14 @@ function editorView(
         : "";
     out["drop-label"] = editing ? "Discard" : "Cancel";
     out["commit-label"] = editing
-      ? `Save ${changes.length || ""} change${changes.length === 1 ? "" : "s"}`
+      ? changes.length
+        ? `Save ${changes.length} change${changes.length === 1 ? "" : "s"}`
+        : "Save changes"
       : keeper
         ? "Start &amp; open keeper"
         : "Start routine";
     out["yaml-dot"] = changes.length ? " ●" : "";
-    if (editing && view && !view.form)
-      out.notice = `${esc(routine.name)}'s machine sends no settings to edit: update ama there.`;
+    if (editing && view && !view.form) out.notice = noFormNotice(view);
     return out;
   }
 
@@ -1127,6 +1213,7 @@ function editorView(
 
   /** Draws the view from the draft. */
   function render(): void {
+    if (signal.aborted) return;
     if (rendering) {
       queueMicrotask(() => !signal.aborted && render());
       return;
@@ -1148,7 +1235,7 @@ function editorView(
         title: `Edit ${esc(routine.name)}`,
         back: esc(routine.name),
         notice: view
-          ? `${esc(routine.name)}'s machine sends no settings to edit: update ama there.`
+          ? noFormNotice(view)
           : `${esc(routine.machine)} has no routine ${esc(routine.name)}${store.routines.at ? "" : " yet: the routines are still loading"}.`,
       });
       return;
@@ -1157,21 +1244,15 @@ function editorView(
     const view = editing ? routineOf(key) : undefined;
     const c = compileDraft(d, entry.keep, context());
     const visible = c.problems.filter(
-      (p) => tried || !QUIET_UNTIL_TRIED.has(p.focus),
+      (p) => entry.tried || !QUIET_UNTIL_TRIED.has(p.focus),
     );
     const focused = placeOfFocus();
-    // The host field's text is no part of the draft, so it goes over to a
-    // field drawn anew by hand.
-    const hostText =
-      root.querySelector<HTMLInputElement>("[data-host]")?.value ?? "";
     let moved = reconcile(headBox, [["head", headHtml(d)]]);
     moved =
       reconcile(
         rowsBox,
         entry.yaml ? [["yaml", yamlHtml(d, entry)]] : propRows(d, entry, view),
       ) || moved;
-    const hostField = root.querySelector<HTMLInputElement>("[data-host]");
-    if (hostField && hostField.value !== hostText) hostField.value = hostText;
     syncValues(d);
     // A new routine's name follows its task until he types one.
     const nameField = root.querySelector<HTMLInputElement>(
@@ -1215,12 +1296,16 @@ function editorView(
     }
     const primary = root.querySelector(".re-primary") as HTMLButtonElement;
     primary.classList.toggle("re-keeper", byKeeper(d));
-    primary.disabled = busy || (editing && dirty.size === 0);
-    if (!editing) root.inert = busy;
-    if (moved) {
-      restoreFocus(focused);
-      keys.updateSelection();
-    }
+    primary.disabled =
+      entry.busy ||
+      (editing ? dirty.size === 0 : !machinesOf().includes(d.machine));
+    // While a start or a save runs, the form takes no edit; an edit's log
+    // book beside it stays. A field that had the focus gives it up, as
+    // Chrome leaves it there, where its keys, such as q, would go nowhere.
+    root.inert = entry.busy;
+    if (entry.busy && root.contains(document.activeElement))
+      (document.activeElement as HTMLElement).blur();
+    if (moved) restoreFocus(focused);
     if (pendingFocus) {
       const target = pendingFocus;
       pendingFocus = null;
@@ -1251,9 +1336,7 @@ function editorView(
       ? `[data-field="${CSS.escape(field)}"]`
       : el.dataset.act
         ? `[data-act="${CSS.escape(el.dataset.act)}"]${el.dataset.arg !== undefined ? `[data-arg="${CSS.escape(el.dataset.arg)}"]` : ""}`
-        : el.matches("[data-host]")
-          ? "[data-host]"
-          : null;
+        : null;
     if (!selector) return null;
     const input = el instanceof HTMLInputElement ? el : null;
     let start: number | null = null;
@@ -1297,27 +1380,27 @@ function editorView(
     if (!entry) return;
     if (entry.yaml && section !== "name" && section !== "workspace") {
       entry.yaml = false;
-      render();
+      renderAll();
     }
     if (["trial", "memory", "approver"].includes(section) && !entry.more) {
       entry.more = true;
-      render();
+      renderAll();
     }
     if (section === "task") {
       taskHost.scrollIntoView({ behavior: "smooth", block: "center" });
       text.box.focus({ preventScroll: true });
       return;
     }
+    const find = (selector: string) =>
+      root.querySelector<HTMLElement>(selector);
+    // A part's own field goes first, as the deadline's before its checkbox.
     const place =
       (at &&
-        root.querySelector<HTMLElement>(
+        find(
           `[data-field="${CSS.escape(at)}"], [data-at="${CSS.escape(at)}"]`,
         )) ||
-      root.querySelector<HTMLElement>(
-        section === "name"
-          ? '[data-field="name"]'
-          : `[data-section="${CSS.escape(section)}"]`,
-      );
+      find(`[data-field="${CSS.escape(section)}"]`) ||
+      find(`[data-section="${CSS.escape(section)}"]`);
     if (!place) return;
     place.scrollIntoView({ behavior: "smooth", block: "center" });
     const focusable = "input, select, button:not([disabled])";
@@ -1333,7 +1416,6 @@ function editorView(
   function act(entry: Entry, name: string, arg: string): string | undefined {
     const d = entry.draft;
     const s = d.schedule;
-    const profiles = profilesOf();
     const [a = 0, b = 0] = arg.split(".").map(Number);
     switch (name) {
       case "kind":
@@ -1402,11 +1484,9 @@ function editorView(
       }
       case "allow":
         allowRuns(d, Number(arg));
-        refusal = null;
         return;
       case "want-trigger":
         d.wantTrigger = arg === "1";
-        setSandbox(d, d.wantSandbox, profiles);
         return d.wantTrigger ? "hint" : undefined;
       case "hint":
         d.triggerHint = arg;
@@ -1423,8 +1503,10 @@ function editorView(
         d.removeTrigger = false;
         return;
       case "add-trigger":
-        addingTrigger = !addingTrigger;
-        return addingTrigger ? "hint" : undefined;
+        // Its Cancel drops the hint too.
+        entry.addingTrigger = !entry.addingTrigger;
+        if (!entry.addingTrigger) d.triggerHint = "";
+        return entry.addingTrigger ? "hint" : undefined;
       case "effort":
         d.effort = arg || null;
         return;
@@ -1432,7 +1514,7 @@ function editorView(
         d.soft = arg === "1";
         return;
       case "sandbox":
-        setSandbox(d, arg === "1", profiles);
+        d.wantSandbox = arg === "1";
         return;
       case "del-host":
         d.domains = d.domains.filter((h) => h !== arg);
@@ -1464,13 +1546,18 @@ function editorView(
 
   /** Hands what the new trigger should watch to the routine's keeper, and shows its conversation (D83). */
   async function askKeeper(view: RoutineView): Promise<void> {
-    const hint = triggerHintText(drafts.get(key)?.draft.triggerHint ?? "");
+    const entry = drafts.get(key);
+    if (!entry || entry.askingKeeper) return;
+    const hint = triggerHintText(entry.draft.triggerHint);
     if (!hint) {
-      refusal = "Say what the trigger should watch: pick one, or write a hint.";
-      render();
+      entry.refusal =
+        "Say what the trigger should watch: pick one, or write a hint.";
+      renderAll();
       goTo("trigger", "hint");
       return;
     }
+    entry.askingKeeper = true;
+    renderAll();
     echo(
       `Waking the keeper of ${view.name} to add its trigger…`,
       false,
@@ -1484,26 +1571,32 @@ function editorView(
       );
       echo(
         `The keeper of ${view.name} builds its trigger with you; your draft here stays`,
+        false,
+        signal,
       );
       go(root, conversationAddress(view.machine, keeper));
     } catch (err) {
-      if (signal.aborted) return;
-      refusal = `Could not add a trigger: ${errorMessage(err)}`;
-      render();
+      if (!signal.aborted)
+        entry.refusal = `Could not add a trigger: ${errorMessage(err)}`;
+    } finally {
+      entry.askingKeeper = false;
+      renderAll();
     }
   }
 
+  /** Adds the hosts of the host field; the words that are no host name stay there, to fix. */
   function addTypedHosts(entry: Entry, field: HTMLInputElement): void {
-    if (!field.value.trim()) {
-      badHosts = [];
+    const d = entry.draft;
+    if (!d.hostText.trim()) {
+      render();
       return;
     }
-    const { domains, bad } = addHosts(entry.draft.domains, field.value);
-    entry.draft.domains = domains;
-    badHosts = bad;
-    // The words that are no host stay in the field, to fix.
-    field.value = bad.join(" ");
-    entry.touched = true;
+    const { domains, bad } = addHosts(d.domains, d.hostText);
+    d.domains = domains;
+    d.hostText = bad.join(" ");
+    // The field keeps the focus, so the render leaves its value alone.
+    field.value = d.hostText;
+    edited(entry);
   }
 
   // ---- Start, save, drop, and quit
@@ -1513,17 +1606,21 @@ function editorView(
 
   async function commit(): Promise<void> {
     const entry = drafts.get(key);
-    if (!entry || busy) return;
-    // Hosts that he typed and did not add yet go in.
-    const hostField = root.querySelector<HTMLInputElement>("[data-host]");
-    if (hostField) addTypedHosts(entry, hostField);
-    tried = true;
-    refusal = null;
+    if (!entry || entry.busy) return;
+    entry.tried = true;
+    entry.refusal = null;
     const c = compileDraft(entry.draft, entry.keep, context());
     const [problem] = c.problems;
     if (problem) {
-      render();
+      renderAll();
       goTo(problem.focus, problem.at ?? problem.focus);
+      return;
+    }
+    if (!editing && !machinesOf().includes(entry.draft.machine)) {
+      entry.refusal = machinesOf().length
+        ? `The dashboard has no machine ${entry.draft.machine}: pick one.`
+        : "The page is still loading its machines: start it in a moment.";
+      renderAll();
       return;
     }
     if (editing) await save(entry, c);
@@ -1540,8 +1637,9 @@ function editorView(
       echo(`${name}: nothing changed`, false, signal);
       return;
     }
-    busy = true;
-    render();
+    const rev = entry.rev;
+    entry.busy = true;
+    renderAll();
     // The posts go on when he leaves the editor: the save is his.
     try {
       for (const step of steps) {
@@ -1551,69 +1649,95 @@ function editorView(
         );
         apply({ type: "routines", routines: json });
       }
-      echo(`Changed ${name}: ${words.join(", ")}`);
     } catch (err) {
-      refusal = `Could not save ${name}: ${errorMessage(err)}`;
-      busy = false;
+      entry.busy = false;
+      entry.refusal = `Could not save ${name}: ${errorMessage(err)}`;
       // What went through is the routine's now, and the rest stays his.
       rebaseOnStore(key);
-      if (!signal.aborted) render();
+      renderAll();
       return;
     }
-    // A save drops the draft and goes back, as a start and a drop do.
-    busy = false;
-    drafts.delete(key);
-    if (!signal.aborted) go(root, back());
+    echo(`Changed ${name}: ${words.join(", ")}`, false, signal);
+    finish(entry, rev, back());
   }
 
   async function startNew(entry: Entry): Promise<void> {
     const made = buildCreatePayload(entry.draft, context());
     if ("problem" in made) return;
     const { plan } = made;
-    busy = true;
-    render();
-    echo(`Starting the routine ${plan.name} on ${plan.machine}…`);
+    const rev = entry.rev;
+    entry.busy = true;
+    renderAll();
+    echo(
+      `Starting the routine ${plan.name} on ${plan.machine}…`,
+      false,
+      signal,
+    );
+    let keeper: string | null;
     try {
-      const { keeper } = await postJson<{ keeper: string | null }>(
+      ({ keeper } = await postJson<{ keeper: string | null }>(
         url(plan.machine, plan.name, "start"),
         plan.start,
+      ));
+    } catch (err) {
+      echo("", false, signal);
+      entry.busy = false;
+      entry.refusal = `Could not start ${plan.name}: ${errorMessage(err)}`;
+      renderAll();
+      return;
+    }
+    if (keeper !== null) {
+      echo(
+        `Started ${plan.name}: its keeper ${keeper} builds it with you`,
+        false,
+        signal,
       );
-      drafts.delete(key);
-      if (keeper !== null) {
-        echo(`Started ${plan.name}: its keeper ${keeper} builds it with you`);
-        if (!signal.aborted)
-          go(root, conversationAddress(plan.machine, keeper));
-        return;
-      }
-      // The record's switches, which the routine has once it is on.
-      const failed: string[] = [];
-      for (const [action, body] of [
-        ["memory", plan.memory],
-        ["limits", plan.soft],
-      ] as const)
-        if (body)
-          await postJson<RoutinesJson>(
-            url(plan.machine, plan.name, action),
-            body,
-          ).then(
-            (json) => apply({ type: "routines", routines: json }),
-            (err) => failed.push(`${action}: ${errorMessage(err)}`),
-          );
+      finish(entry, rev, conversationAddress(plan.machine, keeper));
+      return;
+    }
+    // The record's switches, which the routine has once it is on.
+    const failed: string[] = [];
+    for (const [action, body] of [
+      ["memory", plan.memory],
+      ["limits", plan.soft],
+    ] as const)
+      if (body)
+        await postJson<RoutinesJson>(
+          url(plan.machine, plan.name, action),
+          body,
+        ).then(
+          (json) => apply({ type: "routines", routines: json }),
+          (err) => failed.push(`${action}: ${errorMessage(err)}`),
+        );
+    // A failure stays in the echo area on the routine's page.
+    if (!signal.aborted)
       echo(
         failed.length
           ? `Started ${plan.name}, but could not set its ${failed.join("; ")}`
           : `Started ${plan.name}`,
         failed.length > 0,
       );
-      if (!signal.aborted)
-        go(root, routineAddress({ machine: plan.machine, name: plan.name }));
-    } catch (err) {
-      echo("");
-      refusal = `Could not start ${plan.name}: ${errorMessage(err)}`;
-    } finally {
-      busy = false;
-      if (!signal.aborted) render();
+    finish(entry, rev, routineAddress(plan));
+  }
+
+  /**
+   * After a start or a save: the draft ends, unless an edit came after the
+   * one that it sent, which then stays on top of the routine as it is now.
+   */
+  function finish(entry: Entry, rev: number, to: string): void {
+    entry.busy = false;
+    if (drafts.get(key) === entry && entry.rev === rev) end(to);
+    else {
+      rebaseOnStore(key);
+      renderAll();
     }
+  }
+
+  /** Drops the draft, and each view of it goes back; this one goes to `to`. */
+  function end(to = back()): void {
+    drafts.delete(key);
+    for (const view of viewsOf(key)) if (view !== hooks) view.leave();
+    if (!signal.aborted) go(root, to);
   }
 
   /** Where q and a drop go: where the window came from, else the routine or the Ledger. */
@@ -1623,29 +1747,31 @@ function editorView(
     return editing ? routineAddress(routine) : "/routines";
   }
 
+  /** Goes back; a draft with changes stays, and a clean one goes with the buffer's last view. */
   function quit(): void {
     const entry = drafts.get(key);
-    const name = editing ? routine.name : entry ? draftName(entry.draft) : "";
     if (entry && isDirty(entry))
       echo(
-        `Your draft of ${editing ? name : "the new routine"} stays until you start, save, or drop it`,
+        `Your draft of ${editing ? routine.name : "the new routine"} stays until you start, save, or drop it`,
       );
-    else drafts.delete(key);
     go(root, back());
   }
 
   async function drop(): Promise<void> {
     const entry = drafts.get(key);
+    if (entry?.busy) return;
     if (entry && isDirty(entry)) {
       const c = compileDraft(entry.draft, entry.keep, context());
+      const changes = entry.keep ? changeWords(entry.keep, c.setup) : [];
       const yes = await askConfirm(
         editing
           ? {
               question: `Discard your changes to ${routine.name}?`,
               title: routine.name,
-              detail: entry.keep
-                ? changeWords(entry.keep, c.setup).join(", ")
-                : "",
+              // An edit that does not read yet is no change, but goes too.
+              detail: changes.length
+                ? changes.join(", ")
+                : c.problems.map((p) => p.error).join(" "),
               yes: "Discard",
             }
           : {
@@ -1658,8 +1784,7 @@ function editorView(
       );
       if (!yes) return;
     }
-    drafts.delete(key);
-    go(root, back());
+    end();
   }
 
   // ---- Keys and events
@@ -1671,7 +1796,7 @@ function editorView(
       const entry = drafts.get(key);
       if (!entry) return;
       entry.yaml = !entry.yaml;
-      render();
+      renderAll();
     },
     quit,
     pins: openAllPins,
@@ -1695,7 +1820,8 @@ function editorView(
       table: ROUTINE_EDITOR,
       place: start.place,
       run: RUN,
-      items: "[data-item]",
+      // The rows are a form, not a list: nothing to select.
+      items: ":not(*)",
       editor: ".task-editor",
       ...parts?.keys,
     },
@@ -1705,29 +1831,29 @@ function editorView(
   keys.showCommandKeys();
   const log = parts?.logBook(key) ?? null;
 
+  const HOST = '[data-field="host"]';
   root.addEventListener(
     "input",
     (e) => {
       const el = e.target as HTMLElement;
       const field = el.dataset?.field;
       const entry = drafts.get(key);
-      if (!field || !entry) return;
+      if (!field || !entry || entry.busy) return;
       setField(entry, field, el);
-      entry.touched = true;
-      refusal = null;
-      render();
+      edited(entry);
     },
     { signal },
   );
-  // A field that he leaves shows its value as the draft reads it, as 07:00 for 7.
+  // A field that he leaves shows its value as the draft reads it, as 07:00
+  // for 7, and the host field adds its hosts.
   root.addEventListener(
     "change",
     (e) => {
       const el = e.target as HTMLElement;
       const entry = drafts.get(key);
-      if (entry && el.matches("[data-host]"))
-        addTypedHosts(entry, el as HTMLInputElement);
-      render();
+      if (!entry || entry.busy) return;
+      if (el.matches(HOST)) addTypedHosts(entry, el as HTMLInputElement);
+      else render();
     },
     { signal },
   );
@@ -1736,10 +1862,10 @@ function editorView(
     (e) => {
       const el = e.target as HTMLElement;
       const entry = drafts.get(key);
-      if (e.key !== "Enter" || !entry || !el.matches("[data-host]")) return;
+      if (e.key !== "Enter" || !entry || entry.busy || !el.matches(HOST))
+        return;
       e.preventDefault();
       addTypedHosts(entry, el as HTMLInputElement);
-      render();
     },
     { signal },
   );
@@ -1748,7 +1874,7 @@ function editorView(
     (e) => {
       const button = (e.target as Element).closest<HTMLElement>("[data-act]");
       const entry = drafts.get(key);
-      if (!button || !entry || !root.contains(button)) return;
+      if (!button || !entry || entry.busy || !root.contains(button)) return;
       const name = button.dataset.act ?? "";
       // The button takes the focus, as a click gives it in Chrome but not in
       // Safari or Firefox on a Mac, so that a field that it fills, such as
@@ -1757,8 +1883,8 @@ function editorView(
         button.focus({ preventScroll: true });
       if (goOut(name)) return;
       const field = act(entry, name, button.dataset.arg ?? "");
-      if (name !== "view" && name !== "more") entry.touched = true;
-      render();
+      if (name === "view" || name === "more") renderAll();
+      else edited(entry);
       if (field) focusField(field);
     },
     { signal },
@@ -1769,16 +1895,25 @@ function editorView(
   let pendingFocus = hash.get("focus");
   render();
   ready = true;
+  if (start.place) root.scrollTop = start.place.scrollY;
   if (!pendingFocus && !hash.get("focus") && !editing && inActiveWindow(root))
     text.box.focus({ preventScroll: true });
 
-  return {
+  const hooks: ViewHooks = {
     handle: parts?.handle ?? {
       snapshot: () => undefined,
       restored: Promise.resolve(),
     },
     changed(change) {
-      if (!change || change.type === "routines" || change.type === "config")
+      // The machines come with the state and a target, routines.new and
+      // the profiles with the config.
+      if (
+        !change ||
+        change.type === "routines" ||
+        change.type === "config" ||
+        change.type === "state" ||
+        change.type === "target"
+      )
         render();
       if (change?.type === "config")
         keys.bindKeys(
@@ -1788,5 +1923,8 @@ function editorView(
       log?.changed(change);
     },
     activated: () => log?.activated(),
+    render,
+    leave: () => go(root, back()),
   };
+  return hooks;
 }

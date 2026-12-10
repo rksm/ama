@@ -15,6 +15,7 @@ import {
   diffSections,
   draftOfSetup,
   type EditorSetup,
+  effectiveSandbox,
   type Fresh,
   newDraft,
   overLimit,
@@ -22,7 +23,6 @@ import {
   type ScheduleEdit,
   scheduleEditOf,
   setProfile,
-  setSandbox,
   setupOf,
   switchKind,
 } from "./routines-editor-state.ts";
@@ -30,8 +30,8 @@ import { WEEKDAYS, WEEKENDS } from "./schedule-rules.ts";
 
 // A Wednesday, so that "fri 18:00" is two days on.
 const now = new Date(2026, 11, 9, 10, 0);
-const ctx = { now };
 const profiles = { work: { harness: "codex" } };
+const ctx = { now, profiles };
 const fresh: Fresh = {
   model: "sonnet",
   effort: "medium",
@@ -274,7 +274,7 @@ test("a new routine's name follows the task until he types one", () => {
   d.task = "Check the shop for the blue kettle";
   expect(compileDraft(d, null, ctx).problems).toEqual([]);
   const taken = compileDraft(d, null, {
-    now,
+    ...ctx,
     exists: (m, n) => m === "storm" && n === "shop-blue-kettle",
   });
   expect(taken.problems).toEqual([expect.objectContaining({ focus: "name" })]);
@@ -368,24 +368,90 @@ test("only Claude Code has a sandbox: a run on Codex leaves it, and the hosts st
     model: null,
     effort: null,
     wantSandbox: true,
-    sandbox: false,
     domains: ["example.com"],
   });
+  expect(effectiveSandbox(d, profiles)).toBe(false);
   setProfile(d, null, profiles, fresh);
-  expect(d).toMatchObject({ model: "sonnet", effort: "medium", sandbox: true });
-  setSandbox(d, false, profiles);
-  expect(d.sandbox).toBe(false);
-  // A keeper's routine runs on Claude Code until he picks its profile.
-  setSandbox(d, true, profiles);
+  expect(d).toMatchObject({ model: "sonnet", effort: "medium" });
+  expect(effectiveSandbox(d, profiles)).toBe(true);
+  d.wantSandbox = false;
+  expect(effectiveSandbox(d, profiles)).toBe(false);
+  // A keeper's routine runs on Claude Code until he picks its profile, but
+  // a reminder has no keeper: on Codex, it starts outside the sandbox and
+  // without its hosts.
+  d.wantSandbox = true;
   d.wantTrigger = true;
+  d.task = "Watch the shop.";
+  d.triggerHint = "a web page";
   setProfile(d, "routine-codex", profiles, fresh);
-  expect(d.sandbox).toBe(true);
+  expect(effectiveSandbox(d, profiles)).toBe(true);
+  d.schedule = switchKind({ ...d.schedule, byText: "fri 18:00" }, "once");
+  expect(effectiveSandbox(d, profiles)).toBe(false);
+  expect(buildCreatePayload(d, ctx)).toMatchObject({
+    plan: { keeper: false, start: { sandbox: false, domains: [] } },
+  });
+  // A rebase that turns the sandbox on keeps it off on his Codex profile.
+  const keep = setup({ form: form({ sandbox: false }) });
+  const e = draftOfSetup(keep, "storm", "hn");
+  setProfile(e, "routine-codex", profiles, fresh);
+  const next = setup({ form: form({ sandbox: true }) });
+  const out = rebaseDraft(e, keep, next, now);
+  expect(out.wantSandbox).toBe(true);
+  expect(buildEditPlan(next, compileDraft(out, next, ctx).setup)).toEqual([
+    {
+      action: "set",
+      body: {
+        change: {
+          profile: "routine-codex",
+          model: null,
+          effort: null,
+          sandbox: false,
+        },
+      },
+    },
+  ]);
 });
 
 test("hosts are taken plain, and a word that is no host stays out", () => {
   expect(
     addHosts(["a.com"], "https://News.Ycombinator.com/item?id=1, a.com bad"),
   ).toEqual({ domains: ["a.com", "news.ycombinator.com"], bad: ["bad"] });
+});
+
+test("the host field's text counts before its RET, and a word there that is no host name keeps the routine from starting or saving", () => {
+  const d = newDraft("storm", null, fresh);
+  d.task = "Read Hacker News.";
+  d.hostText = "https://news.ycombinator.com/news";
+  expect(buildCreatePayload(d, ctx)).toMatchObject({
+    plan: { start: { domains: ["news.ycombinator.com"] } },
+  });
+  d.hostText = "news.ycombinator.com github";
+  expect(buildCreatePayload(d, ctx)).toEqual({
+    problem: {
+      focus: "access",
+      at: "host",
+      error: "github: no host name, as news.ycombinator.com",
+    },
+  });
+  // Outside the sandbox the field does not show, and its text does not count.
+  d.wantSandbox = false;
+  expect(compileDraft(d, null, ctx).problems).toEqual([]);
+  // Editing, the typed hosts are a change, and a bad word a problem.
+  const keep = setup();
+  const e = draftOfSetup(keep, "storm", "hn");
+  e.hostText = "hn.algolia.com";
+  expect(buildEditPlan(keep, compileDraft(e, keep, ctx).setup)).toEqual([
+    {
+      action: "set",
+      body: {
+        change: { domains: ["news.ycombinator.com", "hn.algolia.com"] },
+      },
+    },
+  ]);
+  e.hostText = "localhost";
+  expect(compileDraft(e, keep, ctx).problems).toEqual([
+    expect.objectContaining({ focus: "access", at: "host" }),
+  ]);
 });
 
 test("a limit that is no number names its field; an empty one keeps the routine's", () => {
@@ -399,6 +465,19 @@ test("a limit that is no number names its field; an empty one keeps the routine'
   expect(compileDraft(d, keep, ctx).problems).toEqual([
     expect.objectContaining({ focus: "limits", at: "dollars-per-run" }),
   ]);
+});
+
+test("a keeper's routine hides its limits, so a limit that is no number holds no start back, and stays for a way back", () => {
+  const d = newDraft("storm", null, fresh);
+  d.task = "Watch the shop for the blue kettle.";
+  d.limits["runs-per-day"] = "x";
+  expect(compileDraft(d, null, ctx).problems).toEqual([
+    expect.objectContaining({ focus: "limits", at: "runs-per-day" }),
+  ]);
+  d.wantTrigger = true;
+  d.triggerHint = "a web page";
+  expect(buildCreatePayload(d, ctx)).toMatchObject({ plan: { keeper: true } });
+  expect(d.limits["runs-per-day"]).toBe("x");
 });
 
 test("a rebase keeps his changes and takes the routine's others", () => {
@@ -431,6 +510,83 @@ test("a rebase keeps his changes and takes the routine's others", () => {
   expect(compileSchedule(out2.schedule, now, next.form.by)).toEqual({
     value: { every: "2h", cron: [], by: "2026-12-20 09:00" },
   });
+});
+
+test("a rebase reads the cadence apart from the deadline: a once routine's time stays its deadline, and a half-typed one holds no new cadence back", () => {
+  const prev = setup();
+  // He makes it every 2h; a run makes it a once routine.
+  const d = draftOfSetup(prev, "storm", "hn");
+  d.schedule.every.n = "2";
+  const once = setup({
+    form: form({ every: null, cron: [], by: "2026-12-20 09:00" }),
+  });
+  const out = rebaseDraft(d, prev, once, now);
+  expect(buildEditPlan(once, compileDraft(out, once, ctx).setup)).toEqual([
+    { action: "set", body: { change: { every: "2h", cron: [] } } },
+  ]);
+  // He types a deadline, half way; a run makes it every 6h.
+  const d2 = draftOfSetup(prev, "storm", "hn");
+  d2.schedule.hasBy = true;
+  d2.schedule.byText = "2026-12-";
+  const six = setup({ form: form({ every: "6h" }) });
+  const out2 = rebaseDraft(d2, prev, six, now);
+  expect(out2.schedule).toMatchObject({
+    kind: "every",
+    every: { n: "6", unit: "h" },
+    hasBy: true,
+    byText: "2026-12-",
+  });
+  out2.schedule.byText = "fri 18:00";
+  expect(buildEditPlan(six, compileDraft(out2, six, ctx).setup)).toEqual([
+    { action: "set", body: { change: { by: "2026-12-11 18:00" } } },
+  ]);
+  // He types a cadence, half way; a run gives it a deadline.
+  const d3 = draftOfSetup(prev, "storm", "hn");
+  d3.schedule.every.n = "";
+  const dated = setup({ form: form({ by: "2026-12-20 09:00" }) });
+  expect(rebaseDraft(d3, prev, dated, now).schedule).toMatchObject({
+    every: { n: "" },
+    hasBy: true,
+    byText: "2026-12-20 09:00",
+  });
+});
+
+test("a rebase onto a routine whose trigger went leaves no switch of it to save", () => {
+  const on = setup({ trigger: "on" });
+  const d = draftOfSetup(on, "storm", "hn");
+  d.triggerState = "off";
+  const gone = setup({ trigger: "none" });
+  const out = rebaseDraft(d, on, gone, now);
+  expect(out).toMatchObject({ triggerState: "none", removeTrigger: false });
+  expect(buildEditPlan(gone, compileDraft(out, gone, ctx).setup)).toEqual([]);
+});
+
+test("cron lines that At times would write otherwise stay as they are, so an untouched schedule is no change", () => {
+  const keep = setup({
+    form: form({ every: null, cron: ["0 7 * * 1-5", "0 8 * * 1-5"] }),
+  });
+  const d = draftOfSetup(keep, "storm", "hn");
+  expect(d.schedule).toMatchObject({
+    kind: "cron",
+    lines: ["0 7 * * 1-5", "0 8 * * 1-5"],
+  });
+  expect(diffSections(keep, compileDraft(d, keep, ctx).setup)).toEqual([]);
+  d.task = "Read Lobsters too.";
+  expect(buildEditPlan(keep, compileDraft(d, keep, ctx).setup)).toEqual([
+    { action: "set", body: { change: { task: "Read Lobsters too." } } },
+  ]);
+  for (const line of ["0 7 * * MON-FRI", "0 07 * * 1-5"])
+    expect(
+      scheduleEditOf({ every: null, cron: [line], by: null }),
+    ).toMatchObject({ kind: "cron", lines: [line] });
+  // Lines that At times writes back as they are show as times.
+  expect(
+    scheduleEditOf({
+      every: null,
+      cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+      by: null,
+    }).kind,
+  ).toBe("times");
 });
 
 test("the sections that differ, and their words", () => {
@@ -519,4 +675,36 @@ test("the YAML preview writes more than one cron line as a list, and marks a cha
       (l) => l.kind === "add" || l.kind === "del",
     ),
   ).toBe(false);
+  // Outside the sandbox, a new routine starts without its hosts.
+  fresh_.domains = ["a.com"];
+  fresh_.wantSandbox = false;
+  const texts = buildYamlPreview(fresh_, null, ctx).map((l) => l.text);
+  expect(texts).toContain("sandbox: off");
+  expect(texts).not.toContain("domains:");
+});
+
+test("the YAML preview adds and drops a block's heading with the whole block", () => {
+  const blocks = (lines: ReturnType<typeof buildYamlPreview>) =>
+    lines.filter(
+      (l) =>
+        l.text === "run:" ||
+        l.text.startsWith("  model:") ||
+        l.text.startsWith("  effort:"),
+    );
+  const bare = setup({ form: form({ model: null, effort: null }) });
+  const d = draftOfSetup(bare, "storm", "hn");
+  d.model = "opus";
+  expect(blocks(buildYamlPreview(d, bare, ctx))).toEqual([
+    { text: "run:", kind: "add" },
+    { text: "  model: opus", kind: "add" },
+  ]);
+  const keep = setup();
+  const e = draftOfSetup(keep, "storm", "hn");
+  e.model = null;
+  e.effort = null;
+  expect(blocks(buildYamlPreview(e, keep, ctx))).toEqual([
+    { text: "run:", kind: "del" },
+    { text: "  model: sonnet", kind: "del" },
+    { text: "  effort: medium", kind: "del" },
+  ]);
 });

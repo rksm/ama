@@ -180,7 +180,7 @@
 
   .re-row {
     display: grid;
-    grid-template-columns: 11ch minmax(0, 1fr);
+    grid-template-columns: 13ch minmax(0, 1fr);
     gap: 6px 12px;
     align-items: start;
     padding: 8px 12px;

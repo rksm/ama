@@ -16,13 +16,12 @@
 // typed; `kind` picks the one that compiles. A switch to cron carries the
 // lines that times or every wrote, and one back to times reads them again.
 //
-// The rules of the old question box (routines-forms.ts) hold: a routine
-// whose due times are runs warns when its schedule is due more often than
-// its runs a day, with Allow N; only Claude Code has a sandbox (D13), so a
-// run on another harness starts outside it while the hosts stay for a way
-// back; an empty limit keeps the routine's own, or takes routines.new; and a
-// rebase moves each setting whole, the cadence apart from the deadline,
-// since a run may move the deadline by itself.
+// The rules: a routine whose due times are runs warns when its schedule is
+// due more often than its runs a day, with Allow N; only Claude Code has a
+// sandbox (D13), so a run on another harness starts outside it while the
+// hosts stay for a way back; an empty limit keeps the routine's own, or
+// takes routines.new; and a rebase moves each setting whole, the cadence
+// apart from the deadline, since a run may move the deadline by itself.
 
 import type { ApproverModels } from "../server/models.ts";
 import {
@@ -264,8 +263,14 @@ export function scheduleEditOf(value: ScheduleValue): ScheduleEdit {
         days: draft.days,
       },
     };
-  if (draft.kind === "times")
-    return { ...base, kind: "times", sets: draft.sets };
+  // Times that would write other lines, as "0 7,8 * * 1-5" for two lines
+  // of the same days, leave the routine's lines as they are, so that a
+  // schedule that he does not touch is no change.
+  if (draft.kind === "times") {
+    const back = draftValue(draft, null);
+    if ("value" in back && same(back.value.cron, value.cron))
+      return { ...base, kind: "times", sets: draft.sets };
+  }
   return {
     ...base,
     kind: "cron",
@@ -492,10 +497,11 @@ export interface EditorDraft {
   /** The limits' fields as typed: empty keeps the routine's, or takes routines.new. */
   limits: Record<RoutineLimit, string>;
   soft: boolean;
-  /** Whether he wants the sandbox; `sandbox` is what the runs get (fitSandbox). The hosts stay outside it, for a way back. */
+  /** Whether he wants the sandbox, which the runs get where they can (effectiveSandbox). The hosts stay outside it, for a way back. */
   wantSandbox: boolean;
-  sandbox: boolean;
   domains: string[];
+  /** The host field's text, which RET adds to the hosts: a host there counts, and a word that is no host name keeps the routine from starting or saving. */
+  hostText: string;
   trial: boolean;
   tidy: TidySetting;
   approver: ModelEffort | null;
@@ -549,8 +555,8 @@ export function draftOfSetup(
     limits: limitTexts(f.limits),
     soft: setup.soft,
     wantSandbox: f.sandbox,
-    sandbox: f.sandbox,
     domains: [...f.domains],
+    hostText: "",
     trial: setup.trial,
     tidy: clone(setup.tidy),
     approver: clone(setup.approver),
@@ -589,8 +595,8 @@ export function newDraft(
     limits: limitTexts(limits),
     soft: false,
     wantSandbox: true,
-    sandbox: true,
     domains: [],
+    hostText: "",
     trial: true,
     tidy: clone(TIDY_DEFAULT),
     approver: null,
@@ -622,21 +628,21 @@ const triggerAfter = (d: EditorDraft): TriggerState =>
 export const checks = (d: EditorDraft): boolean => triggerAfter(d) === "on";
 
 /**
- * Puts his wish for the sandbox where the routine can have it: a keeper's
- * routine runs on Claude Code until he picks its profile, and only Claude
- * Code has a sandbox (D13), so a run on another harness starts outside it,
- * and one back on Claude Code goes back in. The hosts stay.
+ * Whether the runs get the sandbox: his wish, where the routine can have
+ * it. A keeper's routine runs on Claude Code until he picks its profile,
+ * and only Claude Code has a sandbox (D13), so a run on another harness
+ * starts outside it, and one back on Claude Code goes back in.
  */
-export function fitSandbox(d: EditorDraft, profiles: Profiles): void {
-  d.sandbox =
-    d.wantSandbox &&
-    (byKeeper(d) || harnessOf(d.profile, profiles) === "claude");
-}
+export const effectiveSandbox = (d: EditorDraft, profiles: Profiles): boolean =>
+  d.wantSandbox && (byKeeper(d) || harnessOf(d.profile, profiles) === "claude");
+
+/** Whether the access row takes hosts: in the sandbox, and not for a keeper, which adds the hosts that its trigger needs. */
+export const takesHosts = (d: EditorDraft): boolean =>
+  d.wantSandbox && !byKeeper(d);
 
 /**
  * Sets the runs' profile. A profile on another harness takes its own model
- * and effort, the lean Claude Code one routines.new's, and the sandbox
- * follows (fitSandbox).
+ * and effort, and the lean Claude Code one routines.new's.
  */
 export function setProfile(
   d: EditorDraft,
@@ -651,17 +657,6 @@ export function setProfile(
     d.model = lean ? (fresh?.model ?? null) : null;
     d.effort = lean ? (fresh?.effort ?? null) : null;
   }
-  fitSandbox(d, profiles);
-}
-
-/** Sets his wish for the sandbox, which the runs get where their harness has one. */
-export function setSandbox(
-  d: EditorDraft,
-  want: boolean,
-  profiles: Profiles,
-): void {
-  d.wantSandbox = want;
-  fitSandbox(d, profiles);
 }
 
 // ---------------------------------------------------------------------------
@@ -718,6 +713,8 @@ export interface Compiled {
 /** What compileDraft needs besides the draft. */
 export interface CompileContext {
   now: Date;
+  /** config.yaml's profiles, for the harness that has the sandbox. */
+  profiles: Profiles;
   /** Whether the routine `name` exists on `machine`, for a new routine's name. */
   exists?: (machine: string, name: string) => boolean;
 }
@@ -781,9 +778,22 @@ export function compileDraft(
       at: schedule.problem.at,
       error: schedule.problem.error,
     });
-  const limits = readLimits(d.limits, kept?.limits ?? null);
+  // A keeper's routine leaves its limits to the keeper, which proposes
+  // them: the fields that it hides do not count.
+  const limits = byKeeper(d)
+    ? { limits: clone(kept?.limits ?? {}) }
+    : readLimits(d.limits, kept?.limits ?? null);
   if ("error" in limits)
     problems.push({ focus: "limits", at: limits.at, error: limits.error });
+  // The hosts that he typed and did not add yet count, as RET would add
+  // them, and a word there that is no host name is no host to drop.
+  const typed = takesHosts(d) ? readHosts(d.hostText) : { hosts: [], bad: [] };
+  if (typed.bad.length)
+    problems.push({
+      focus: "access",
+      at: "host",
+      error: `${typed.bad.join(", ")}: no host name, as news.ycombinator.com`,
+    });
   if (!d.task.trim())
     problems.push({
       focus: "task",
@@ -806,6 +816,7 @@ export function compileDraft(
     by: kept?.by ?? null,
   };
   const trigger = triggerAfter(d);
+  const sandbox = effectiveSandbox(d, ctx.profiles);
   if (
     d.mode === "edit" &&
     keep?.trigger === "on" &&
@@ -830,8 +841,13 @@ export function compileDraft(
       model: d.model,
       effort: d.effort,
       limits: "limits" in limits ? limits.limits : clone(kept?.limits ?? {}),
-      sandbox: d.sandbox,
-      domains: [...d.domains],
+      sandbox,
+      // A new routine outside the sandbox starts without hosts; one that
+      // exists keeps them, for the way back.
+      domains:
+        sandbox || d.mode === "edit"
+          ? [...new Set([...d.domains, ...typed.hosts])]
+          : [],
       workspace:
         workspace === null || typeof workspace === "string"
           ? workspace
@@ -1005,14 +1021,24 @@ export function rebaseDraft(
     schedule: onTop(d.tidy.schedule, prev.tidy.schedule, next.tidy.schedule),
   };
   out.wantSandbox = onTop(d.wantSandbox, p.sandbox, n.sandbox);
-  out.sandbox = onTop(d.sandbox, p.sandbox, n.sandbox);
   out.domains = onTop(d.domains, p.domains, n.domains);
   out.triggerState = onTop(d.triggerState, prev.trigger, next.trigger);
-  if (next.trigger === "none") out.removeTrigger = false;
+  // A trigger that went leaves nothing of it to switch or remove.
+  if (next.trigger === "none") {
+    out.triggerState = "none";
+    out.removeTrigger = false;
+  }
   return out;
 }
 
-/** The schedule part of rebaseDraft: the cadence and the deadline each move whole. */
+const repeats = (kind: ScheduleEdit["kind"]) =>
+  kind !== "once" && kind !== "none";
+
+/**
+ * The schedule part of rebaseDraft: the cadence and the deadline each move
+ * whole. Each reads apart, so that a half-typed deadline never holds back
+ * the routine's new cadence, nor a half-typed cadence its new deadline.
+ */
 function rebaseSchedule(
   s: ScheduleEdit,
   prev: EditorSetup,
@@ -1020,24 +1046,39 @@ function rebaseSchedule(
   now: Date,
 ): ScheduleEdit {
   const p = prev.form;
-  const read = compileSchedule(s, now, p.by);
-  const value = "value" in read ? read.value : null;
-  const cadence = value && value.every === p.every && same(value.cron, p.cron);
-  const by = value && value.by === p.by;
-  if (cadence && by) return clone(next);
-  if (cadence) {
+  const cadence = repeats(s.kind)
+    ? compileSchedule({ ...s, hasBy: false }, now, null)
+    : { value: { every: null, cron: [], by: null } };
+  const sameCadence =
+    "value" in cadence &&
+    cadence.value.every === p.every &&
+    same(cadence.value.cron, p.cron);
+  const by =
+    s.kind === "once" || (repeats(s.kind) && s.hasBy)
+      ? readBy(s.byText, now, p.by)
+      : { by: null };
+  const sameBy = "by" in by && by.by === p.by;
+  if (sameCadence && sameBy) return clone(next);
+  if (sameCadence)
     // His deadline on the routine's cadence now.
-    const repeats = next.kind !== "none" && next.kind !== "once";
     return {
       ...clone(next),
-      kind: repeats ? next.kind : s.byText.trim() ? "once" : next.kind,
-      hasBy: repeats ? s.hasBy || s.kind === "once" : false,
+      kind: repeats(next.kind)
+        ? next.kind
+        : s.byText.trim()
+          ? "once"
+          : next.kind,
+      hasBy: repeats(next.kind) ? s.hasBy || s.kind === "once" : false,
       byText: s.byText,
     };
-  }
-  // His cadence with the routine's deadline now.
-  if (by && s.kind !== "once" && s.kind !== "none")
-    return { ...clone(s), hasBy: next.hasBy, byText: next.byText };
+  // His cadence with the routine's deadline now, where a once routine's
+  // time is a deadline too.
+  if (sameBy && repeats(s.kind))
+    return {
+      ...clone(s),
+      hasBy: next.hasBy || next.kind === "once",
+      byText: next.byText,
+    };
   return clone(s);
 }
 
@@ -1172,7 +1213,7 @@ export function buildCreatePayload(
         workspace: f.workspace,
         schedule: text || null,
         by: value.by,
-        domains: f.sandbox ? f.domains : [],
+        domains: f.domains,
         trial: setup.trial,
         profile: f.profile,
         model: f.model,
@@ -1295,11 +1336,10 @@ export function buildYamlPreview(
     if (was === null) for (const text of now) plain(text);
     else out.push(...diffLines(was, now));
   };
-  /** A block, as run:, whose heading shows while one of its lines does. */
+  /** A block, as run:, whose heading comes and goes with its lines. */
   const block = (head: string, now: string[], was: string[] | null) => {
-    if (!now.length && !was?.length) return;
-    plain(head);
-    lines(now, was);
+    const headed = (body: string[]) => (body.length ? [head, ...body] : []);
+    lines(headed(now), was && headed(was));
   };
   const name = draftName(d);
   header(`# ROUTINE.md · ${d.machine}/${name}`);
