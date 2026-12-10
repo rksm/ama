@@ -129,7 +129,7 @@ async function startRoutine(): Promise<void> {
   await asks("What should it do?");
 }
 
-test("routine-start asks the task, the name, how it wakes, when, runs on, limits, and access, shows a review, and RET walks the quick path", async () => {
+test("routine-start asks the task, the name, how it repeats, whether it gets a trigger, when, runs on, limits, and access, shows a review, and RET walks the quick path", async () => {
   await startRoutine();
   // A default is a value, never a placeholder, and the box says why an
   // answer waits.
@@ -160,7 +160,9 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
+  await press("RET");
+  await asks("Add a trigger?");
   await press("RET");
   // When reads what he types, with its words, its cron line, its next
   // times, and its count against the runs a day.
@@ -205,7 +207,7 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
   );
   await press("t");
   await shot("start-review-1400", 1400);
-  await press("7");
+  await press("8");
   await asks("What may it spend?");
   await press("RET");
   await asks("Start hn-brief?");
@@ -220,6 +222,7 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
         sandbox: true,
         task: "Read the Hacker News front page.",
         workspace: null,
+        trigger: null,
         schedule: {
           every: null,
           cron: ["0 7 * * 1-5"],
@@ -256,8 +259,10 @@ test("a schedule over the runs a day offers Allow N where it holds, a refusal ke
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   await press("1");
+  await asks("Add a trigger?");
+  await press("RET");
   await asks("When should it run?");
   await type("1h");
   // Every hour is 24 runs a day: the foot warns, and a choice allows them.
@@ -313,7 +318,7 @@ test("a schedule over the runs a day offers Allow N where it holds, a refusal ke
   await until(`!${BOX}.open`);
 });
 
-test("a keeper's routine asks what it watches, and Start shows its keeper's conversation", async () => {
+test("a routine with a trigger asks what it should watch and how often it looks, skips the runs and the limits, and Start shows its keeper's conversation", async () => {
   await startRoutine();
   await type("Tell me when a parcel comes.");
   await press("RET");
@@ -322,27 +327,54 @@ test("a keeper's routine asks what it watches, and Start shows its keeper's conv
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
-  await press("2");
-  await asks("What does it watch?");
+  await asks("How does it repeat?");
+  expect(await active()).toContain("On a schedule");
+  await shot("start-repeats-1400", 1400);
+  await press("RET");
+  // No is the default, as today's way.
+  await asks("Add a trigger?");
+  expect(await active()).toContain("No");
+  await shot("start-trigger-1400", 1400);
+  await press("1");
+  await asks("What should the trigger watch?");
   await type("mail");
+  await press("RET");
+  // The schedule is how often the trigger looks: no runs a day warn.
+  await asks("How often should the trigger look?");
+  expect(await text("#routine-ask .ask-prompt")).toContain(
+    "the keeper may propose another",
+  );
+  await type("15m");
+  expect(await foot()).toContain(
+    "96 checks a day: a run wakes only when events pass the gate",
+  );
+  expect(await foot()).not.toContain("Allow");
+  await shot("start-trigger-when-1400", 1400);
   await press("RET");
   await asks("Where should its runs work?");
   await press("RET");
   await asks("Start parcel-mail with a keeper?");
-  expect(await text("#routine-ask .ask-list")).toContain("keeper");
+  const list = await text("#routine-ask .ask-list");
+  expect(list).toContain("keeper");
+  expect(list).toContain("mail");
+  expect(list).toContain("Every 15 minutes");
+  // The keeper proposes the runs and the limits: no row of theirs.
+  expect(list).not.toMatch(/\druns on/);
+  expect(list).not.toMatch(/\dlimits/);
+  await shot("start-trigger-review-1400", 1400);
   await press("RET");
   await until(`!${BOX}.open`);
   await until(`location.pathname.includes("parcel-mail-keeper")`);
-  expect(await sentNext("start")).toEqual({
+  expect(await sentNext("start")).toMatchObject({
     action: "start",
     name: "parcel-mail",
     args: [
       {
         sandbox: true,
-        task: "Tell me when a parcel comes.\n\nIt watches mail.",
+        task: "Tell me when a parcel comes.",
         workspace: null,
-        schedule: null,
+        trigger: "mail: new mails in your inboxes",
+        schedule: { every: "15m", cron: [], by: null },
       },
     ],
   });
@@ -356,7 +388,7 @@ test("e lists a routine's settings, a step's RET comes back to the list, a leave
   await press("e");
   await asks("Change rss-digest:");
   expect(await active()).not.toContain("Save");
-  // Its due times are checks of its watch script.
+  // Its due times are checks of its trigger.
   await type("when");
   await press("RET");
   await asks("When should rss-digest check?");
@@ -438,15 +470,17 @@ test("a deadline typed in When wakes it by that deadline, limits typed go with C
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   // An empty reminder says why RET waits.
   await press("3");
   await asks("When should it remind you?");
   await press("RET");
   expect(await said()).toStartWith("Give a day and a time");
   await press("M-p");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   await press("1");
+  await asks("Add a trigger?");
+  await press("RET");
   await asks("When should it run?");
   await type("every 2h until fri 18:00");
   expect(await active()).toContain("by: ");
@@ -458,9 +492,11 @@ test("a deadline typed in When wakes it by that deadline, limits typed go with C
   await press("RET");
   await asks("What should its runs use?");
   // On a schedule again, it has no deadline.
-  await press("M-p M-p M-p");
-  await asks("How does it wake?");
+  await press("M-p M-p M-p M-p");
+  await asks("How does it repeat?");
   await press("1");
+  await asks("Add a trigger?");
+  await press("RET");
   await asks("When should it run?");
   await fill("");
   expect(await active()).toContain("Now:");
@@ -603,8 +639,10 @@ test("a mouse starts a routine from the Ledger's button with clicks only: the ke
   await clickOn(keyButton("RET"));
   await asks("Which workspace?");
   await clickOn(keyButton("RET"));
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   await clickOn(choice("On a schedule"));
+  await asks("Add a trigger?");
+  await clickOn(choice("you can add a trigger later"));
   await asks("When should it run?");
   await fill("weekdays 7");
   await shot("click-when-1400", 1400);
@@ -657,8 +695,10 @@ test("a click on Allow N, the trail's step, or the prompt keeps the field's focu
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   await press("1");
+  await asks("Add a trigger?");
+  await press("RET");
   await asks("When should it run?");
   await type("1h");
   const inField = () =>
@@ -907,8 +947,10 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
   await press("RET");
   await asks("Which workspace?");
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   await press("1");
+  await asks("Add a trigger?");
+  await press("RET");
   await asks("When should it run?");
   await type("1h");
   await press("RET");
@@ -933,10 +975,10 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
   await asks("Start parcel-sort?");
   expect(await active()).toContain("Allow 24 runs a day");
   // A keeper's routine runs on Claude Code: the sandbox that he picked holds.
-  await press("4");
-  await asks("How does it wake?");
-  await press("2");
-  await asks("What does it watch?");
+  await press("5");
+  await asks("Add a trigger?");
+  await press("1");
+  await asks("What should the trigger watch?");
   await type("mail");
   await press("RET");
   await asks("Start parcel-sort with a keeper?");
@@ -973,15 +1015,17 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
     backend.start = start;
   }
   expect(await js<string>("location.pathname")).not.toContain("parcel-sort");
-  expect(backend.sent.at(-1)).toEqual({
+  // The keeper gets the schedule as how often the trigger looks.
+  expect(backend.sent.at(-1)).toMatchObject({
     action: "start",
     name: "parcel-sort",
     args: [
       {
         sandbox: true,
-        task: "Sort the parcels.\n\nIt watches mail.",
+        task: "Sort the parcels.",
         workspace: null,
-        schedule: null,
+        trigger: "mail: new mails in your inboxes",
+        schedule: { every: "1h", cron: [], by: null },
       },
     ],
   });
@@ -1088,7 +1132,7 @@ test("Start asks which workspace after the name, from the opened routine's works
   await fill("daily news");
   await shot("ws-start-new-1366", 1366);
   await press("RET");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
   expect(await step("workspace")).toContain("daily news");
   // A leave keeps the answers, also when the next start comes from the
   // Ledger, whose c may name another workspace.
@@ -1099,7 +1143,9 @@ test("Start asks which workspace after the name, from the opened routine's works
     `document.querySelector(".window.active .routines #rows .routine.selected")`,
   );
   await press("c");
-  await asks("How does it wake?");
+  await asks("How does it repeat?");
+  await press("RET");
+  await asks("Add a trigger?");
   await press("RET");
   await asks("When should it run?");
   await type("weekdays 7");

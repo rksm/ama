@@ -1,5 +1,5 @@
 // What the Routines pages say about a routine, without DOM code
-// (ROUTINES.org, "The pages"): the trigger, the week's funnel
+// (ROUTINES.org, "The pages"): when it looks, its trigger, the week's funnel
 // and cost, the next check, the tidy of memory.md, the log book's days, and
 // what waits for Robert and what is new. The Ledger (routines.ts), the opened routine
 // (routines-open.ts), the log book (routines-log.ts), the overview, and a
@@ -111,7 +111,7 @@ export function waitsFor(
     return { text: `${events(n)} for the pause's end`, held: false };
   if (isSilent(r, now))
     return {
-      text: `${events(n)} while silent (watching only; no runs or alerts)`,
+      text: `${events(n)} while silent (checking only; no runs or alerts)`,
       held: false,
     };
   const asks =
@@ -178,9 +178,32 @@ export function nextTimes(view: RoutineView): string {
 }
 
 /**
+ * A routine's trigger (D83): "none", or "on" or "off" by Robert's switch.
+ * A machine whose ama predates the view's field does not say: its trigger
+ * script (`watch` before D83) or its listener then make it "on".
+ */
+export function triggerOf(view: RoutineView): "none" | "on" | "off" {
+  return (
+    view.trigger ??
+    (view.files.some((f) => /\/(trigger|watch|listen)$/.test(f))
+      ? "on"
+      : "none")
+  );
+}
+
+/**
+ * The refusal of a trigger's off or removal (D83), or of a schedule, names
+ * the runs a day that allow it, as "--runs-per-day 288" or "allow 288":
+ * that number, for "Allow N", or null.
+ */
+export function allowedRuns(refusal: string): number | null {
+  const n = /--runs-per-day (\d+)|\ballow (\d+)/i.exec(refusal);
+  return n ? Number(n[1] ?? n[2]) : null;
+}
+
+/**
  * Whether a routine is a one-time reminder (S14): a once routine with only
- * by:, without a schedule, a watch script, or a listener, the files that
- * files.ts names WATCH and LISTEN.
+ * by:, without a schedule or a trigger.
  */
 export function isReminder(view: RoutineView): boolean {
   const s = view.settings;
@@ -188,7 +211,7 @@ export function isReminder(view: RoutineView): boolean {
     s?.once === true &&
     s.every === null &&
     !s.cron &&
-    !view.files.some((f) => /\/(watch|listen)$/.test(f))
+    triggerOf(view) === "none"
   );
 }
 
@@ -215,8 +238,12 @@ function zonedTime(at: number, zone: string): [string, string] {
   return [date, time];
 }
 
-/** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
-export function trigger(view: RoutineView): string {
+/**
+ * When a routine looks, and what its trigger makes of it, as the Ledger's
+ * row says it: "every 5 min · trigger · triage · batch 15 min". A trigger
+ * that is off asks no triage, and the row's mark says that it is off.
+ */
+export function whenLine(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
   if (isReminder(view))
@@ -224,7 +251,10 @@ export function trigger(view: RoutineView): string {
   const parts = [schedule(s)];
   // by goes with once only (files.ts).
   if (s.once) parts.push(byText(view) ? `once by ${byText(view)}` : "once");
-  if (s.gate.triage) parts.push("triage");
+  if (triggerOf(view) === "on") {
+    parts.push("trigger");
+    if (s.gate.triage) parts.push("triage");
+  }
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
 }
@@ -281,7 +311,7 @@ export const sum = (counts: Record<string, number>) =>
 export const dollars = (n: number) => `$${n.toFixed(2)}`;
 
 /** The files of a routine's folder that "o" offers first, in this order. */
-const FIRST = ["ROUTINE.md", "watch", "listen", "memory.md"];
+const FIRST = ["ROUTINE.md", "trigger", "watch", "listen", "memory.md"];
 /** The files of a routine's record, in the order of "o" (store.ts, routineFiles). */
 const RECORD_FILES = [
   "log.jsonl",
@@ -293,8 +323,8 @@ const RECORD_FILES = [
 ];
 
 /**
- * What "o" offers of a routine's files, in its order: ROUTINE.md, watch,
- * listen, and memory.md, the rest of its folder's top level by name, the
+ * What "o" offers of a routine's files, in its order: ROUTINE.md, trigger
+ * (watch before D83), listen, and memory.md, the rest of its folder's top level by name, the
  * repo's SANDBOX.yaml, then its record's folder and files. Only what its
  * machine listed. The routine's folder comes last, as openLinks's `cwd`.
  */

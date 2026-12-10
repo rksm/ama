@@ -155,10 +155,11 @@
     color: var(--dim);
   }
 
-  /* A routine's state (P14), and the trial's mark beside it (D26). */
+  /* A routine's state (P14), and the marks beside it: its trial (D26), soft limits, and a trigger that is off (D83). */
   .state,
   .trial,
-  .soft {
+  .soft,
+  .trigger-off {
     display: inline-block;
     padding: 0 0.6ch;
     border-radius: 3px;
@@ -205,6 +206,12 @@
     margin-left: 0.5ch;
     color: var(--needs);
     box-shadow: inset 0 0 0 1px var(--needs);
+  }
+  /* A trigger that is off: each due time wakes a run. */
+  .trigger-off {
+    margin-left: 0.5ch;
+    color: var(--dim);
+    box-shadow: inset 0 0 0 1px var(--dim);
   }
   .over {
     color: var(--needs);

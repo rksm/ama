@@ -1,5 +1,6 @@
 // A stand-in for the machines' routines (routines.ts, RoutinesBackend): the
-// made-up routines of src/view/fixtures/routines.ts on the first machine
+// made-up routines of src/view/fixtures/routines.ts, with their triggers
+// (D83), on the first machine
 // that the dashboard follows, and none on the others until a move brings
 // one there. Its actions change the routines in memory and write a "you"
 // line into the log book, as the machine's commands will, so a check sees
@@ -40,6 +41,26 @@ export function fixtureRoutinesBackend(
   refuses: string | null;
 } {
   const views = fixtureRoutines(now);
+  // Each routine's trigger (D83): the script is "trigger", and a routine
+  // without a trigger has no script. morning-brief's is off.
+  const triggers: Record<string, "none" | "off"> = {
+    "morning-brief": "off",
+    "backup-check": "none",
+    "photo-sorter": "none",
+  };
+  for (const view of views) {
+    const trigger = triggers[view.name] ?? "on";
+    view.trigger = trigger;
+    view.files = view.files.flatMap((f) =>
+      !f.endsWith("/watch")
+        ? [f]
+        : trigger === "none"
+          ? []
+          : [f.replace(/watch$/, "trigger")],
+    );
+    if (trigger === "off" && view.record)
+      view.record.triggerOff = { since: now - 2 * 86_400_000 };
+  }
   const removed: RemovedRoutine[] = [];
   /** The routines and the removed ones of the other machines, by their IDs. */
   const others = new Map<
@@ -293,15 +314,37 @@ export function fixtureRoutinesBackend(
       });
       if (target.id !== first) throw new Error(`no routine ${name}`);
       if (addTrigger !== null) {
-        const view = find(target, name);
+        const view = find(target, name, true);
         if (view.record) view.record.triggerOff = { since: Date.now() };
         view.trigger = "off";
       }
       return { keeper: `${name}-keeper` };
     },
+    // As the machine: off and remove refuse a routine without due times,
+    // and a schedule due more often than its runs a day, which runsPerDay
+    // raises in the same act. A cron line counts as once a day here.
     trigger: async (target, name, change) => {
-      const view = find(target, name);
+      const view = find(target, name, true);
       sent.push({ action: "trigger", name, args: [change] });
+      const s = view.settings;
+      if (change.do !== "on" && s) {
+        const perDay = s.every
+          ? Math.ceil(86_400_000 / s.every)
+          : s.cron?.length || null;
+        if (perDay === null && s.by === null)
+          throw new Error(
+            `${name} has no every, cron, or by: without its trigger it would never run; give it a schedule first`,
+          );
+        const most = change.runsPerDay ?? s.budget.runsPerDay;
+        if (perDay !== null && most !== null && perDay > most)
+          throw new Error(
+            `the schedule is due ${perDay} times a day, above the ${most} runs a day that the routine gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule`,
+          );
+        if (change.runsPerDay !== null) {
+          s.budget.runsPerDay = change.runsPerDay;
+          if (view.form) view.form.limits["runs-per-day"] = change.runsPerDay;
+        }
+      }
       if (view.record)
         view.record.triggerOff =
           change.do === "off" ? { since: Date.now() } : null;

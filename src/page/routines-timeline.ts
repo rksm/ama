@@ -1,5 +1,5 @@
 // The Routines timeline page, the frame's buffer at /routines/timeline:
-// swimlanes per routine across past activations, non-run watch/gate checks,
+// swimlanes per routine across past activations, checks that woke no run,
 // silent/paused bands, snapshot history floor, and projected future schedules
 // around a live NOW line.
 //
@@ -254,7 +254,7 @@ function buildMarkup(embedded: boolean): string {
     <span class="tl-sep"></span>
     <span class="tl-group">
       <button type="button" class="tl-btn" id="btn-runs" data-command="toggle-runs" aria-pressed="true"><span class="swatch runs"></span>Runs <kbd data-key="toggle-runs"></kbd></button>
-      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch" aria-pressed="true"><span class="swatch watch"></span><span id="watch-lbl">Watch: all</span> <kbd data-key="cycle-watch"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch" aria-pressed="true"><span class="swatch watch"></span><span id="watch-lbl">Checks: all</span> <kbd data-key="cycle-watch"></kbd></button>
       <button type="button" class="tl-btn" id="btn-future" data-command="toggle-future" aria-pressed="true"><span class="swatch future"></span>Future <kbd data-key="toggle-future"></kbd></button>
     </span>
     <span class="tl-spacer"></span>
@@ -272,7 +272,7 @@ function buildMarkup(embedded: boolean): string {
     <span class="lg-item"><span class="lg-pill quiet"></span>Run quiet</span>
     <span class="lg-item"><span class="lg-pill asks"></span>Asks</span>
     <span class="lg-item"><span class="lg-pill work"></span>Working</span>
-    <span class="lg-item"><span class="lg-dia"></span>Watch filtered (no run)</span>
+    <span class="lg-item"><span class="lg-dia"></span>Check filtered (no run)</span>
     <span class="lg-item"><span class="lg-tick"></span>Quiet check</span>
     <span class="lg-item"><span class="lg-fail">×</span>Failed</span>
     <span class="lg-item"><span class="lg-pill fut"></span>Scheduled</span>
@@ -301,9 +301,9 @@ function buildMarkup(embedded: boolean): string {
 }
 
 const WATCH_LABELS: Record<WatchMode, string> = {
-  all: "Watch: all",
-  filtered: "Watch: filtered",
-  off: "Watch: off",
+  all: "Checks: all",
+  filtered: "Checks: filtered",
+  off: "Checks: off",
 };
 
 /** Mounts a Routines timeline inside `root` (standalone page or embedded pane). */
@@ -1053,11 +1053,11 @@ export function mountTimeline(
                 : `<span class="insp-pill norun">no run started</span>`;
         const why =
           item.checkKind === "failed"
-            ? `${c.failure?.kind ?? "error"}: ${c.failure?.detail ?? "watch script failed"}`
+            ? `${c.failure?.kind ?? "error"}: ${c.failure?.detail ?? "the check failed"}`
             : item.checkKind === "skipped"
               ? (c.skipped ?? "skipped")
               : item.checkKind === "quiet"
-                ? "Watch script ran cleanly and found no new events."
+                ? "The check ran cleanly and found no new events."
                 : [
                     dropped ? `dropped by script (${dropReasons})` : "",
                     triaged ? `dropped by triage (${triageReasons})` : "",
@@ -1091,7 +1091,7 @@ export function mountTimeline(
           .map((e) => renderEventCard(rv, e))
           .join("");
         el.innerHTML = `<div class="insp-head">
-            <span class="insp-title">${esc(rv.name)} · Watch check</span>
+            <span class="insp-title">${esc(rv.name)} · Check</span>
             ${badge}
             <span class="insp-meta">${esc(clock(c.at, currentNow))} (<span data-rel-at="${c.at}">${esc(formatRelative(c.at, currentNow))}</span>) · ${ms} ms</span>
             <span class="insp-acts">
@@ -1126,7 +1126,7 @@ export function mountTimeline(
             </span>
           </div>
           <div class="insp-body">
-            <p>${item.count} contiguous quiet watch checks found no new events. Press <kbd data-key="open-item"></kbd> to zoom into 6h centered on this interval.</p>
+            <p>${item.count} contiguous quiet checks found no new events. Press <kbd data-key="open-item"></kbd> to zoom into 6h centered on this interval.</p>
           </div>`;
         break;
       }

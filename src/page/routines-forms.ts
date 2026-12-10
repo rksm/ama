@@ -5,12 +5,15 @@
 // - "Start routine" (the palette's routine-start, c on the Ledger) is a
 //   short run of questions in the question box (routine-ask.ts), each with
 //   a default, so RET walks the quick path: the task, the name and the
-//   machine, how it wakes, when, what its runs use, its limits, what they
-//   reach, and a review of the whole routine before it starts. ama makes a
-//   routine from a schedule or a deadline and the task, and turns it on
-//   without a keeper (D69); or the server makes the routine and its keeper
-//   (D2), who gets the task, and whose conversation then shows. Leaving
-//   keeps the answers, and routine-start brings them back.
+//   machine, how it repeats, whether it gets a trigger, when, what its
+//   runs use, its limits, what they reach, and a review of the whole
+//   routine before it starts. ama makes a routine from a schedule or a
+//   deadline and the task, and turns it on without a keeper (D69). With a
+//   trigger (D83), the server makes the routine with its schedule and
+//   starts its keeper, who gets the task and what the trigger should watch,
+//   builds the trigger, and proposes the runs and the limits; its
+//   conversation then shows. Leaving keeps the answers, and routine-start
+//   brings them back.
 // - "Change routine" (e on a routine) lists its settings with their values;
 //   picking one asks its question, and RET comes back to the list, which
 //   then offers to save what changed. Save sends only that: `ama routine
@@ -62,7 +65,7 @@ import {
   type TrailStep,
 } from "./routine-ask.ts";
 import { tidyNow } from "./routines-actions.ts";
-import { clock, tidyOf, tidySchedule } from "./routines-text.ts";
+import { clock, tidyOf, tidySchedule, triggerOf } from "./routines-text.ts";
 import { scheduleBuilder } from "./schedule-builder.ts";
 import {
   dueTimes,
@@ -116,7 +119,7 @@ interface Answers {
   /** The routine's settings before the change, which its questions offer to keep; null for a new routine. */
   keep: Setup | null;
   machine: string;
-  /** Whether a watch script makes its events: a due time is a check then, which the runs a day do not hold back. */
+  /** Whether a trigger makes its events: a due time is a check then, which the runs a day do not hold back. */
   checks: boolean;
   /** What he typed in each question, kept when he leaves. */
   typed: Record<string, string>;
@@ -502,11 +505,12 @@ function schedulePreview(a: Answers, value: ScheduleValue): Node {
   return box;
 }
 
-/** The schedule's question; `took` hears each schedule that it takes, as Start does to wake by a deadline typed here. */
+/** The schedule's question; `took` hears each schedule that it takes, as Start does to repeat by a deadline typed here; `sub` is the line under the prompt. */
 function whenQuestion(
   k: Asking,
   prompt: string,
   took?: (value: ScheduleValue) => void,
+  sub = "type 7, 7:30, 9 12 19, weekdays 7, 2h, 7am, or a cron line",
 ): Question {
   const a = k.answers;
   const form = a.setup.form;
@@ -598,7 +602,7 @@ function whenQuestion(
     {
       id: "when",
       prompt,
-      sub: "type 7, 7:30, 9 12 19, weekdays 7, 2h, 7am, or a cron line",
+      sub,
       field: "line",
       text: a.typed.when ?? "",
       typed: (text) => {
@@ -1216,7 +1220,7 @@ function accessQuestion(k: Asking, keeper: boolean): Question {
           num: "1",
           label: "In the sandbox",
           detail:
-            "its commands write only its own files; the keeper adds the hosts that its watch needs",
+            "its commands write only its own files; the keeper adds the hosts that its trigger needs",
           take: set(true, []),
         },
         { ...outside, num: "2" },
@@ -1521,51 +1525,48 @@ function memoryQuestion(
 // ---------------------------------------------------------------------------
 // Start routine
 
-type Wakes = "schedule" | "watch" | "reminder" | "until";
+/** How a new routine repeats: on a schedule, until something happens by a deadline, or once at a time. */
+type Repeats = "schedule" | "until" | "reminder";
 type StartStep =
   | "task"
   | "name"
   | "workspace"
-  | "wakes"
+  | "repeats"
+  | "trigger"
+  | "watches"
   | "when"
   | "by"
   | "runs-on"
   | "limits"
   | "access"
-  | "watches"
   | "review"
   | "memory";
 
-const WAKES: { id: Wakes; label: string; detail: string; words: string }[] = [
-  {
-    id: "schedule",
-    label: "On a schedule",
-    detail: "ama runs the task at set times; it turns on at once",
-    words: "on a schedule",
-  },
-  {
-    id: "watch",
-    label: "When something happens",
-    detail:
-      "a keeper writes a watch with you, as of mail, Slack, or a web page; it stays off until you turn it on",
-    words: "when something happens",
-  },
-  {
-    id: "reminder",
-    label: "Once, at a time",
-    detail: "a reminder: one run at that time",
-    words: "once",
-  },
-  {
-    id: "until",
-    label: "Until something happens, by a deadline",
-    detail:
-      "it checks on a schedule until its first run that is not quiet, or the deadline",
-    words: "until, by a deadline",
-  },
-];
+const REPEATS: { id: Repeats; label: string; detail: string; words: string }[] =
+  [
+    {
+      id: "schedule",
+      label: "On a schedule",
+      detail: "at set times, until you pause it",
+      words: "on a schedule",
+    },
+    {
+      id: "until",
+      label: "Until something happens, by a deadline",
+      detail:
+        "on a schedule until its first run that is not quiet, or the deadline",
+      words: "until, by a deadline",
+    },
+    {
+      id: "reminder",
+      label: "Once, at a time",
+      detail: "a reminder: one run at that time",
+      words: "once",
+    },
+  ];
 
-const WATCHES: [string, string][] = [
+/** What a trigger may watch, with a word on each, and the last for his own hint. */
+export const WATCHES: [string, string][] = [
   ["mail", "new mails in your inboxes"],
   ["Slack", "channels and direct messages"],
   ["a web page", "a page that changes, as a shop or a tracking page"],
@@ -1577,13 +1578,14 @@ const STEP_LABELS: Record<StartStep, string> = {
   task: "task",
   name: "name",
   workspace: "workspace",
-  wakes: "wakes",
+  repeats: "repeats",
+  trigger: "trigger",
+  watches: "watches",
   when: "when",
   by: "by",
   "runs-on": "runs on",
   limits: "limits",
   access: "access",
-  watches: "watches",
   review: "review",
   memory: "memory",
 };
@@ -1592,8 +1594,10 @@ interface Start extends Answers {
   name: string;
   /** Whether he gave the name; else it follows the task. */
   named: boolean;
-  wakes: Wakes;
-  /** What a keeper's routine watches, and his hint for the keeper. */
+  repeats: Repeats;
+  /** Whether he wants a trigger, which a keeper builds (D83); a reminder has none. */
+  trigger: boolean;
+  /** What the trigger watches, one of WATCHES, and his hint for the keeper. */
   watch: string;
   hint: string;
   at: StartStep;
@@ -1602,6 +1606,9 @@ interface Start extends Answers {
   show: (address: string) => void;
   busy: boolean;
 }
+
+/** Whether the keeper builds the routine: it gets a trigger, which a reminder cannot have. */
+const byKeeper = (s: Start) => s.trigger && s.repeats !== "reminder";
 
 /** The answers of the routine that he started last, which a leave keeps for the next routine-start. */
 let start: Start | null = null;
@@ -1619,44 +1626,20 @@ function close(): void {
   closeAsk();
 }
 
-const stepsOf = (wakes: Wakes): StartStep[] =>
-  wakes === "watch"
-    ? ["task", "name", "workspace", "wakes", "watches", "access", "review"]
-    : wakes === "reminder"
-      ? [
-          "task",
-          "name",
-          "workspace",
-          "wakes",
-          "by",
-          "runs-on",
-          "access",
-          "review",
-        ]
-      : wakes === "until"
-        ? [
-            "task",
-            "name",
-            "workspace",
-            "wakes",
-            "when",
-            "by",
-            "runs-on",
-            "limits",
-            "access",
-            "review",
-          ]
-        : [
-            "task",
-            "name",
-            "workspace",
-            "wakes",
-            "when",
-            "runs-on",
-            "limits",
-            "access",
-            "review",
-          ];
+/**
+ * The steps of a start, by how it repeats and whether a keeper builds its
+ * trigger: the keeper proposes the runs and the limits, and a reminder has
+ * no trigger.
+ */
+function stepsOf(s: Start): StartStep[] {
+  const head: StartStep[] = ["task", "name", "workspace", "repeats"];
+  if (s.repeats === "reminder")
+    return [...head, "by", "runs-on", "access", "review"];
+  const when: StartStep[] = s.repeats === "until" ? ["when", "by"] : ["when"];
+  return byKeeper(s)
+    ? [...head, "trigger", "watches", ...when, "access", "review"]
+    : [...head, "trigger", ...when, "runs-on", "limits", "access", "review"];
+}
 
 /** A name from the task's first words, as "hacker-news-digest". */
 function suggestName(task: string): string {
@@ -1688,7 +1671,9 @@ function startValue(s: Start, step: StartStep): string {
   const setting = SETTINGS.find((x) => x.step === step);
   if (step === "task") return form.task ? "✓" : "";
   if (step === "name") return s.name;
-  if (step === "wakes") return WAKES.find((w) => w.id === s.wakes)?.words ?? "";
+  if (step === "repeats")
+    return REPEATS.find((r) => r.id === s.repeats)?.words ?? "";
+  if (step === "trigger") return byKeeper(s) ? "yes" : "no";
   if (step === "when") {
     const value = scheduleOfForm(form);
     return value ? scheduleWords(value) : "";
@@ -1702,7 +1687,7 @@ const startFlow: Flow = {
   trail: (): TrailStep[] => {
     const s = start;
     if (!s) return [];
-    return stepsOf(s.wakes).map((step) => ({
+    return stepsOf(s).map((step) => ({
       id: step,
       label: STEP_LABELS[step],
       value: step !== s.at && s.seen.has(step) ? startValue(s, step) : "",
@@ -1715,7 +1700,7 @@ const startFlow: Flow = {
   move: (by) => {
     const s = start;
     if (!s) return;
-    const steps = stepsOf(s.wakes);
+    const steps = stepsOf(s);
     // The memory's question, which the review opens, is off the trail.
     if (!steps.includes(s.at)) return showStart("review");
     const next = steps[steps.indexOf(s.at) + by];
@@ -1743,13 +1728,13 @@ const startFlow: Flow = {
 
 /**
  * After an answer: the next step. After one that the review opened, or
- * one off the way that it wakes now, the first step that he has not seen
- * yet, as the deadline of a new way to wake, or else the review.
+ * one off the way that it goes now, the first step that he has not seen
+ * yet, as the deadline of a new way to repeat, or else the review.
  */
 function nextStep(): void {
   const s = start;
   if (!s) return;
-  const steps = stepsOf(s.wakes);
+  const steps = stepsOf(s);
   const at = steps.indexOf(s.at);
   const unseen = steps.find((step) => !s.seen.has(step)) ?? "review";
   showStart(
@@ -1861,46 +1846,74 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
       );
     case "workspace":
       return workspaceQuestion(k);
-    case "wakes":
+    case "repeats":
       return question(k, {
-        id: "wakes",
-        prompt: "How does it wake?",
-        sub: "1–4 pick one",
+        id: "repeats",
+        prompt: "How does it repeat?",
+        sub: "1–3 pick one",
         choices: () =>
-          WAKES.map((w, i) => ({
+          REPEATS.map((r, i) => ({
             num: String(i + 1),
-            label: w.label,
-            detail: w.detail,
+            label: r.label,
+            detail: r.detail,
             take: () => {
-              s.wakes = w.id;
-              s.checks = false;
+              s.repeats = r.id;
+              s.checks = byKeeper(s);
               // A routine on a schedule alone has no deadline, also in
               // the segments that he built.
-              if (w.id === "schedule") {
+              if (r.id === "schedule") {
                 form.by = null;
                 if (s.built) s.built = { ...s.built, by: null };
               }
-              fitSandbox(s, w.id === "watch");
+              fitSandbox(s, byKeeper(s));
               k.done();
             },
           })),
-        start: () => WAKES.findIndex((w) => w.id === s.wakes),
+        start: () => REPEATS.findIndex((r) => r.id === s.repeats),
       });
-    case "when":
-      // A deadline typed here makes it wake by it: a schedule with one
-      // checks until it, and a deadline alone is a reminder.
-      return whenQuestion(
+    case "trigger":
+      return switchQuestion(
         k,
-        s.wakes === "until"
-          ? "How often should it check until the deadline?"
-          : "When should it run?",
-        (value) => {
-          if (value.by)
-            s.wakes = value.every || value.cron.length ? "until" : "reminder";
+        "trigger",
+        "Add a trigger?",
+        s.trigger,
+        [
+          {
+            label: "Yes: a keeper builds it with you",
+            detail:
+              "a script that looks at each due time, as at mail, Slack, or a web page, and wakes a run only when it finds something; the routine stays off until you turn it on",
+          },
+          {
+            label: "No",
+            detail: "each due time wakes a run; you can add a trigger later",
+          },
+        ],
+        (on) => {
+          s.trigger = on;
+          s.checks = on;
+          fitSandbox(s, on);
         },
       );
+    case "when":
+      // A deadline typed here makes it repeat until it: a schedule with
+      // one checks until it, and a deadline alone is a reminder.
+      return whenQuestion(
+        k,
+        byKeeper(s)
+          ? "How often should the trigger look?"
+          : s.repeats === "until"
+            ? "How often should it check until the deadline?"
+            : "When should it run?",
+        (value) => {
+          if (value.by)
+            s.repeats = value.every || value.cron.length ? "until" : "reminder";
+        },
+        byKeeper(s)
+          ? "The schedule is how often the trigger looks, and the keeper may propose another. Type 7, 9 12 19, weekdays 7, 2h, or a cron line."
+          : undefined,
+      );
     case "by":
-      return s.wakes === "reminder"
+      return s.repeats === "reminder"
         ? byQuestion(
             k,
             "When should it remind you?",
@@ -1916,7 +1929,7 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
     case "limits":
       return limitsQuestion(k);
     case "access":
-      return accessQuestion(k, s.wakes === "watch");
+      return accessQuestion(k, byKeeper(s));
     case "memory":
       return memoryQuestion(k, null);
     case "watches":
@@ -1924,8 +1937,8 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
         k,
         {
           id: "watches",
-          prompt: "What does it watch?",
-          sub: "the keeper writes the watch with you; what you type goes to it as a hint",
+          prompt: "What should the trigger watch?",
+          sub: "the keeper writes the trigger with you; what you type goes to it as a hint",
           field: "line",
           text: s.typed.watches ?? s.hint,
           typed: (text) => {
@@ -1966,8 +1979,8 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
 
 /** The whole routine before it starts: a row per answer, with its step's digit to go back to it. */
 function reviewQuestion(s: Start, k: Asking): Question {
-  const keeper = s.wakes === "watch";
-  const steps = stepsOf(s.wakes).filter((step) => step !== "review");
+  const keeper = byKeeper(s);
+  const steps = stepsOf(s).filter((step) => step !== "review");
   return question(
     k,
     {
@@ -1976,7 +1989,7 @@ function reviewQuestion(s: Start, k: Asking): Question {
       sub: "RET starts; a digit goes back to a step",
       choices: () => {
         const form = s.setup.form;
-        const over = keeper || s.wakes === "reminder" ? null : overLimit(s);
+        const over = keeper || s.repeats === "reminder" ? null : overLimit(s);
         const out: Choice[] = [];
         if (over)
           out.push({
@@ -1993,7 +2006,7 @@ function reviewQuestion(s: Start, k: Asking): Question {
           detail: over
             ? `It waits: ${whenWords(form)} is ${over.n} runs a day, past its limit of ${over.limit}.`
             : keeper
-              ? "The keeper talks it through with you, writes the watch, and proposes the limits. The routine stays off until you turn it on."
+              ? "The keeper talks it through with you, writes the trigger, and proposes the limits and how often it looks. The routine stays off until you turn it on."
               : "It turns on at once, and each due time wakes a run.",
           tone: over ? "warn" : "go",
           aside: "C-c C-c",
@@ -2011,7 +2024,7 @@ function reviewQuestion(s: Start, k: Asking): Question {
                     ? (form.by ?? "")
                     : step === "watches"
                       ? s.hint || s.watch
-                      : step === "wakes"
+                      : step === "repeats" || step === "trigger"
                         ? startValue(s, step)
                         : (SETTINGS.find((x) => x.step === step)?.words(
                             s.setup,
@@ -2087,36 +2100,39 @@ async function startIt(): Promise<void> {
   const s = start;
   if (!s || s.busy) return;
   const form = s.setup.form;
-  const keeper = s.wakes === "watch";
-  const schedule =
-    s.wakes === "schedule" || s.wakes === "until" ? scheduleText(form) : "";
-  const by = s.wakes === "reminder" || s.wakes === "until" ? form.by : null;
+  const keeper = byKeeper(s);
+  const schedule = s.repeats === "reminder" ? "" : scheduleText(form);
+  const by = s.repeats === "schedule" ? null : form.by;
   const missing: [StartStep, string] | null = !form.task.trim()
     ? ["task", "Say what it should do first: a run starts from this text."]
     : nameProblem(s.name, s.machine)
       ? ["name", `The name: ${nameProblem(s.name, s.machine)}`]
-      : !keeper && s.wakes !== "reminder" && !schedule
-        ? ["when", "Give it a schedule: RET takes the selected one."]
-        : !keeper && s.wakes !== "schedule" && !by
-          ? ["by", "Give it a date and time."]
-          : null;
+      : keeper && !s.watch && !s.hint
+        ? ["watches", "Say what the trigger should watch: RET takes one."]
+        : s.repeats !== "reminder" && !schedule
+          ? ["when", "Give it a schedule: RET takes the selected one."]
+          : s.repeats !== "schedule" && !by
+            ? ["by", "Give it a date and time."]
+            : null;
   if (missing) {
     showStart(missing[0]);
     return askSay(missing[1]);
   }
-  const bad = stepsOf(s.wakes).includes("limits") ? takeLimits(s) : null;
+  const bad = stepsOf(s).includes("limits") ? takeLimits(s) : null;
   if (bad) {
     showStart("limits");
     return askSay(limitRefusal(s, bad));
   }
   const { sandbox } = form;
   const tidy = clone(s.setup.tidy);
-  const task = keeper
-    ? `${form.task}${s.watch && s.watch !== "something else" ? `\n\nIt watches ${s.watch}.` : ""}${s.hint ? `\n\nA hint: ${s.hint}` : ""}`
-    : form.task;
+  const task = form.task;
   const { workspace } = form;
+  // What the trigger should watch goes to the keeper as its hint, with
+  // the schedule as how often it looks.
+  const watches = WATCHES.find(([kind]) => kind === s.watch);
+  const trigger = s.hint || (watches ? `${watches[0]}: ${watches[1]}` : "");
   const body = keeper
-    ? { sandbox, task, workspace }
+    ? { sandbox, task, workspace, trigger, schedule, by }
     : {
         sandbox,
         task,
@@ -2245,7 +2261,8 @@ export function askStartRoutine(
     sandbox: true,
     name: "",
     named: false,
-    wakes: "schedule",
+    repeats: "schedule",
+    trigger: false,
     watch: "",
     hint: "",
     at: "task",
@@ -2762,9 +2779,7 @@ export function changeRoutine(
     setup: clone(before),
     keep: before,
     machine: view.machine,
-    checks: view.files.some((f) =>
-      [`${view.folder}/watch`, `${view.folder}/listen`].includes(f),
-    ),
+    checks: triggerOf(view) === "on",
     typed: {},
     limits: limitTexts(form),
     built: null,

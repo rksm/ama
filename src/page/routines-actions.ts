@@ -184,7 +184,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
         {
           question: `Pause ${view.name} and stop run ${running}?`,
           title: `${view.name} on ${view.machine}`,
-          detail: `Run ${running} is currently running. Pausing stops it immediately, stops watch scripts and listeners, and sends no notifications.`,
+          detail: `Run ${running} is currently running. Pausing stops it immediately, stops trigger scripts and listeners, and sends no notifications.`,
           yes: `Pause and stop run ${running}`,
         },
         signal,
@@ -209,7 +209,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
       { until },
       running !== null
         ? `Silenced ${view.name} ${what} — warning: run ${running} is still running and will finish`
-        : `Silenced ${view.name} ${what} (watching only, no runs or alerts)`,
+        : `Silenced ${view.name} ${what} (checking only, no runs or alerts)`,
       signal,
     );
 
@@ -227,14 +227,14 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
         label: "Resume, and catch up",
         detail: silent
           ? "A run takes the events collected while silent"
-          : "Start watching again and take any waiting events",
+          : "Start checking again and take any waiting events",
         run: resume(true),
       },
       {
         label: "Resume without a catch-up",
         detail: silent
           ? "Drop the events collected while silent"
-          : "Start watching again and drop any waiting events",
+          : "Start checking again and drop any waiting events",
         run: resume(false),
       },
       silent
@@ -242,21 +242,21 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
             label: "Switch to paused (for good)",
             detail:
               running !== null
-                ? `Stops run ${running} immediately; stops watch scripts and listeners`
-                : "Stop watch scripts and listeners too — nothing runs",
+                ? `Stops run ${running} immediately; stops trigger scripts and listeners`
+                : "Stop trigger scripts and listeners too — nothing runs",
             run: () => void doPause(null, "for good"),
           }
         : {
             label: "Switch to silent (for good)",
             detail:
-              "Watch scripts & listeners collect events (AMA_ROUTINE_SILENT=1); no runs or alerts",
+              "Trigger scripts & listeners collect events (AMA_ROUTINE_SILENT=1); no runs or alerts",
             run: () => doSilent(null, "for good"),
           },
     ];
     openPalette(
       items,
       silent
-        ? `${view.name} is silent (watching only; no runs or alerts)`
+        ? `${view.name} is silent (checking only; no runs or alerts)`
         : `${view.name} is paused (nothing runs)`,
       { signal },
     );
@@ -265,12 +265,12 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
 
   const pauseDetail =
     running !== null
-      ? `Stops run ${running} immediately (asks first); stops watch scripts, listeners, and alerts`
-      : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
+      ? `Stops run ${running} immediately (asks first); stops trigger scripts, listeners, and alerts`
+      : "Nothing runs: stops trigger scripts, listeners, runs, and alerts";
   const silentDetail =
     running !== null
-      ? `Watch scripts & listeners continue; no runs or alerts (warning: run ${running} will finish)`
-      : "Watch scripts & listeners keep collecting events; no runs or alerts";
+      ? `Trigger scripts & listeners continue; no runs or alerts (warning: run ${running} will finish)`
+      : "Trigger scripts & listeners keep collecting events; no runs or alerts";
   openPalette(
     [
       ...PAUSE_SPANS.map((span) => ({
@@ -339,12 +339,12 @@ export function pauseOrResumeAll(
       [
         {
           label: "Resume all, and catch up",
-          detail: "Start watching again and take any waiting events",
+          detail: "Start checking again and take any waiting events",
           run: resume(true),
         },
         {
           label: "Resume all without a catch-up",
-          detail: "Start watching again and drop any waiting events",
+          detail: "Start checking again and drop any waiting events",
           run: resume(false),
         },
       ],
@@ -361,8 +361,8 @@ export function pauseOrResumeAll(
     );
   const runs = openRuns(pausing);
   const detail = runs.length
-    ? `Stops ${runs.join(", ")} immediately (asks first); stops watch scripts, listeners, runs, and alerts`
-    : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
+    ? `Stops ${runs.join(", ")} immediately (asks first); stops trigger scripts, listeners, runs, and alerts`
+    : "Nothing runs: stops trigger scripts, listeners, runs, and alerts";
   const pause = async (span: (typeof PAUSE_SPANS)[number]) => {
     // A run may have started while the list showed: the confirm asks about
     // the routines as they are when he picks.
@@ -375,7 +375,7 @@ export function pauseOrResumeAll(
         {
           question: `Pause ${workspace} and stop ${running.join(", ")}?`,
           title: `${current.length} ${current.length === 1 ? "routine" : "routines"} of ${workspace}`,
-          detail: `Pausing stops ${running.join(", ")} immediately, stops watch scripts and listeners, and sends no notifications.`,
+          detail: `Pausing stops ${running.join(", ")} immediately, stops trigger scripts and listeners, and sends no notifications.`,
           yes: `Pause and stop ${running.length === 1 ? "1 run" : `${running.length} runs`}`,
         },
         signal,

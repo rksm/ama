@@ -1,6 +1,7 @@
 // The routines' Ledger, the frame's buffer at /routines (ROUTINES.org, "The
-// pages", D39): one row per routine with its state, the trial's mark, its
-// name, its machine, its trigger, the week's funnel as "events → gate →
+// pages", D39): one row per routine with its state, the marks of its trial
+// and of a trigger that is off, its name, its machine, when it looks and
+// whether a trigger wakes it, the week's funnel as "events → gate →
 // runs", the week's cost, and the next check. It is one part of the
 // Routines page, and the log book (routines-log.ts) in the other shows
 // every routine's entries, or, once t a switched it, those of the routine
@@ -85,6 +86,8 @@ import {
   removeRoutine,
   renameRoutine,
   renameWorkspace,
+  toggleTrigger,
+  triggerActs,
 } from "./routines-prompts.ts";
 import {
   batchNote,
@@ -95,8 +98,9 @@ import {
   next,
   openRun,
   sum,
-  trigger,
+  triggerOf,
   weekCost,
+  whenLine,
 } from "./routines-text.ts";
 import {
   createTimelineEventStore,
@@ -244,7 +248,7 @@ const MARKUP = `
   <p class="sub" id="lede">The log book shows every routine; <kbd data-key="toggle-all-routines"></kbd> shows only the one that the cursor is on. Open a routine <kbd data-key="open-routine"></kbd> for its setup, its runs, events, and checks. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs. Every action here is also an <kbd data-key="palette"></kbd> command.</p>
 </main>`;
 
-/** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
+/** A routine's state as a badge, with the marks of its trial, soft limits, and a trigger that is off beside it (D26, P14, D83). Each state's color is a class in routines.css. */
 export function stateBadge(view: RoutineView): string {
   const trial = view.record?.trial
     ? `<span class="trial" title="On trial: quiet runs show in the log book too">trial</span>`
@@ -252,13 +256,17 @@ export function stateBadge(view: RoutineView): string {
   const soft = view.record?.soft
     ? `<span class="soft" title="Soft limits: past its runs per day, dollars per week, or share, its runs go on, and you hear of it">soft</span>`
     : "";
+  const off =
+    triggerOf(view) === "off"
+      ? `<span class="trigger-off" title="Trigger off: each due time wakes a run, without its script, its listener, or the triage">trigger off</span>`
+      : "";
   const tip =
     view.state === "silent"
-      ? ` title="Silent: watch scripts and listeners still collect events, but no triage, runs, or external notifications happen"`
+      ? ` title="Silent: trigger scripts and listeners still collect events, but no triage, runs, or external notifications happen"`
       : view.state === "paused"
-        ? ` title="Paused: nothing runs — watch scripts and listeners are stopped, and no runs or notifications happen"`
+        ? ` title="Paused: nothing runs — trigger scripts and listeners are stopped, and no runs or notifications happen"`
         : "";
-  return `<span class="state st-${view.state}"${tip}>${view.state}</span>${trial}${soft}`;
+  return `<span class="state st-${view.state}"${tip}>${view.state}</span>${trial}${soft}${off}`;
 }
 
 /** Why a routine does not run as it should, in a few words, or "". */
@@ -271,7 +279,7 @@ function note(view: RoutineView): string {
   if (view.state === "silent") {
     const running = r.openRun !== null ? ` · run ${r.openRun} finishing` : "";
     const broken = r.broken ? ` · broken: ${r.broken.reason}` : "";
-    return `<span class="silent-note">silent: watch scripts keep collecting events; no runs or alerts${esc(running)}${esc(broken)}</span>`;
+    return `<span class="silent-note">silent: trigger scripts keep collecting events; no runs or alerts${esc(running)}${esc(broken)}</span>`;
   }
   if (view.state === "paused") {
     const held = r.waiting.length + r.pending.length;
@@ -499,7 +507,7 @@ export function openRoutines(
       return `<div class="routine" role="listitem" data-key="${esc(routineKey(view))}"${group}>
         <span class="name">${stateBadge(view)} <b>${esc(view.name)}</b> <small>${esc(view.machine)}</small></span>
         <span class="next" title="The next check">${esc(next(view, now))}</span>
-        <span class="line2">${esc(trigger(view))}${view.settings?.run.model ? ` · ${esc(view.settings.run.model)}` : ""}${counts ? ` · ${counts}` : ""}</span>
+        <span class="line2">${esc(whenLine(view))}${view.settings?.run.model ? ` · ${esc(view.settings.run.model)}` : ""}${counts ? ` · ${counts}` : ""}</span>
         <span class="cost" title="${esc(week.title)}">${view.record ? esc(week.text) : ""}</span>
         <span class="line3">${why || bar}</span>
       </div>`;
@@ -692,6 +700,8 @@ export function openRoutines(
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
+      "toggle-trigger": withRoutine((view) => toggleTrigger(view, signal)),
+      "change-trigger": withRoutine((view) => triggerActs(root, view, signal)),
       "toggle-all-routines": () => log.switchAll(),
       "toggle-log-book": () => parts.toggleLog(),
       "toggle-timeline": () => parts.toggleTimeline(),
