@@ -87,8 +87,8 @@ beforeEach(async () => {
   told.length = 0;
   const folder = await createRoutine(m.repo, NAME, m.env);
   await writeFile(join(folder, "ROUTINE.md"), ROUTINE);
-  await writeFile(join(folder, "watch"), "#!/bin/sh\ntrue\n");
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), "#!/bin/sh\ntrue\n");
+  await chmod(join(folder, "trigger"), 0o755);
   expect(await routineCommand(["resume", NAME], m.env)).toBe(0);
 });
 afterEach(async () => {
@@ -596,8 +596,8 @@ test("the tick tidies one due routine through its seam after the checks, and a t
   // Two routines whose tidies are due: one call per tick.
   const car = await createRoutine(m.repo, "car-watch", m.env);
   await writeFile(join(car, "ROUTINE.md"), ROUTINE);
-  await writeFile(join(car, "watch"), "#!/bin/sh\ntrue\n");
-  await chmod(join(car, "watch"), 0o755);
+  await writeFile(join(car, "trigger"), "#!/bin/sh\ntrue\n");
+  await chmod(join(car, "trigger"), 0o755);
   expect(await routineCommand(["resume", "car-watch"], m.env)).toBe(0);
   await writeFile(join(car, "memory.md"), MEMORY);
   await commitMemory(MEMORY);

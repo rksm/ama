@@ -10,7 +10,7 @@ import {
 const folder = "/home/r/projects/ai/routines/storm/mail-filer";
 const place = {
   folder,
-  entries: ["ROUTINE.md", "memory.md", "notes", "watch", "lib"],
+  entries: ["ROUTINE.md", "memory.md", "notes", "trigger", "lib"],
   outbox: "/home/r/.local/state/ama/routines/mail-filer/runs/3/outbox",
   agentDir: "/home/r/.local/state/ama/sessions/s/agents/mail-filer-r3",
   home: "/home/r",
@@ -84,7 +84,7 @@ test("the folder's names at the start and the names a harness loads are closed",
   // load; not ROUTINE.md, memory.md, and notes/.
   expect(closed.map((path) => path.slice(folder.length + 1)).sort()).toEqual(
     [
-      "watch",
+      "trigger",
       "lib",
       "listen",
       "state",
@@ -202,7 +202,7 @@ test("a harness's file or a .gitignore counts also deep in notes/ and in any cas
   expect(loadedOrHiding("notes/.Claude/settings.json")).toBe(true);
   expect(loadedOrHiding("notes/.GITIGNORE")).toBe(true);
   expect(loadedOrHiding("notes/claude.md.txt")).toBe(false);
-  expect(loadedOrHiding("watch")).toBe(false);
+  expect(loadedOrHiding("trigger")).toBe(false);
 });
 
 test("a sandboxed routine runs only on Claude Code", () => {
@@ -221,7 +221,7 @@ test("a question about a run's own command gets ama's refusal with the way out (
   expect(ownCommandRefusal("Bash", { command: line })).toContain("--file");
   expect(
     ownCommandRefusal("Bash", {
-      command: "ama routine change watch n --reason 'a$b'",
+      command: "ama routine change trigger n --reason 'a$b'",
     }),
   ).toContain("--reason");
   expect(

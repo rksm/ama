@@ -4,8 +4,8 @@
 //
 // 1. looks at the open run and its agent (runs.ts)
 // 2. starts the routine's listener when it has one (seams.ts)
-// 3. runs the watch script when a check is due: one check after a missed
-//    time, not one per missed time
+// 3. runs the trigger script when a check is due: one check after a missed
+//    time, not one per missed time; without one, makes a schedule event
 // 4. takes the events of the check and of the inbox, drops each whose ID the
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
@@ -29,7 +29,7 @@
 // them from there (ama logs routines/MACHINE).
 //
 // The tick sees a routine only as of the repo's last commit (P27): it reads
-// ROUTINE.md and SANDBOX.yaml from there, and runs watch and listen from a
+// ROUTINE.md and SANDBOX.yaml from there, and runs trigger and listen from a
 // copy of that commit's scripts (scriptCopy), so a file that a run planted
 // in the working folder runs nowhere.
 //
@@ -38,8 +38,8 @@
 // run's fixed ID to keep its start from running twice.
 
 import { existsSync, fstatSync } from "node:fs";
-import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { stat, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -60,14 +60,19 @@ import { configFile, type Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { failureText, runCheck } from "./check.ts";
 import {
+  atHead,
   dropOldCopies,
+  filesAtHead,
   LISTEN,
   listRoutines,
+  movedTriage,
+  OLD_TRIGGER,
+  ROUTINE_FILE,
   readRoutineAtHead,
   readSandbox,
   routineDir,
   scriptCopy,
-  WATCH,
+  TRIGGER,
 } from "./files.ts";
 import {
   addNew,
@@ -83,7 +88,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { uncommitted } from "./git.ts";
+import { commitStaged, git, uncommitted, withRepo } from "./git.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import {
   finishMove,
@@ -277,7 +282,12 @@ export async function tickRoutine(
   return withLock(ctx.state, async () => {
     const record = await readRoutineRecord(ctx.state);
     // A move whose finish failed waits: tick() says why.
-    if (!record || (await readMove(ctx.state))) return [];
+    if (await readMove(ctx.state)) return [];
+    // Also of a routine that is off, whose page names the fix meanwhile.
+    await renameOldTrigger(m, ctx, record?.openRun ?? null).catch((err) => {
+      if (record) ctx.problems.push(errorMessage(err));
+    });
+    if (!record) return [];
     const book = join(ctx.state, LOG);
     let read = await fileSize(book);
     const said: string[] = [];
@@ -411,7 +421,7 @@ async function tickOn(
       ...(silent ? { AMA_ROUTINE_SILENT: "1" } : {}),
     },
   };
-  const hasWatch = copy !== null && existsSync(join(copy, WATCH));
+  const hasScript = copy !== null && existsSync(join(copy, TRIGGER));
   const hasListen = copy !== null && existsSync(join(copy, LISTEN));
   // Also for a routine that Robert paused, removed, or renamed.
   if (!hasListen || paused) await seams.stopListener(ctx);
@@ -486,7 +496,7 @@ async function tickOn(
     );
   }
 
-  // A paused routine runs nothing: no listener, no watch script, no inbox
+  // A paused routine runs nothing: no listener, no trigger script, no inbox
   // drain, no triage, no notifications. Only an explicit "run now" starts a
   // run past the pause.
   if (paused) {
@@ -554,15 +564,15 @@ async function tickOn(
       await addCheck(ctx.state, line);
       said.push(checkText(line));
     }
-    // A listener that runs on is the check that works of a routine without a watch script.
+    // A listener that runs on is the check that works of a routine without a trigger script.
     if (
       failure !== null ||
-      (listener === "runs" && !hasWatch && record.failures > 0)
+      (listener === "runs" && !hasScript && record.failures > 0)
     ) {
-      // A routine that has a watch script keeps the times of its checks.
+      // A routine that has a trigger script keeps the times of its checks.
       const after = afterCheck(
         record,
-        hasWatch ? settings : null,
+        hasScript ? settings : null,
         now,
         failure === null ? null : `listener: ${failure}`,
         now,
@@ -578,7 +588,7 @@ async function tickOn(
 
   // 3. The check, at the routine's `every` or its cron times.
   const { every, cron } = settings;
-  const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
+  const checks = (every !== null || cron !== null) && (hasScript || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
   const plan = plannedFor(settings);
@@ -603,9 +613,9 @@ async function tickOn(
   if (planned !== null) {
     let failure: string | null = null;
     let ms = 0;
-    if (hasWatch) {
+    if (hasScript) {
       const result = await runCheck(
-        join(scripts.folder, WATCH),
+        join(scripts.folder, TRIGGER),
         scripts.folder,
         scripts.env,
       );
@@ -614,6 +624,8 @@ async function tickOn(
         items.push(
           ...result.lines.map((line) => ({
             line,
+            // The trigger script's events keep their source from before
+            // D83, which events.jsonl and the record hold.
             source: "watch" as const,
             planned,
           })),
@@ -821,6 +833,87 @@ async function tickOn(
     );
     await forgetOldRuns(ctx, keep, own, now);
   }
+}
+
+/** The mark in a routine's record folder of the rename of D83 (renameOldTrigger). */
+const TRIGGER_RENAMED = "trigger-renamed";
+
+/**
+ * The one-time rename of D83, once per routine, also one that is off: the
+ * trigger script `watch` becomes `trigger`, and gate.triage becomes
+ * trigger.triage, in one commit that the log book shows as Robert's change.
+ * It waits while a run is open or the folder has changes that are not
+ * committed, and says why. The mark TRIGGER_RENAMED says that it is done,
+ * also for a routine without the old names: from then on, an old name is
+ * the routine's error, which names the fix (readRoutineAtHead,
+ * parseRoutine).
+ *
+ * lessismore: runs at each tick until the mark is there. Revisit when
+ * storm's and agent-1's routines have moved: then this, its mark, and
+ * movedTriage go.
+ */
+async function renameOldTrigger(
+  m: Machine,
+  ctx: RoutineContext,
+  openRun: number | null,
+): Promise<void> {
+  const mark = join(ctx.state, TRIGGER_RENAMED);
+  if (existsSync(mark)) return;
+  const file = join(ctx.name, ROUTINE_FILE);
+  const text = await atHead(m.repo, file, ctx.env);
+  const moved = text === null ? null : movedTriage(text);
+  const old = await filesAtHead(m.repo, ctx.name, [OLD_TRIGGER], ctx.env);
+  if (old.length === 0 && moved === text) {
+    await writeFile(mark, "");
+    return;
+  }
+  const what = [
+    old.length > 0 && `${OLD_TRIGGER} to ${TRIGGER}`,
+    moved !== text && "gate.triage to trigger.triage",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  if (openRun !== null)
+    throw new Error(
+      `ama renames ${what} (D83) after the end of run ${openRun}`,
+    );
+  const made = await withRepo(m.repo, async () => {
+    if ((await uncommitted(m.repo, ctx.name, ctx.env)).length > 0) return null;
+    if (old.length > 0)
+      await git(
+        m.repo,
+        ["mv", "--", join(ctx.name, OLD_TRIGGER), join(ctx.name, TRIGGER)],
+        ctx.env,
+      );
+    if (moved !== null && moved !== text) {
+      await writeFile(join(m.repo, file), moved);
+      await git(m.repo, ["add", "--", file], ctx.env);
+    }
+    return commitStaged(
+      m.repo,
+      [ctx.name],
+      `Rename the trigger of ${ctx.name} as D83 names it`,
+      ctx.env,
+    );
+  });
+  if (made === null)
+    throw new Error(
+      `ama renames ${what} (D83) once the folder's changes are committed with ama routine commit ${ctx.name}, or undone`,
+    );
+  if (made.commit)
+    await addLog(ctx.state, [
+      {
+        at: Date.now(),
+        routine: ctx.name,
+        kind: "change",
+        by: "you",
+        run: null,
+        files: made.files.map((f) => relative(ctx.name, f)),
+        commit: made.commit,
+        text: `renamed ${what}, as D83 names them`,
+      },
+    ]);
+  await writeFile(mark, "");
 }
 
 /**

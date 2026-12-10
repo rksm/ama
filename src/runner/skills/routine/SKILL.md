@@ -17,7 +17,7 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
   - Now and then ama tidies `memory.md`: it merges and shortens lines. It never changes a line of Robert's without asking him.
 - Never ask Robert whether you may run a command or read a file, and never end a run with `needs-you` for that: run it. Where a command needs his word, your harness asks him by itself, and your run waits for his answer.
 - On Claude Code that can be every shell command but `ama routine …` and the commands of `may.run` in `ROUTINE.md`. So read, list, and search the files of your folder there with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A harness without such tools, such as Codex, uses the shell.
-- You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the scripts `watch` and `listen`.
+- You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the trigger's scripts `trigger` and `listen`.
 
 ## Tell Robert
 
@@ -35,10 +35,10 @@ The text may use a little Markdown, which Robert's phone shows formatted: a line
 
 ## Change a script
 
-You cannot change `watch`, `listen`, or another file of the folder outside `ROUTINE.md`, `memory.md`, and `notes/` yourself. Write the new version into `notes/` and ask for the change:
+You cannot change `trigger`, `listen`, or another file of the folder outside `ROUTINE.md`, `memory.md`, and `notes/` yourself. Write the new version into `notes/` and ask for the change:
 
 ```sh
-ama routine change watch notes/watch.new --reason "The site moved to new.example"
+ama routine change trigger notes/trigger.new --reason "The site moved to new.example"
 ```
 
 After your run's end, an approver or Robert decides. The change holds from a later check on; go on with the run as the script is now.

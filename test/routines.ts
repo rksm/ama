@@ -150,7 +150,7 @@ async function ok(args: string[], extra: Record<string, string> = {}) {
 }
 
 /**
- * A routine that runs on the fake harness, with a watch script that prints
+ * A routine that runs on the fake harness, with a trigger script that prints
  * one event, turned on. Only Claude Code keeps a sandbox (P19), so it runs
  * outside it unless `sandboxed`.
  */
@@ -161,10 +161,10 @@ async function routine(name: string, sandboxed = false): Promise<void> {
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
   await writeFile(
-    join(folder, "watch"),
+    join(folder, "trigger"),
     `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
   );
-  await chmod(join(folder, "watch"), 0o755);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok(["routine", "resume", name]);
   if (!sandboxed) {
     await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
@@ -236,7 +236,7 @@ test("a run from its check to its commit, with a reminder and the verdict throug
   expect(
     await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
   ).toBe("filer run 1: done: filed the thing\n\nfiler/memory.md\n");
-  expect(await Bun.file(join(repo, "filer", "watch")).text()).not.toContain(
+  expect(await Bun.file(join(repo, "filer", "trigger")).text()).not.toContain(
     "exit 1",
   );
   const log = await ok(["routine", "log", "filer"]);
@@ -545,10 +545,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFix the thing.\n",
   );
   await writeFile(
-    join(folder, "watch"),
+    join(folder, "trigger"),
     `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
   );
-  await chmod(join(folder, "watch"), 0o755);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok([
     "agent",
     "prompt",
@@ -793,8 +793,8 @@ test("a move to a machine that refuses keeps the routine, and a move cut after e
     join(folder, "ROUTINE.md"),
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
-  await writeFile(join(folder, "watch"), `#!/bin/sh\ncat ${events}\n`);
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), `#!/bin/sh\ncat ${events}\n`);
+  await chmod(join(folder, "trigger"), 0o755);
   await ok(["routine", "resume", name]);
   await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
   await ok(["routine", "commit", name, "--sandbox"]);

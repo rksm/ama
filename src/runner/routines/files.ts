@@ -59,8 +59,17 @@ export function routineDir(repo: string, name: string): string {
 
 /** The file names that a routine's folder holds (P1). */
 export const ROUTINE_FILE = "ROUTINE.md";
-export const WATCH = "watch";
+/** The trigger script (D83), which the tick runs at each due time. */
+export const TRIGGER = "trigger";
+/** The listener, a part of the trigger too. */
 export const LISTEN = "listen";
+/**
+ * The trigger script's name before D83. The tick renamed it once in each
+ * routine (renameOldTrigger in tick.ts). After that, a routine with a file
+ * of this name is broken, with OLD_TRIGGER_ERROR, which names the fix.
+ */
+export const OLD_TRIGGER = "watch";
+const OLD_TRIGGER_ERROR = `the file ${OLD_TRIGGER} is the trigger script's name from before D83: rename it to ${TRIGGER}, and commit it`;
 export const MEMORY = "memory.md";
 export const SANDBOX_FILE = "SANDBOX.yaml";
 
@@ -97,10 +106,35 @@ export async function atHead(
   }
 }
 
+/** Which of `files` of the routine's folder the repo's last commit has. */
+export async function filesAtHead(
+  repo: string,
+  name: string,
+  files: string[],
+  env: Env,
+): Promise<string[]> {
+  const listed = await git(
+    repo,
+    [
+      "ls-tree",
+      "-z",
+      "--name-only",
+      "HEAD",
+      "--",
+      ...files.map((f) => `${name}/${f}`),
+    ],
+    env,
+  ).catch(() => "");
+  return listed
+    .split("\0")
+    .filter(Boolean)
+    .map((path) => path.slice(name.length + 1));
+}
+
 /**
  * The copy of a routine's scripts as of the repo's last commit (P27), in
  * the routine's record folder, or null when that commit has no such
- * routine. The tick runs `watch` and `listen` only from here: a file that
+ * routine. The tick runs `trigger` and `listen` only from here: a file that
  * a run plants in the working folder runs nowhere before Robert commits
  * it. The copy leaves out what a run may write, so a run's commit does not
  * move it; a change of a script or a helper file does. Its `state` is a
@@ -282,7 +316,7 @@ export interface FreshRoutine {
 }
 
 /**
- * The ROUTINE.md of a routine without a watch script, whose every due time
+ * The ROUTINE.md of a routine without a trigger, whose every due time
  * wakes a run (scheduleEvent): the settings that a keeper would write, and
  * the task as the instructions. Throws what is wrong with a value, for a
  * deadline that has passed at `now`, and for a schedule that is due more
@@ -354,7 +388,7 @@ Tell Robert the result with \`ama routine tell\`, unless the lines above name an
 
 /**
  * How often a day the schedule is due at `now`, when that is above the
- * settings' runs a day, or else null. For a routine without a watch script
+ * settings' runs a day, or else null. For a routine without its trigger
  * each due time wakes a run, which is a model call, and past its runs a
  * day they would wait each day.
  */
@@ -412,27 +446,45 @@ export type ReadRoutine =
   | { settings: RoutineSettings; instructions: string; error: null }
   | { settings: null; instructions: string; error: string };
 
-/** The ROUTINE.md of a routine's working folder, as Robert or a run left it. */
+/**
+ * The ROUTINE.md of a routine's working folder, as Robert or a run left it,
+ * or the error of a folder with the trigger script's old name.
+ */
 export async function readRoutine(dir: string): Promise<ReadRoutine> {
   const text = await readFile(join(dir, ROUTINE_FILE), "utf8").catch(
     () => null,
   );
-  return routineOf(text);
+  return withOldTrigger(routineOf(text), existsSync(join(dir, OLD_TRIGGER)));
 }
 
-/** The ROUTINE.md of the repo's last commit: the one in effect (P27). */
+/**
+ * The ROUTINE.md of the repo's last commit: the one in effect (P27), or the
+ * error of a commit with the trigger script's old name.
+ */
 export async function readRoutineAtHead(
   repo: string,
   name: string,
   env: Env,
 ): Promise<ReadRoutine> {
-  return routineOf(await atHead(repo, `${name}/${ROUTINE_FILE}`, env));
+  const [text, old] = await Promise.all([
+    atHead(repo, `${name}/${ROUTINE_FILE}`, env),
+    filesAtHead(repo, name, [OLD_TRIGGER], env),
+  ]);
+  return withOldTrigger(routineOf(text), old.length > 0);
+}
+
+/** The routine as `read` has it, or broken when its folder has the trigger script's old name. */
+export function withOldTrigger(read: ReadRoutine, old: boolean): ReadRoutine {
+  return old && read.settings
+    ? { settings: null, instructions: "", error: OLD_TRIGGER_ERROR }
+    : read;
 }
 
 /**
  * Why the routine's ROUTINE.md in git's index, or in the index `own`
  * names, is not one that the tick would take once committed, or null: it
- * must be a file, not a link, and parse and name its limits (D27).
+ * must be a file, not a link, and parse and name its limits (D27), and the
+ * folder must not have the trigger script's old name.
  */
 export async function stagedRoutineError(
   repo: string,
@@ -455,8 +507,17 @@ export async function stagedRoutineError(
     !/^100(644|755) /.test(entry)
   )
     return `${ROUTINE_FILE} is no file`;
-  const read = routineOf(
-    await git(repo, ["show", `:${path}`], env, own).catch(() => null),
+  const old = await git(
+    repo,
+    ["ls-files", "-z", "--", `${name}/${OLD_TRIGGER}`],
+    env,
+    own,
+  );
+  const read = withOldTrigger(
+    routineOf(
+      await git(repo, ["show", `:${path}`], env, own).catch(() => null),
+    ),
+    old !== "",
   );
   if (!read.settings) return read.error;
   const missing = missingLimits(read.settings);
@@ -712,6 +773,78 @@ export function withRoutineChange(text: string, change: RoutineChange): string {
   if (differs(others(text), others(result)))
     throw fail("it would change another setting");
   return result;
+}
+
+/**
+ * ROUTINE.md's text with gate.triage moved to trigger.triage (D83), or the
+ * text as it is without gate.triage. The triage's lines stay as they are,
+ * under a new section trigger: in gate's place, and gate goes when nothing
+ * is left in it. Throws when the result would not hold the same settings,
+ * such as for a gate in YAML's flow style: Robert then moves it by hand.
+ *
+ * lessismore: a part of the tick's one-time rename (renameOldTrigger in
+ * tick.ts). Revisit when storm's and agent-1's routines have moved.
+ */
+export function movedTriage(text: string): string {
+  const lines = text.split("\n");
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (lines[0]?.trim() !== "---" || end < 0) return text;
+  const yaml = lines.slice(1, end);
+  const data = asMap(yamlOf(yaml));
+  const gate = asMap(data?.gate);
+  if (!data || !gate || !Object.hasOwn(gate, "triage")) return text;
+  const fail = (why: string) =>
+    new Error(
+      `ama cannot move gate.triage to trigger.triage (${why}): move it by hand, and commit it`,
+    );
+  if (Object.hasOwn(data, "trigger"))
+    throw fail("the file has a section trigger: already");
+  const parent = blockOf(yaml, "gate", "", 0, yaml.length);
+  if (!parent || !/^gate\s*:\s*(#.*)?$/.test(yaml[parent.start] ?? ""))
+    throw fail("gate is written on one line");
+  const own = blockOf(
+    yaml,
+    "triage",
+    childIndent(yaml, parent.start),
+    parent.start + 1,
+    parent.end,
+  );
+  if (!own) throw fail("its triage is not written as a block");
+  const { triage, ...left } = gate;
+  const keeps = Object.keys(left).length > 0;
+  const moved = [
+    ...yaml.slice(0, parent.start),
+    "trigger:",
+    ...yaml.slice(own.start, own.end),
+    ...(keeps
+      ? [
+          ...yaml.slice(parent.start, own.start),
+          ...yaml.slice(own.end, parent.end),
+        ]
+      : []),
+    ...yaml.slice(parent.end),
+  ];
+  const { gate: _gate, ...rest } = data;
+  const want = { ...rest, ...(keeps && { gate: left }), trigger: { triage } };
+  if (!Bun.deepEquals(yamlOf(moved), want))
+    throw fail("its lines did not take it");
+  return [lines[0], ...moved, ...lines.slice(end)].join("\n");
+}
+
+/** The value of YAML's `lines`, or null for lines that do not parse. */
+function yamlOf(lines: string[]): unknown {
+  try {
+    return Bun.YAML.parse(lines.join("\n"));
+  } catch {
+    return null;
+  }
+}
+
+/** `value` when it is a map, or else null. */
+function asMap(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /**
@@ -1117,11 +1250,22 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else if (key === "gate") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);
-        else if (k === "triage") settings.gate.triage = triage(v, at);
+        else if (k === "triage")
+          throw new LineError(
+            at(key, k),
+            "gate.triage is trigger.triage since D83: move triage under a section trigger:",
+          );
+        else throw new LineError(at(key, k), `no setting gate.${k}: use batch`);
+      }
+    } else if (key === "trigger") {
+      // The trigger's triage (D83), which the gate asks between the
+      // script's rules and the batch, so the settings keep it in gate.
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        if (k === "triage") settings.gate.triage = triage(v, at);
         else
           throw new LineError(
             at(key, k),
-            `no setting gate.${k}: use triage or batch`,
+            `no setting trigger.${k}: use triage`,
           );
       }
     } else if (key === "run") {
@@ -1196,7 +1340,7 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, keep, or workspace`,
+        `no setting ${key}: use every, cron, late, tz, once, by, trigger, gate, run, may, tell, budget, keep, or workspace`,
       );
     }
   }
@@ -1227,20 +1371,20 @@ function readSettings(data: unknown, at: At): RoutineSettings {
   return settings;
 
   function triage(v: unknown, at: At): { ask: string; wakeOn: string[] } {
-    const t = map(v, () => at("gate", "triage"));
-    const line = at("gate", "triage");
+    const t = map(v, () => at("trigger", "triage"));
+    const line = at("trigger", "triage");
     for (const k of Object.keys(t)) {
       if (k !== "ask" && k !== "wake-on")
         throw new LineError(
-          at("gate", "triage", k),
-          `no setting gate.triage.${k}: use ask or wake-on`,
+          at("trigger", "triage", k),
+          `no setting trigger.triage.${k}: use ask or wake-on`,
         );
     }
     if (typeof t.ask !== "string" || !t.ask.trim())
       throw new LineError(line, "the triage needs ask: its question");
     const wakeOn = texts(
       t["wake-on"],
-      at("gate", "triage", "wake-on"),
+      at("trigger", "triage", "wake-on"),
       "wake-on",
     );
     if (wakeOn.length === 0)
@@ -1251,7 +1395,7 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     // The triage answers "none" for an event that fits no label (P24).
     if (wakeOn.includes("none"))
       throw new LineError(
-        at("gate", "triage", "wake-on"),
+        at("trigger", "triage", "wake-on"),
         'wake-on cannot hold "none", the answer for an event that fits no label',
       );
     return { ask: t.ask.trim(), wakeOn };

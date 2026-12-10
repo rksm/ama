@@ -78,11 +78,13 @@ import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
   atHead,
   ensureRepo,
+  filesAtHead,
   freshRoutineText,
   LISTEN,
   type MayCommand,
   MEMORY,
   mayCommands,
+  OLD_TRIGGER,
   overDue,
   parseRoutine,
   parseSandbox,
@@ -96,8 +98,9 @@ import {
   routineWorkspace,
   SANDBOX_FILE,
   stagedRoutineError,
-  WATCH,
+  TRIGGER,
   withMayCommands,
+  withOldTrigger,
   withRoutineChange,
   withSandboxSettings,
 } from "./files.ts";
@@ -203,8 +206,8 @@ export const USAGE = `Usage:
                      [--runs-per-day N] [--dollars-per-week N]
                      [--dollars-per-run N] [--max-minutes N] [--format json]
       With a schedule, makes the routine without a keeper, and turns it
-      on: a routine without a watch script, whose every due time wakes a
-      run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
+      on: a routine without a trigger, whose every due time wakes a run
+      that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
       --cron "0 7 * * 1-5", once per cron line, with --tz Europe/Berlin
       for another zone than the machine's and --late 2h for a missed time
       that may still run. --by "2026-12-12 18:00" makes a once routine,
@@ -283,7 +286,7 @@ export const USAGE = `Usage:
       The target's side of a move, which the dashboard runs, with the
       bundle of move-out on stdin: refuses a name that is taken, and a
       routine that this machine cannot run, such as a missing profile or
-      bot, or a watch script that fails here, which runs once on a copy.
+      bot, or a trigger script that fails here, which runs once on a copy.
       Then commits the folder with its SANDBOX.yaml entry and writes ama's
       record. Exits with 2 when it wrote nothing of the move, after a
       refusal or a usage error, so the source may keep the routine; after
@@ -302,12 +305,12 @@ export const USAGE = `Usage:
       folder, at most about 64 kB.
   ama routine silent NAME [--until TIME]
       Silences the routine, for good or until TIME, in ms since 1970 or as a
-      date. Watch scripts and listeners keep running (with AMA_ROUTINE_SILENT=1)
+      date. Trigger scripts and listeners keep running (with AMA_ROUTINE_SILENT=1)
       and keep events, but no triage, run, or external notification happens. An
       open run is left to finish.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
-      date. Stops any open run and listener immediately, runs no watch scripts,
+      date. Stops any open run and listener immediately, runs no trigger scripts,
       and sends no notifications until resumed.
   ama routine resume NAME [--skip]
       Turns a routine on, on trial, or resumes a silent or paused one. With
@@ -372,7 +375,7 @@ export const USAGE = `Usage:
       Prints the routine's log book, newest last.
   ama routine event NAME
       Puts the JSON lines on stdin into the routine's inbox, each as it
-      comes, as the watch script prints them: one object per line, each
+      comes, as the trigger script prints them: one object per line, each
       with an id. It refuses another line, and exits with 1 then. The next
       tick takes them through the gate.
   ama routine webhook --port PORT
@@ -416,17 +419,18 @@ export const USAGE = `Usage:
       (the hosts that its sandboxed runs reach), and workspace (a name, or
       null to take the line out). It changes only the lines
       of these in ROUTINE.md and in the routine's entry of SANDBOX.yaml,
-      commits them, and writes the change into the log book. It refuses a
-      schedule that is due more often than a routine without a watch
-      script may run, a sandboxed routine on another harness than Claude
-      Code, and a file whose settings are not written as a block. The
-      change holds from the next check and run on (P27).
+      commits them, and writes the change into the log book. It keeps the
+      lines of the other settings, such as trigger: and gate:. It refuses a
+      schedule that is due more often than a routine without its trigger
+      may run, a sandboxed routine on another
+      harness than Claude Code, and a file whose settings are not written
+      as a block. The change holds from the next check and run on (P27).
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
       the funnel, the events that would wake a run, the test events that
       the gate gets wrong, and the cost per week. It starts no run and
-      changes no record. It runs the working folder's watch script.
+      changes no record. It runs the working folder's trigger script.
   ama routine correct NAME RUN [--to run|keeper|new] [--profile P]
                       [--model M] [--effort E] [--format json] LINE...
       Sends Robert's correction LINE of the run RUN: by default to the run,
@@ -444,7 +448,7 @@ export const USAGE = `Usage:
       Does what is due for each routine that is on, and for each agent's
       wait (ama wait --help), and ends. A timer runs it each minute, with
       --waits-only on a machine whose routines are off. It reads ROUTINE.md and SANDBOX.yaml of the last
-      commit, and runs watch and listen from a copy of that commit's
+      commit, and runs trigger and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
       It prints a routine's problem when it starts and when it ends, and
@@ -464,7 +468,7 @@ export const USAGE = `Usage:
       run ends as unknown, so that Robert checks it.
   ama routine change FILE NEW-FILE --reason TEXT
       For a run only: asks to change the script FILE of its folder, such as
-      watch, to the text of NEW-FILE, at most about 60 kB. After the run's
+      trigger, to the text of NEW-FILE, at most about 60 kB. After the run's
       end, the routine's approver puts it in place, or it waits for
       Robert (P21, P25).
   ama routine apply NAME ID [--json]
@@ -2002,7 +2006,7 @@ async function changeSettings(
     }
     // Without a script, each due time wakes a run.
     const scripts = await Promise.all(
-      [WATCH, LISTEN].map((script) =>
+      [TRIGGER, LISTEN].map((script) =>
         atHead(m.repo, join(name, script), m.env),
       ),
     );
@@ -2251,6 +2255,7 @@ export async function routineView(
     snapshot,
     files,
     move,
+    scripts,
   ] = await Promise.all([
     atHead(m.repo, join(name, ROUTINE_FILE), m.env),
     readSandbox(m.repo, name, m.env),
@@ -2286,8 +2291,9 @@ export async function routineView(
     machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
+    filesAtHead(m.repo, name, [OLD_TRIGGER], m.env),
   ]);
-  const read = routineOf(head);
+  const read = withOldTrigger(routineOf(head), scripts.includes(OLD_TRIGGER));
   const profiles = withRoutineProfile(machineConfig(m.env).profiles);
   const profile =
     read.settings && Object.hasOwn(profiles, read.settings.run.profile)

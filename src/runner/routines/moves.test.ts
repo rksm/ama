@@ -105,7 +105,7 @@ async function mail(): Promise<void> {
     "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\nworkspace: mail\n---\nFile the mail.\n",
   );
   await writeFile(join(folder, ".gitignore"), "state/\n");
-  await writeFile(join(folder, "watch"), "#!/bin/sh\n");
+  await writeFile(join(folder, "trigger"), "#!/bin/sh\n");
   await writeFile(join(m.repo, SANDBOX_FILE), SANDBOX);
   expect(await routineCommand(["commit", "mail", "--sandbox"], m.env)).toBe(0);
   expect(await routineCommand(["resume", "mail"], m.env)).toBe(0);

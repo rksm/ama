@@ -78,9 +78,9 @@ test("a rehearsal runs the gate on recorded, new, and test events, and changes n
   const folder = await createRoutine(m.repo, "bikes", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch for bikes.\n",
+    "---\nevery: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch for bikes.\n",
   );
-  const watch = join(folder, "watch");
+  const watch = join(folder, "trigger");
   await writeFile(watch, `#!/bin/sh\necho x >> ./state/n\n${EVENTS}\n`);
   await chmod(watch, 0o755);
   expect(await routineCommand(["resume", "bikes"], m.env)).toBe(0);
@@ -141,9 +141,9 @@ test("a new routine rehearses with ./state/ and its seen-list, and counts a fail
   const folder = await createRoutine(m.repo, "fresh", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n---\nWatch.\n",
+    "---\nevery: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n---\nWatch.\n",
   );
-  const watch = join(folder, "watch");
+  const watch = join(folder, "trigger");
   await writeFile(
     watch,
     `#!/bin/sh\nset -e\ndate > ./state/last\necho '{"id":"old","kind":"bike"}'\necho '{"id":"new","kind":"bike"}'\n`,
@@ -182,10 +182,10 @@ test("the triage's cap leaves the weekly rate only when it cut recorded events",
   const folder = await createRoutine(m.repo, "busy", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+    "---\nevery: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
   );
   // A backlog of 60 new events at the check now.
-  const watch = join(folder, "watch");
+  const watch = join(folder, "trigger");
   await writeFile(
     watch,
     `#!/bin/sh\nfor i in $(seq 60); do echo "{\\"id\\":\\"new$i\\",\\"kind\\":\\"bike\\"}"; done\n`,
@@ -223,7 +223,7 @@ test("a failed triage call of a recorded event leaves no weekly rate", async () 
   const folder = await createRoutine(m.repo, "down", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+    "---\nevery: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
   );
   expect(await routineCommand(["resume", "down"], m.env)).toBe(0);
   const ctx = routineContext(m, "down");
@@ -386,10 +386,10 @@ test("a link in the routine's folder's place is refused, and its target stays as
     join(elsewhere, "ROUTINE.md"),
     "---\nevery: 5m\n---\nWatch.\n",
   );
-  await writeFile(join(elsewhere, "watch"), "#!/bin/sh\n");
-  await chmod(join(elsewhere, "watch"), 0o755);
+  await writeFile(join(elsewhere, "trigger"), "#!/bin/sh\n");
+  await chmod(join(elsewhere, "trigger"), 0o755);
   await symlink(elsewhere, join(m.repo, "linked"));
   const ctx = routineContext(m, "linked");
   await expect(rehearse(ctx, seams)).rejects.toThrow("is no folder");
-  expect((await readdir(elsewhere)).sort()).toEqual(["ROUTINE.md", "watch"]);
+  expect((await readdir(elsewhere)).sort()).toEqual(["ROUTINE.md", "trigger"]);
 });
