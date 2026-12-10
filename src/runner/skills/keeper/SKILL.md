@@ -44,6 +44,8 @@ Every routine has a schedule: `every:`, `cron:`, or a once routine's `by:`. With
 
 Robert turns the trigger off and on with `ama routine trigger NAME off|on`, and removes it with `ama routine trigger NAME remove`. While it is off, each due time wakes a run, without the script, the listener, or the triage. Switch it only on his word.
 
+When Robert asks for a trigger for a routine that has none, ama turns the trigger off first (`ama routine keeper NAME --add-trigger`): the routine runs on its schedule meanwhile, and what you commit of the trigger rests. Build and rehearse it, and propose the limits and how often it should look. On Robert's word, turn the trigger on first with `ama routine trigger NAME on`, and only then change the schedule, so that the routine never runs a new, dense schedule without its trigger.
+
 The names are `trigger` and `trigger.triage`. Before D83 they were `watch` and `gate.triage`, which now break the routine.
 
 ## The trigger script

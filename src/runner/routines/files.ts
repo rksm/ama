@@ -279,11 +279,74 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
 
 /**
  * A new routine's ROUTINE.md until its keeper writes it, with the workspace
- * that Robert started it in (D79), or none.
+ * that Robert started it in (D79), or none, and the schedule that Robert
+ * gave a routine with a trigger (D83), which says how often the trigger
+ * looks, or else a placeholder. Throws what is wrong with the schedule, and
+ * for a deadline that has passed at `now`.
  */
-export function unwrittenText(workspace: string | null = null): string {
-  const line = workspace === null ? "" : `${workspaceLine(workspace)}\n`;
-  return `---\nevery: 1h\n${line}---\n\nWhat a run of this routine does.\n`;
+export function unwrittenText(
+  workspace: string | null = null,
+  schedule: Schedule | null = null,
+  now = Date.now(),
+): string {
+  const settings = [
+    ...(schedule === null ? ["every: 1h"] : scheduleLines(schedule)),
+    ...(workspace === null ? [] : [workspaceLine(workspace)]),
+  ];
+  const text = `---\n${settings.join("\n")}\n---\n\nWhat a run of this routine does.\n`;
+  writtenSettings(text, schedule?.by ?? null, now);
+  return text;
+}
+
+/** A routine's schedule as ROUTINE.md takes it: every, such as 1d, or cron lines, with their tz and late; and a once routine's deadline. */
+export interface Schedule {
+  every: string | null;
+  cron: string[];
+  tz: string | null;
+  late: string | null;
+  /** A once routine's deadline, such as 2026-12-12 18:00, or null for a routine that goes on. */
+  by: string | null;
+}
+
+/** ROUTINE.md's lines of the schedule. Throws when it has none, and for a value that adds a line. */
+export function scheduleLines(given: Schedule): string[] {
+  for (const key of ["every", "tz", "late"] as const) {
+    const value = given[key];
+    if (value !== null && !SETTING_WORD.test(value))
+      throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
+  }
+  if (given.every === null && given.cron.length === 0 && given.by === null)
+    throw new Error("give a schedule: every, cron, or by");
+  // The cron lines and the deadline go in quotes.
+  return [
+    given.every && `every: ${given.every}`,
+    given.cron.length > 0 &&
+      `cron:\n${given.cron.map((l) => `  - ${JSON.stringify(l)}`).join("\n")}`,
+    given.tz && `tz: ${given.tz}`,
+    given.late && `late: ${given.late}`,
+    given.by && `once: true\nby: ${JSON.stringify(given.by)}`,
+  ].filter((line): line is string => typeof line === "string" && line !== "");
+}
+
+/**
+ * The settings of a ROUTINE.md that ama wrote. Throws what is wrong with a
+ * value, without the line of a file that nobody wrote, and for a deadline
+ * `by` that has passed at `now`.
+ */
+function writtenSettings(
+  text: string,
+  by: string | null,
+  now: number,
+): RoutineSettings {
+  let read: RoutineSettings;
+  try {
+    read = parseRoutine(text).settings;
+  } catch (err) {
+    throw new Error((err as Error).message.replace(/^line \d+: /, ""));
+  }
+  if (read.by !== null && read.by <= now)
+    throw new Error(`by has passed: ${by}`);
+  return read;
 }
 
 /** ROUTINE.md's line of the workspace `name` (D79), quoted as YAML needs. */
@@ -307,14 +370,7 @@ function yamlText(text: string): string {
 }
 
 /** What ama makes a routine from without a keeper (`ama routine create` with a schedule). */
-export interface FreshRoutine {
-  /** The schedule, as ROUTINE.md takes each: every, such as 1d, or cron lines, with their tz and late. */
-  every: string | null;
-  cron: string[];
-  tz: string | null;
-  late: string | null;
-  /** A once routine's deadline, such as 2026-12-12 18:00, or null for a routine that goes on. */
-  by: string | null;
+export interface FreshRoutine extends Schedule {
   /** What a run does: the file's instructions. */
   task: string;
   /** The workspace that groups it on the Ledger (D79), or null for none. */
@@ -340,30 +396,15 @@ export interface FreshRoutine {
  */
 export function freshRoutineText(given: FreshRoutine, now: number): string {
   // Each of these is one word, so that none adds a line to the settings.
-  // The cron lines and the deadline go in quotes.
-  for (const key of [
-    "every",
-    "tz",
-    "late",
-    "profile",
-    "model",
-    "effort",
-  ] as const) {
+  for (const key of ["profile", "model", "effort"] as const) {
     const value = given[key];
     if (value !== null && !SETTING_WORD.test(value))
       throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
   }
   const task = given.task.trim();
   if (task === "") throw new Error("the task is empty");
-  if (given.every === null && given.cron.length === 0 && given.by === null)
-    throw new Error("give a schedule: every, cron, or by");
   const settings = [
-    given.every && `every: ${given.every}`,
-    given.cron.length > 0 &&
-      `cron:\n${given.cron.map((l) => `  - ${JSON.stringify(l)}`).join("\n")}`,
-    given.tz && `tz: ${given.tz}`,
-    given.late && `late: ${given.late}`,
-    given.by && `once: true\nby: ${JSON.stringify(given.by)}`,
+    ...scheduleLines(given),
     "run:",
     given.profile && `  profile: ${given.profile}`,
     given.model && `  model: ${given.model}`,
@@ -384,15 +425,7 @@ ${task}
 
 Tell Robert the result with \`ama routine tell\`, unless the lines above name another place for it.
 `;
-  let read: RoutineSettings;
-  try {
-    read = parseRoutine(text).settings;
-  } catch (err) {
-    // The line is one of a file that nobody wrote.
-    throw new Error((err as Error).message.replace(/^line \d+: /, ""));
-  }
-  if (read.by !== null && read.by <= now)
-    throw new Error(`by has passed: ${given.by}`);
+  const read = writtenSettings(text, given.by, now);
   const perDay = overDue(read, now);
   if (perDay !== null)
     throw new Error(

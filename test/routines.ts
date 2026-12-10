@@ -713,6 +713,98 @@ test("a routine from a schedule and a task runs without a keeper, and gets one l
   expect(refused.stderr).toContain("no flag's value: session");
 }, 120_000);
 
+test("create with --trigger and a schedule leaves the routine off for its keeper, and --add-trigger turns the trigger off while the keeper builds it (D83)", async () => {
+  // The schedule says how often the trigger that the keeper builds looks.
+  const made = await ama(
+    ["routine", "create", "rain", "--stdin"],
+    {},
+    JSON.stringify({
+      task: "Tell me to take an umbrella.",
+      trigger: "Rain in the forecast of the next hours.",
+      every: "2h",
+      profile: "routine-fake",
+      "no-sandbox": true,
+    }),
+  );
+  expect(made).toMatchObject({ code: 0, stderr: "" });
+  expect(await Bun.file(join(repo, "rain", "ROUTINE.md")).text()).toContain(
+    "\nevery: 2h\n",
+  );
+  expect(await readRoutineRecord(state("rain"))).toBeNull();
+  await idle("rain-keeper");
+  const first = await prompts("rain-keeper");
+  expect(first).toContain("Tell me to take an umbrella.");
+  expect(first).toContain("Rain in the forecast of the next hours.");
+  expect(first).toContain("as how often the trigger looks:");
+  expect(first).toContain("fake: every: 2h\n");
+  await ok(["agent", "close", "rain-keeper"]);
+  // The keeper proposes the limits.
+  const limits = await ama([
+    "routine",
+    "create",
+    "hail",
+    "--task",
+    "x",
+    "--trigger",
+    "y",
+    "--every",
+    "1h",
+    "--runs-per-day",
+    "3",
+  ]);
+  expect(limits.code).toBe(2);
+  expect(limits.stderr).toContain(
+    "--runs-per-day is for a routine that ama makes without a keeper: with --trigger, the keeper proposes it",
+  );
+
+  // A routine that runs on its schedule gets a trigger: it rests until
+  // Robert's word, and the keeper learns the order of the switch.
+  await ok([
+    "routine",
+    "create",
+    "news",
+    "--every",
+    "1d",
+    "--task",
+    "Sum up the news.",
+    "--no-sandbox",
+    "--profile",
+    "routine-fake",
+  ]);
+  const added = await ama(
+    ["routine", "keeper", "news", "--add-trigger", "--profile", "routine-fake"],
+    {},
+    "A new story on the front page.\n",
+  );
+  expect(added).toMatchObject({ code: 0, stderr: "" });
+  expect((await record("news")).triggerOff).not.toBeNull();
+  await idle("news-keeper");
+  const asked = await prompts("news-keeper");
+  expect(asked).toContain("A new story on the front page.");
+  expect(asked).toContain("ama routine trigger news on");
+  await ok(["agent", "close", "news-keeper"]);
+  const empty = await ama(["routine", "keeper", "news", "--add-trigger"]);
+  expect(empty.code).toBe(2);
+  expect(empty.stderr).toContain(
+    "--add-trigger reads what the trigger should watch from stdin, and takes no LINE",
+  );
+  await writeFile(join(repo, "news", "trigger"), "#!/bin/sh\n");
+  await chmod(join(repo, "news", "trigger"), 0o755);
+  await ok(["routine", "commit", "news", "-m", "a trigger"]);
+  const again = await ama(
+    ["routine", "keeper", "news", "--add-trigger"],
+    {},
+    "More.\n",
+  );
+  expect(again.code).toBe(1);
+  expect(again.stderr).toContain(
+    "news has a trigger: talk to its keeper to change it, or remove it first with ama routine trigger news remove",
+  );
+  // Later ticks of this file start no run of them.
+  await ok(["routine", "remove", "news"]);
+  await ok(["routine", "remove", "rain"]);
+}, 120_000);
+
 test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
   const folder = await createRoutine(repo, "pings", env);
   await writeFile(

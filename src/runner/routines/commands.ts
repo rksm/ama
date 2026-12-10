@@ -118,6 +118,7 @@ import {
 import {
   type AgentChoice,
   createWithKeeper,
+  type KeeperStart,
   makeRoutine,
   talkToKeeper,
 } from "./keeper.ts";
@@ -199,24 +200,32 @@ import {
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
-  ama routine create NAME [--task TEXT] [--no-sandbox] [--profile P]
-                     [--model M] [--effort E] [--workspace W]
+  ama routine create NAME [--task TEXT] [--trigger HINT] [--no-sandbox]
+                     [--profile P] [--model M] [--effort E] [--workspace W]
                      [--format json]
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
       routine with Robert (ama skill keeper). Its first prompt holds TEXT,
-      what the routine should do. With --no-sandbox, it commits the
-      routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper runs
-      on the profile P, by default claude.
+      what the routine should do, and HINT, what its trigger should watch.
+      With --no-sandbox, it commits the routine's entry "sandbox: off" in
+      SANDBOX.yaml first. The keeper runs on the profile P, by default
+      claude.
+  ama routine create NAME --task TEXT --trigger HINT
+                     (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
+                     [--by DATE-TIME] [--no-sandbox] [--profile P]
+                     [--model M] [--effort E] [--workspace W] [--format json]
+      As the first form, with the schedule written into ROUTINE.md as how
+      often the trigger looks (D83): the routine stays off, and the keeper
+      builds its trigger and proposes its limits.
   ama routine create NAME --task TEXT
                      (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
                      [--by DATE-TIME] [--domains D,D...] [--no-sandbox]
                      [--no-trial] [--profile P] [--model M] [--effort E]
                      [--runs-per-day N] [--dollars-per-week N]
                      [--dollars-per-run N] [--max-minutes N] [--format json]
-      With a schedule, makes the routine without a keeper, and turns it
-      on: a routine without a trigger, whose every due time wakes a run
-      that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
+      With a schedule and without --trigger, makes the routine without a
+      keeper, and turns it on: a routine without a trigger, whose every due
+      time wakes a run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
       --cron "0 7 * * 1-5", once per cron line, with --tz Europe/Berlin
       for another zone than the machine's and --late 2h for a missed time
       that may still run. --by "2026-12-12 18:00" makes a once routine,
@@ -240,12 +249,17 @@ export const USAGE = `Usage:
       Either form takes --workspace W, which writes the line "workspace: W"
       into ROUTINE.md: the Ledger groups the routines by it (D79).
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
-                     [--format json] [LINE...]
+                     [--format json] [LINE... | --add-trigger]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
       with LINE. A missing keeper starts, and without LINE gets its first
       prompt, as from create. It refuses while a run is open. While the
-      keeper is open, the routine starts no run by itself, and tells
-      Robert so.
+      folder has changes that are not committed, the routine starts no run
+      by itself, and tells Robert so.
+      With --add-trigger, it reads from stdin what a new trigger should
+      watch, turns the routine's trigger off, so that the routine runs on
+      its schedule and what the keeper commits of the trigger rests, and
+      prompts the keeper to build it (D83). It refuses a routine that has a
+      trigger.
   ama routine list [--json [--removed]]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
@@ -567,6 +581,8 @@ const OPTIONS = {
   undo: { type: "boolean" },
   "waits-only": { type: "boolean" },
   manual: { type: "boolean" },
+  trigger: { type: "string" },
+  "add-trigger": { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -639,6 +655,7 @@ const COMMANDS: Record<string, Command> = {
     const sandbox = !given["no-sandbox"];
     const text = (v: unknown) => (typeof v === "string" ? v : null);
     const task = text(given.task)?.trim() || null;
+    const trigger = text(given.trigger)?.trim() || null;
     const workspace = text(given.workspace);
     if (workspace !== null) {
       const problem = workspaceProblem(workspace);
@@ -665,23 +682,33 @@ const COMMANDS: Record<string, Command> = {
           throw new UsageError(
             `--${flag} is for a routine with a schedule: give --every, --cron, or --by`,
           );
-      const keeper = await createWithKeeper(
-        ctx,
-        sandbox,
-        keeperChoice(given, m.env),
+      return createKept(m, name, sandbox, given, named, {
         task,
-        named,
-      );
-      if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
-      else
-        console.log(
-          `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
-        );
-      return 0;
+        trigger,
+        schedule: null,
+      });
     }
-    // With a schedule: no keeper. ama writes what a keeper would.
     if (task === null)
       throw new UsageError("a schedule needs --task: what a run does");
+    // With a trigger, the schedule says how often it looks (D83), and the
+    // keeper builds it and proposes the rest.
+    if (trigger !== null) {
+      for (const flag of [
+        "domains",
+        "no-trial",
+        ...Object.keys(ROUTINE_LIMITS),
+      ])
+        if (given[flag] !== undefined)
+          throw new UsageError(
+            `--${flag} is for a routine that ama makes without a keeper: with --trigger, the keeper proposes it`,
+          );
+      return createKept(m, name, sandbox, given, named, {
+        task,
+        trigger,
+        schedule,
+      });
+    }
+    // With a schedule: no keeper. ama writes what a keeper would.
     // lessismore: plain host names only, since a "*" is a glob to the shell
     // of a machine over SSH. Revisit when a routine needs a wildcard, which
     // SANDBOX.yaml takes by hand.
@@ -747,22 +774,57 @@ const COMMANDS: Record<string, Command> = {
     await oneName(m, [name]);
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
-    const text = words.join(" ").trim() || null;
+    // The hint is no word for a machine's shell, so it comes on stdin.
+    const hint = values["add-trigger"] ? (await Bun.stdin.text()).trim() : null;
+    if (hint !== null && (hint === "" || words.length > 0))
+      throw new UsageError(
+        "--add-trigger reads what the trigger should watch from stdin, and takes no LINE",
+      );
+    const text =
+      hint === null
+        ? words.join(" ").trim() || null
+        : addTriggerPrompt(name, hint);
     // A keeper that edits while a run is open would hand its changes to
     // that run (commitRun); the lock keeps a run from starting meanwhile.
     // It also holds the tick, which takes routines one at a time, while the
     // keeper's program starts, up to two minutes.
     const keeper = await withLock(ctx.state, async () => {
-      const open = (await readRoutineRecord(ctx.state))?.openRun ?? null;
+      const record = await readRoutineRecord(ctx.state);
+      const open = record?.openRun ?? null;
       if (open !== null)
         throw new Error(
           `run ${open} of ${name} is open: talk to the keeper after its end`,
         );
+      if (hint !== null) {
+        const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+        if (await triggerAtHead(m.repo, name, settings, m.env))
+          throw new Error(
+            `${name} has a trigger: talk to its keeper to change it, or remove it first with ama routine trigger ${name} remove`,
+          );
+        // What the keeper commits of the trigger rests until Robert's word.
+        // A routine that is off runs nothing anyway.
+        if (record && !record.triggerOff) {
+          const now = Date.now();
+          await writeRoutineRecord(ctx.state, {
+            ...record,
+            triggerOff: { since: now },
+          });
+          await addLog(ctx.state, [
+            {
+              at: now,
+              routine: name,
+              kind: "you",
+              action: "trigger-off",
+              text: "Turned the trigger off while the keeper builds it: the routine runs on its schedule meanwhile.",
+            },
+          ]);
+        }
+      }
       const id = await talkToKeeper(ctx, text, keeperChoice(values, m.env));
       // A routine that Robert made without a keeper has one from now on.
-      const record = await readRoutineRecord(ctx.state);
-      if (record && record.keeper !== id)
-        await writeRoutineRecord(ctx.state, { ...record, keeper: id });
+      const after = await readRoutineRecord(ctx.state);
+      if (after && after.keeper !== id)
+        await writeRoutineRecord(ctx.state, { ...after, keeper: id });
       return id;
     });
     console.log(
@@ -2200,6 +2262,44 @@ async function commitEdit(
 }
 
 /**
+ * Makes a routine with its keeper, off (createWithKeeper), and prints
+ * what it did, for ama routine create.
+ */
+async function createKept(
+  m: Machine,
+  name: string,
+  sandbox: boolean,
+  given: Values,
+  workspace: string | null,
+  start: KeeperStart,
+): Promise<number> {
+  const folder = routineDir(m.repo, name);
+  const keeper = await createWithKeeper(
+    routineContext(m, name),
+    sandbox,
+    keeperChoice(given, m.env),
+    start,
+    workspace,
+  );
+  if (jsonFormat(given))
+    console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+  else
+    console.log(
+      `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+    );
+  return 0;
+}
+
+/** The keeper's prompt to build a trigger that should watch for `hint` (D83). */
+function addTriggerPrompt(name: string, hint: string): string {
+  return `Robert wants a trigger for the routine ${name}, which should watch for this:
+
+${hint}
+
+ama turned the trigger off, so the routine runs on its schedule meanwhile, and what you commit of the trigger rests. Build it as \`ama skill keeper\` says: the trigger script \`trigger\` or the listener \`listen\`, and the triage under \`trigger:\` in ROUTINE.md. Rehearse them, and propose the limits and how often the trigger should look. On Robert's word, turn the trigger on first with \`ama routine trigger ${name} on\`, and only then change the schedule, so that the routine never runs a new, dense schedule without its trigger.`;
+}
+
+/**
  * Why the routine may not run without its trigger at `now` (D83), or null:
  * each due time then wakes a run, so it needs due times, and no more of
  * them a day than its runs a day, or than `runsPerDay`, which Robert sets in
@@ -2574,6 +2674,7 @@ function jsonFormat(values: Values): boolean {
 /** The flags of `ama routine create` that --stdin may name, with the type of each. */
 const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
   task: "string",
+  trigger: "string",
   workspace: "string",
   every: "string",
   cron: "strings",
