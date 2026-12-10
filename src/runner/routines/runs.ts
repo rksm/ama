@@ -482,9 +482,7 @@ async function lookAt(
     }
     if (agent.seq === run.askedSeq) return false;
     // Robert answered, and the run goes on.
-    if (run.askedAt !== undefined)
-      run.waited = (run.waited ?? 0) + now - run.askedAt;
-    delete run.askedAt;
+    endWait(run, now);
     run.verdict = null;
     run.line = null;
     run.askedSeq = null;
@@ -514,6 +512,14 @@ function isIdle(agent: AgentRecord): boolean {
   );
 }
 
+/** Ends the run's wait for Robert's answer at `now`, when it waits: the wait goes into waited and waits. */
+function endWait(run: RoutineRun, now: number): void {
+  if (run.askedAt === undefined) return;
+  run.waited = (run.waited ?? 0) + now - run.askedAt;
+  run.waits = [...(run.waits ?? []), [run.askedAt, now]];
+  delete run.askedAt;
+}
+
 /**
  * Gives the run its verdict and line, with the log book's entry, and tells
  * Robert of a question and of a failure (ROUTINES.org, the verdicts' table).
@@ -534,10 +540,8 @@ export async function setVerdict(
   run.askedSeq = null;
   // Robert's answer and the run's next verdict can come in one tick, before
   // the tick saw the answer: the wait so far counts then.
-  if (run.askedAt !== undefined)
-    run.waited = (run.waited ?? 0) + now - run.askedAt;
+  endWait(run, now);
   if (verdict === "needs-you") run.askedAt = now;
-  else delete run.askedAt;
   await addLog(ctx.state, [
     {
       at: now,

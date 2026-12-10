@@ -352,6 +352,10 @@ test("allow for this routine commits its rule into may.run and answers the quest
   expect(answered.verdict).toBe("done");
   expect(answered.askedAt).toBeUndefined();
   expect(answered.waited).toBeGreaterThan(0);
+  // The wait keeps its span, for the timeline.
+  expect(answered.waits).toEqual([
+    [asked.askedAt as number, answered.endedAt as number],
+  ]);
   expect(await ok(["routine", "log", name])).toContain(
     "you changed ROUTINE.md in",
   );

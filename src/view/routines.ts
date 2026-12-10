@@ -809,6 +809,12 @@ export interface RoutineRun {
    * 2026-12-07, which kept no such time.
    */
   waited?: number;
+  /**
+   * When each of its questions was asked and answered, oldest first: the
+   * spans that make up waited. Absent before its first answer, and in runs
+   * from before 2026-12-10.
+   */
+  waits?: [number, number][];
   /** ama's commit of what the run changed (P18), or null when it changed nothing. */
   commit: string | null;
   /** When ama forgot the run's agent (D24), or null. */

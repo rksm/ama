@@ -18,6 +18,7 @@ import {
   isPaused,
   isSilent,
   LATE_GRACE,
+  type LogEntry,
   type RoutineEvent,
   type RoutineRun,
   type RoutineView,
@@ -238,13 +239,16 @@ export interface RunItem {
   routineKey: string;
   at: number;
   start: number;
-  /** Visual end of the work capsule (for asking runs, ends at waitingSince so tether is visible). */
-  workEnd: number;
   /** True end of the run (or `now` while open). */
   end: number;
   open: boolean;
   asks: boolean;
-  waitingSince: number | null;
+  /**
+   * The spans in which the run waited for Robert, oldest first, drawn as
+   * dotted tethers between its stretches of work. An asking run's last one
+   * ends at `end`.
+   */
+  waits: [number, number][];
   run: RoutineRun;
 }
 
@@ -1045,6 +1049,21 @@ function computeHistoryFloor(
   return floor;
 }
 
+/**
+ * The run's answered waits for Robert. A run from before 2026-12-10 kept
+ * only their sum: when it asked once, its question's log book entry gives
+ * the wait's start.
+ */
+function pastWaits(run: RoutineRun, log: LogEntry[]): [number, number][] {
+  if (run.waits) return [...run.waits];
+  if (!run.waited) return [];
+  const asked = log.filter(
+    (e) => e.kind === "run" && e.run === run.n && e.verdict === "needs-you",
+  );
+  const at = asked.length === 1 ? asked[0]?.at : undefined;
+  return at === undefined ? [] : [[at, at + run.waited]];
+}
+
 /** Builds one swimlane for `view` over [rangeStart, rangeEnd]. */
 export function buildLane(
   view: RoutineView,
@@ -1074,21 +1093,18 @@ export function buildLane(
         run.endedAt ?? (open ? Math.max(now, start + MINUTE) : start + MINUTE);
       if (end < rangeStart || start > rangeEnd) continue;
       const asks = open && run.verdict === "needs-you";
-      const waitingSince = asks ? (run.askedAt ?? start) : null;
-      // End the opaque capsule at waitingSince so the dotted amber tether is visible to `now`.
-      const workEnd =
-        asks && waitingSince !== null ? Math.max(start, waitingSince) : end;
+      const waits = pastWaits(run, view.log);
+      if (asks) waits.push([Math.max(start, run.askedAt ?? start), end]);
       items.push({
         kind: "run",
         id: `${key}:run:${run.n}`,
         routineKey: key,
         at: start,
         start,
-        workEnd,
         end,
         open,
         asks,
-        waitingSince,
+        waits,
         run,
       });
     }

@@ -723,25 +723,48 @@ export function mountTimeline(
 
     switch (item.kind) {
       case "run": {
-        const left = Math.max(0, pctOf(item.start));
-        const right = Math.min(100, pctOf(item.workEnd));
-        const width = Math.max(0.8, right - left);
         const tone = item.open
           ? item.asks
             ? "v-asks"
             : "v-working"
           : safeVerdictClass(item.run.verdict);
+        // The run's stretches of work, between its waits for Robert.
+        const work: [number, number][] = [];
+        let from = item.start;
+        for (const [asked, answered] of item.waits) {
+          work.push([from, asked]);
+          from = answered;
+        }
+        work.push([from, item.end]);
+        const span = ([a, b]: [number, number]) => {
+          const left = Math.max(0, pctOf(a));
+          const right = Math.min(100, Math.max(left, pctOf(b)));
+          return { left, width: right - left };
+        };
+        const tethers = item.waits
+          .map(span)
+          .filter((s) => s.width > 0)
+          .map(
+            (s) =>
+              `<div class="asks-tether" style="left:${s.left.toFixed(3)}%;width:${s.width.toFixed(3)}%"></div>`,
+          )
+          .join("");
+        // The first stretch is the run's button and label; work after an
+        // answer draws as more of the run, without a tab stop of its own.
+        const first = span(work[0] as [number, number]);
+        const width = Math.max(0.8, first.width);
         const runN = Number(item.run.n) || 0;
         const lbl = width > 3.5 ? `r${runN}` : "";
-        let tether = "";
-        if (item.asks && item.waitingSince !== null) {
-          const tLeft = Math.min(100, Math.max(0, pctOf(item.waitingSince)));
-          const tRight = Math.min(100, Math.max(0, pctOf(currentNow)));
-          if (tRight > tLeft) {
-            tether = `<div class="asks-tether" style="left:${tLeft.toFixed(3)}%;width:${(tRight - tLeft).toFixed(3)}%"></div>`;
-          }
-        }
-        return `${tether}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>`;
+        const more = work
+          .slice(1)
+          .filter(([a, b]) => b > a)
+          .map(span)
+          .map(
+            (s) =>
+              `<span class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-hidden="true" style="left:${s.left.toFixed(3)}%;width:${Math.max(0.8, s.width).toFixed(3)}%"></span>`,
+          )
+          .join("");
+        return `${tethers}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${first.left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>${more}`;
       }
       case "check": {
         const left = pctOf(item.at);
@@ -962,6 +985,9 @@ export function mountTimeline(
         const run = item.run;
         const runN = Number(run.n) || 0;
         const dur = shortSpan(Math.max(1000, item.end - item.start));
+        const waitedMs = item.waits.reduce((ms, [a, b]) => ms + b - a, 0);
+        const waited =
+          waitedMs > 0 ? `, waited ${shortSpan(waitedMs)} for you` : "";
         const verdict = item.open
           ? item.asks
             ? "asks you"
@@ -986,7 +1012,7 @@ export function mountTimeline(
         el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Run ${runN}</span>
             <span class="insp-pill ${pillCls}">${esc(verdict)}</span>
-            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)})${esc(cost)}</span>
+            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)}${esc(waited)})${esc(cost)}</span>
             <span class="insp-acts">
               ${openBtn}
               ${wrongBtn}
