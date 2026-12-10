@@ -772,6 +772,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "cycle-case": { mx: "search-cycle-case", section: "Search" },
   "cycle-state": { mx: "search-cycle-state", section: "Search" },
   "reset-search": { mx: "search-reset", section: "Search" },
+  "export-results": { mx: "search-export", section: "Search" },
 
   // Status & Logs
   "open-log": { mx: "status-open-log", section: "Status & Logs" },
