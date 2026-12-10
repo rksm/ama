@@ -819,66 +819,12 @@ test("while Robert's switch of the trigger is off, each due time is a schedule e
   expect(await readLines(state(), INBOX)).toEqual([]);
 });
 
-test("the tick renames a routine's watch to trigger and gate.triage to trigger.triage once, in one commit, after an open run and uncommitted changes (D83)", async () => {
-  const folder = await routine(
-    `every: 5m\ntrigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\n${LIMITS}`,
-    "true",
-  );
-  const now = await Bun.file(join(folder, "ROUTINE.md")).text();
-  const old = now.replace(
-    "trigger:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\ngate:\n  batch: 1h\n",
-    "gate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\n",
-  );
-  await writeFile(join(folder, "ROUTINE.md"), old);
+test("an old trigger script named watch is the routine's error, which names the fix (D83)", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
   await git(m.repo, ["mv", "bike-watch/trigger", "bike-watch/watch"], m.env);
-  await git(m.repo, ["commit", "-qam", "before D83"], m.env);
-  const subject = () => git(m.repo, ["log", "-1", "--format=%s"], m.env);
-
-  // It waits for an open run's end, and for uncommitted changes, and says so.
-  await writeRoutineRecord(state(), { ...(await record()), openRun: 4 });
-  expect(await tickRoutine(m, "bike-watch", seams)).toContain(
-    "bike-watch: ama renames watch to trigger and gate.triage to trigger.triage (D83) after the end of run 4",
-  );
-  expect(await subject()).toBe("before D83\n");
-  await writeRoutineRecord(state(), { ...(await record()), openRun: null });
-  await writeFile(join(folder, "notes", "draft.md"), "draft\n");
-  expect(await tickRoutine(m, "bike-watch", seams)).toContain(
-    "bike-watch: ama renames watch to trigger and gate.triage to trigger.triage (D83) once the folder's changes are committed with ama routine commit bike-watch, or undone",
-  );
-  expect(await subject()).toBe("before D83\n");
-  await rm(join(folder, "notes", "draft.md"));
-
-  await tickRoutine(m, "bike-watch", seams);
-  expect(await subject()).toBe(
-    "Rename the trigger of bike-watch as D83 names it\n",
-  );
-  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(now);
-  expect(existsSync(join(folder, "trigger"))).toBe(true);
-  expect(existsSync(join(folder, "watch"))).toBe(false);
-  expect((await readLines<LogEntry>(state(), LOG)).at(-1)).toMatchObject({
-    kind: "change",
-    by: "you",
-    files: ["ROUTINE.md", "trigger", "watch"],
-    text: "renamed watch to trigger and gate.triage to trigger.triage, as D83 names them",
-  });
-  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
-
-  // A routine that is off gets the rename too, and stays off.
-  const off = await createRoutine(m.repo, "mail", m.env);
-  await writeFile(join(off, "ROUTINE.md"), old);
-  await git(m.repo, ["add", "mail"], m.env);
-  await git(m.repo, ["commit", "-qm", "mail before D83"], m.env);
-  await tickRoutine(m, "mail", seams);
-  expect(await subject()).toBe("Rename the trigger of mail as D83 names it\n");
-  expect(await readRoutine(off)).toMatchObject({ error: null });
-  expect(await readRoutineRecord(routineContext(m, "mail").state)).toBeNull();
-
-  // Once only: a watch of later is the routine's error, which names the fix.
-  await writeFile(join(folder, "watch"), "#!/bin/sh\n");
-  await git(m.repo, ["add", "bike-watch/watch"], m.env);
   await git(m.repo, ["commit", "-qm", "an old name"], m.env);
   await tickRoutine(m, "bike-watch", seams);
-  expect(await subject()).toBe("an old name\n");
+  expect(existsSync(join(folder, "watch"))).toBe(true);
   expect((await routineView(m, "bike-watch", Date.now())).error).toContain(
     "the file watch is the trigger script's name from before D83",
   );
