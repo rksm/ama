@@ -9,7 +9,6 @@ import {
   freshRoutineText,
   listRoutines,
   mayCommands,
-  movedTriage,
   parseRoutine,
   parseSandbox,
   readRoutine,
@@ -156,22 +155,6 @@ test("the trigger's triage, its old place under gate:, and its removal (D83)", a
   );
   expect(error(MAIL_FILER.replace("  triage:", "  triages:"))).toStartWith(
     "line 4: no setting trigger.triages: use triage",
-  );
-
-  // The tick's one-time move puts the triage's lines in gate's place, and
-  // keeps batch under gate.
-  expect(movedTriage(old)).toBe(MAIL_FILER);
-  const alone = old.replace("  batch: 15m\n", "");
-  expect(movedTriage(alone)).toBe(
-    MAIL_FILER.replace("gate:\n  batch: 15m\n", ""),
-  );
-  expect(movedTriage(MAIL_FILER)).toBe(MAIL_FILER);
-  expect(() =>
-    movedTriage(
-      "---\nevery: 5m\ngate: {triage: {ask: x, wake-on: [y]}}\n---\n",
-    ),
-  ).toThrow(
-    "ama cannot move gate.triage to trigger.triage (gate is written on one line): move it by hand, and commit it",
   );
 
   // The removal takes the section's lines and no other.

@@ -43,8 +43,8 @@
 // run's fixed ID to keep its start from running twice.
 
 import { existsSync, fstatSync } from "node:fs";
-import { stat, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -65,14 +65,9 @@ import { configFile, type Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { failureText, runCheck } from "./check.ts";
 import {
-  atHead,
   dropOldCopies,
-  filesAtHead,
   LISTEN,
   listRoutines,
-  movedTriage,
-  OLD_TRIGGER,
-  ROUTINE_FILE,
   readRoutineAtHead,
   readSandbox,
   routineDir,
@@ -93,7 +88,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { commitStaged, git, uncommitted, withRepo } from "./git.ts";
+import { uncommitted } from "./git.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import {
   finishMove,
@@ -288,10 +283,6 @@ export async function tickRoutine(
     const record = await readRoutineRecord(ctx.state);
     // A move whose finish failed waits: tick() says why.
     if (await readMove(ctx.state)) return [];
-    // Also of a routine that is off, whose page names the fix meanwhile.
-    await renameOldTrigger(m, ctx, record?.openRun ?? null).catch((err) => {
-      if (record) ctx.problems.push(errorMessage(err));
-    });
     if (!record) return [];
     const book = join(ctx.state, LOG);
     let read = await fileSize(book);
@@ -845,89 +836,6 @@ async function tickOn(
     );
     await forgetOldRuns(ctx, keep, own, now);
   }
-}
-
-/** The mark in a routine's record folder of the rename of D83 (renameOldTrigger). */
-const TRIGGER_RENAMED = "trigger-renamed";
-
-/**
- * The one-time rename of D83, once per routine, also one that is off: the
- * trigger script `watch` becomes `trigger`, and gate.triage becomes
- * trigger.triage, in one commit that the log book shows as Robert's change.
- * It waits while a run is open or the folder has changes that are not
- * committed, and says why. The mark TRIGGER_RENAMED says that it is done,
- * also for a routine without the old names: from then on, an old name is
- * the routine's error, which names the fix (readRoutineAtHead,
- * parseRoutine).
- *
- * lessismore: runs at each tick until the mark is there, and a routine
- * whose last commit has both `watch` and `trigger` shows git's refusal of
- * the move as its problem until Robert removes one. Revisit when storm's
- * and agent-1's routines have moved: then this, its mark, and movedTriage
- * go.
- */
-async function renameOldTrigger(
-  m: Machine,
-  ctx: RoutineContext,
-  openRun: number | null,
-): Promise<void> {
-  const mark = join(ctx.state, TRIGGER_RENAMED);
-  if (existsSync(mark)) return;
-  const file = join(ctx.name, ROUTINE_FILE);
-  const text = await atHead(m.repo, file, ctx.env);
-  const moved = text === null ? null : movedTriage(text);
-  const old = await filesAtHead(m.repo, ctx.name, [OLD_TRIGGER], ctx.env);
-  if (old.length === 0 && moved === text) {
-    await writeFile(mark, "");
-    return;
-  }
-  const what = [
-    old.length > 0 && `${OLD_TRIGGER} to ${TRIGGER}`,
-    moved !== text && "gate.triage to trigger.triage",
-  ]
-    .filter(Boolean)
-    .join(" and ");
-  if (openRun !== null)
-    throw new Error(
-      `ama renames ${what} (D83) after the end of run ${openRun}`,
-    );
-  const made = await withRepo(m.repo, async () => {
-    if ((await uncommitted(m.repo, ctx.name, ctx.env)).length > 0) return null;
-    if (old.length > 0)
-      await git(
-        m.repo,
-        ["mv", "--", join(ctx.name, OLD_TRIGGER), join(ctx.name, TRIGGER)],
-        ctx.env,
-      );
-    if (moved !== null && moved !== text) {
-      await writeFile(join(m.repo, file), moved);
-      await git(m.repo, ["add", "--", file], ctx.env);
-    }
-    return commitStaged(
-      m.repo,
-      [ctx.name],
-      `Rename the trigger of ${ctx.name} as D83 names it`,
-      ctx.env,
-    );
-  });
-  if (made === null)
-    throw new Error(
-      `ama renames ${what} (D83) once the folder's changes are committed with ama routine commit ${ctx.name}, or undone`,
-    );
-  if (made.commit)
-    await addLog(ctx.state, [
-      {
-        at: Date.now(),
-        routine: ctx.name,
-        kind: "change",
-        by: "you",
-        run: null,
-        files: made.files.map((f) => relative(ctx.name, f)),
-        commit: made.commit,
-        text: `renamed ${what}, as D83 names them`,
-      },
-    ]);
-  await writeFile(mark, "");
 }
 
 /**

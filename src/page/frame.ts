@@ -1292,11 +1292,13 @@ setWindowCommand((command, arg) => {
     runPageCommand(targetRoot, scrollCmd, arg);
     return;
   }
-  // From the box, a move between windows goes back to the layout, and the
-  // other commands act on the layout's active window, which takes the keys.
+  // From the box, a move between windows goes back to the layout, C-x k
+  // closes Clippy, the box's buffer, and the other commands act on the
+  // layout's active window, which takes the keys.
   if (boxActive) {
     if (command === "other-window" || command.startsWith("windmove-"))
       return enter(active);
+    if (command === "kill-buffer") return clippyCommand("clippy-close");
     activate(active);
   }
   const run = BUFFER_COMMANDS[command];
