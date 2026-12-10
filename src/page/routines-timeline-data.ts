@@ -1531,7 +1531,12 @@ export function itemSummary(
             ? "broken retry"
             : "scheduled";
       const held = item.heldReason ? ` (${item.heldReason})` : "";
-      return `${routineName} ${kind} ${zonedClock(item.at, now, zone)} (${rel})${held}`;
+      // Only a routine's own late: draws a visible late window.
+      const late =
+        item.customGrace && item.graceMs
+          ? `; if missed, it may still run until ${zonedClock(item.at + item.graceMs, now, zone)}`
+          : "";
+      return `${routineName} ${kind} ${zonedClock(item.at, now, zone)} (${rel})${held}${late}`;
     }
   }
 }

@@ -276,6 +276,7 @@ function buildMarkup(embedded: boolean): string {
     <span class="lg-item"><span class="lg-tick"></span>Quiet check</span>
     <span class="lg-item"><span class="lg-fail">×</span>Failed</span>
     <span class="lg-item"><span class="lg-pill fut"></span>Scheduled</span>
+    <span class="lg-item"><span class="lg-late"></span>Late window</span>
     <span class="lg-item"><span class="lg-flag"></span>Once deadline</span>
     <span class="lg-item"><span class="lg-band"></span>Silent / paused</span>
   </div>
@@ -1188,7 +1189,7 @@ export function mountTimeline(
           item.futureKind === "retry" ? "bad" : item.held ? "warn" : "norun";
         const grace = item.graceMs
           ? item.customGrace
-            ? ` · late grace ${shortSpan(item.graceMs)}`
+            ? ` · late window ${shortSpan(item.graceMs)}`
             : ` · default ${shortSpan(item.graceMs)} grace`
           : "";
         const zone = routineZone(rv);
