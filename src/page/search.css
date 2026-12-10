@@ -325,9 +325,11 @@
     overflow-wrap: anywhere;
     -webkit-line-clamp: none;
   }
+  /* The query's matches, in the pins' cyan, apart from the orange of the
+     other matches of a C-s in the lines (style.css, ::highlight(isearch)). */
   mark {
     color: inherit;
-    background: color-mix(in srgb, var(--needs) 40%, transparent);
+    background: color-mix(in srgb, var(--pin) 30%, transparent);
     border-radius: 2px;
   }
 
