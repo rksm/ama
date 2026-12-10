@@ -82,6 +82,7 @@ import {
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
+import { startMetaAgent, startScratchAgent } from "./agent-starts.ts";
 import { appBridge } from "./app-bridge.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
@@ -1211,6 +1212,15 @@ const BUFFER_COMMANDS: Partial<
   "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
+  // The new agent's conversation shows in the active window.
+  "agent-start-meta": () => {
+    const buffer = shown.get(active);
+    if (buffer) startMetaAgent(buffer.root, buffer.unmount.signal);
+  },
+  "agent-start-scratch": () => {
+    const buffer = shown.get(active);
+    if (buffer) startScratchAgent(buffer.root, buffer.unmount.signal);
+  },
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
   "winner-redo": winnerRedo,

@@ -1,5 +1,5 @@
-// agent-start-meta and agent-start-scratch, commands of every page (keys.ts,
-// EVERYWHERE).
+// agent-start-meta and agent-start-scratch, window commands of every page
+// (keys.ts, WINDOWS), which the frame runs.
 // The server starts a meta agent on this machine in a worktree of
 // config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), and a
 // scratch agent on the picked machine (or this machine when there is only one)

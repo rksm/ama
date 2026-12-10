@@ -23,7 +23,6 @@ import {
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
-import { startMetaAgent, startScratchAgent } from "./agent-starts.ts";
 import { appBridge } from "./app-bridge.ts";
 import {
   avyKey,
@@ -4618,14 +4617,6 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
-  "agent-start-meta": () => {
-    const page = active();
-    if (page) startMetaAgent(page.root, page.signal);
-  },
-  "agent-start-scratch": () => {
-    const page = active();
-    if (page) startScratchAgent(page.root, page.signal);
-  },
   "set-stale-age": () => openStaleDialog(echo),
   "reset-stale-age": () => void resetStaleAge(echo),
   "sub-agents": () => void toggleSubAgents(),
