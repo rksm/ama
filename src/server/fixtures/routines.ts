@@ -278,12 +278,42 @@ export function fixtureRoutinesBackend(
         workspace,
         form: made.form && { ...made.form, workspace },
       });
-      return { keeper: routine.schedule ? null : `${name}-keeper` };
+      return {
+        keeper:
+          routine.schedule && routine.trigger === null
+            ? null
+            : `${name}-keeper`,
+      };
     },
-    keeper: async (target, name) => {
-      sent.push({ action: "keeper", name, args: [] });
+    keeper: async (target, name, addTrigger) => {
+      sent.push({
+        action: "keeper",
+        name,
+        args: addTrigger === null ? [] : [addTrigger],
+      });
       if (target.id !== first) throw new Error(`no routine ${name}`);
+      if (addTrigger !== null) {
+        const view = find(target, name);
+        if (view.record) view.record.triggerOff = { since: Date.now() };
+        view.trigger = "off";
+      }
       return { keeper: `${name}-keeper` };
+    },
+    trigger: async (target, name, change) => {
+      const view = find(target, name);
+      sent.push({ action: "trigger", name, args: [change] });
+      if (view.record)
+        view.record.triggerOff =
+          change.do === "off" ? { since: Date.now() } : null;
+      view.trigger =
+        change.do === "remove" ? "none" : change.do === "on" ? "on" : "off";
+      did(
+        view,
+        `trigger-${change.do}`,
+        change.do === "remove"
+          ? "Removed the trigger."
+          : `Turned the trigger ${change.do}.`,
+      );
     },
     correct: async (target, name, correction) => {
       sent.push({ action: "correct", name, args: [correction] });

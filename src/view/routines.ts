@@ -550,6 +550,13 @@ export interface RoutineRecord {
   createdAt: number;
   /** The trial's switch (D26): since when it is on, or null when off. On trial, quiet runs show in the log book. A run cannot reach it. */
   trial: { since: number } | null;
+  /**
+   * Robert's switch of the trigger (D83): since when it is off, or absent or
+   * null while on. Off, the tick runs no trigger script (each due time wakes
+   * a run), starts no listener, asks no triage, and leaves the inbox alone.
+   * A run cannot reach it.
+   */
+  triggerOff?: { since: number } | null;
   /** Robert's pause: nothing runs until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
   /**
@@ -966,6 +973,10 @@ export type YouAction =
   | "resume"
   | "trial-on"
   | "trial-off"
+  /** Robert turned the trigger on or off, or removed it (D83). */
+  | "trigger-on"
+  | "trigger-off"
+  | "trigger-remove"
   | "limits-soft"
   | "limits-hard"
   | "approver"
@@ -979,6 +990,18 @@ export type YouAction =
   | "rename"
   | "remove"
   | "move";
+
+/**
+ * Robert's change of a routine's trigger (D83), as the route's body and
+ * `ama routine trigger NAME on|off|remove [--runs-per-day N]` take it. Off
+ * and remove refuse a routine without due times, and a schedule that is due
+ * more often than its runs a day; runsPerDay raises that limit in the same
+ * act ("Allow N").
+ */
+export interface TriggerChange {
+  do: "on" | "off" | "remove";
+  runsPerDay: number | null;
+}
 
 export type TellReason =
   | "tell"
@@ -1147,6 +1170,12 @@ export interface RoutineView {
    * Absent from a machine whose ama predates the field.
    */
   workspace?: string | null;
+  /**
+   * Its trigger (D83): "none" when the last commit has no trigger script,
+   * no listener, and no triage; else "on" or "off" by the record's switch.
+   * Absent from a machine whose ama predates the field.
+   */
+  trigger?: "none" | "on" | "off";
   /**
    * How its runs ask Robert, by their profile on the machine: the harness,
    * and whether its mode may stop a run for a permission. Only Claude Code
