@@ -587,6 +587,9 @@
   .re-more:last-child {
     border-bottom: 0;
   }
+  .re-more > span:first-child {
+    flex: none;
+  }
   .re-more:hover {
     color: var(--text);
     background: var(--sel);
@@ -659,8 +662,13 @@
     background: var(--hdr);
     border-top: 1px solid var(--hdr-sep);
   }
+  /* Many changes take three lines at most: the YAML and the marks show them all. */
   .re-readback {
     flex: 1 1 200px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
     font: 13px / 19px var(--prose);
     color: var(--dim-raised);
   }

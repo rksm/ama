@@ -1233,10 +1233,51 @@ const tidyYaml = (t: TidySetting) =>
   `memory: ${t.schedule === "manual" ? "manual" : "every" in t.schedule ? `every ${t.schedule.every}` : t.schedule.cron.join("; ")}, ${t.mode}`;
 
 /**
+ * `was` and `now` as a diff: the lines that both have, in their order,
+ * stay, and the others go or come around them (a longest common
+ * subsequence, which a few lines make cheap).
+ */
+function diffLines(was: string[], now: string[]): YamlLine[] {
+  // at(i, j): how many lines was[i..] and now[j..] share, in order.
+  const width = now.length + 1;
+  const common = new Array<number>((was.length + 1) * width).fill(0);
+  const at = (i: number, j: number) => common[i * width + j] ?? 0;
+  for (let i = was.length - 1; i >= 0; i--)
+    for (let j = now.length - 1; j >= 0; j--)
+      common[i * width + j] =
+        was[i] === now[j]
+          ? at(i + 1, j + 1) + 1
+          : Math.max(at(i + 1, j), at(i, j + 1));
+  const out: YamlLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < was.length || j < now.length) {
+    const gone = was[i];
+    const come = now[j];
+    if (gone !== undefined && gone === come) {
+      out.push({ text: gone, kind: "plain" });
+      i++;
+      j++;
+    } else if (
+      gone !== undefined &&
+      (come === undefined || at(i + 1, j) >= at(i, j + 1))
+    ) {
+      out.push({ text: gone, kind: "del" });
+      i++;
+    } else {
+      out.push({ text: come ?? "", kind: "add" });
+      j++;
+    }
+  }
+  return out;
+}
+
+/**
  * The files and switches that the draft writes, as YAML: ROUTINE.md's
  * settings, SANDBOX.yaml's entry, and ama's record of the routine. Against
  * `before`, a line that changes shows as the line it drops and the one it
- * adds; a new routine's lines all show as they are.
+ * adds, and a line that stays as it is; a new routine's lines all show as
+ * they are.
  */
 export function buildYamlPreview(
   d: EditorDraft,
@@ -1251,11 +1292,8 @@ export function buildYamlPreview(
   const plain = (text: string) => out.push({ text, kind: "plain" });
   /** A setting's lines, as they stay, or as a change. */
   const lines = (now: string[], was: string[] | null) => {
-    if (was === null || same(now, was)) for (const text of now) plain(text);
-    else {
-      for (const text of was) out.push({ text, kind: "del" });
-      for (const text of now) out.push({ text, kind: "add" });
-    }
+    if (was === null) for (const text of now) plain(text);
+    else out.push(...diffLines(was, now));
   };
   /** A block, as run:, whose heading shows while one of its lines does. */
   const block = (head: string, now: string[], was: string[] | null) => {

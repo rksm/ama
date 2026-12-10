@@ -4,9 +4,9 @@
 // book (routines-log.ts), as the opened routine shows it. A heading holds
 // the name, the machine, and the workspace; the Properties box the
 // schedule, the trigger, the runs, the limits, the access, and under More
-// the trial, the tidy of memory.md, and the approver, as a form or as the
-// YAML that a save writes; then the task in the prompt box's editor; and a
-// footer that reads the routine back and starts or saves it.
+// properties the trial, the tidy of memory.md, and the approver, as a form
+// or as the YAML that a save writes; then the task in the prompt box's
+// editor; and a footer that reads the routine back and starts or saves it.
 //
 // The one idea: the page draws the draft (routines-editor-state.ts) and
 // writes what Robert does back into it, and never reads a value from the
@@ -450,34 +450,44 @@ function editorView(
   let tried = false;
   /** Editing a routine without a trigger: whether the row asks what a new one should watch. */
   let addingTrigger = false;
+  /** Editing a routine with a trigger: whether the row asks its yes to remove it. */
+  let confirmingRemove = false;
   /** The words of the host field that are no host name. */
   let badHosts: string[] = [];
 
   /** The view's draft, which a new routine's view makes and an edit's makes from the routine. */
   function entryOf(): Entry | undefined {
     const known = drafts.get(key);
-    if (known) return known;
     if (!editing) {
-      const machine = machinesOf()[0] ?? "local";
+      if (known?.touched) return known;
+      // Until he changes it, a new routine's draft follows what the page
+      // learns: the machines and routines.new come after the first render,
+      // and the workspace with the address.
       const entry: Entry = {
-        draft: newDraft(machine, hash.get("workspace"), freshOf()),
+        draft: newDraft(
+          machinesOf()[0] ?? "local",
+          hash.get("workspace"),
+          freshOf(),
+        ),
         keep: null,
         touched: false,
-        yaml: false,
-        more: false,
+        yaml: known?.yaml ?? false,
+        more: known?.more ?? false,
       };
       drafts.set(key, entry);
       return entry;
     }
+    if (known) return known;
     const view = routineOf(key);
     if (!view?.form) return undefined;
     const keep = setupOf(view, view.form);
+    // More starts open on a routine that exists, so its switches show.
     const entry: Entry = {
       draft: draftOfSetup(keep, routine.machine, routine.name),
       keep,
       touched: false,
       yaml: false,
-      more: false,
+      more: true,
     };
     drafts.set(key, entry);
     return entry;
@@ -662,33 +672,35 @@ function editorView(
       body = `<div class="re-line">${seg(
         "want-trigger",
         [
-          ["0", "None: each due time runs"],
-          ["1", "A trigger, built by its keeper"],
+          ["0", "None (run on schedule)"],
+          ["1", "Add trigger (via keeper)"],
         ],
         d.wantTrigger ? "1" : "0",
       )}</div>${
         d.wantTrigger
-          ? `${watchChips()}${hintField}<div class="re-info">The schedule says how often the trigger looks. The routine stays off while its keeper builds the trigger with you, and proposes its runs and limits.</div>`
+          ? `${watchChips()}<div class="re-line">${hintField}</div><div class="re-info">The schedule says how often the trigger looks. The routine stays off while its keeper builds the trigger with you, and proposes its runs and limits.</div>`
           : ""
       }`;
     } else if (entry.keep?.trigger !== "none") {
       body = d.removeTrigger
         ? `<div class="re-warn">The save removes the trigger and its triage: each due time then wakes a run. <button type="button" class="re-mini" data-act="keep-trigger">Keep it</button></div>`
-        : `<div class="re-line">${seg(
-            "trigger-state",
-            [
-              ["on", "On: script and triage"],
-              ["off", "Off"],
-            ],
-            d.triggerState,
-            { warn: ["off"] },
-          )}<button type="button" class="re-mini" data-act="talk-keeper">Talk to its keeper</button><button type="button" class="re-mini re-danger" data-act="remove-trigger">Remove…</button></div>${
-            d.triggerState === "off"
-              ? `<div class="re-info">Off: each due time wakes a run, without the trigger or its triage.</div>`
-              : ""
-          }`;
+        : confirmingRemove
+          ? `<div class="re-warn">Remove the trigger, its script, its listener, and its triage when you save? Each due time then wakes a run. <button type="button" class="re-mini re-danger" data-act="remove-trigger" data-arg="yes">Yes, remove</button><button type="button" class="re-mini" data-act="remove-trigger" data-arg="no">Cancel</button></div>`
+          : `<div class="re-line">${seg(
+              "trigger-state",
+              [
+                ["on", "On (script + triage)"],
+                ["off", "Off"],
+              ],
+              d.triggerState,
+              { warn: ["off"] },
+            )}<button type="button" class="re-mini" data-act="talk-keeper">Talk to keeper</button><button type="button" class="re-mini re-danger" data-act="remove-trigger">Remove…</button></div>${
+              d.triggerState === "off"
+                ? `<div class="re-info">Off: each due time wakes a run, without the trigger or its triage.</div>`
+                : ""
+            }`;
     } else
-      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger">+ Add a trigger via its keeper</button>`}</div>${
+      body = `<div class="re-line"><span class="re-dim">None: each due time wakes a run.</span>${addingTrigger ? "" : `<button type="button" class="re-mini" data-act="add-trigger">+ Add trigger via keeper</button>`}</div>${
         addingTrigger
           ? `${watchChips()}<div class="re-line">${hintField}<button type="button" class="re-mini" data-act="ask-keeper">Open the keeper</button><button type="button" class="re-mini" data-act="add-trigger">Cancel</button></div><div class="re-info">The keeper writes the trigger with you and turns it on once you agree; the routine runs on its schedule meanwhile.</div>`
           : ""
@@ -766,7 +778,7 @@ function editorView(
         "sandbox",
         [
           ["1", "Sandbox"],
-          ["0", "Outside the sandbox"],
+          ["0", "Outside sandbox"],
         ],
         d.wantSandbox ? "1" : "0",
         { warn: ["0"] },
@@ -782,7 +794,7 @@ function editorView(
   ): [string, string][] {
     const toggle: [string, string] = [
       "more",
-      `<button type="button" class="re-more" data-row="more" data-act="more" aria-expanded="${entry.more}"><span>${entry.more ? "▾" : "▸"} More</span><span class="re-dim" data-out="more-words"></span></button>`,
+      `<button type="button" class="re-more" data-row="more" data-act="more" aria-expanded="${entry.more}"><span>${entry.more ? "▾" : "▸"} More properties</span><span class="re-dim" data-out="more-words"></span></button>`,
     ];
     if (!entry.more) return [toggle];
     const off = recordless
@@ -1107,8 +1119,27 @@ function editorView(
     return out;
   }
 
+  /**
+   * Whether a render runs. A focused field that it draws anew fires change
+   * as it goes, and the render of that change comes after this one.
+   */
+  let rendering = false;
+
   /** Draws the view from the draft. */
   function render(): void {
+    if (rendering) {
+      queueMicrotask(() => !signal.aborted && render());
+      return;
+    }
+    rendering = true;
+    try {
+      draw();
+    } finally {
+      rendering = false;
+    }
+  }
+
+  function draw(): void {
     const entry = entryOf();
     root.classList.toggle("re-missing", !entry);
     if (!entry) {
@@ -1129,12 +1160,18 @@ function editorView(
       (p) => tried || !QUIET_UNTIL_TRIED.has(p.focus),
     );
     const focused = placeOfFocus();
+    // The host field's text is no part of the draft, so it goes over to a
+    // field drawn anew by hand.
+    const hostText =
+      root.querySelector<HTMLInputElement>("[data-host]")?.value ?? "";
     let moved = reconcile(headBox, [["head", headHtml(d)]]);
     moved =
       reconcile(
         rowsBox,
         entry.yaml ? [["yaml", yamlHtml(d, entry)]] : propRows(d, entry, view),
       ) || moved;
+    const hostField = root.querySelector<HTMLInputElement>("[data-host]");
+    if (hostField && hostField.value !== hostText) hostField.value = hostText;
     syncValues(d);
     // A new routine's name follows its task until he types one.
     const nameField = root.querySelector<HTMLInputElement>(
@@ -1378,7 +1415,9 @@ function editorView(
         d.triggerState = arg as "on" | "off";
         return;
       case "remove-trigger":
-        d.removeTrigger = true;
+        // Remove… asks in place; its yes marks the removal, which the save sends.
+        confirmingRemove = arg === "";
+        if (arg === "yes") d.removeTrigger = true;
         return;
       case "keep-trigger":
         d.removeTrigger = false;
@@ -1515,12 +1554,16 @@ function editorView(
       echo(`Changed ${name}: ${words.join(", ")}`);
     } catch (err) {
       refusal = `Could not save ${name}: ${errorMessage(err)}`;
-    } finally {
       busy = false;
       // What went through is the routine's now, and the rest stays his.
       rebaseOnStore(key);
       if (!signal.aborted) render();
+      return;
     }
+    // A save drops the draft and goes back, as a start and a drop do.
+    busy = false;
+    drafts.delete(key);
+    if (!signal.aborted) go(root, back());
   }
 
   async function startNew(entry: Entry): Promise<void> {
@@ -1707,6 +1750,11 @@ function editorView(
       const entry = drafts.get(key);
       if (!button || !entry || !root.contains(button)) return;
       const name = button.dataset.act ?? "";
+      // The button takes the focus, as a click gives it in Chrome but not in
+      // Safari or Firefox on a Mac, so that a field that it fills, such as
+      // the deadline from a pick, shows its new value.
+      if (document.activeElement !== button)
+        button.focus({ preventScroll: true });
       if (goOut(name)) return;
       const field = act(entry, name, button.dataset.arg ?? "");
       if (name !== "view" && name !== "more") entry.touched = true;

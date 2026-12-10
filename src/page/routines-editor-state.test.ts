@@ -488,6 +488,29 @@ test("the YAML preview writes more than one cron line as a list, and marks a cha
     { text: '  - "0 10 * * 0,6"', kind: "add" },
   ]);
   expect(lines[0]).toEqual({ text: "# ROUTINE.md · storm/hn", kind: "header" });
+  // In a block, only the lines that change are marked, and a cron line
+  // that stays in the list stays plain.
+  d.model = "opus";
+  d.schedule.lines = ["0 10 * * 0,6", "0 18 * * 5"];
+  const run = buildYamlPreview(d, before, ctx);
+  const at = run.findIndex((l) => l.text === "run:");
+  expect(run.slice(at, at + 4)).toEqual([
+    { text: "run:", kind: "plain" },
+    { text: "  model: sonnet", kind: "del" },
+    { text: "  model: opus", kind: "add" },
+    { text: "  effort: medium", kind: "plain" },
+  ]);
+  const before2 = setup({
+    form: form({ every: null, cron: ["0 7 * * 1-5", "0 10 * * 0,6"] }),
+  });
+  const cron = buildYamlPreview(d, before2, ctx).filter((l) =>
+    l.text.startsWith('  - "'),
+  );
+  expect(cron).toEqual([
+    { text: '  - "0 7 * * 1-5"', kind: "del" },
+    { text: '  - "0 10 * * 0,6"', kind: "plain" },
+    { text: '  - "0 18 * * 5"', kind: "add" },
+  ]);
   // A new routine's lines show as they are.
   const fresh_ = newDraft("storm", null, fresh);
   fresh_.task = "x";
