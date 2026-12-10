@@ -10,7 +10,7 @@
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
 // 5. checks the limits, and while none holds the routine, asks the triage
-//    about up to 20 of the events, one at a time; tells Robert once of each
+//    about up to TRIAGE_PER_TICK of the events, one at a time; tells Robert once of each
 //    soft limit that the routine passed
 // 6. holds the passed events until the batch's time is over
 // 7. starts a run with them, when no run is open and the limits allow one
@@ -115,8 +115,8 @@ import {
 } from "./store.ts";
 import { dueTidy, type TidyResult, tidyMemory } from "./tidy.ts";
 
-/** The most events that the triage gets per routine and tick (P24). */
-export const TRIAGE_PER_TICK = 20;
+/** The most events that the triage gets per routine and tick (D84). */
+export const TRIAGE_PER_TICK = 100;
 
 /** A machine's session and its repo of routines. */
 export interface Machine {
