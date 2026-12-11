@@ -111,6 +111,7 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
   const pluginSkill = file(join(plugin, "skills/design/SKILL.md"));
   file(join(config, "skills/design/SKILL.md"));
   const pluginCommand = file(join(plugin, "commands/sub/run.md"));
+  const pluginDeep = file(join(plugin, "skills/deep/SKILL.md"));
   writeFileSync(
     file(join(config, "plugins/installed_plugins.json")),
     JSON.stringify({ plugins: { "plug@market": [{ installPath: plugin }] } }),
@@ -126,6 +127,8 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
       { name: "/hyper:fix", description: "Fix" },
       { name: "/plug:design", description: "Design", aliases: ["design"] },
       { name: "/plug:sub:run", description: "Run" },
+      { name: "/plug:outline", description: "Outline", aliases: ["deep"] },
+      { name: "/other:design", description: "No plugin", aliases: ["design"] },
       { name: "/compact", description: "Compact", builtin: true },
       { name: "/gone", description: "Gone" },
       { name: "/rewind", description: "Rewind", terminal: true },
@@ -137,6 +140,9 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
   expect(byName.get("/hyper:fix")?.path).toBe(command);
   expect(byName.get("/plug:design")?.path).toBe(pluginSkill);
   expect(byName.get("/plug:sub:run")?.path).toBe(pluginCommand);
+  expect(byName.get("/plug:outline")?.path).toBe(pluginDeep);
+  // An unknown plugin's skill is no user skill of the same short name.
+  expect(byName.get("/other:design")?.path).toBeNull();
   expect(byName.get("/compact")).toEqual({
     name: "/compact",
     description: "Compact",
@@ -202,6 +208,19 @@ test("A plugin that a project installed counts only in that project, before the 
   ]);
   expect(pluginFolders(text, "/work/minefield").get("plug")).toEqual([
     "/cache/user",
+  ]);
+  // A deeper project's install comes before its parent's, in any order.
+  const nested = JSON.stringify({
+    plugins: {
+      "plug@a": [
+        { installPath: "/cache/repo", projectPath: "/work/repo/" },
+        { installPath: "/cache/sub", projectPath: "/work/repo/sub" },
+      ],
+    },
+  });
+  expect(pluginFolders(nested, "/work/repo/sub/x").get("plug")).toEqual([
+    "/cache/sub",
+    "/cache/repo",
   ]);
   expect(pluginFolders("not json", "/work").size).toBe(0);
 });

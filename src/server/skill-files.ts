@@ -172,28 +172,31 @@ async function findSkillFiles(
 
 /**
  * Where Claude Code reads a skill or a command `name`, as shell words. A
- * plugin's skill or command is `<plugin>:<name>`, in the folders that
- * installed the plugin, which come first, so that a skill of the user's of
- * the same short name does not stand in for it. Then the `.claude` folders
- * of the working directory and the folders above it, then the config
- * folder. A skill is `skills/<folder>/SKILL.md`, whose folder is the name or
- * one of its aliases, and a command `commands/<name>.md`, whose subfolders
- * the name joins with ":".
+ * skill is `skills/<folder>/SKILL.md`, whose folder is the name or one of
+ * its aliases, and a command `commands/<name>.md`, whose subfolders the name
+ * joins with ":". A plugin's skill or command is `<plugin>:<name>`, in the
+ * folders that installed the plugin, which come first. Then the `.claude`
+ * folders of the working directory and the folders above it, then the
+ * config folder. There a name with ":" is only a command: a skill of the
+ * user's of the same short name must not stand in for a plugin's.
  */
-export function claudePlaces(
+function claudePlaces(
   name: string,
   aliases: string[],
   cwd: string | null | undefined,
   configFolder: string,
   plugins: Map<string, string[]>,
 ): string[] {
+  const short = aliases.filter((a) => !a.includes(":"));
   const places: string[] = [];
   const at = name.indexOf(":");
   if (at > 0) {
     const rest = name.slice(at + 1).replaceAll(":", "/");
     for (const dir of plugins.get(name.slice(0, at)) ?? [])
       places.push(
-        shellQuote(`${dir}/skills/${rest}/SKILL.md`),
+        ...[rest, ...short].map((f) =>
+          shellQuote(`${dir}/skills/${f}/SKILL.md`),
+        ),
         shellQuote(`${dir}/commands/${rest}.md`),
       );
   }
@@ -205,7 +208,7 @@ export function claudePlaces(
   )
     roots.push(`${shellQuote(dir)}/.claude`);
   roots.push(configFolder);
-  const folders = [name, ...aliases].filter((n) => !n.includes(":"));
+  const folders = at > 0 ? [] : [name, ...short];
   const command = `${name.replaceAll(":", "/")}.md`;
   for (const root of roots)
     places.push(
@@ -223,47 +226,67 @@ async function claudePlugins(
   signal: AbortSignal,
 ): Promise<Map<string, string[]>> {
   const folder = configFolder({ agent: "claude", configDir });
+  // The file starts after the marker, after what a login shell may print.
+  const marker = "installed_plugins.json\n";
   const text = await runScript(
-    `cat ${folder}/plugins/installed_plugins.json 2>/dev/null || exit 1`,
+    `printf '%s' ${shellQuote(marker)}; cat ${folder}/plugins/installed_plugins.json 2>/dev/null || exit 1`,
     target.ssh,
     signal,
     "reading Claude Code's plugins",
   );
-  return pluginFolders(text, cwd);
+  const at = text?.indexOf(marker) ?? -1;
+  return pluginFolders(
+    at < 0 ? null : (text?.slice(at + marker.length) ?? null),
+    cwd,
+  );
 }
 
 /**
  * The plugin folders of installed_plugins.json's text for an agent in
  * `cwd`, by plugin name ("name@marketplace" names one): first those that a
- * project installed for `cwd` or a folder above it, then the user's. An
- * install for another project is left out.
+ * project installed for `cwd` or a folder above it, the deepest first, then
+ * the user's. An install for another project is left out.
  */
 export function pluginFolders(
   text: string | null,
   cwd: string | null | undefined,
 ): Map<string, string[]> {
-  const folders = new Map<string, string[]>();
+  // Each folder with the length of its project's path, -1 for the user's.
+  const found = new Map<string, { dir: string; depth: number }[]>();
   let plugins: unknown;
   try {
     plugins = text && JSON.parse(text).plugins;
   } catch {
-    return folders;
+    return new Map();
   }
-  if (!plugins || typeof plugins !== "object") return folders;
+  if (!plugins || typeof plugins !== "object") return new Map();
   for (const [key, installs] of Object.entries(plugins)) {
     const name = key.split("@")[0] ?? key;
     if (!Array.isArray(installs)) continue;
     for (const install of installs) {
       const dir = install?.installPath;
       if (typeof dir !== "string" || !dir.startsWith("/")) continue;
-      const project = install.projectPath;
-      const known = folders.get(name) ?? [];
-      if (typeof project !== "string") folders.set(name, [...known, dir]);
-      else if (cwd === project || cwd?.startsWith(`${project}/`))
-        folders.set(name, [dir, ...known]);
+      const project =
+        typeof install.projectPath === "string"
+          ? install.projectPath.replace(/\/+$/, "")
+          : null;
+      if (
+        project !== null &&
+        cwd !== project &&
+        !cwd?.startsWith(`${project}/`)
+      )
+        continue;
+      const depth = project?.length ?? -1;
+      found.set(name, [...(found.get(name) ?? []), { dir, depth }]);
     }
   }
-  return folders;
+  // The sort keeps the file's order among installs of one depth.
+  return new Map(
+    [...found].map(([name, list]) => [
+      name,
+      list.sort((a, b) => b.depth - a.depth).map((e) => e.dir),
+    ]),
+  );
 }
 
 /**
@@ -272,8 +295,10 @@ export function pluginFolders(
  * folder, or into its default one, which a conversation from before the
  * agent's own data folder names as the Gemini folder itself.
  *
- * lessismore: a project's own skills are left out. Revisit when Robert
- * keeps skills in a project for agy.
+ * lessismore: a project's own skills are left out, and so is a skill whose
+ * folder agy names otherwise, such as its antigravity-guide in
+ * antigravity_guide/. Revisit when Robert keeps skills in a project for
+ * agy, or after a check against a live run.
  */
 export function antigravityPlaces(
   name: string,

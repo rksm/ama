@@ -81,6 +81,11 @@ test("A command keeps the file that its program names, Claude's built-in mark, a
         { name: "outline", description: "", aliases: ["code__outline", 3] },
         { name: "compact", description: "", builtin: true },
         { name: "odd", description: "", path: "relative/SKILL.md" },
+        {
+          name: "mcp",
+          description: "",
+          sourceInfo: { path: "builtin:mcp", source: "builtin" },
+        },
       ],
       "/",
     ),
@@ -88,6 +93,7 @@ test("A command keeps the file that its program names, Claude's built-in mark, a
     { name: "/outline", description: "", aliases: ["code__outline"] },
     { name: "/compact", description: "", builtin: true },
     { name: "/odd", description: "" },
+    { name: "/mcp", description: "", builtin: true },
   ]);
 });
 

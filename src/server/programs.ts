@@ -716,7 +716,10 @@ export function commandsOf(list: unknown, sigil: "/" | "$"): AgentCommand[] {
         name: `${sigil}${c.name}`,
         description: typeof c.description === "string" ? c.description : "",
         ...(typeof path === "string" && path.startsWith("/") && { path }),
-        ...(c.builtin === true && { builtin: true as const }),
+        // Claude marks its own; Pi names its built-in extensions' source.
+        ...((c.builtin === true || c.sourceInfo?.source === "builtin") && {
+          builtin: true as const,
+        }),
         ...(aliases.length > 0 && { aliases }),
       },
     ];
