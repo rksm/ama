@@ -204,7 +204,10 @@ export function renameLabel(
         },
       };
     };
-    openPalette([], `New name for ${from}`, { forTyped: rename });
+    openPalette([], `New name for ${from}`, {
+      value: from,
+      forTyped: rename,
+    });
   });
 }
 

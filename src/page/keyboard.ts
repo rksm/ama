@@ -483,7 +483,7 @@ function renameTab(): void {
   const placeholder = current
     ? `Name the tab (now ${current})`
     : "Name the tab";
-  openPalette([], placeholder, { forTyped: named });
+  openPalette([], placeholder, { value: current, forTyped: named });
 }
 
 /**
