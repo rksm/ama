@@ -107,6 +107,35 @@
     font-size: 13px;
     text-align: right;
   }
+  /* An agent's waits (rowHtml): a clock and the time in the waits' cyan.
+     The wide row lists them above its next step; a one-line row shows the
+     soonest in place of the work. */
+  svg.clock {
+    width: 1em;
+    height: 1em;
+    margin-right: 0.35ch;
+    vertical-align: -0.15em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  #agents td.note .wait {
+    margin-bottom: 4px;
+  }
+  #agents td.note .wait :is(svg.clock, .wait-when) {
+    color: var(--wait);
+  }
+  #agents td.note .wait-when {
+    font-weight: 600;
+  }
+  .wait-lead {
+    margin-right: 0.8ch;
+    color: var(--wait);
+    font: 0.9em var(--mono);
+    white-space: nowrap;
+  }
   /* The prompt cache's pill (cachePill, t C): amber under 10 minutes, red once cold, green while keeping warm. */
   .cache-pill {
     display: inline-block;
@@ -725,7 +754,8 @@
    * switch off, each agent takes one line: the status, the workspace in the
    * groupings other than by workspace, the name and the labels, one text,
    * the age, and ⋯. The text is the work, or what an agent that waits for
-   * Robert asks or needs (td.text, in rowHtml), and its title holds both.
+   * Robert asks or needs, or else the soonest wait of an agent that does
+   * not work (td.text, in rowHtml), and its title holds all.
    * The rows share their columns through a subgrid, so the columns line up
    * and take only the room that their content needs. As the window
    * narrows, the status word becomes a dot (800 px), the name's column

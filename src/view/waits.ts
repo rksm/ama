@@ -109,13 +109,17 @@ function isoDay(ms: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
-/** A deadline as a person reads it: "18:00" today, else "Wed 9 Dec, 18:00". */
-export function byText(by: number, now: number): string {
-  const time = new Date(by).toLocaleTimeString("en-GB", {
+/** The time of day of `ms`, such as "18:00". */
+function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });
-  if (isoDay(by) === isoDay(now)) return time;
+}
+
+/** A deadline as a person reads it: "18:00" today, else "Wed 9 Dec, 18:00". */
+export function byText(by: number, now: number): string {
+  if (isoDay(by) === isoDay(now)) return clockTime(by);
   return new Date(by).toLocaleString("en-GB", {
     weekday: "short",
     day: "numeric",
@@ -135,19 +139,35 @@ export function everyText(ms: number): string {
 const SHOWN = 80;
 
 /**
- * A wait as one line, such as "waits until 18:00: CI of PR 12 has a result",
- * with the first line of its text, cut at a word.
+ * A deadline in few characters, for a line with little room: "18:00"
+ * today, "Mon 08:00" in the next six days, else "21 Dec".
  */
-export function waitLine(wait: Wait, now: number): string {
+export function shortByText(by: number, now: number): string {
+  if (isoDay(by) === isoDay(now)) return clockTime(by);
+  if (by - now < 6 * 86_400_000) {
+    const day = new Date(by).toLocaleDateString("en-GB", { weekday: "short" });
+    return `${day} ${clockTime(by)}`;
+  }
+  return new Date(by).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
+}
+
+/** The first line of a wait's text, cut at a word. */
+export function waitText(wait: Wait): string {
   const first = wait.prompt.trim().split("\n")[0] ?? "";
-  const text =
-    first.length <= SHOWN
-      ? first
-      : `${first.slice(0, SHOWN).replace(/\s+\S*$/, "")}…`;
+  return first.length <= SHOWN
+    ? first
+    : `${first.slice(0, SHOWN).replace(/\s+\S*$/, "")}…`;
+}
+
+/** A wait as one line, such as "waits until 18:00: CI of PR 12 has a result". */
+export function waitLine(wait: Wait, now: number): string {
   const head = wait.fired
     ? "wait fired"
     : `waits until ${byText(wait.by, now)}`;
-  return `${head}: ${text}`;
+  return `${head}: ${waitText(wait)}`;
 }
 
 /** A wait's details, for a title: its line, its check, and when it was set. */

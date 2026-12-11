@@ -475,6 +475,7 @@ const VIEW: AgentsJson = {
     hideStale: false,
     unreadOnly: false,
     cacheOnly: false,
+    waitsOnly: false,
     labels: [],
     sort: "date-desc",
     group: "workspace",

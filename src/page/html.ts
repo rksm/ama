@@ -97,6 +97,8 @@ export const ICONS = {
   paperclip: `<path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6L15 6.6"/>`,
   // A check mark: the prompt went out.
   check: `<path d="M5 12l5 5L20 7"/>`,
+  // A clock: an agent's wait (BRIEF.org, "Agent waits").
+  clock: `<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>`,
   // A spark: a model writes something.
   spark: `<path d="M12 3c.6 4.6 3.9 8.1 9 9-5.1.9-8.4 4.4-9 9-.6-4.6-3.9-8.1-9-9 5.1-.9 8.4-4.4 9-9z"/>`,
   // A square, as on a media player: stops the agent's turn.

@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { parseBy, parseDuration, type Wait, waitLine } from "./waits.ts";
+import {
+  parseBy,
+  parseDuration,
+  shortByText,
+  type Wait,
+  waitLine,
+} from "./waits.ts";
 
 // 2026-12-08 14:30 in the zone of the process.
 const NOW = new Date(2026, 11, 8, 14, 30).getTime();
@@ -53,4 +59,12 @@ test("a wait's line names its deadline and the start of its text", () => {
   expect(
     waitLine({ ...wait, prompt: "word ".repeat(30) }, NOW).length,
   ).toBeLessThan(110);
+});
+
+test("a short deadline: the time today, the weekday in the next six days, else the date", () => {
+  const at = (day: number, hour: number) =>
+    new Date(2026, 11, day, hour, 0).getTime();
+  expect(shortByText(at(8, 18), NOW)).toBe("18:00");
+  expect(shortByText(at(10, 8), NOW)).toBe("Thu 08:00");
+  expect(shortByText(at(21, 8), NOW)).toBe("21 Dec");
 });

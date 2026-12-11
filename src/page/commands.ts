@@ -665,6 +665,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
   "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
   "cache-only": { mx: "view-toggle-cache-only", section: "View & Filters" },
+  "waits-only": { mx: "view-toggle-waits-only", section: "View & Filters" },
   "sort-cache": { mx: "view-toggle-sort-by-cache", section: "View & Filters" },
   "group-by": { mx: "view-group-by", section: "View & Filters" },
   "toggle-group": {

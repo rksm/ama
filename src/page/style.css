@@ -40,6 +40,8 @@
   --unread: light-dark(#0a6cff, #4c9dff);
   /* Pins (conversation.css): the palette's cyan, which no status uses. */
   --pin: light-dark(#0f7c86, #6fd3dc);
+  /* An agent's waits (overview.css): the pins' cyan, as no status uses it. */
+  --wait: var(--pin);
   /* Branches and merges (BRIEF.org, "Branches and merges"): the mockup's
      purple, apart from Progress's, with a wash for the merge box. */
   --branch: light-dark(#7a3fa0, #cf9cf0);

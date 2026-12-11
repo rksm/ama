@@ -274,6 +274,7 @@ Filters, as on the page and in GET /api/agents:
   --stale show|hide
   --unread all|only            "only": the unread agents
   --cache all|warm             "warm": the idle agents whose prompt cache holds
+  --waits all|only             "only": the agents with a wait (ama wait)
   --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity|cache
   --group workspace|status|machine|none
 
@@ -912,6 +913,7 @@ function parseFlags(args: string[]) {
       stale: text,
       unread: text,
       cache: text,
+      waits: text,
       sort: text,
       group: text,
       format: text,

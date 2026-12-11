@@ -1741,6 +1741,11 @@ export const OVERVIEW = [
         label: "Toggle sort by cache expiry",
         keys: ["t K"],
       },
+      {
+        name: "waits-only",
+        label: "Toggle waits-only filter",
+        keys: ["t W"],
+      },
       { name: "filter-label", label: "Filter agents by label", keys: ["t l"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
       {
