@@ -235,9 +235,12 @@ export const liveOverride = (
     ? override
     : null;
 
-/** Whether `v` is a capacity that Robert may set: from 1% to just below the full quota, which no capacity means. */
+/** Whether `v` is a capacity that Robert may set: a whole percent from 1% to 99%, since 100% is the full quota, which no capacity means. */
 export const isCapacity = (v: unknown): v is number =>
-  typeof v === "number" && v >= 0.01 && v < 1;
+  typeof v === "number" &&
+  v >= 0.01 &&
+  v <= 0.99 &&
+  Math.abs(v * 100 - Math.round(v * 100)) < 1e-9;
 
 /** What POST /api/quota/policy takes: a pool's switch, an apply now, an account's override, which a null priority removes, or an account's capacity, which null removes. */
 export type QuotaPolicyRequest =
@@ -454,13 +457,17 @@ const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];
  * against Robert's capacity of the account, so at a capacity of 60% a window
  * 30% used reads 50%, and 60% reads 100%, the policy's over-limit. The
  * look-ahead spends and fills the windows themselves, which the provider
- * limits at 100%.
+ * limits at 100%. The quotient is rounded to 9 digits, so that 30% of 75%
+ * reads 40%, as the rules' thresholds do, not 39.999…%.
  */
 function policyWindows(account: QuotaAccount): QuotaWindow[] {
   const c = account.capacity;
   return c === undefined
     ? account.windows
-    : account.windows.map((w) => ({ ...w, used: w.used / c }));
+    : account.windows.map((w) => ({
+        ...w,
+        used: Math.round((w.used / c) * 1e9) / 1e9,
+      }));
 }
 
 function summarizeWindows(
@@ -585,6 +592,10 @@ export function accountGroupWindows(
   }
   return out;
 }
+
+/** The warning of an account whose week is used up and that spends Codex credits. */
+export const CREDITS_WARNING =
+  "At 100% weekly with credits: existing bound sessions stay on this account via session affinity; new sessions go to higher-priority accounts.";
 
 function hasCredits(account: QuotaAccount): boolean {
   return Boolean(
@@ -821,6 +832,7 @@ export function evaluateAccountPolicy(
     );
   }
 
+  const cooling = account.coolingUntil !== null && account.coolingUntil > now;
   const decide = (
     recommendedPriority: number | null,
     tier: PolicyTier,
@@ -839,7 +851,10 @@ export function evaluateAccountPolicy(
     tier,
     // The numbers of the reason are those against the capacity.
     reason:
-      account.capacity === undefined || tier === "disabled" || tier === "hold"
+      account.capacity === undefined ||
+      tier === "disabled" ||
+      tier === "hold" ||
+      cooling
         ? reason
         : `${reason}, at a capacity of ${pct(account.capacity)}`,
     weekly,
@@ -854,7 +869,7 @@ export function evaluateAccountPolicy(
 
   // 2. Active credential cooldown from CLIProxyAPI itself always demotes to -2,
   // even if the provider's live /usage endpoint failed to answer.
-  if (account.coolingUntil !== null && account.coolingUntil > now) {
+  if (cooling && account.coolingUntil !== null) {
     return decide(
       -2,
       "over",
@@ -905,12 +920,10 @@ export function evaluateAccountPolicy(
 
   // 4. Over limit -> -2
   if (weekly !== null && weekly.used >= 1) {
-    const credits = hasCredits(account);
-    if (credits) {
-      warnings.push(
-        "At 100% weekly with credits: existing bound sessions stay on this account via session affinity; new sessions go to higher-priority accounts.",
-      );
-    }
+    // Credits pay only once the week itself is used up, not the capacity.
+    const credits =
+      hasCredits(account) && weekly.used * (account.capacity ?? 1) >= 1 - 1e-6;
+    if (credits) warnings.push(CREDITS_WARNING);
     return decide(
       -2,
       "over",
@@ -1212,9 +1225,7 @@ export function evaluateQuotaPolicy(
     const notes: string[] = [];
     if (
       provider === "codex" &&
-      decisions.some(
-        (d) => !d.disabled && d.tier === "over" && d.warnings.length > 0,
-      )
+      decisions.some((d) => !d.disabled && d.warnings.includes(CREDITS_WARNING))
     ) {
       notes.push(
         "Bound Codex sessions stay on their current account via 24h session affinity; priority -2 steers new sessions to accounts with free weekly quota.",

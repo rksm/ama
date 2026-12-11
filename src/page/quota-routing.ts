@@ -14,6 +14,7 @@ import {
 } from "../view/quota.ts";
 import {
   type AccountPolicyDecision,
+  CREDITS_WARNING,
   fableQuota,
   OVERRIDE_PRIORITIES,
   POLICY_CONSTRAINTS,
@@ -373,7 +374,7 @@ function nextPriority(d: AccountPolicyDecision): number | null {
 }
 
 function shortWarning(d: AccountPolicyDecision, acc?: QuotaAccount): string {
-  if (acc?.credits && d.tier === "over")
+  if (d.warnings.includes(CREDITS_WARNING))
     return "On credits: its bound chats stay, new sessions go elsewhere.";
   if (acc && acc.weight !== null && acc.weight !== undefined && acc.weight <= 0)
     return `Weight ${acc.weight} in the proxy keeps all sessions away; ama leaves weight alone.`;
@@ -944,9 +945,20 @@ export function mountRoutingSection(
     }
     section.hidden = false;
 
-    const activeFocus = byKeys
-      ? (document.activeElement as HTMLElement | null)?.dataset?.focus
-      : undefined;
+    // A text field keeps its focus and cursor also after a click, since
+    // keys typed after the render would run the page's commands.
+    const active = document.activeElement;
+    const owned =
+      active instanceof HTMLElement && container.contains(active)
+        ? active
+        : null;
+    const field =
+      owned instanceof HTMLInputElement && owned.type === "text" ? owned : null;
+    const cursor = field && {
+      start: field.selectionStart,
+      end: field.selectionEnd,
+    };
+    const activeFocus = byKeys || field ? owned?.dataset.focus : undefined;
 
     if (!paceAvailable(json, pace, now)) {
       pace = paceAvailable(json, "recent", now) ? "recent" : "window";
@@ -1059,8 +1071,8 @@ export function mountRoutingSection(
         `[data-focus="${CSS.escape(activeFocus)}"]`,
       );
       el?.focus();
-      if (el instanceof HTMLInputElement && el.type === "text")
-        el.setSelectionRange(el.value.length, el.value.length);
+      if (cursor && el instanceof HTMLInputElement && el.type === "text")
+        el.setSelectionRange(cursor.start, cursor.end);
     }
   }
 
@@ -1393,13 +1405,11 @@ export function mountRoutingSection(
     ]
       .filter(Boolean)
       .join(" · ");
-    const note = sel
-      ? ""
-      : manual
-        ? `<span class="note manual">${esc(manual)}</span>`
-        : d.warnings.length
-          ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
-          : "";
+    const warning = shortWarning(d, acc);
+    const note =
+      sel || !(manual || warning)
+        ? ""
+        : `<span class="note ${warning ? "" : "manual"}">${esc([manual, warning].filter(Boolean).join(" · "))}</span>`;
 
     const row = `<li class="crow t-${d.tier} ${manual ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
       <span class="g">${t ? sign(t.priority) : "="}</span>
@@ -1461,7 +1471,8 @@ export function mountRoutingSection(
   /**
    * The open account's capacity: a field of the percent of the quota that
    * routing plans on, Set, and Remove. Like an override, it shows only in a
-   * pool that routing may steer, or once it is set.
+   * pool that routing may steer, or once it is set, also on a disabled
+   * account, so that Remove stays at hand.
    */
   function capacityLine(
     d: AccountPolicyDecision,
@@ -1469,7 +1480,7 @@ export function mountRoutingSection(
     acc: QuotaAccount | undefined,
   ): string {
     const capacity = acc?.capacity;
-    if (d.disabled || !(capacity !== undefined || p.eligible)) return "";
+    if (capacity === undefined && (d.disabled || !p.eligible)) return "";
     const id = d.accountId ?? d.id;
     const value =
       capacityDraft?.account === id
@@ -1483,7 +1494,7 @@ export function mountRoutingSection(
       capacity !== undefined
         ? `<button type="button" class="tool" data-capacity="remove" data-focus="c-${esc(id)}-remove" ${busy ? "disabled" : ""} title="Plan on the full quota again">Remove</button>`
         : "";
-    return `<p class="capacity" data-account="${esc(id)}">${busy === `capacity-${id}` ? `<span class="spin"></span> ` : ""}${esc(what)} <span class="tools"><input type="text" inputmode="decimal" class="capacity-field" data-focus="c-${esc(id)}" value="${esc(value)}" size="4" aria-label="Capacity in percent of the quota" title="The percent of the quota that routing plans on, from 1 to 100, until you remove it">%<button type="button" class="tool" data-capacity="set" data-focus="c-${esc(id)}-set" ${busy ? "disabled" : ""}>Set</button>${remove}</span></p>`;
+    return `<p class="capacity" data-account="${esc(id)}">${busy === `capacity-${id}` ? `<span class="spin"></span> ` : ""}${esc(what)} <span class="tools"><input type="text" inputmode="numeric" class="capacity-field" data-focus="c-${esc(id)}" value="${esc(value)}" size="4" aria-label="Capacity in percent of the quota" title="The whole percent of the quota that routing plans on, from 1 to 100, until you remove it">%<button type="button" class="tool" data-capacity="set" data-focus="c-${esc(id)}-set" ${busy ? "disabled" : ""}>Set</button>${remove}</span></p>`;
   }
 
   /** Sends the capacity of the field in `line`, or warns of a value out of range and keeps it to fix. */
@@ -1493,21 +1504,26 @@ export function mountRoutingSection(
       line.querySelector<HTMLInputElement>(".capacity-field")?.value.trim() ??
       "";
     const percent = Number(typed);
-    if (!remove && !(typed && percent >= 1 && percent <= 100)) {
-      echo(`Capacity takes a percent from 1 to 100, not "${typed}"`);
+    if (
+      !remove &&
+      !(Number.isInteger(percent) && percent >= 1 && percent <= 100)
+    ) {
+      echo(`Capacity takes a whole percent from 1 to 100, not "${typed}"`);
       return;
     }
     // 100% is the full quota, which no capacity means.
     const capacity = remove || percent === 100 ? null : percent / 100;
+    const draft = capacityDraft;
     void mutate(
       `capacity-${account}`,
       { account, capacity },
       capacity === null
         ? "Capacity removed: routing plans on the full quota"
         : `Capacity set: routing plans on ${pct(capacity)} of the quota`,
-      // A failed send keeps what he typed.
+      // A failed send keeps what he typed, and so does a send that ended
+      // after he typed again.
       () => {
-        capacityDraft = null;
+        if (capacityDraft === draft) capacityDraft = null;
       },
     );
   }

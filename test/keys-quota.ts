@@ -607,7 +607,7 @@ test("an open account's capacity field sets the share of the quota that routing 
   await type("0");
   await js(`document.querySelector('${line} [data-capacity="set"]').click()`);
   await until(
-    `document.getElementById("echo").textContent.includes("Capacity takes a percent from 1 to 100")`,
+    `document.getElementById("echo").textContent.includes("Capacity takes a whole percent from 1 to 100")`,
   );
   expect(await js<string>(`${field}.value`)).toBe("0");
   expect(await capacity()).toBe(0.6);
@@ -617,6 +617,20 @@ test("an open account's capacity field sets the share of the quota that routing 
   expect(await text(`${row} .note.manual`)).toContain("Capacity 60%");
   await js(`document.querySelector('${row}').click()`);
   await until(`document.querySelector("${line}")`);
+  // 100% is the full quota, so it removes the capacity.
+  await js(`${field}.focus(); ${field}.select()`);
+  await type("100");
+  await press("RET");
+  await until(
+    `document.querySelector("${line}")?.textContent.startsWith("Routing plans on the full quota.")`,
+  );
+  expect(await capacity()).toBeUndefined();
+  await js(`${field}.focus(); ${field}.select()`);
+  await type("50");
+  await js(`document.querySelector('${line} [data-capacity="set"]').click()`);
+  await until(
+    `document.querySelector("${line}")?.textContent.startsWith("Routing reads each window against 50% of the quota.")`,
+  );
   await js(
     `document.querySelector('${line} [data-capacity="remove"]').click()`,
   );

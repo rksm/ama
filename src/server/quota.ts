@@ -533,13 +533,17 @@ export class Quota {
       typeof body.account === "string" &&
       (body.capacity === null || isCapacity(body.capacity))
     ) {
-      if (!this.last?.accounts.some((a) => a.id === body.account))
+      // A capacity of an account that left the proxy may still go.
+      if (
+        body.capacity !== null &&
+        !this.last?.accounts.some((a) => a.id === body.account)
+      )
         return errorResponse(404, `No account ${body.account} in the quota`);
       this.policy.setCapacity(body.account, body.capacity);
     } else if (body.action !== "apply") {
       return errorResponse(
         400,
-        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -3 to 3 or null }, { "account": string, "capacity": 0.01 to below 1, or null }, or { "action": "apply" }',
+        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -3 to 3 or null }, { "account": string, "capacity": 0.01 to 0.99 in whole percents, or null }, or { "action": "apply" }',
       );
     }
     try {

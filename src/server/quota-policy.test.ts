@@ -867,12 +867,15 @@ describe("Quota /api/quota/policy", () => {
         ?.capacity,
     ).toBeUndefined();
 
-    for (const capacity of [0, 1, 1.5, "half"])
+    for (const capacity of [0, 0.605, 1, 1.5, "half"])
       expect((await post({ account: "claude-2.json", capacity })).status).toBe(
         400,
       );
     expect((await post({ account: "nobody.json", capacity: 0.5 })).status).toBe(
       404,
-    );
+    ); // A capacity of an account that left the proxy may still go.
+    expect(
+      (await post({ account: "nobody.json", capacity: null })).status,
+    ).toBe(200);
   });
 });
