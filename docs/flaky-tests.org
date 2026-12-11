@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Three browser checks in a full ~just keys~ beside ~just test~ and ~just smoke~
+
+- Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
+- Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+
 ** "within its minute, the tick checks each second and fires a wait on its second"
 
 - File :: =src/runner/waits.test.ts=, in ~just test~.
