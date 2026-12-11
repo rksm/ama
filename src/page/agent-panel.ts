@@ -2520,6 +2520,9 @@ export function createAgentPanel(options: {
   }
   recommendButton?.addEventListener("click", () => void recommendReply());
 
+  /** Cancels an in-flight M-r fetch when another starts, the agent changes, or the panel unmounts. */
+  let promptSearch: AbortController | null = null;
+
   /**
    * The prompts sent in the agent's folder and below it, or with `all` in
    * every folder, on the agent's machine and in every harness, newest first
@@ -2528,6 +2531,9 @@ export function createAgentPanel(options: {
    */
   async function searchPrompts(all: boolean): Promise<void> {
     if (!agent) return;
+    promptSearch?.abort();
+    const controller = new AbortController();
+    promptSearch = controller;
     const key = agentKey();
     // A switch whose list comes after the palette closed opens nothing.
     const switching = paletteDialog.open;
@@ -2542,14 +2548,18 @@ export function createAgentPanel(options: {
         agent.pane,
         all ? "prompts?all" : "prompts",
       );
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       const reply = await res.json();
       if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
       history = reply;
     } catch (err) {
+      if (controller.signal.aborted) return;
       const why = errorMessage(err);
       return echo(`Reading the prompts failed: ${why}`);
+    } finally {
+      if (promptSearch === controller) promptSearch = null;
     }
+    if (controller.signal.aborted) return;
     echo("");
     if (agentKey() !== key || (switching && !paletteDialog.open)) return;
     const { folder, prompts } = history;
@@ -2814,6 +2824,7 @@ export function createAgentPanel(options: {
     // queuedSent, so another panel of the agent lets them go, and a stop, a
     // rewind, or a take-out there still brings back their images.
     agent = null;
+    promptSearch?.abort();
     text.destroy();
     channel.close();
     pageLoad.abort();
@@ -2836,6 +2847,8 @@ export function createAgentPanel(options: {
         status: null,
         program: undefined,
       };
+      promptSearch?.abort();
+      promptSearch = null;
       asked = null;
       queueRev = 0;
       showQueue([]);

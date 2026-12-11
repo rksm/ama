@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,5 +218,110 @@ test("readPromptHistory reads the prompts of runner agents from their transcript
   // The text that both hold lists once, at its newest time.
   expect(all.filter((p) => p.text === "same text")).toEqual([
     { text: "same text", time: at(5), harness: "codex", folder: "/p/app" },
+  ]);
+
+  // Without rg on PATH, the grep fallback reads the same runner prompts.
+  const noRgPath = (process.env.PATH ?? "")
+    .split(":")
+    .filter((dir) => dir && !existsSync(join(dir, "rg")))
+    .join(":");
+  const withoutRg = ["env", `HOME=${home}`, `PATH=${noRgPath}`];
+  const fallback = await readPromptHistory("/p/runner", withoutRg, undefined, [
+    runner("claude", id, "claude-work"),
+    runner("codex", thread, "codex-work"),
+    runner("antigravity", session, "gemini-work"),
+  ]);
+  expect(fallback.map((p) => [p.text, p.harness, p.time])).toEqual([
+    ["From a runner's Antigravity", "antigravity", at(12)],
+    ["After the rewind", "codex", at(11)],
+    ["From a runner's Codex", "codex", at(10)],
+    ["From a runner's Claude", "claude", at(9)],
+    ["same text", "claude", at(0)],
+  ]);
+});
+
+test("readPromptHistory caches closed runners by cacheKey, skips runners outside folder, and reads open runners live", async () => {
+  const closedId = "56565656-5656-4656-8656-565656565656";
+  const openId = "67676767-6767-4767-8767-676767676767";
+  const otherId = "78787878-7878-4878-8878-787878787878";
+  const closedFile = join(
+    home,
+    `cache-work/projects/-p-cache/${closedId}.jsonl`,
+  );
+  const openFile = join(home, `cache-work/projects/-p-cache/${openId}.jsonl`);
+  const otherFile = join(home, `cache-work/projects/-p-other/${otherId}.jsonl`);
+  const userLine = (minute: number, content: string) =>
+    lines({
+      type: "user",
+      timestamp: iso(minute),
+      message: { role: "user", content },
+    });
+  await Bun.write(closedFile, userLine(1, "Closed prompt"));
+  await Bun.write(openFile, userLine(2, "Open prompt 1"));
+  await Bun.write(otherFile, userLine(3, "Other folder prompt"));
+
+  const runners = [
+    {
+      conversation: {
+        agent: "claude",
+        kind: "id",
+        value: closedId,
+        configDir: join(home, "cache-work"),
+      },
+      cwd: "/p/cache",
+      cacheKey: "local\0closed-1",
+    },
+    {
+      conversation: {
+        agent: "claude",
+        kind: "id",
+        value: openId,
+        configDir: join(home, "cache-work"),
+      },
+      cwd: "/p/cache",
+    },
+    {
+      conversation: {
+        agent: "claude",
+        kind: "id",
+        value: otherId,
+        configDir: join(home, "cache-work"),
+      },
+      cwd: "/p/other",
+      cacheKey: "local\0other-1",
+    },
+  ];
+  const cache = new Map();
+
+  const first = await readPromptHistory(
+    "/p/cache",
+    machine,
+    undefined,
+    runners,
+    cache,
+  );
+  expect(first.map((p) => p.text)).toEqual(["Open prompt 1", "Closed prompt"]);
+  // Only the runner inside /p/cache was scanned and cached; /p/other was skipped.
+  expect(cache.has("local\0closed-1")).toBe(true);
+  expect(cache.has("local\0other-1")).toBe(false);
+
+  // Deleting the closed transcript still returns its cached prompt, while a
+  // new prompt appended to the open runner shows up immediately.
+  await rm(closedFile);
+  await Bun.write(
+    openFile,
+    userLine(2, "Open prompt 1") + userLine(4, "Open prompt 2"),
+  );
+  const second = await readPromptHistory(
+    "/p/cache",
+    machine,
+    undefined,
+    runners,
+    cache,
+  );
+  expect(second.map((p) => p.text)).toEqual([
+    "Open prompt 2",
+    "Open prompt 1",
+    "Closed prompt",
   ]);
 });

@@ -8,6 +8,7 @@
 
 import type { AgentSummary } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
+import type { RunnerConversation } from "../conversation/history.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
@@ -1053,13 +1054,31 @@ export class Store {
 
   /**
    * The agents of the target's runners, open and closed, without sub-agents.
-   * The prompt search reads their prompts from their transcripts.
+   * The prompt search reads their prompts from their transcripts. Closed
+   * runners carry a cacheKey so their immutable transcripts are scanned once.
    */
-  runnerAgents(targetId: string): RecordView[] {
-    const closed = this.closed?.ofMachine(targetId).map((e) => e.record) ?? [];
-    return [...this.entry(targetId).polled, ...closed].filter(
-      (a) => a.runner.parent === null,
-    );
+  runnerAgents(targetId: string): RunnerConversation[] {
+    const open = this.entry(targetId)
+      .polled.filter((a) => a.runner.parent === null)
+      .map(
+        (a): RunnerConversation => ({
+          conversation: a.conversation,
+          cwd: a.cwd,
+        }),
+      );
+    const closed = (this.closed?.ofMachine(targetId) ?? [])
+      .filter((e) => e.record.runner.parent === null)
+      .map((e): RunnerConversation => {
+        const s: RunnerConversation["conversation"] = e.record.conversation;
+        return {
+          conversation: s,
+          cwd: e.record.cwd,
+          cacheKey: s
+            ? `${targetId}\0${e.record.id}\0${e.closedAt}\0${e.record.cwd ?? ""}\0${s.agent}\0${s.kind}\0${s.value}\0${s.configDir ?? ""}`
+            : undefined,
+        };
+      });
+    return [...open, ...closed];
   }
 
   /**

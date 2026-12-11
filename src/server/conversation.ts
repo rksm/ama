@@ -26,7 +26,11 @@
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
-import type { PastPrompt, readPromptHistory } from "../conversation/history.ts";
+import type {
+  PastPrompt,
+  RunnerConversation,
+  readPromptHistory,
+} from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
 import {
   type Agent,
@@ -180,6 +184,30 @@ const RETRY_LATER = "retry: 2000\n";
  */
 const NO_ID = "-";
 
+/** Per-store cache of closed runners' prompts, keyed by RunnerConversation.cacheKey. */
+const promptCaches = new WeakMap<Store, Map<string, PastPrompt[]>>();
+
+function promptCache(
+  store: Store,
+  targetId: string,
+  runners: RunnerConversation[],
+): Map<string, PastPrompt[]> {
+  let cache = promptCaches.get(store);
+  if (!cache) {
+    cache = new Map();
+    promptCaches.set(store, cache);
+  }
+  const active = new Set<string>();
+  for (const r of runners) {
+    if (r.cacheKey) active.add(r.cacheKey);
+  }
+  const prefix = `${targetId}\0`;
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix) && !active.has(key)) cache.delete(key);
+  }
+  return cache;
+}
+
 /** Handles one request for an action in CONVERSATION_ACTIONS. The caller has checked its Host header. */
 export async function handleConversationRequest(
   req: Request,
@@ -254,6 +282,8 @@ export async function handleConversationRequest(
     // Without the agent's folder, the search lists all folders.
     const all = new URL(req.url).searchParams.has("all");
     const folder = all ? null : (agent.record.cwd ?? null);
+    const runners = store.runnerAgents(target.id);
+    const cache = promptCache(store, target.id, runners);
     try {
       const history: PromptHistory = {
         folder,
@@ -261,7 +291,8 @@ export async function handleConversationRequest(
           folder,
           target.ssh,
           req.signal,
-          store.runnerAgents(target.id),
+          runners,
+          cache,
         ),
       };
       return Response.json(history, { headers: NO_STORE });
