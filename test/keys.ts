@@ -3158,6 +3158,24 @@ test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go
   await Bun.sleep(200);
   await type(",");
   expect(await value()).toBe("one, tXwo, threeh,");
+  // The chords work in a modal dialog's field too, such as the palette's.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  const field = `document.querySelector("#palette input")`;
+  await js(
+    `document.execCommand("insertText", false, "one, two"); ${field}.setSelectionRange(0, 0)`,
+  );
+  await press("h ,");
+  await type(",");
+  expect(
+    await js<number[]>(
+      `[${field}].flatMap((f) => [f.selectionStart, f.selectionEnd])`,
+    ),
+  ).toEqual([4, 4]);
+  expect(await js<string>(`${field}.value`)).toBe("one, two");
+  await press("C-g");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });
