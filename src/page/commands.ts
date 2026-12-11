@@ -565,6 +565,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     section: "Navigation",
   },
   "open-link": { mx: "nav-open-link", section: "Navigation" },
+  "open-skill": { mx: "nav-open-skill", section: "Navigation" },
   "agent-link-other-window": {
     mx: "nav-open-link-other-window",
     section: "Navigation",

@@ -2161,6 +2161,9 @@ a.work:focus-visible {
   text-overflow: ellipsis;
   font-size: 13px;
 }
+#palette-list li.muted .label {
+  color: var(--dim);
+}
 #palette-list .aside {
   flex: none;
   color: var(--dim);

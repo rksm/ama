@@ -942,6 +942,7 @@ keys:
     agent-link-other-window: [M-RET]
     back: [q]
     subagents: [s]
+    open-skill: []
     model: [m, C-c m]
     refresh-summary: [g]
     edit-block: [e]

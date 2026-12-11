@@ -2340,6 +2340,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =q= | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =s= | open the list of the agent's subagents, with the focus on its first row |
 | =o= | open a link or a file: the summary's first, then those of the loaded prompts and replies, newest first, the links before the files, and last the working directory. With several, pick one in the palette |
+| =M-x nav-open-skill= | pick one of the agent's skills or commands in the palette and open its file in the editor (see [[*Skill files]]) |
 | =m=, =C-c m= | switch the agent's model and effort in the palette, or move it to another profile (=C-c m= also in the prompt box) |
 | =g= | refresh the summary: ask for a new one, also without new activity, as the gutter's "summary 13:18" does. A closed agent and a subagent have none |
 | =C-c C-k= | stop the agent's turn |
@@ -2667,6 +2668,17 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - Any other ~file-opener~ is a shell command line, and the file comes as its last word, as for =$EDITOR=. Another machine's file comes as =/ssh:<SSH target>:<path>=, which Emacs reads through TRAMP. Robert's is ~emacsclient -n~, which opens the file in his running Emacs and returns at once. Plain ~emacsclient~ would make Emacs wait for =C-x #=.
 - An opener may run on, so the server answers after a second, or sooner with the opener's error.
 - With ~open-files: false~, a summary asks Codex for no files, the server checks no paths and opens no file, and =o= offers no file and no working directory on any page. A summary from before keeps its files until its agent's next summary, and the JSON and the CLI still show them.
+
+** Skill files
+
+Robert edits his skills while agents use them, so the conversation page's command ~open-skill~ (=M-x nav-open-skill=) opens the file of one of the agent's skills or commands in the editor, with ~file-opener~ and over TRAMP for another machine, as =o= opens a file (see [[*Files]]).
+
+- The server takes the list that the prompt box completes (see [[*Models and commands]]), without the commands of the terminal UI, and finds each file on the agent's machine. Codex names a skill's file in ~skills/list~, and Pi a skill's, a prompt template's, or an extension's in ~get_commands~ (~sourceInfo.path~). Claude Code and Antigravity name none, so a script looks where they read them.
+- Claude Code: in the =.claude= folder of the working directory and of each folder above it, then in its config folder: =skills/<folder>/SKILL.md=, whose folder is the name or one of its ~aliases~ (Claude names a skill as its =SKILL.md= does, and the folder becomes an alias), and =commands/<name>.md=, whose subfolders the name joins with =:=. A =<plugin>:<name>= is also looked for in the plugin's ~installPath~ from =plugins/installed_plugins.json=. Its own commands and bundled skills (~builtin~) have no file.
+- Antigravity: the Gemini folder's =skills/=, then the built-in skills that agy writes into the agent's data folder.
+- Each file goes through ~realpath~, so a skill that a symlink brings, as Robert's from =~/projects/ai/skillshare=, opens at its source.
+- The app's own skills (~ama:spawn~ and the rest) open in =config.yaml='s ~meta-repo~ on the server's machine, =src/runner/skills/<name>/SKILL.md=, since each start of an agent writes its copy anew. Without a ~meta-repo~ they stay out.
+- The palette lists the skills with a file first, then the app's, then those without a file, grayed: "built in, no file" or "no file found". It shows each one's file under its name.
 
 ** Links
 
@@ -3641,6 +3653,7 @@ An agent's actions, under ~/api/agents/<machine>/<agent>/~ (see [[*Agent actions
 | POST | ~cancel-switch~ | ends a harness switch that waits for its compaction, or drops the reason of one that failed |
 | POST | ~cancel-wait~ | ~{wait}~: cancels the agent's wait with that ID through ~ama wait cancel~ on its machine ([[*Agent waits]]). 404 for a wait that the agent's record does not name, 502 when the machine fails |
 | GET | ~commands~ | the commands and skills of the agent's program, for the prompt box's completion, or ~[]~ for another program |
+| GET | ~skills~ | the skills and commands of the agent's program and the app's own skills, each with ~name~, ~description~, ~machine~, ~path~ (the real file, or null), and ~builtin~ for the program's own, for =open-skill= (see [[*Skill files]]). 502 when the program's list fails |
 | GET | ~address~ | ~{address}~: the page that shows the agent now, for an agent link ([[*Agent links]]): its conversation while a machine lists it, also hidden, or else its entry on the Recently closed page. The named machine comes first, then the others. 400 for an ID with other characters, 404 when no machine has the agent |
 | GET | ~sessions~ | the agent's program and the conversations that it can resume in the agent's folder, newest first, up to 100, without the agent's own: each with ~id~, ~title~, ~prompt~ (its first prompt), ~updatedAt~, and ~running~ when another open agent runs it. 409 for a program other than Claude Code or Codex |
 | POST | ~resume~ | ~{session}~: switches the agent to a conversation of that list. Answers ~{session}~. 400 for a session that the list does not hold, 409 when the agent runs that session already |

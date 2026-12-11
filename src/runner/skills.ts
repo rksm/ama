@@ -100,6 +100,11 @@ const FILES: Record<string, string> = {
   "skills/logs/SKILL.md": logs,
 };
 
+/** The skills that every agent gets, by name. */
+export const PLUGIN_SKILLS = Object.keys(FILES).flatMap(
+  (file) => file.match(/^skills\/([^/]+)\/SKILL\.md$/)?.[1] ?? [],
+);
+
 /** The plugin with the app's skills in the agent's folder. */
 export const pluginDir = (dir: string) => join(dir, "plugin");
 

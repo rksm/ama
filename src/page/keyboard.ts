@@ -684,7 +684,7 @@ export function openLinks(
 }
 
 /** Copies links or paths, one per line, and says so in the echo area. */
-async function copyText(text: string): Promise<void> {
+export async function copyText(text: string): Promise<void> {
   try {
     await copyToClipboard(text);
     const lines = text.split("\n").length;

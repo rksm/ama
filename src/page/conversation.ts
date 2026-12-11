@@ -293,6 +293,7 @@ import {
 } from "./scroll-follow.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
 import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
+import { openSkillFiles } from "./skill-files.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -7154,6 +7155,10 @@ export function openConversation(
         }
       },
       "open-link": () => void openConversationLinks(),
+      "open-skill": () => {
+        if (closed) echo("Only a live agent's page lists its skills");
+        else void openSkillFiles(machine, pane, signal);
+      },
       model: () => void pickModel("palette"),
       "edit-labels": () => void pickLabels(),
       stop: () => {

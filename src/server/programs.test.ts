@@ -22,6 +22,7 @@ import {
   askProgram,
   claudeInfo,
   codexInfo,
+  commandsOf,
   type ProgramAsker,
   piInfo,
   programRun,
@@ -63,6 +64,31 @@ test("Claude's commands and skills come after a slash, then its terminal UI's co
   expect(commands[0]?.description).toStartWith("Compact the current");
   expect(names(commands)).toContain("/rewind");
   expect(names(commands)).not.toContain("/bad name");
+});
+
+test("A command keeps the file that its program names, Claude's built-in mark, and its aliases", () => {
+  const codex = codexInfo([], fixture("codex-skills.json").data[0].skills);
+  expect(codex.commands[0]?.path).toBe(
+    "/home/sample/projects/ai/skillshare/skills/handoff/SKILL.md",
+  );
+  const pi = piInfo([], null, fixture("pi-commands.json")).commands;
+  expect(pi.find((c) => c.name === "/skill:handoff")?.path).toBe(
+    "/home/sample/.agents/skills/handoff/SKILL.md",
+  );
+  expect(
+    commandsOf(
+      [
+        { name: "outline", description: "", aliases: ["code__outline", 3] },
+        { name: "compact", description: "", builtin: true },
+        { name: "odd", description: "", path: "relative/SKILL.md" },
+      ],
+      "/",
+    ),
+  ).toEqual([
+    { name: "/outline", description: "", aliases: ["code__outline"] },
+    { name: "/compact", description: "", builtin: true },
+    { name: "/odd", description: "" },
+  ]);
 });
 
 test("Codex's models carry their efforts and default effort", () => {

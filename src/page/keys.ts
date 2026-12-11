@@ -2507,6 +2507,11 @@ export const CONVERSATION = [
         label: "Open link, file, or working directory",
         keys: ["o"],
       },
+      {
+        name: "open-skill",
+        label: "Open a skill's or command's file in the editor",
+        keys: [],
+      },
     ],
   },
   BRANCH_MOVES,
