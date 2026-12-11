@@ -113,7 +113,6 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
-import { askDialog, askKey } from "./routine-ask.ts";
 import {
   openStaleDialog,
   resetStaleAge,
@@ -4367,6 +4366,9 @@ export function resetPendingKeys(): void {
   resetKeys(true);
 }
 
+/** Whether a key sequence waits for its next key, as after C-c. */
+export const sequencePending = (): boolean => keyState.pending.length > 0;
+
 showTitle();
 
 /** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
@@ -4690,7 +4692,10 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
     run: (name) => () => run(page, name, arg),
     checked: page.page.checked,
     extra: page.page.paletteEntries?.(),
-  });
+  }).filter(
+    // agent-start-meta needs config.yaml's meta-repo, so the palette lists it only then.
+    (entry) => entry.label !== "agent-start-meta" || store.config?.metaRepo,
+  );
 }
 
 /** The contexts of the bindings that apply where the focus is (see Context). */
@@ -4762,12 +4767,10 @@ function modalKey(dialog: Element, name: string): boolean {
       ? paletteKey(name)
       : dialog === help
         ? helpKey(name)
-        : dialog === askDialog
-          ? askKey(name)
-          : staleDialogKey(name) ||
-            // The confirm dialog asks on every page, so its keys hold on every page.
-            confirmDialogKey(name) ||
-            (active()?.page.dialogKey?.(name) ?? false);
+        : staleDialogKey(name) ||
+          // The confirm dialog asks on every page, so its keys hold on every page.
+          confirmDialogKey(name) ||
+          (active()?.page.dialogKey?.(name) ?? false);
   if (took) {
     commandCount++;
     return true;

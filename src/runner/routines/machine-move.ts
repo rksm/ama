@@ -8,7 +8,7 @@
 //    the routine, stops its listener, and prints the bundle.
 // 2. `move-in NAME --from SOURCE` on the target takes the bundle on stdin,
 //    checks it, and checks that this machine can run the routine, with one
-//    run of its watch script on a throwaway copy. Then it writes the mark
+//    run of its trigger script on a throwaway copy. Then it writes the mark
 //    "in", fetches the history, commits the folder with its SANDBOX.yaml
 //    entry, writes the record and the journal's lines, and removes the mark.
 // 3. `move-out NAME --to TARGET --done` on the source ends as a removal
@@ -52,7 +52,7 @@ import {
   SANDBOX_FILE,
   sandboxEntryText,
   scriptCopy,
-  WATCH,
+  TRIGGER,
   withAddedEntry,
 } from "./files.ts";
 import { commitApart, git, withRepo } from "./git.ts";
@@ -530,7 +530,7 @@ async function fetchHistory(
 /**
  * Refuses the move when this machine cannot run the routine: every reason
  * of the machine's for which its tick would hold or fail the routine
- * (machineRefusals), and its watch script, which runs once as the tick
+ * (machineRefusals), and its trigger script, which runs once as the tick
  * runs it, on a throwaway copy of the folder and of state/, so no cursor
  * there moves and no event is lost. A failed check names the end of the
  * script's stderr. `history` is a bare repo whose HEAD is the bundle's.
@@ -573,7 +573,7 @@ async function checkHere(
     }
   const copy = await scriptCopy(history, name, record, m.env);
   const checks = read.settings.every !== null || read.settings.cron !== null;
-  if (!copy || !checks || !existsSync(join(copy, WATCH))) return;
+  if (!copy || !checks || !existsSync(join(copy, TRIGGER))) return;
   const folder = join(work, "folder");
   await mkdir(folder);
   const tarball = join(work, "folder.tar");
@@ -587,13 +587,13 @@ async function checkHere(
   });
   if (tar.exitCode !== 0)
     throw new Error(`tar: ${tar.stderr.toString().trim()}`);
-  const result = await seams.check(join(copy, WATCH), copy, {
+  const result = await seams.check(join(copy, TRIGGER), copy, {
     ...m.env,
     AMA_ROUTINE_FOLDER: folder,
   });
   if (!result.ok)
     throw new Error(
-      `${name}'s watch script fails on this machine: ${failureText(result)}`,
+      `${name}'s trigger script fails on this machine: ${failureText(result)}`,
     );
 }
 

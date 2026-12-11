@@ -21,7 +21,7 @@
 // tidy of memory.md that waits shows why it asks (D75). An outside action
 // of unknown outcome asks whether it happened (P8). A day's quiet work is
 // one grey line. A result has "open run", and "wrong", the correction's
-// form with its three targets (routines-forms.ts, D7). A change of the
+// form with its three targets (routines-prompts.ts, D7). A change of the
 // routine's folder, such as "Learned" after a correction or "Tidied
 // memory", shows its diff and an undo. The entries that were new when the
 // view showed them keep their dot, while the view tells the server that

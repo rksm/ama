@@ -58,7 +58,7 @@ Carried over from the routines' clock schedules and once routines, which went li
 
 - [ ] *An end logged twice:* a crash after the log book has a once routine's end, and before the tick writes its record, makes the next tick log the end again.
 - [ ] *A refused turn-on commits:* turning an ended routine on again commits its folder first, so a turn-on that then refuses a past ~by:~ keeps that commit.
-- [ ] *The scripts' copy after a run:* after a run closes, the tick reads the settings again, but the copy of the watch script stays the one from the tick's start for that tick. This was so before once routines too.
+- [ ] *The scripts' copy after a run:* after a run closes, the tick reads the settings again, but the copy of the trigger script stays the one from the tick's start for that tick. This was so before once routines too.
 - [ ] *Old runs of an ended routine:* ~keep~ forgets no agents of an ended routine's runs (a ~lessismore~ note in =tick.ts=). Revisit when ended routines pile up.
 - [ ] *Two times in the skipped hour:* two times of one cron line inside the hour that clocks skip in spring, such as =0,30 2 * * *=, run once that night (a ~lessismore~ note in =schedule.ts=).
 

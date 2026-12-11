@@ -7,8 +7,11 @@
 // only it knows: an open agent's status and summary, a closed agent's
 // summary, the pages and agent links of each match, and the resume command.
 
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Server } from "bun";
 import { CONFIG_VARIABLES } from "../conversation/read.ts";
+import { runtimeDir } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { blockLink } from "../view/agent-links.ts";
 import {
@@ -20,6 +23,7 @@ import {
   type SearchMachineStatus,
   type SearchQuery,
   type SearchResultJson,
+  searchExportText,
 } from "../view/search.ts";
 import {
   aiOnly,
@@ -36,9 +40,11 @@ import {
 import { errorResponse } from "./checks.ts";
 import { type ClosedList, resumeCommand } from "./closed.ts";
 import type { Config } from "./config.ts";
+import { openInEditor } from "./edit.ts";
 import {
   CommandFailed,
   type MachineClient,
+  sshTarget,
   type Target,
   Unreachable,
 } from "./machine.ts";
@@ -77,6 +83,77 @@ export async function answerSearch(
   const search = searchSessions ?? searchMachines(store, machines, closed);
   const answer = await search(query, targets, req.signal);
   return Response.json(answer, { headers: { "cache-control": "no-store" } });
+}
+
+/**
+ * POST /api/search/export `{query, results}`: writes the search page's
+ * sessions as the text of a grep buffer (searchExportText) into a file of
+ * this machine's runtime folder, opens it in $EDITOR, and answers `{file}`.
+ * `query` is the search's query as the parameters of GET /api/search. A
+ * file of another machine goes as /ssh:<SSH target>:<path>, which Emacs
+ * reads through TRAMP.
+ */
+export async function exportSearch(
+  req: Request,
+  targets: readonly Target[],
+  editor: string | undefined,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  if (!editor) return errorResponse(409, "the server has no $EDITOR");
+  const body = await req.json().catch(() => undefined);
+  const parsed =
+    typeof body?.query === "string"
+      ? parseSearchQuery(new URLSearchParams(body.query))
+      : undefined;
+  if (!parsed?.ok || !isResults(body.results))
+    return errorResponse(
+      400,
+      "send {query, results}: the query's parameters and the sessions of GET /api/search",
+    );
+  const fileName = (machine: string, file: string) => {
+    const target = findMachine(targets, machine);
+    const host = target ? sshTarget(target) : null;
+    return host ? `/ssh:${host}:${file}` : file;
+  };
+  const text = searchExportText(
+    parsed.query,
+    body.results,
+    fileName,
+    new Date(),
+  );
+  try {
+    const dir = join(runtimeDir(process.env), "search");
+    await mkdir(dir, { recursive: true });
+    const file = join(
+      dir,
+      `search-${new Date().toISOString().replace(/[:.]/g, "-")}.grep`,
+    );
+    await writeFile(file, text);
+    const failed = await openInEditor(editor, [file]);
+    if (failed) return errorResponse(502, failed);
+    return Response.json({ file });
+  } catch (err) {
+    return errorResponse(500, errorMessage(err));
+  }
+}
+
+/** Whether a value has the fields of the sessions that searchExportText reads. */
+function isResults(value: unknown): value is SearchResultJson[] {
+  const isText = (v: unknown) => typeof v === "string";
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (r) =>
+        isText(r?.name) &&
+        isText(r.machine) &&
+        typeof r.matches === "number" &&
+        Array.isArray(r.snippets) &&
+        r.snippets.every(
+          (s: { text?: unknown; kind?: unknown } | null) =>
+            isText(s?.text) && isText(s?.kind),
+        ),
+    )
+  );
 }
 
 /**

@@ -32,7 +32,6 @@ import { searchQueryParams } from "../view/search.ts";
 import { age, shortSession, when } from "../view/view.ts";
 import { waitLine, waitTitle } from "../view/waits.ts";
 import { logBufferPath } from "./agent-links.ts";
-import { agentStartEntries } from "./agent-starts.ts";
 import { toggleGroup } from "./clicks.ts";
 import { commandSlug } from "./commands.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
@@ -1358,7 +1357,7 @@ export function openClosed(
           section: "Closed",
           run: searchTranscripts,
         });
-      return [...choices, ...agentStartEntries(root, say, signal)];
+      return choices;
     }
 
     const {

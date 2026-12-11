@@ -261,6 +261,19 @@ test("m lists the program's models and then the other profiles, a profile its mo
   expect(record.profile.name).toBe("fake-a");
 });
 
+test("C-c m in the prompt box lists the models, where m types", async () => {
+  await load(page);
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("m");
+  expect(await js<string>(`document.activeElement.value`)).toBe("m");
+  await press("C-c m");
+  await asks("Switch fake to a model");
+  await press("C-g");
+  // The prompt box gets the focus back; its "m" would stay as a draft.
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("Backspace");
+});
+
 test("over 90% of the window, the confirmation offers Compact first, picked, and Switch anyway, or only the latter when the harness cannot compact", async () => {
   await open();
   await planWith({

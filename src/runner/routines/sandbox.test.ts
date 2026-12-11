@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_SANDBOX, type RoutineSettings } from "../../view/routines.ts";
-import { harnessRefusal, loadedOrHiding, runStart } from "./sandbox.ts";
+import {
+  harnessRefusal,
+  loadedOrHiding,
+  ownCommandRefusal,
+  runStart,
+} from "./sandbox.ts";
 
 const folder = "/home/r/projects/ai/routines/storm/mail-filer";
 const place = {
   folder,
-  entries: ["ROUTINE.md", "memory.md", "notes", "watch", "lib"],
+  entries: ["ROUTINE.md", "memory.md", "notes", "trigger", "lib"],
   outbox: "/home/r/.local/state/ama/routines/mail-filer/runs/3/outbox",
   agentDir: "/home/r/.local/state/ama/sessions/s/agents/mail-filer-r3",
   home: "/home/r",
@@ -79,7 +84,7 @@ test("the folder's names at the start and the names a harness loads are closed",
   // load; not ROUTINE.md, memory.md, and notes/.
   expect(closed.map((path) => path.slice(folder.length + 1)).sort()).toEqual(
     [
-      "watch",
+      "trigger",
       "lib",
       "listen",
       "state",
@@ -197,7 +202,7 @@ test("a harness's file or a .gitignore counts also deep in notes/ and in any cas
   expect(loadedOrHiding("notes/.Claude/settings.json")).toBe(true);
   expect(loadedOrHiding("notes/.GITIGNORE")).toBe(true);
   expect(loadedOrHiding("notes/claude.md.txt")).toBe(false);
-  expect(loadedOrHiding("watch")).toBe(false);
+  expect(loadedOrHiding("trigger")).toBe(false);
 });
 
 test("a sandboxed routine runs only on Claude Code", () => {
@@ -206,4 +211,24 @@ test("a sandboxed routine runs only on Claude Code", () => {
   expect(
     harnessRefusal({ ...DEFAULT_SANDBOX, sandbox: false }, "pi"),
   ).toBeNull();
+});
+
+test("a question about a run's own command gets ama's refusal with the way out (D82)", () => {
+  // Run 4 of hyper-activity on 2026-12-10: the ; split the line, and the run
+  // waited for Robert.
+  const line =
+    "ama routine done done Sorted 308 items (https://x/2026-11-30.html); 3485 old items still wait";
+  expect(ownCommandRefusal("Bash", { command: line })).toContain("--file");
+  expect(
+    ownCommandRefusal("Bash", {
+      command: "ama routine change trigger n --reason 'a$b'",
+    }),
+  ).toContain("--reason");
+  expect(
+    ownCommandRefusal("Bash", { command: "ama routine once k -- ./mail" }),
+  ).toBeNull();
+  expect(
+    ownCommandRefusal("Bash", { command: "./activity pending; ls" }),
+  ).toBeNull();
+  expect(ownCommandRefusal("Write", { command: line })).toBeNull();
 });

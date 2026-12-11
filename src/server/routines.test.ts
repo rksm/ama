@@ -383,7 +383,13 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     [
       "start",
       "tax-papers",
-      { sandbox: false, task: null, workspace: null, schedule: null },
+      {
+        sandbox: false,
+        task: null,
+        workspace: null,
+        trigger: null,
+        schedule: null,
+      },
     ],
     [
       "start",
@@ -392,6 +398,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
         sandbox: true,
         task: "Sum up Hacker News.",
         workspace: "news",
+        trigger: null,
         schedule: {
           every: "1d",
           cron: [],
@@ -413,6 +420,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
         sandbox: true,
         task: "Sum up the night.",
         workspace: null,
+        trigger: null,
         schedule: {
           every: null,
           cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
@@ -434,6 +442,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
         sandbox: true,
         task: "Remind me of the dentist.",
         workspace: null,
+        trigger: null,
         schedule: {
           every: null,
           cron: [],
@@ -694,6 +703,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       sandbox: false,
       task: "Watch my mail.",
       workspace: "Haus & Garten: 2",
+      trigger: null,
       schedule: null,
     }),
   ).toEqual({ keeper: "a-keeper" });
@@ -702,6 +712,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       sandbox: true,
       task: "Sum up Hacker News.",
       workspace: null,
+      trigger: null,
       schedule: {
         every: null,
         cron: ["0 7 * * 1-5"],
@@ -716,7 +727,14 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       },
     }),
   ).toEqual({ keeper: null });
-  expect(await backend.keeper(remote, "a")).toEqual({ keeper: "a-keeper" });
+  expect(await backend.keeper(remote, "a", null)).toEqual({
+    keeper: "a-keeper",
+  });
+  expect(await backend.keeper(remote, "a", "new mail; rm")).toEqual({
+    keeper: "a-keeper",
+  });
+  await backend.trigger(remote, "a", { do: "off", runsPerDay: 288 });
+  await backend.trigger(remote, "a", { do: "on", runsPerDay: null });
   await backend.correct(remote, "a", {
     run: 3,
     line: "it is; wrong",
@@ -753,6 +771,9 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "create", "a", "--stdin", "--format", "json"],
     ["routine", "create", "c", "--stdin"],
     ["routine", "keeper", "a", "--format", "json"],
+    ["routine", "keeper", "a", "--add-trigger", "--format", "json"],
+    ["routine", "trigger", "a", "off", "--runs-per-day", "288"],
+    ["routine", "trigger", "a", "on"],
     ["routine", "correct", "a", "3", "--to", "run", "-"],
     [
       "routine",
@@ -796,6 +817,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       "runs-per-day": "24",
       "dollars-per-run": "0.5",
     }),
+    "new mail; rm",
     "it is; wrong",
     "again",
     "git log *",

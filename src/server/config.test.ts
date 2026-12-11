@@ -462,6 +462,7 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     routines: {},
     "routines-log": {},
     "routines-timeline": {},
+    "routine-editor": {},
     search: {},
     notes: {},
     status: {},
@@ -495,6 +496,8 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     routines: { help: ["F1"], "next-row": ["j"] },
     "routines-log": { help: ["F1"], "next-row": ["j"] },
     "routines-timeline": { help: ["F1"], "next-row": ["j"] },
+    // The routine editor has no next-row.
+    "routine-editor": { help: ["F1"] },
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
     status: { help: ["F1"], "next-row": ["j"] },

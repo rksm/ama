@@ -59,8 +59,17 @@ export function routineDir(repo: string, name: string): string {
 
 /** The file names that a routine's folder holds (P1). */
 export const ROUTINE_FILE = "ROUTINE.md";
-export const WATCH = "watch";
+/** The trigger script (D83), which the tick runs at each due time. */
+export const TRIGGER = "trigger";
+/** The listener, a part of the trigger too. */
 export const LISTEN = "listen";
+/**
+ * The trigger script's name before D83. The tick renamed it once in each
+ * routine (renameOldTrigger in tick.ts). After that, a routine with a file
+ * of this name is broken, with OLD_TRIGGER_ERROR, which names the fix.
+ */
+export const OLD_TRIGGER = "watch";
+const OLD_TRIGGER_ERROR = `the file ${OLD_TRIGGER} is the trigger script's name from before D83: rename it to ${TRIGGER}, and commit it`;
 export const MEMORY = "memory.md";
 export const SANDBOX_FILE = "SANDBOX.yaml";
 
@@ -97,10 +106,50 @@ export async function atHead(
   }
 }
 
+/** Which of `files` of the routine's folder the repo's last commit has. */
+export async function filesAtHead(
+  repo: string,
+  name: string,
+  files: string[],
+  env: Env,
+): Promise<string[]> {
+  const listed = await git(
+    repo,
+    [
+      "ls-tree",
+      "-z",
+      "--name-only",
+      "HEAD",
+      "--",
+      ...files.map((f) => `${name}/${f}`),
+    ],
+    env,
+  ).catch(() => "");
+  return listed
+    .split("\0")
+    .filter(Boolean)
+    .map((path) => path.slice(name.length + 1));
+}
+
+/**
+ * Whether the routine has a trigger as of the repo's last commit (D83): its
+ * trigger script, its listener, or the triage of `settings`, which are the
+ * settings there.
+ */
+export async function triggerAtHead(
+  repo: string,
+  name: string,
+  settings: RoutineSettings | null,
+  env: Env,
+): Promise<boolean> {
+  if (settings?.gate.triage) return true;
+  return (await filesAtHead(repo, name, [TRIGGER, LISTEN], env)).length > 0;
+}
+
 /**
  * The copy of a routine's scripts as of the repo's last commit (P27), in
  * the routine's record folder, or null when that commit has no such
- * routine. The tick runs `watch` and `listen` only from here: a file that
+ * routine. The tick runs `trigger` and `listen` only from here: a file that
  * a run plants in the working folder runs nowhere before Robert commits
  * it. The copy leaves out what a run may write, so a run's commit does not
  * move it; a change of a script or a helper file does. Its `state` is a
@@ -230,11 +279,74 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
 
 /**
  * A new routine's ROUTINE.md until its keeper writes it, with the workspace
- * that Robert started it in (D79), or none.
+ * that Robert started it in (D79), or none, and the schedule that Robert
+ * gave a routine with a trigger (D83), which says how often the trigger
+ * looks, or else a placeholder. Throws what is wrong with the schedule, and
+ * for a deadline that has passed at `now`.
  */
-export function unwrittenText(workspace: string | null = null): string {
-  const line = workspace === null ? "" : `${workspaceLine(workspace)}\n`;
-  return `---\nevery: 1h\n${line}---\n\nWhat a run of this routine does.\n`;
+export function unwrittenText(
+  workspace: string | null = null,
+  schedule: Schedule | null = null,
+  now = Date.now(),
+): string {
+  const settings = [
+    ...(schedule === null ? ["every: 1h"] : scheduleLines(schedule)),
+    ...(workspace === null ? [] : [workspaceLine(workspace)]),
+  ];
+  const text = `---\n${settings.join("\n")}\n---\n\nWhat a run of this routine does.\n`;
+  writtenSettings(text, schedule?.by ?? null, now);
+  return text;
+}
+
+/** A routine's schedule as ROUTINE.md takes it: every, such as 1d, or cron lines, with their tz and late; and a once routine's deadline. */
+export interface Schedule {
+  every: string | null;
+  cron: string[];
+  tz: string | null;
+  late: string | null;
+  /** A once routine's deadline, such as 2026-12-12 18:00, or null for a routine that goes on. */
+  by: string | null;
+}
+
+/** ROUTINE.md's lines of the schedule. Throws when it has none, and for a value that adds a line. */
+export function scheduleLines(given: Schedule): string[] {
+  for (const key of ["every", "tz", "late"] as const) {
+    const value = given[key];
+    if (value !== null && !SETTING_WORD.test(value))
+      throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
+  }
+  if (given.every === null && given.cron.length === 0 && given.by === null)
+    throw new Error("give a schedule: every, cron, or by");
+  // The cron lines and the deadline go in quotes.
+  return [
+    given.every && `every: ${given.every}`,
+    given.cron.length > 0 &&
+      `cron:\n${given.cron.map((l) => `  - ${JSON.stringify(l)}`).join("\n")}`,
+    given.tz && `tz: ${given.tz}`,
+    given.late && `late: ${given.late}`,
+    given.by && `once: true\nby: ${JSON.stringify(given.by)}`,
+  ].filter((line): line is string => typeof line === "string" && line !== "");
+}
+
+/**
+ * The settings of a ROUTINE.md that ama wrote. Throws what is wrong with a
+ * value, without the line of a file that nobody wrote, and for a deadline
+ * `by` that has passed at `now`.
+ */
+function writtenSettings(
+  text: string,
+  by: string | null,
+  now: number,
+): RoutineSettings {
+  let read: RoutineSettings;
+  try {
+    read = parseRoutine(text).settings;
+  } catch (err) {
+    throw new Error((err as Error).message.replace(/^line \d+: /, ""));
+  }
+  if (read.by !== null && read.by <= now)
+    throw new Error(`by has passed: ${by}`);
+  return read;
 }
 
 /** ROUTINE.md's line of the workspace `name` (D79), quoted as YAML needs. */
@@ -258,14 +370,7 @@ function yamlText(text: string): string {
 }
 
 /** What ama makes a routine from without a keeper (`ama routine create` with a schedule). */
-export interface FreshRoutine {
-  /** The schedule, as ROUTINE.md takes each: every, such as 1d, or cron lines, with their tz and late. */
-  every: string | null;
-  cron: string[];
-  tz: string | null;
-  late: string | null;
-  /** A once routine's deadline, such as 2026-12-12 18:00, or null for a routine that goes on. */
-  by: string | null;
+export interface FreshRoutine extends Schedule {
   /** What a run does: the file's instructions. */
   task: string;
   /** The workspace that groups it on the Ledger (D79), or null for none. */
@@ -282,7 +387,7 @@ export interface FreshRoutine {
 }
 
 /**
- * The ROUTINE.md of a routine without a watch script, whose every due time
+ * The ROUTINE.md of a routine without a trigger, whose every due time
  * wakes a run (scheduleEvent): the settings that a keeper would write, and
  * the task as the instructions. Throws what is wrong with a value, for a
  * deadline that has passed at `now`, and for a schedule that is due more
@@ -291,30 +396,15 @@ export interface FreshRoutine {
  */
 export function freshRoutineText(given: FreshRoutine, now: number): string {
   // Each of these is one word, so that none adds a line to the settings.
-  // The cron lines and the deadline go in quotes.
-  for (const key of [
-    "every",
-    "tz",
-    "late",
-    "profile",
-    "model",
-    "effort",
-  ] as const) {
+  for (const key of ["profile", "model", "effort"] as const) {
     const value = given[key];
     if (value !== null && !SETTING_WORD.test(value))
       throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
   }
   const task = given.task.trim();
   if (task === "") throw new Error("the task is empty");
-  if (given.every === null && given.cron.length === 0 && given.by === null)
-    throw new Error("give a schedule: every, cron, or by");
   const settings = [
-    given.every && `every: ${given.every}`,
-    given.cron.length > 0 &&
-      `cron:\n${given.cron.map((l) => `  - ${JSON.stringify(l)}`).join("\n")}`,
-    given.tz && `tz: ${given.tz}`,
-    given.late && `late: ${given.late}`,
-    given.by && `once: true\nby: ${JSON.stringify(given.by)}`,
+    ...scheduleLines(given),
     "run:",
     given.profile && `  profile: ${given.profile}`,
     given.model && `  model: ${given.model}`,
@@ -335,15 +425,7 @@ ${task}
 
 Tell Robert the result with \`ama routine tell\`, unless the lines above name another place for it.
 `;
-  let read: RoutineSettings;
-  try {
-    read = parseRoutine(text).settings;
-  } catch (err) {
-    // The line is one of a file that nobody wrote.
-    throw new Error((err as Error).message.replace(/^line \d+: /, ""));
-  }
-  if (read.by !== null && read.by <= now)
-    throw new Error(`by has passed: ${given.by}`);
+  const read = writtenSettings(text, given.by, now);
   const perDay = overDue(read, now);
   if (perDay !== null)
     throw new Error(
@@ -354,7 +436,7 @@ Tell Robert the result with \`ama routine tell\`, unless the lines above name an
 
 /**
  * How often a day the schedule is due at `now`, when that is above the
- * settings' runs a day, or else null. For a routine without a watch script
+ * settings' runs a day, or else null. For a routine without its trigger
  * each due time wakes a run, which is a model call, and past its runs a
  * day they would wait each day.
  */
@@ -412,27 +494,45 @@ export type ReadRoutine =
   | { settings: RoutineSettings; instructions: string; error: null }
   | { settings: null; instructions: string; error: string };
 
-/** The ROUTINE.md of a routine's working folder, as Robert or a run left it. */
+/**
+ * The ROUTINE.md of a routine's working folder, as Robert or a run left it,
+ * or the error of a folder with the trigger script's old name.
+ */
 export async function readRoutine(dir: string): Promise<ReadRoutine> {
   const text = await readFile(join(dir, ROUTINE_FILE), "utf8").catch(
     () => null,
   );
-  return routineOf(text);
+  return withOldTrigger(routineOf(text), existsSync(join(dir, OLD_TRIGGER)));
 }
 
-/** The ROUTINE.md of the repo's last commit: the one in effect (P27). */
+/**
+ * The ROUTINE.md of the repo's last commit: the one in effect (P27), or the
+ * error of a commit with the trigger script's old name.
+ */
 export async function readRoutineAtHead(
   repo: string,
   name: string,
   env: Env,
 ): Promise<ReadRoutine> {
-  return routineOf(await atHead(repo, `${name}/${ROUTINE_FILE}`, env));
+  const [text, old] = await Promise.all([
+    atHead(repo, `${name}/${ROUTINE_FILE}`, env),
+    filesAtHead(repo, name, [OLD_TRIGGER], env),
+  ]);
+  return withOldTrigger(routineOf(text), old.length > 0);
+}
+
+/** The routine as `read` has it, or broken when its folder has the trigger script's old name. */
+export function withOldTrigger(read: ReadRoutine, old: boolean): ReadRoutine {
+  return old && read.settings
+    ? { settings: null, instructions: "", error: OLD_TRIGGER_ERROR }
+    : read;
 }
 
 /**
  * Why the routine's ROUTINE.md in git's index, or in the index `own`
  * names, is not one that the tick would take once committed, or null: it
- * must be a file, not a link, and parse and name its limits (D27).
+ * must be a file, not a link, and parse and name its limits (D27), and the
+ * folder must not have the trigger script's old name.
  */
 export async function stagedRoutineError(
   repo: string,
@@ -455,8 +555,17 @@ export async function stagedRoutineError(
     !/^100(644|755) /.test(entry)
   )
     return `${ROUTINE_FILE} is no file`;
-  const read = routineOf(
-    await git(repo, ["show", `:${path}`], env, own).catch(() => null),
+  const old = await git(
+    repo,
+    ["ls-files", "-z", "--", `${name}/${OLD_TRIGGER}`],
+    env,
+    own,
+  );
+  const read = withOldTrigger(
+    routineOf(
+      await git(repo, ["show", `:${path}`], env, own).catch(() => null),
+    ),
+    old !== "",
   );
   if (!read.settings) return read.error;
   const missing = missingLimits(read.settings);
@@ -711,6 +820,29 @@ export function withRoutineChange(text: string, change: RoutineChange): string {
   };
   if (differs(others(text), others(result)))
     throw fail("it would change another setting");
+  return result;
+}
+
+/**
+ * ROUTINE.md's text without its section trigger: (D83), and every other
+ * line as it is. Throws when the text does not parse, or when the result
+ * would change another setting than the triage.
+ */
+export function withoutTrigger(text: string): string {
+  const before = parseRoutine(text).settings;
+  const lines = text.split("\n");
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  const yaml = withKey(lines.slice(1, end), ["trigger"], null);
+  const result = [lines[0], ...yaml, ...lines.slice(end)].join("\n");
+  const want = { ...before, gate: { ...before.gate, triage: null } };
+  let after: RoutineSettings | null = null;
+  try {
+    after = parseRoutine(result).settings;
+  } catch {}
+  if (!Bun.deepEquals(after, want))
+    throw new Error(
+      `ama cannot take the section trigger: out of ${ROUTINE_FILE}: take it out by hand, and commit it`,
+    );
   return result;
 }
 
@@ -1117,11 +1249,22 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else if (key === "gate") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);
-        else if (k === "triage") settings.gate.triage = triage(v, at);
+        else if (k === "triage")
+          throw new LineError(
+            at(key, k),
+            "gate.triage is trigger.triage since D83: move triage under a section trigger:",
+          );
+        else throw new LineError(at(key, k), `no setting gate.${k}: use batch`);
+      }
+    } else if (key === "trigger") {
+      // The trigger's triage (D83), which the gate asks between the
+      // script's rules and the batch, so the settings keep it in gate.
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        if (k === "triage") settings.gate.triage = triage(v, at);
         else
           throw new LineError(
             at(key, k),
-            `no setting gate.${k}: use triage or batch`,
+            `no setting trigger.${k}: use triage`,
           );
       }
     } else if (key === "run") {
@@ -1196,7 +1339,7 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, keep, or workspace`,
+        `no setting ${key}: use every, cron, late, tz, once, by, trigger, gate, run, may, tell, budget, keep, or workspace`,
       );
     }
   }
@@ -1227,20 +1370,20 @@ function readSettings(data: unknown, at: At): RoutineSettings {
   return settings;
 
   function triage(v: unknown, at: At): { ask: string; wakeOn: string[] } {
-    const t = map(v, () => at("gate", "triage"));
-    const line = at("gate", "triage");
+    const t = map(v, () => at("trigger", "triage"));
+    const line = at("trigger", "triage");
     for (const k of Object.keys(t)) {
       if (k !== "ask" && k !== "wake-on")
         throw new LineError(
-          at("gate", "triage", k),
-          `no setting gate.triage.${k}: use ask or wake-on`,
+          at("trigger", "triage", k),
+          `no setting trigger.triage.${k}: use ask or wake-on`,
         );
     }
     if (typeof t.ask !== "string" || !t.ask.trim())
       throw new LineError(line, "the triage needs ask: its question");
     const wakeOn = texts(
       t["wake-on"],
-      at("gate", "triage", "wake-on"),
+      at("trigger", "triage", "wake-on"),
       "wake-on",
     );
     if (wakeOn.length === 0)
@@ -1251,7 +1394,7 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     // The triage answers "none" for an event that fits no label (P24).
     if (wakeOn.includes("none"))
       throw new LineError(
-        at("gate", "triage", "wake-on"),
+        at("trigger", "triage", "wake-on"),
         'wake-on cannot hold "none", the answer for an event that fits no label',
       );
     return { ask: t.ask.trim(), wakeOn };

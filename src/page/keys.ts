@@ -197,6 +197,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 export type SharedCommand =
   | "help"
   | typeof SUB_AGENTS.name
+  | typeof SET_STALE_AGE.name
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
   | Commands<[typeof EDITING]>
@@ -344,11 +345,6 @@ export const EVERYWHERE = {
     {
       name: "edit-snippet",
       label: "Edit snippet in $EDITOR",
-      keys: [],
-    },
-    {
-      name: "set-stale-age",
-      label: "Set stale age (overrides config)",
       keys: [],
     },
     {
@@ -515,9 +511,11 @@ export const WINDOWS = {
     },
     {
       name: "kill-buffer",
-      label: "Close current buffer",
+      label: "Close current buffer, or Clippy in its box",
       keys: ["C-x k"],
     },
+    { name: "agent-start-meta", label: "Start meta agent", keys: [] },
+    { name: "agent-start-scratch", label: "Start scratch agent", keys: [] },
     {
       name: "winner-undo",
       label: "Undo window layout change",
@@ -957,6 +955,17 @@ export const MOVE_AGENT = {
   keys: [],
 } as const;
 
+/**
+ * Lists the agent's models, efforts, and other profiles in the palette. The
+ * conversation page binds it in the list and in the panel, where only C-c m
+ * runs it, as C-c f runs new-branch.
+ */
+const MODEL = {
+  name: "model",
+  label: "Switch agent model, effort, or harness",
+  keys: ["m", "C-c m"],
+} as const;
+
 /** Switch a runner's agent to another permission mode, in the palette. */
 export const PERMISSION_MODE = {
   name: "permission-mode",
@@ -973,6 +982,16 @@ export const SUB_AGENTS = {
   name: "sub-agents",
   label: "Toggle sub-agents visibility",
   keys: ["t a"],
+} as const;
+
+/**
+ * The stale age dialog, which overrides config.yaml's stale-days. The overview
+ * binds it, since only the overview hides stale agents, and keyboard.ts runs it.
+ */
+export const SET_STALE_AGE = {
+  name: "set-stale-age",
+  label: "Set stale age (overrides config)",
+  keys: ["t S"],
 } as const;
 
 /**
@@ -1694,6 +1713,7 @@ export const OVERVIEW = [
         label: "Toggle hiding stale agents",
         keys: ["t s"],
       },
+      SET_STALE_AGE,
       SUB_AGENTS,
       { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
       { name: "show-cache", label: "Show cache", keys: ["t C"] },
@@ -1763,8 +1783,9 @@ export const OVERVIEW = [
 ] as const satisfies Table;
 
 /**
- * The editing commands whose keys also apply in the conversation page's
- * list, where they act on the cursor in a block's text (point.ts). C-x C-x
+ * The editing commands whose keys also apply in the lists of the
+ * conversation page, the notes page, and the search page, where they act on
+ * the cursor in the text (point.ts). C-x C-x
  * and C-x h need no place here: a C-x sequence applies everywhere.
  */
 const POINT: readonly string[] = [
@@ -2055,9 +2076,9 @@ const PROMPT_MOVES = [
 const ISEARCH: readonly string[] = ["isearch-forward", "isearch-backward"];
 
 /**
- * Avy (avy-ui.ts), on the conversation page, the notes page, and the log: a
- * jump to text on screen, in the blocks, the notes, the log's rows, and the
- * text fields.
+ * Avy (avy-ui.ts), on the conversation page, the notes page, the search
+ * page, and the log: a jump to text on screen, in the blocks, the notes,
+ * the search's lines, the log's rows, and the text fields.
  */
 const AVY = {
   title: "Avy: jump to text on screen, in the text and the text fields",
@@ -2478,11 +2499,7 @@ export const CONVERSATION = [
     title: "The agent",
     context: "list",
     commands: [
-      {
-        name: "model",
-        label: "Switch agent model, effort, or harness",
-        keys: ["m"],
-      },
+      MODEL,
       {
         name: "refresh-summary",
         label: "Force-refresh conversation summary",
@@ -2606,6 +2623,7 @@ export const CONVERSATION = [
       CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
+      MODEL,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
       ...MARGIN_NOTES,
@@ -3047,6 +3065,16 @@ export const ROUTINES = [
         keys: ["t l"],
       },
       {
+        name: "toggle-trigger",
+        label: "Toggle routine's trigger on or off",
+        keys: ["t r"],
+      },
+      {
+        name: "change-trigger",
+        label: "Add routine's trigger, or turn it off or on, or remove it",
+        keys: [],
+      },
+      {
         name: "pick-approver",
         label: "Pick routine's own approver of script changes",
         keys: [],
@@ -3203,7 +3231,8 @@ export const ROUTINES_TIMELINE = [
       { name: "jump-now", label: "Center timeline on now", keys: ["."] },
       {
         name: "cycle-watch",
-        label: "Cycle watch & gate layer (all, filtered, off)",
+        label:
+          "Cycle the layer of checks that woke no run (all, filtered, off)",
         keys: ["w"],
       },
       {
@@ -3351,6 +3380,68 @@ export const ROUTINES_LOG = [
 ] as const satisfies Table;
 
 /**
+ * The bindings of the routine editor (routines-editor.ts, ROUTINES.org,
+ * D85) at /routines/new and /routines/<machine>/<name>/edit. Its first
+ * section holds in the whole buffer, also in its fields and in the task's
+ * text editor. The page names that editor as its block editor
+ * (KeyPage.editor), so the writing keys work there as in a note's edit.
+ */
+export const ROUTINE_EDITOR = [
+  {
+    title: "In the whole editor, also in its fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "commit-routine",
+        label: "Start the routine, or save the changes",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "drop-routine",
+        label: "Discard the draft or unsaved changes",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "toggle-yaml",
+        label: "Toggle Form / Preview YAML",
+        keys: ["C-c v"],
+      },
+    ],
+  },
+  {
+    title: "Writing the task",
+    context: "writing",
+    commands: [
+      NEWLINE,
+      COMPLETE_WORD,
+      ...COPILOT,
+      INSERT_SNIPPET,
+      INSERT_DATE,
+      INSERT_NOTE_LINKS,
+      ...INDENT,
+    ],
+  },
+  MULTIPLE_CURSORS,
+  LINES,
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      {
+        name: "quit",
+        label: "Back to the routine or the Ledger (unsaved edits stay)",
+        keys: ["q", "C-x C-j"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The search page's bindings (search.ts). See BRIEF.org, "Keyboard". The
  * moves take the overview's names, so they are Moves too. The selected item
  * is a line: a session's heading, a match, or an outside session's resume
@@ -3361,12 +3452,9 @@ export const SEARCH = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Select next line", keys: ["n", "C-n", "↓"] },
-      {
-        name: "previous-row",
-        label: "Select previous line",
-        keys: ["p", "C-p", "↑"],
-      },
+      // C-n, C-p, and the arrows move the cursor in the lines' text.
+      { name: "next-row", label: "Select next line", keys: ["n"] },
+      { name: "previous-row", label: "Select previous line", keys: ["p"] },
       {
         name: "next-group",
         label: "Select next session",
@@ -3382,8 +3470,8 @@ export const SEARCH = [
         label: "Jump to enclosing session header",
         keys: ["u"],
       },
-      { name: "first-row", label: "Jump to first line", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Jump to last line", keys: ["M->", "End"] },
+      { name: "first-row", label: "Jump to first line", keys: ["M-<"] },
+      { name: "last-row", label: "Jump to last line", keys: ["M->"] },
       // As on the quota page, these scroll the page and leave the selection.
       {
         name: "page-down",
@@ -3397,7 +3485,7 @@ export const SEARCH = [
       },
       {
         name: "recenter",
-        label: "Recenter selected line (center, top, bottom)",
+        label: "Recenter cursor line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -3452,7 +3540,13 @@ export const SEARCH = [
     context: "list",
     commands: [
       { name: "reload", label: "Rerun search", keys: ["g"] },
-      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
+      // C-s searches the lines' text, as in a conversation's blocks.
+      { name: "search", label: "Focus search field", keys: ["/"] },
+      {
+        name: "export-results",
+        label: "Export sessions as a grep buffer into $EDITOR",
+        keys: ["E"],
+      },
       {
         name: "toggle-regex",
         label: "Toggle regex matching",
@@ -3475,6 +3569,19 @@ export const SEARCH = [
       },
     ],
   },
+  {
+    title:
+      "The cursor in the selected line's text (also the arrows, Home, and End)",
+    context: "list",
+    // A line is one paragraph, and C-↓ and C-↑ go from session to session.
+    commands: EDITING.commands.filter(
+      (c) =>
+        POINT.includes(c.name) &&
+        c.name !== "forward-paragraph" &&
+        c.name !== "backward-paragraph",
+    ),
+  },
+  AVY,
   {
     title: "The search, also in the query field",
     context: "everywhere",
@@ -4313,50 +4420,6 @@ export const PALETTE = [
   },
 ] as const satisfies Table;
 
-/**
- * The keys of the question box that starts and changes a routine
- * (routine-ask.ts), the same on every page. Like the palette's, they apply
- * in its text field, so none may type a character. A key that the box
- * leaves goes to its field, as S-RET's new line in the task does.
- */
-export const ROUTINE_ASK = [
-  {
-    title: "In a routine's questions",
-    context: "everywhere",
-    commands: [
-      { name: "next-choice", label: "Select next answer", keys: ["↓", "C-n"] },
-      {
-        name: "previous-choice",
-        label: "Select previous answer",
-        keys: ["↑", "C-p"],
-      },
-      { name: "take-choice", label: "Take the answer", keys: ["RET"] },
-      {
-        name: "edit-choice",
-        label: "Edit the answer (the schedule in segments)",
-        keys: ["TAB"],
-      },
-      { name: "previous-step", label: "Previous question", keys: ["M-p"] },
-      { name: "next-step", label: "Next question", keys: ["M-n"] },
-      {
-        name: "commit-answers",
-        label: "Start the routine, or save the changes",
-        keys: ["C-c C-c"],
-      },
-      {
-        name: "drop-answers",
-        label: "Drop the answers or the changes",
-        keys: ["C-c C-k"],
-      },
-      {
-        name: "leave-ask",
-        label: "Close the editor, or leave (the answers stay)",
-        keys: ["C-g", "ESC"],
-      },
-    ],
-  },
-] as const satisfies Table;
-
 // ---------------------------------------------------------------------------
 // Configured keys. config.yaml's keys section rebinds each page's commands,
 // and the palette's, by name. src/server/config.ts checks it with these
@@ -4372,6 +4435,7 @@ export const TABLES = {
   routines: ROUTINES,
   "routines-log": ROUTINES_LOG,
   "routines-timeline": ROUTINES_TIMELINE,
+  "routine-editor": ROUTINE_EDITOR,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,

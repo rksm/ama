@@ -225,9 +225,9 @@ test("renders past runs, non-run watch activations, status bands, and future tri
   await until(`document.querySelector("${TL} #z-24h.on")`);
 
   // Cycle watch layer (w): all -> filtered -> off -> all
-  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: all");
+  expect(await text(`${TL} #watch-lbl`)).toBe("Checks: all");
   await press("w");
-  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: filtered");
+  expect(await text(`${TL} #watch-lbl`)).toBe("Checks: filtered");
   expect(
     await js<number>(`document.querySelectorAll("${TL} .mk-cluster").length`),
   ).toBe(0);
@@ -236,13 +236,13 @@ test("renders past runs, non-run watch activations, status bands, and future tri
   ).toBeGreaterThan(0);
 
   await press("w");
-  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: off");
+  expect(await text(`${TL} #watch-lbl`)).toBe("Checks: off");
   expect(
     await js<number>(`document.querySelectorAll("${TL} .mk-filtered").length`),
   ).toBe(0);
 
   await press("w");
-  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: all");
+  expect(await text(`${TL} #watch-lbl`)).toBe("Checks: all");
 
   // Toggle future layer (u)
   await press("u");
@@ -471,7 +471,7 @@ test("initial lane selection, kbd hints, double-click on run, drag-to-pan releas
   expect(
     await js<boolean>(`Boolean(document.querySelector("${TL} #z-6h.on"))`),
   ).toBe(true);
-  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: filtered");
+  expect(await text(`${TL} #watch-lbl`)).toBe("Checks: filtered");
   expect(await text(`${TL} #range-summary`)).toBe(savedRange);
   expect(
     await js<string>(

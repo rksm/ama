@@ -95,7 +95,6 @@ import {
   post,
   postJson,
 } from "./agent-panel.ts";
-import { agentStartEntries } from "./agent-starts.ts";
 import { agentEntry, line } from "./buffer-menu.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
@@ -360,6 +359,45 @@ function legacyMemory(): Memory {
   } catch {
     return {};
   }
+}
+
+/**
+ * Whether an agent is a routine's run that waits for Robert or that the
+ * overview hides (ROUTINES.org, D39). A run waits on its question, or after
+ * its verdict needs-you until it works again. A run is an agent whose record
+ * names its routine. A run that the routines lack, as before their first
+ * read, shows as any agent does.
+ */
+function runMark(
+  target: TargetInfo,
+  agent: AgentView,
+): "waits" | "hides" | null {
+  const link = agent.record.runner.routine;
+  if (!link) return null;
+  // The harness's state, which no status set by hand overrides.
+  const { status } = agent.record;
+  if (status === "blocked") return "waits";
+  const found = runOf(store.routines, target.label, link);
+  if (!found) return null;
+  return status !== "working" && found.run.verdict === "needs-you"
+    ? "waits"
+    : "hides";
+}
+
+/**
+ * The agents that the overview at `address` lists: those that pass the
+ * filters of its query, which the view writes at each render (save). The
+ * frame counts them in the tab's marks (frame.ts, sendMarks), also while the
+ * tab is hidden and its views do not render. The agent that a view keeps
+ * after a conversation page (kept) is not among them.
+ * lessismore: the filters "hide stale" and "warm cache" change with the time
+ * alone, and the marks follow only at the store's next change. Revisit when
+ * a tab's mark lags behind its overview.
+ */
+export function overviewRows(address: string): Row[] {
+  const query = new URL(address, location.href).searchParams;
+  const { filters } = parseFilters(query);
+  return buildView(storeState(), filters, Date.now(), undefined, runMark).shown;
 }
 
 /** What a reload keeps of a view: the agent whose panel is open. */
@@ -1266,29 +1304,6 @@ export function openOverview(
     /** A segment that opens a menu, with `data-ctl` naming it across renders. */
     function menuSegment(ctl: string, content: string, title: string): string {
       return `<button type="button" class="segment" data-ctl="${ctl}" aria-haspopup="menu" aria-expanded="false" title="${esc(title)}">${content} <span class="drop">▾</span></button>`;
-    }
-
-    /**
-     * Whether an agent is a routine's run that waits for Robert or that the
-     * overview hides (ROUTINES.org, D39). A run waits on its question, or
-     * after its verdict needs-you until it works again. A run is an agent
-     * whose record names its routine. A run that the routines lack, as
-     * before their first read, shows as any agent does.
-     */
-    function runMark(
-      target: TargetInfo,
-      agent: AgentView,
-    ): "waits" | "hides" | null {
-      const link = agent.record.runner.routine;
-      if (!link) return null;
-      // The harness's state, which no status set by hand overrides.
-      const { status } = agent.record;
-      if (status === "blocked") return "waits";
-      const found = runOf(store.routines, target.label, link);
-      if (!found) return null;
-      return status !== "working" && found.run.verdict === "needs-you"
-        ? "waits"
-        : "hides";
     }
 
     /** The mode line's segment of the routines: what waits for Robert and what is new. It opens the Routines page. */
@@ -4332,7 +4347,6 @@ export function openOverview(
           run: unsilenceAll,
         });
       entries.push(
-        ...agentStartEntries(root, notice, signal),
         {
           label: "agent-resume-by-id",
           doc: "Resume session by ID",

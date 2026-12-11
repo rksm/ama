@@ -15,6 +15,7 @@ import {
   OUTLINE,
   OVERVIEW,
   QUOTA,
+  ROUTINE_EDITOR,
   ROUTINES,
   ROUTINES_LOG,
   ROUTINES_TIMELINE,
@@ -104,6 +105,7 @@ export type PageTableName =
   | "routines"
   | "routines-log"
   | "routines-timeline"
+  | "routine-editor"
   | "search"
   | "notes"
   | "status"
@@ -129,6 +131,7 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   routines: "Routines",
   "routines-log": "Routines",
   "routines-timeline": "Routines",
+  "routine-editor": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -222,6 +225,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
 
   // Agents
   "new-agent": { mx: "agent-new", section: "Agents" },
+  "agent-start-meta": { mx: "agent-start-meta", section: "Agents" },
+  "agent-start-scratch": { mx: "agent-start-scratch", section: "Agents" },
   close: { mx: "agent-close", section: "Agents" },
   "close-and-cleanup": { mx: "agent-close-and-cleanup", section: "Agents" },
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },
@@ -695,6 +700,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "run-routine": { mx: "routine-run-now", section: "Routines" },
   "toggle-trial": { mx: "routine-toggle-trial", section: "Routines" },
   "toggle-limits": { mx: "routine-toggle-limits", section: "Routines" },
+  "toggle-trigger": { mx: "routine-toggle-trigger", section: "Routines" },
+  "change-trigger": { mx: "routine-trigger", section: "Routines" },
   "pick-approver": { mx: "routine-pick-approver", section: "Routines" },
   "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
   "tidy-memory": { mx: "routine-tidy-now", section: "Routines" },
@@ -757,6 +764,9 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "routine-toggle-event-lines",
     section: "Routines",
   },
+  "commit-routine": { mx: "routine-editor-commit", section: "Routines" },
+  "drop-routine": { mx: "routine-editor-discard", section: "Routines" },
+  "toggle-yaml": { mx: "routine-editor-toggle-yaml", section: "Routines" },
   "view-overview": { mx: "routine-section-setup", section: "Routines" },
   "view-runs": { mx: "routine-section-runs", section: "Routines" },
   "view-events": { mx: "routine-section-events", section: "Routines" },
@@ -772,6 +782,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "cycle-case": { mx: "search-cycle-case", section: "Search" },
   "cycle-state": { mx: "search-cycle-state", section: "Search" },
   "reset-search": { mx: "search-reset", section: "Search" },
+  "export-results": { mx: "search-export", section: "Search" },
 
   // Status & Logs
   "open-log": { mx: "status-open-log", section: "Status & Logs" },
@@ -950,6 +961,9 @@ const PAGE_OVERRIDES: Partial<
   "routines-timeline": {
     quit: { mx: "routine-quit", section: "Routines" },
   },
+  "routine-editor": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },
@@ -982,6 +996,7 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [ROUTINES, "routines"],
   [ROUTINES_LOG, "routines-log"],
   [ROUTINES_TIMELINE, "routines-timeline"],
+  [ROUTINE_EDITOR, "routine-editor"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],

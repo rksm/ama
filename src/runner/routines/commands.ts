@@ -78,11 +78,13 @@ import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
   atHead,
   ensureRepo,
+  filesAtHead,
   freshRoutineText,
   LISTEN,
   type MayCommand,
   MEMORY,
   mayCommands,
+  OLD_TRIGGER,
   overDue,
   parseRoutine,
   parseSandbox,
@@ -96,16 +98,27 @@ import {
   routineWorkspace,
   SANDBOX_FILE,
   stagedRoutineError,
-  WATCH,
+  TRIGGER,
+  triggerAtHead,
   withMayCommands,
+  withOldTrigger,
+  withoutTrigger,
   withRoutineChange,
   withSandboxSettings,
 } from "./files.ts";
 import { afterPause, firstCheck } from "./gate.ts";
-import { commitDiff, commitStaged, commitTexts, git, withRepo } from "./git.ts";
+import {
+  commitDiff,
+  commitStaged,
+  commitTexts,
+  git,
+  uncommitted,
+  withRepo,
+} from "./git.ts";
 import {
   type AgentChoice,
   createWithKeeper,
+  type KeeperStart,
   makeRoutine,
   talkToKeeper,
 } from "./keeper.ts";
@@ -187,24 +200,32 @@ import {
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
-  ama routine create NAME [--task TEXT] [--no-sandbox] [--profile P]
-                     [--model M] [--effort E] [--workspace W]
+  ama routine create NAME [--task TEXT] [--trigger HINT] [--no-sandbox]
+                     [--profile P] [--model M] [--effort E] [--workspace W]
                      [--format json]
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
       routine with Robert (ama skill keeper). Its first prompt holds TEXT,
-      what the routine should do. With --no-sandbox, it commits the
-      routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper runs
-      on the profile P, by default claude.
+      what the routine should do, and HINT, what its trigger should watch.
+      With --no-sandbox, it commits the routine's entry "sandbox: off" in
+      SANDBOX.yaml first. The keeper runs on the profile P, by default
+      claude.
+  ama routine create NAME --task TEXT --trigger HINT
+                     (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
+                     [--by DATE-TIME] [--no-sandbox] [--profile P]
+                     [--model M] [--effort E] [--workspace W] [--format json]
+      As the first form, with the schedule written into ROUTINE.md as how
+      often the trigger looks (D83): the routine stays off, and the keeper
+      builds its trigger and proposes its limits.
   ama routine create NAME --task TEXT
                      (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
                      [--by DATE-TIME] [--domains D,D...] [--no-sandbox]
                      [--no-trial] [--profile P] [--model M] [--effort E]
                      [--runs-per-day N] [--dollars-per-week N]
                      [--dollars-per-run N] [--max-minutes N] [--format json]
-      With a schedule, makes the routine without a keeper, and turns it
-      on: a routine without a watch script, whose every due time wakes a
-      run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
+      With a schedule and without --trigger, makes the routine without a
+      keeper, and turns it on: a routine without a trigger, whose every due
+      time wakes a run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
       --cron "0 7 * * 1-5", once per cron line, with --tz Europe/Berlin
       for another zone than the machine's and --late 2h for a missed time
       that may still run. --by "2026-12-12 18:00" makes a once routine,
@@ -228,12 +249,17 @@ export const USAGE = `Usage:
       Either form takes --workspace W, which writes the line "workspace: W"
       into ROUTINE.md: the Ledger groups the routines by it (D79).
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
-                     [--format json] [LINE...]
+                     [--format json] [LINE... | --add-trigger]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
       with LINE. A missing keeper starts, and without LINE gets its first
       prompt, as from create. It refuses while a run is open. While the
-      keeper is open, the routine starts no run by itself, and tells
-      Robert so.
+      folder has changes that are not committed, the routine starts no run
+      by itself, and tells Robert so.
+      With --add-trigger, it reads from stdin what a new trigger should
+      watch, turns the routine's trigger off, so that the routine runs on
+      its schedule and what the keeper commits of the trigger rests, and
+      prompts the keeper to build it (D83). It refuses a routine that has a
+      trigger.
   ama routine list [--json [--removed]]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
@@ -283,7 +309,7 @@ export const USAGE = `Usage:
       The target's side of a move, which the dashboard runs, with the
       bundle of move-out on stdin: refuses a name that is taken, and a
       routine that this machine cannot run, such as a missing profile or
-      bot, or a watch script that fails here, which runs once on a copy.
+      bot, or a trigger script that fails here, which runs once on a copy.
       Then commits the folder with its SANDBOX.yaml entry and writes ama's
       record. Exits with 2 when it wrote nothing of the move, after a
       refusal or a usage error, so the source may keep the routine; after
@@ -302,12 +328,12 @@ export const USAGE = `Usage:
       folder, at most about 64 kB.
   ama routine silent NAME [--until TIME]
       Silences the routine, for good or until TIME, in ms since 1970 or as a
-      date. Watch scripts and listeners keep running (with AMA_ROUTINE_SILENT=1)
+      date. Trigger scripts and listeners keep running (with AMA_ROUTINE_SILENT=1)
       and keep events, but no triage, run, or external notification happens. An
       open run is left to finish.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
-      date. Stops any open run and listener immediately, runs no watch scripts,
+      date. Stops any open run and listener immediately, runs no trigger scripts,
       and sends no notifications until resumed.
   ama routine resume NAME [--skip]
       Turns a routine on, on trial, or resumes a silent or paused one. With
@@ -323,6 +349,19 @@ export const USAGE = `Usage:
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
       quiet runs show in the log book too.
+  ama routine trigger NAME on|off|remove [--runs-per-day N]
+      Switches the trigger of a routine that is on, or removes it (D83): its
+      trigger script, its listener, and its triage. While it is off, the
+      tick runs no trigger script, so each due time wakes a run; it stops
+      the listener and starts none, asks no triage, and leaves the inbox
+      alone. Turned on again, what the script finds and what the inbox
+      holds go through the gate as usual. remove deletes trigger, listen,
+      and the section trigger: of ROUTINE.md in one commit, which the log
+      book shows with its undo, stops the listener, and refuses as remove
+      does. off and remove refuse a routine without every, cron, or by,
+      and a schedule that is due more often than its runs a day, since
+      each due time then wakes a run; --runs-per-day N sets the runs a day
+      in the same act. A run cannot switch or remove its trigger.
   ama routine limits NAME soft|hard
       Switches the limits between runs of a routine that is on. Hard, as a
       new routine starts, holds it once it reached its runs per day, its
@@ -372,7 +411,7 @@ export const USAGE = `Usage:
       Prints the routine's log book, newest last.
   ama routine event NAME
       Puts the JSON lines on stdin into the routine's inbox, each as it
-      comes, as the watch script prints them: one object per line, each
+      comes, as the trigger script prints them: one object per line, each
       with an id. It refuses another line, and exits with 1 then. The next
       tick takes them through the gate.
   ama routine webhook --port PORT
@@ -416,17 +455,19 @@ export const USAGE = `Usage:
       (the hosts that its sandboxed runs reach), and workspace (a name, or
       null to take the line out). It changes only the lines
       of these in ROUTINE.md and in the routine's entry of SANDBOX.yaml,
-      commits them, and writes the change into the log book. It refuses a
-      schedule that is due more often than a routine without a watch
-      script may run, a sandboxed routine on another harness than Claude
-      Code, and a file whose settings are not written as a block. The
-      change holds from the next check and run on (P27).
+      commits them, and writes the change into the log book. It keeps the
+      lines of the other settings, such as trigger: and gate:. It refuses a
+      schedule that is due more often than a routine without its trigger,
+      or with its trigger off, may run, a sandboxed routine on another
+      harness than Claude Code, and a file whose settings are not written
+      as a block. The change holds from the next check and run on (P27).
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
       the funnel, the events that would wake a run, the test events that
       the gate gets wrong, and the cost per week. It starts no run and
-      changes no record. It runs the working folder's watch script.
+      changes no record. It runs the working folder's trigger script, also
+      while the routine's trigger is off.
   ama routine correct NAME RUN [--to run|keeper|new] [--profile P]
                       [--model M] [--effort E] [--format json] LINE...
       Sends Robert's correction LINE of the run RUN: by default to the run,
@@ -444,7 +485,7 @@ export const USAGE = `Usage:
       Does what is due for each routine that is on, and for each agent's
       wait (ama wait --help), and ends. A timer runs it each minute, with
       --waits-only on a machine whose routines are off. It reads ROUTINE.md and SANDBOX.yaml of the last
-      commit, and runs watch and listen from a copy of that commit's
+      commit, and runs trigger and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
       It prints a routine's problem when it starts and when it ends, and
@@ -453,7 +494,8 @@ export const USAGE = `Usage:
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
-      With --file, the line is the text of FILE, as for tell.
+      With --file, the line is the text of FILE, and words are for one
+      short plain line, as for tell.
   ama routine once KEY -- COMMAND...
       For a run only: runs COMMAND once per KEY and routine, an outside
       action such as a sent mail (P8). It writes the intent first and the
@@ -463,7 +505,7 @@ export const USAGE = `Usage:
       run ends as unknown, so that Robert checks it.
   ama routine change FILE NEW-FILE --reason TEXT
       For a run only: asks to change the script FILE of its folder, such as
-      watch, to the text of NEW-FILE, at most about 60 kB. After the run's
+      trigger, to the text of NEW-FILE, at most about 60 kB. After the run's
       end, the routine's approver puts it in place, or it waits for
       Robert (P21, P25).
   ama routine apply NAME ID [--json]
@@ -480,9 +522,10 @@ export const USAGE = `Usage:
       1 to 100 letters, digits, and . _ : -, with a letter or digit first,
       as once's KEY. The tick sends it within a minute. With --file, the
       text is that of FILE, a file in notes/ of the run's folder, which the
-      command removes once it took it. Words are for one short plain line:
-      Claude Code asks before a command whose quoted text has a line that
-      starts with #.
+      command removes once it took it. Words are for one short plain line,
+      of letters, digits, spaces, and . , : - only: the shell splits or
+      expands other words, and a run on Claude Code then gets the command
+      declined.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -538,6 +581,8 @@ const OPTIONS = {
   undo: { type: "boolean" },
   "waits-only": { type: "boolean" },
   manual: { type: "boolean" },
+  trigger: { type: "string" },
+  "add-trigger": { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -610,6 +655,7 @@ const COMMANDS: Record<string, Command> = {
     const sandbox = !given["no-sandbox"];
     const text = (v: unknown) => (typeof v === "string" ? v : null);
     const task = text(given.task)?.trim() || null;
+    const trigger = text(given.trigger)?.trim() || null;
     const workspace = text(given.workspace);
     if (workspace !== null) {
       const problem = workspaceProblem(workspace);
@@ -636,23 +682,33 @@ const COMMANDS: Record<string, Command> = {
           throw new UsageError(
             `--${flag} is for a routine with a schedule: give --every, --cron, or --by`,
           );
-      const keeper = await createWithKeeper(
-        ctx,
-        sandbox,
-        keeperChoice(given, m.env),
+      return createKept(m, name, sandbox, given, named, {
         task,
-        named,
-      );
-      if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
-      else
-        console.log(
-          `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
-        );
-      return 0;
+        trigger,
+        schedule: null,
+      });
     }
-    // With a schedule: no keeper. ama writes what a keeper would.
     if (task === null)
       throw new UsageError("a schedule needs --task: what a run does");
+    // With a trigger, the schedule says how often it looks (D83), and the
+    // keeper builds it and proposes the rest.
+    if (trigger !== null) {
+      for (const flag of [
+        "domains",
+        "no-trial",
+        ...Object.keys(ROUTINE_LIMITS),
+      ])
+        if (given[flag] !== undefined)
+          throw new UsageError(
+            `--${flag} is for a routine that ama makes without a keeper: with --trigger, the keeper proposes it`,
+          );
+      return createKept(m, name, sandbox, given, named, {
+        task,
+        trigger,
+        schedule,
+      });
+    }
+    // With a schedule: no keeper. ama writes what a keeper would.
     // lessismore: plain host names only, since a "*" is a glob to the shell
     // of a machine over SSH. Revisit when a routine needs a wildcard, which
     // SANDBOX.yaml takes by hand.
@@ -718,22 +774,57 @@ const COMMANDS: Record<string, Command> = {
     await oneName(m, [name]);
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
-    const text = words.join(" ").trim() || null;
+    // The hint is no word for a machine's shell, so it comes on stdin.
+    const hint = values["add-trigger"] ? (await Bun.stdin.text()).trim() : null;
+    if (hint !== null && (hint === "" || words.length > 0))
+      throw new UsageError(
+        "--add-trigger reads what the trigger should watch from stdin, and takes no LINE",
+      );
+    const text =
+      hint === null
+        ? words.join(" ").trim() || null
+        : addTriggerPrompt(name, hint);
     // A keeper that edits while a run is open would hand its changes to
     // that run (commitRun); the lock keeps a run from starting meanwhile.
     // It also holds the tick, which takes routines one at a time, while the
     // keeper's program starts, up to two minutes.
     const keeper = await withLock(ctx.state, async () => {
-      const open = (await readRoutineRecord(ctx.state))?.openRun ?? null;
+      const record = await readRoutineRecord(ctx.state);
+      const open = record?.openRun ?? null;
       if (open !== null)
         throw new Error(
           `run ${open} of ${name} is open: talk to the keeper after its end`,
         );
+      if (hint !== null) {
+        const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+        if (await triggerAtHead(m.repo, name, settings, m.env))
+          throw new Error(
+            `${name} has a trigger: talk to its keeper to change it, or remove it first with ama routine trigger ${name} remove`,
+          );
+        // What the keeper commits of the trigger rests until Robert's word.
+        // A routine that is off runs nothing anyway.
+        if (record && !record.triggerOff) {
+          const now = Date.now();
+          await writeRoutineRecord(ctx.state, {
+            ...record,
+            triggerOff: { since: now },
+          });
+          await addLog(ctx.state, [
+            {
+              at: now,
+              routine: name,
+              kind: "you",
+              action: "trigger-off",
+              text: "Turned the trigger off while the keeper builds it: the routine runs on its schedule meanwhile.",
+            },
+          ]);
+        }
+      }
       const id = await talkToKeeper(ctx, text, keeperChoice(values, m.env));
       // A routine that Robert made without a keeper has one from now on.
-      const record = await readRoutineRecord(ctx.state);
-      if (record && record.keeper !== id)
-        await writeRoutineRecord(ctx.state, { ...record, keeper: id });
+      const after = await readRoutineRecord(ctx.state);
+      if (after && after.keeper !== id)
+        await writeRoutineRecord(ctx.state, { ...after, keeper: id });
       return id;
     });
     console.log(
@@ -972,7 +1063,7 @@ const COMMANDS: Record<string, Command> = {
         record.openRun !== null
           ? ` (run ${record.openRun} is still running and will finish)`
           : "";
-      return `Silenced ${span} (watching only, no runs or alerts)${running}.`;
+      return `Silenced ${span} (checking only, no runs or alerts)${running}.`;
     });
   },
 
@@ -1094,6 +1185,55 @@ const COMMANDS: Record<string, Command> = {
       return mode === "on"
         ? "On trial: quiet runs show in the log book too."
         : "Off trial.";
+    });
+  },
+
+  async trigger(m, values, positionals, env) {
+    const [given, act, ...extra] = positionals;
+    if (act !== "on" && act !== "off" && act !== "remove")
+      throw new UsageError("give on, off, or remove after the routine's name");
+    const name = await oneName(m, [given ?? "", ...extra]);
+    const flag = values["runs-per-day"];
+    const runsPerDay = flag === undefined ? null : Number(flag);
+    if (
+      runsPerDay !== null &&
+      !(Number.isInteger(runsPerDay) && runsPerDay > 0)
+    )
+      throw new UsageError(
+        `--runs-per-day must be a whole number above 0, not ${flag}`,
+      );
+    if (runsPerDay !== null && act === "on")
+      throw new UsageError("--runs-per-day goes with off or remove");
+    // Without its trigger each due time wakes a run: Robert's to decide.
+    refuseRun(env, "switch or remove its routine's trigger");
+    if (act === "remove") {
+      console.log(`${name}: ${await removeTrigger(m, name, runsPerDay)}`);
+      return 0;
+    }
+    return change(m, name, `trigger-${act}`, async (record, now) => {
+      if (act === "on") {
+        record.triggerOff = null;
+        return "Turned the trigger on: the next due time runs its script, the listener starts, and what they find goes through the gate.";
+      }
+      const { settings, error } = await readRoutineAtHead(m.repo, name, m.env);
+      if (!settings)
+        throw new Error(`${name} does not turn its trigger off: ${error}`);
+      if (!(await triggerAtHead(m.repo, name, settings, m.env)))
+        throw new Error(`${name} has no trigger`);
+      const refused = withoutTriggerRefusal(name, settings, runsPerDay, now);
+      if (refused) throw new Error(refused);
+      const set =
+        runsPerDay !== null && runsPerDay !== settings.budget.runsPerDay;
+      if (set)
+        await changeSettings(
+          m,
+          name,
+          { limits: { "runs-per-day": runsPerDay } },
+          now,
+        );
+      record.triggerOff ??= { since: now };
+      await stopListener(m.session, name, routineContext(m, name).state, m.env);
+      return `Turned the trigger off${set ? `, with ${runsPerDay} runs a day` : ""}: each due time wakes a run, without the trigger script, the listener, or the triage.`;
     });
   },
 
@@ -1876,6 +2016,8 @@ async function change(
     | "resume"
     | "trial-on"
     | "trial-off"
+    | "trigger-on"
+    | "trigger-off"
     | "limits-soft"
     | "limits-hard"
     | "approver"
@@ -1998,17 +2140,14 @@ async function changeSettings(
           `a sandboxed routine runs on Claude Code, and the profile ${profile} runs ${harness}: take the routine out of the sandbox too`,
         );
     }
-    // Without a script, each due time wakes a run.
-    const scripts = await Promise.all(
-      [WATCH, LISTEN].map((script) =>
-        atHead(m.repo, join(name, script), m.env),
-      ),
-    );
+    // Without its trigger, or with it off, each due time wakes a run.
+    const record = await readRoutineRecord(routineContext(m, name).state);
     const perDay = overDue(settings, now);
     if (
       perDay !== null &&
-      scripts.every((script) => script === null) &&
-      (moved("every", "cron") || "runs-per-day" in (change.limits ?? {}))
+      (moved("every", "cron") || "runs-per-day" in (change.limits ?? {})) &&
+      (record?.triggerOff ||
+        !(await triggerAtHead(m.repo, name, settings, m.env)))
     )
       throw new Error(
         `the schedule is due ${perDay} times a day, above the ${settings.budget.runsPerDay} runs a day that the routine gets: allow ${perDay} with "Runs a day", or change the schedule`,
@@ -2120,6 +2259,164 @@ async function commitEdit(
   for (const [other, otherText] of Object.entries(others))
     await writeFile(join(m.repo, other), otherText);
   return { commit, text: edited };
+}
+
+/**
+ * Makes a routine with its keeper, off (createWithKeeper), and prints
+ * what it did, for ama routine create.
+ */
+async function createKept(
+  m: Machine,
+  name: string,
+  sandbox: boolean,
+  given: Values,
+  workspace: string | null,
+  start: KeeperStart,
+): Promise<number> {
+  const folder = routineDir(m.repo, name);
+  const keeper = await createWithKeeper(
+    routineContext(m, name),
+    sandbox,
+    keeperChoice(given, m.env),
+    start,
+    workspace,
+  );
+  if (jsonFormat(given))
+    console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+  else
+    console.log(
+      `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+    );
+  return 0;
+}
+
+/** The keeper's prompt to build a trigger that should watch for `hint` (D83). */
+function addTriggerPrompt(name: string, hint: string): string {
+  return `Robert wants a trigger for the routine ${name}, which should watch for this:
+
+${hint}
+
+ama turned the trigger off, so the routine runs on its schedule meanwhile, and what you commit of the trigger rests. Build it as \`ama skill keeper\` says: the trigger script \`trigger\` or the listener \`listen\`, and the triage under \`trigger:\` in ROUTINE.md. Rehearse them, and propose the limits and how often the trigger should look. On Robert's word, turn the trigger on first with \`ama routine trigger ${name} on\`, and only then change the schedule, so that the routine never runs a new, dense schedule without its trigger.`;
+}
+
+/**
+ * Why the routine may not run without its trigger at `now` (D83), or null:
+ * each due time then wakes a run, so it needs due times, and no more of
+ * them a day than its runs a day, or than `runsPerDay`, which Robert sets in
+ * the same act. The count is create's and set's (overDue).
+ */
+function withoutTriggerRefusal(
+  name: string,
+  settings: RoutineSettings,
+  runsPerDay: number | null,
+  now: number,
+): string | null {
+  if (settings.every === null && settings.cron === null && settings.by === null)
+    return `${name} has no every, cron, or by: without its trigger, nothing would wake a run. Give it a schedule first`;
+  const most = runsPerDay ?? settings.budget.runsPerDay;
+  const perDay = overDue(
+    { ...settings, budget: { ...settings.budget, runsPerDay: most } },
+    now,
+  );
+  return perDay === null
+    ? null
+    : `without its trigger, each due time wakes a run, and the schedule is due ${perDay} times a day, above the ${most} runs a day that ${name} gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule first`;
+}
+
+/**
+ * Removes the routine's trigger (D83): deletes its trigger script, its
+ * listener, and the section trigger: of ROUTINE.md, with `runsPerDay` when
+ * Robert sets it, in one commit that the log book shows with its diff and
+ * its undo. Clears the switch and stops the listener. Refuses as a removal
+ * of the routine does (refuseMove), and as turning the trigger off does.
+ * Returns what it did.
+ */
+async function removeTrigger(
+  m: Machine,
+  name: string,
+  runsPerDay: number | null,
+): Promise<string> {
+  const ctx = routineContext(m, name);
+  return withLock(ctx.state, async () => {
+    const record = await readRoutineRecord(ctx.state);
+    if (record?.openRun)
+      throw new Error(
+        `run ${record.openRun} of ${name} is open: remove its trigger after the run's end`,
+      );
+    // An open keeper may be at work on the trigger.
+    const keeper = await shownRecord(m.session, keeperId(name), m.env);
+    if (keeper && !keeper.closed)
+      throw new Error(
+        `its keeper ${keeperId(name)} is open: remove the trigger once the keeper is closed`,
+      );
+    const now = Date.now();
+    const made = await withRepo(m.repo, async () => {
+      // The commit takes the working folder, which must be the last commit's.
+      if ((await uncommitted(m.repo, name, m.env)).length > 0)
+        throw new Error(
+          `${name}'s folder has changes that are not committed: commit them with ama routine commit ${name}, or take them back, first`,
+        );
+      const { settings, error } = await readRoutineAtHead(m.repo, name, m.env);
+      if (!settings) throw new Error(`${name} keeps its trigger: ${error}`);
+      const scripts = await filesAtHead(m.repo, name, [TRIGGER, LISTEN], m.env);
+      if (scripts.length === 0 && settings.gate.triage === null)
+        throw new Error(`${name} has no trigger`);
+      const refused = withoutTriggerRefusal(name, settings, runsPerDay, now);
+      if (refused) throw new Error(refused);
+      const file = join(m.repo, name, ROUTINE_FILE);
+      const before = await readFile(file, "utf8");
+      let after = withoutTrigger(before);
+      if (runsPerDay !== null)
+        after = withRoutineChange(after, {
+          limits: { "runs-per-day": runsPerDay },
+        });
+      if (scripts.length > 0)
+        await git(
+          m.repo,
+          ["rm", "--quiet", "--", ...scripts.map((f) => join(name, f))],
+          m.env,
+        );
+      if (after !== before) {
+        await writeFile(file, after);
+        await git(m.repo, ["add", "--", join(name, ROUTINE_FILE)], m.env);
+      }
+      return commitStaged(
+        m.repo,
+        [name],
+        `Remove the trigger of ${name}`,
+        m.env,
+      );
+    });
+    const done = `removed its trigger${made.commit ? ` in ${made.commit}` : ""}`;
+    const set =
+      runsPerDay === null ? "" : `, and set its runs a day to ${runsPerDay}`;
+    if (made.commit)
+      await addLog(ctx.state, [
+        {
+          at: now,
+          routine: name,
+          kind: "change",
+          by: "you",
+          run: null,
+          files: made.files.map((f) => relative(name, f)),
+          commit: made.commit,
+          text: `removed the trigger${set}`,
+        },
+      ]);
+    await addLog(ctx.state, [
+      {
+        at: now,
+        routine: name,
+        kind: "you",
+        action: "trigger-remove",
+        text: `Removed the trigger${made.commit ? ` in ${made.commit}` : ""}: each due time wakes a run.`,
+      },
+    ]);
+    if (record?.triggerOff)
+      await writeRoutineRecord(ctx.state, { ...record, triggerOff: null });
+    await stopListener(m.session, name, ctx.state, m.env);
+    return `${done}. Each due time wakes a run from now on.${made.commit ? ` git -C ${m.repo} revert ${made.commit} brings it back.` : ""}`;
+  });
 }
 
 /**
@@ -2249,6 +2546,7 @@ export async function routineView(
     snapshot,
     files,
     move,
+    scripts,
   ] = await Promise.all([
     atHead(m.repo, join(name, ROUTINE_FILE), m.env),
     readSandbox(m.repo, name, m.env),
@@ -2284,8 +2582,13 @@ export async function routineView(
     machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
+    filesAtHead(m.repo, name, [TRIGGER, LISTEN, OLD_TRIGGER], m.env),
   ]);
-  const read = routineOf(head);
+  const read = withOldTrigger(routineOf(head), scripts.includes(OLD_TRIGGER));
+  const triggered =
+    scripts.includes(TRIGGER) ||
+    scripts.includes(LISTEN) ||
+    Boolean(read.settings?.gate.triage);
   const profiles = withRoutineProfile(machineConfig(m.env).profiles);
   const profile =
     read.settings && Object.hasOwn(profiles, read.settings.run.profile)
@@ -2342,6 +2645,7 @@ export async function routineView(
         ? routineForm(head, sandbox.sandbox)
         : null,
     workspace: routineWorkspace(head),
+    trigger: triggered ? (record?.triggerOff ? "off" : "on") : "none",
     asks: profile
       ? {
           harness: profile.harness,
@@ -2370,6 +2674,7 @@ function jsonFormat(values: Values): boolean {
 /** The flags of `ama routine create` that --stdin may name, with the type of each. */
 const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
   task: "string",
+  trigger: "string",
   workspace: "string",
   every: "string",
   cron: "strings",

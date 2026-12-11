@@ -33,6 +33,9 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/stats")).toBe("stats");
   expect(bufferKind("/search")).toBe("search");
   expect(bufferKind("/notes")).toBe("notes");
+  expect(bufferKind("/routines/storm/mail")).toBe("routine");
+  expect(bufferKind("/routines/new")).toBe("routine-new");
+  expect(bufferKind("/routines/storm/mail/edit")).toBe("routine-edit");
   expect(bufferKind("/status")).toBe("status");
   expect(bufferKind("/status/log/runner/storm/a-1")).toBe("status-log");
   expect(bufferKind("/status/log/server/storm")).toBe("status-log");
@@ -48,6 +51,8 @@ test("an address names a buffer by its path alone", () => {
     "/status/log/",
     "/status/log/nope/storm",
     "/status/log/runner/storm/a-1?source=unit",
+    "/routines/new#workspace=home",
+    "/routines/storm/mail/edit/x",
     "x",
   ]) {
     expect(bufferKind(address)).toBeUndefined();
@@ -441,6 +446,19 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
   ]);
 });
 
+test("the buffer menu lists the routine editors that the recent order holds", () => {
+  const edit = "/routines/storm/mail/edit";
+  const ranked = rankBuffers({
+    recent: [edit, "/routines/new", "/routines/storm/mail"],
+    shown: new Set(),
+    open: [],
+    closed: [],
+  });
+  expect(ranked.slice(0, 3)).toEqual([edit, "/routines/new", "/"]);
+  // The opened routine is no entry of the menu.
+  expect(ranked).not.toContain("/routines/storm/mail");
+});
+
 describe("the buffers of the agents that closed", () => {
   const agent = (id: string, parent: string | null = null) =>
     ({ record: { id, runner: { parent } } }) as unknown as AgentView;
@@ -572,17 +590,22 @@ describe("tabMarks", () => {
     ],
   ]);
 
+  /** The overview's list (main.ts, overviewRows), which these tests do not need. */
+  const none = () => [];
+
   test("counts distinct unread, blocked, and working agents among the shown buffers", () => {
     expect(
       tabMarks(
-        ["/", "/closed", "/stats", "/quota", "/closed/storm/c1"],
+        ["/closed", "/stats", "/quota", "/closed/storm/c1"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
       tabMarks(
         ["/agents/storm/u", "/agents/storm/b", "/agents/storm/w"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 1, blocked: 1, working: 1 });
     // Two splits on the same agent, by label and ID, or with its subagent, count once.
@@ -596,6 +619,7 @@ describe("tabMarks", () => {
           "/agents/storm/b#block=1.0.a",
         ],
         targets,
+        none,
       ),
     ).toEqual({ unread: 1, blocked: 1, working: 0 });
   });
@@ -605,10 +629,43 @@ describe("tabMarks", () => {
       tabMarks(
         ["/agents/storm/s", "/agents/storm/m", "/agents/storm/i"],
         targets,
+        none,
       ),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
-      tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
+      tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets, none),
     ).toEqual({ unread: 0, blocked: 0, working: 0 });
+  });
+
+  test("an overview window adds the unread and blocked agents of its filtered list, not its working ones", () => {
+    const local = targets.get("local");
+    if (!local) throw new Error("no machine local");
+    const listed = (address: string) =>
+      address === "/?show=all"
+        ? ["u", "b", "w"].flatMap((id) => {
+            const agent = local.agents.get(id);
+            return agent ? [{ target: local.info, agent }] : [];
+          })
+        : [];
+    expect(tabMarks(["/?show=all"], targets, listed)).toEqual({
+      unread: 1,
+      blocked: 1,
+      working: 0,
+    });
+    // An agent both listed and shown in a conversation window counts once,
+    // and the window counts it as working.
+    expect(
+      tabMarks(
+        ["/?show=all", "/agents/storm/u", "/agents/storm/w"],
+        targets,
+        listed,
+      ),
+    ).toEqual({ unread: 1, blocked: 1, working: 1 });
+    // An overview whose filters list no agent marks nothing.
+    expect(tabMarks(["/?show=done"], targets, listed)).toEqual({
+      unread: 0,
+      blocked: 0,
+      working: 0,
+    });
   });
 });

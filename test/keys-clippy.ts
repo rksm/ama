@@ -254,11 +254,13 @@ test("ESC in the box minimizes it, and the keys and the focus go to the layout's
   await waitFor(boxOpen, "the box again");
 });
 
-test("the box's close button closes Clippy, and its box and pill go", async () => {
+test("C-x k in the box closes Clippy, and its box and pill go", async () => {
   const id = clippyId() ?? "";
-  await js(
-    `document.querySelector('.clippy-box [data-command="clippy-close"]').click()`,
+  await waitFor(
+    async () => (await activeWindow()) === "clippy",
+    "the keys in the box",
   );
+  await press("C-x k");
   await waitFor(() => shows("#close-dialog"), "the Close dialog");
   await press("y");
   await waitFor(() => !dashboard?.store.agent("local", id), "Clippy closed");

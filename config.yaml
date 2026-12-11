@@ -579,9 +579,11 @@ labels:
 # left out keeps its default keys. The general section binds a command on
 # each page that has it, and in the palette. A page's own section overrides
 # it there. Quote a key that YAML reads as something else, such as "?" or
-# "1", and a chord. The overview applies a change at once. The other pages
-# take the keys that the overview last saw, at their next load. The y and n
-# of the Close and Rewind dialogs stay fixed.
+# "1", and a chord. A sequence that starts with C-x works everywhere, also
+# in text fields such as the prompt box, so it runs a command of the list
+# from there too, as C-x d for back would. The overview applies a change at
+# once. The other pages take the keys that the overview last saw, at their
+# next load. The y and n of the Close and Rewind dialogs stay fixed.
 keys:
   # The commands that more than one page has, with the same default keys.
   general:
@@ -689,8 +691,9 @@ keys:
     history-forward: [M-→]
     edit-config: []
     edit-snippet: []
-    set-stale-age: []
     reset-stale-age: []
+    agent-start-meta: []
+    agent-start-scratch: []
     split-window-right: [C-x 3]
     split-window-below: [C-x 2]
     delete-window: [C-x 0]
@@ -884,6 +887,7 @@ keys:
     chip-silenced: [t h]
     unread-only: [t r]
     hide-stale: [t s]
+    set-stale-age: [t S]
     compact: [t c]
     show-cache: [t C]
     cache-only: [t k]
@@ -937,7 +941,7 @@ keys:
     agent-link-other-window: [M-RET]
     back: [q]
     subagents: [s]
-    model: [m]
+    model: [m, C-c m]
     refresh-summary: [g]
     edit-block: [e]
     rewind: [r]
@@ -1012,6 +1016,8 @@ keys:
     open-routine: [RET]
     toggle-trial: [t t]
     toggle-limits: [t l]
+    toggle-trigger: [t r]
+    change-trigger: []
     pick-approver: []
     clear-approver: []
     tidy-memory: []
@@ -1070,12 +1076,22 @@ keys:
     open-item: [RET]
     open-routine: [o]
     quit: [q, C-x C-j]
+  # The routine editor at /routines/new and /routines/<machine>/<name>/edit.
+  # Its C-c keys work also in its fields and in the task's text, and the
+  # writing keys of general in the task's text, as in a note's edit.
+  routine-editor:
+    commit-routine: [C-c C-c]
+    drop-routine: [C-c C-k]
+    toggle-yaml: [C-c v]
+    quit: [q, C-x C-j]
   # The search of all sessions at /search.
+  # C-n, C-p, ←, →, ↑, ↓, Home, End, and C-s act on the cursor in the
+  # lines' text, as in a conversation's blocks.
   search:
-    next-row: [n, C-n, ↓]
-    previous-row: [p, C-p, ↑]
-    first-row: [M-<, Home]
-    last-row: [M->, End]
+    next-row: [n]
+    previous-row: [p]
+    first-row: [M-<]
+    last-row: [M->]
     conversation: [v, RET]
     copy-file: [w f]
     copy-file-line: [w l]
@@ -1086,7 +1102,8 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
-    search: [/, C-s]
+    search: [/]
+    export-results: [E]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
     next-row: [n]

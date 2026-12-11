@@ -46,17 +46,17 @@ beforeEach(async () => {
   told.length = 0;
   const folder = await createRoutine(m.repo, "bike-watch", m.env);
   await writeFile(join(folder, "ROUTINE.md"), ROUTINE);
-  await writeFile(join(folder, "watch"), "#!/bin/sh\necho old\n");
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), "#!/bin/sh\necho old\n");
+  await chmod(join(folder, "trigger"), 0o755);
   await git(m.repo, ["add", "-A"], m.env);
-  await git(m.repo, ["commit", "-qm", "watch"], m.env);
+  await git(m.repo, ["commit", "-qm", "trigger"], m.env);
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 const ctx = () => routineContext(m, "bike-watch");
-const request = (at = 7, file = "watch", text = "#!/bin/sh\necho new\n") =>
+const request = (at = 7, file = "trigger", text = "#!/bin/sh\necho new\n") =>
   ({ kind: "change", at, file, text, reason: "a new site" }) as const;
 /** A stand-in approver that answers as given, and keeps the prompt. */
 function approver(answer: unknown): Approver & { prompts: string[] } {
@@ -71,7 +71,7 @@ function approver(answer: unknown): Approver & { prompts: string[] } {
     },
   };
 }
-const watch = () => Bun.file(join(m.repo, "bike-watch", "watch")).text();
+const watch = () => Bun.file(join(m.repo, "bike-watch", "trigger")).text();
 const log = () => readLines<LogEntry>(ctx().state, LOG);
 
 test("the approver's yes after the run's end puts the change in place and commits it, and an undo takes it back", async () => {
@@ -86,7 +86,7 @@ test("the approver's yes after the run's end puts the change in place and commit
   expect(yes.prompts[0]).toContain("+echo new");
   expect(yes.prompts[0]).not.toContain("a new site");
   expect(await watch()).toBe("#!/bin/sh\necho new\n");
-  expect((await stat(join(m.repo, "bike-watch", "watch"))).mode & 0o777).toBe(
+  expect((await stat(join(m.repo, "bike-watch", "trigger"))).mode & 0o777).toBe(
     0o755,
   );
   const [change] = await readChanges(ctx().state);
@@ -101,7 +101,7 @@ test("the approver's yes after the run's end puts the change in place and commit
   expect((await log()).at(-1)).toMatchObject({
     kind: "change",
     by: "approver",
-    files: ["watch"],
+    files: ["trigger"],
     text: "It only changes the site.",
   });
   expect(told).toEqual([]);
@@ -291,9 +291,9 @@ test("an approved change commits the diff's text, not the folder's file, and an 
   const yes = approver({ yes: true, reason: "ok" });
   await takeChange(ctx(), 1, request());
   // As a process that a run left behind, or the keeper's open edit.
-  await writeFile(join(m.repo, "bike-watch", "watch"), "#!/bin/sh\nmine\n");
+  await writeFile(join(m.repo, "bike-watch", "trigger"), "#!/bin/sh\nmine\n");
   await decideChanges(ctx(), 1, async () => yes, tell);
-  expect(await git(m.repo, ["show", "HEAD:bike-watch/watch"], m.env)).toBe(
+  expect(await git(m.repo, ["show", "HEAD:bike-watch/trigger"], m.env)).toBe(
     "#!/bin/sh\necho new\n",
   );
   expect(await watch()).toBe("#!/bin/sh\nmine\n");
@@ -310,7 +310,7 @@ test("an approved change commits the diff's text, not the folder's file, and an 
 });
 
 test("an approved deletion leaves the file neither in the commit nor in the folder", async () => {
-  const path = "bike-watch/watch";
+  const path = "bike-watch/trigger";
   await rm(join(m.repo, path));
   await git(m.repo, ["add", "-A"], m.env);
   const diff = await git(m.repo, ["diff", "--cached", "--", path], m.env);
@@ -319,8 +319,8 @@ test("an approved deletion leaves the file neither in the commit nor in the fold
   await writeChange(ctx().state, {
     id: "r1-gone",
     run: 1,
-    file: "watch",
-    reason: "run 1 changed watch",
+    file: "trigger",
+    reason: "run 1 changed trigger",
     diff,
     at: 1,
     approver: null,

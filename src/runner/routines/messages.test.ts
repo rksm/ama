@@ -244,13 +244,13 @@ test("beyond the limit a message waits for the digest, but questions and urgent 
   );
   await tellRobert(
     ctx,
-    { why: "change", text: "asks to change watch", run: 3 },
+    { why: "change", text: "asks to change trigger", run: 3 },
     limited,
   );
   expect(sent).toEqual([
     "bike-watch: found one",
     "stolen again",
-    "asks to change watch",
+    "asks to change trigger",
   ]);
   expect(await told()).toContain("failed digest: run 2 failed");
 });
@@ -420,13 +420,13 @@ test("the digest goes at a routine's digest time in its tz", async () => {
 
 test("the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again", async () => {
   await setTell(
-    "every: 5m\ngate:\n  triage:\n    ask: Is it my bike?\n    wake-on: [mine]",
+    "every: 5m\ntrigger:\n  triage:\n    ask: Is it my bike?\n    wake-on: [mine]",
   );
   await writeFile(
-    join(ctx.folder, "watch"),
+    join(ctx.folder, "trigger"),
     `#!/bin/sh\necho '{"id":"p1","title":"Proxy down","urgent":true}'\n`,
   );
-  await chmod(join(ctx.folder, "watch"), 0o755);
+  await chmod(join(ctx.folder, "trigger"), 0o755);
   await commit();
   const order: string[] = [];
   const seams = {

@@ -50,7 +50,8 @@ function settings(over: Partial<RoutineSettings>): RoutineSettings {
   };
 }
 
-function record(
+/** A routine's record of now, as a made-up routine's or a started one's (src/server/fixtures/routines.ts). */
+export function record(
   name: string,
   now: number,
   over: Partial<RoutineRecord>,
@@ -97,7 +98,7 @@ function event(
   };
 }
 
-/** A mail's line, as mail-filer's watch script prints it: a few kB with the mail's text. */
+/** A mail's line, as mail-filer's trigger script prints it: a few kB with the mail's text. */
 function mailLine(from: string, text: string): Record<string, unknown> {
   return {
     from,
@@ -289,7 +290,7 @@ function view(
     files: [
       `${folder}/notes/`,
       `${folder}/memory.md`,
-      `${folder}/watch`,
+      `${folder}/trigger`,
       `${folder}/ROUTINE.md`,
       `${folder}/test-events.jsonl`,
       `${repo}/SANDBOX.yaml`,
@@ -666,9 +667,9 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
         {
           id: "c-3",
           run: 7,
-          file: "watch",
+          file: "trigger",
           reason: "Add willhaben.at as a fourth platform.",
-          diff: '--- a/watch\n+++ b/watch\n@@ -4,3 +4,4 @@ SOURCES = [\n   "kleinanzeigen.de",\n   "ebay.de",\n   "rebuy.de",\n+  "willhaben.at",\n ]\n',
+          diff: '--- a/trigger\n+++ b/trigger\n@@ -4,3 +4,4 @@ SOURCES = [\n   "kleinanzeigen.de",\n   "ebay.de",\n   "rebuy.de",\n+  "willhaben.at",\n ]\n',
           at: now - 4 * HOUR,
           approver: {
             model: "opus",
@@ -719,7 +720,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           routine: "bike-watch",
           kind: "asks",
           change: "c-3",
-          file: "watch",
+          file: "trigger",
           reason: "Add willhaben.at as a fourth platform.",
         },
         {
@@ -846,7 +847,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     },
   );
 
-  // silent: slack-watch, watching only, no runs or alerts.
+  // silent: slack-watch, checking only, no runs or alerts.
   const slack = view(
     "slack-watch",
     now,
@@ -889,7 +890,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           routine: "slack-watch",
           kind: "you",
           action: "silent",
-          text: "Silenced until later today (watching only, no runs or alerts).",
+          text: "Silenced until later today (checking only, no runs or alerts).",
         },
         {
           at: now - 3 * HOUR,

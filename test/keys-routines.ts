@@ -42,14 +42,20 @@ let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 const backend = fixtureRoutinesBackend();
 
-const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
+const LEDGER =
+  ".routines:not(.routines-log):not(.routine-open):not(.routine-editor)";
 const LOG = ".routines-log";
 const OPENED = ".routine-open";
-/** Whether "Start routine" or "Change routine" shows. */
-const FORM_SHOWN = `!!document.getElementById("routine-ask")?.open`;
-/** Whether the routine question box asks a question that starts with `prompt`. */
-const ASKS = (prompt: string) =>
-  `${FORM_SHOWN} && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`;
+/** The routine editor in the active window (routines-editor.ts). */
+const EDITOR = ".window.active .routine-editor";
+/** Whether the routine editor shows at `path`, a new routine's or an existing one's. */
+const EDITS = (path: string) =>
+  `location.pathname === ${JSON.stringify(path)} && !!document.querySelector('${EDITOR} .re-rows [data-row="when"]')`;
+/** The section of the routine editor that has the focus. */
+const editorFocus = () =>
+  js<string>(
+    `document.activeElement?.closest("${EDITOR} [data-section]")?.dataset.section ?? ""`,
+  );
 /** A setup row's value on the opened routine, such as the trial's "on, since …", without the line under it. */
 const setupValue = (name: string) =>
   js<string>(
@@ -185,7 +191,7 @@ async function routinesPage(): Promise<void> {
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 }
 
-test("the palette opens the Ledger with the log book of every routine, which t a turns to the cursor's, and c and its button start a routine", async () => {
+test("the palette opens the Ledger with the log book of every routine, which t a turns to the cursor's, and c and its button open the routine editor", async () => {
   await routinesPage();
   expect(await windowCount()).toBe(1);
   expect(await active()).not.toContain("routines-log");
@@ -224,17 +230,20 @@ test("the palette opens the Ledger with the log book of every routine, which t a
     `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
   );
 
-  // c and the Ledger's own button start a routine, without the palette.
+  // c and the Ledger's own button open the routine editor, and q and
+  // C-c C-k of a draft that he did not touch go back without a question.
   await press("c");
-  await until(ASKS("What should it do?"));
-  await press("ESC");
-  await until(`!(${FORM_SHOWN})`);
+  await until(EDITS("/routines/new"));
+  await press("ESC q");
+  await until(`location.pathname === "/routines"`);
   await js(
     `document.querySelector('${LEDGER} [data-command="start-routine"]').click()`,
   );
-  await until(ASKS("What should it do?"));
+  await until(EDITS("/routines/new"));
   await press("C-c C-k");
-  await until(`!(${FORM_SHOWN})`);
+  await until(
+    `location.pathname === "/routines" && !!document.querySelector(".window.active ${LEDGER} #rows .routine")`,
+  );
 });
 
 /** The browser's keys of the Ledger's folds, sort, and flat list, which each test that sets them forgets. */
@@ -1477,7 +1486,7 @@ test("o lists a routine's files in their order and opens the pick, on the Ledger
     );
   expect(await listed()).toEqual([
     `${folder}/ROUTINE.md`,
-    `${folder}/watch`,
+    `${folder}/trigger`,
     `${folder}/memory.md`,
     `${folder}/notes/`,
     `${folder}/test-events.jsonl`,
@@ -1885,7 +1894,7 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
     `document.querySelector("${OPENED} .state")?.textContent === "silent"`,
   );
   expect(await text(`${OPENED} .now.mode-silent`)).toContain(
-    "Watch scripts and listeners keep collecting events",
+    "Trigger scripts and listeners keep collecting events",
   );
   expect(await text(`${OPENED} .now.mode-silent`)).toContain(
     "Run 7 is still running and will finish",
@@ -1913,7 +1922,7 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   ).toBeNull();
 });
 
-test("an opened routine leads with its open run, opens a run's agent, opens Change from a setup row by a click and by RET, and cuts a long list of events", async () => {
+test("an opened routine leads with its open run, opens a run's agent, opens the editor at a setup row's property by a click and by RET, and cuts a long list of events", async () => {
   const bike = backend.views.find((v) => v.name === "bike-watch");
   const record = bike?.record;
   const one = bike?.events[0];
@@ -1949,25 +1958,26 @@ test("an opened routine leads with its open run, opens a run's agent, opens Chan
       `document.querySelector('${OPENED} .run[data-run="7"] button')`,
     );
     expect(await text(`${OPENED} .run[data-run="6"]`)).toContain("quiet");
-    // A setup row opens "Change routine" at its step, by a click and by
-    // RET, and says what RET does on it.
+    // A setup row opens the routine editor at its property, by a click and
+    // by RET, and says what RET does on it; ESC q comes back to it.
     await js(
       `document.querySelector('${OPENED} [data-key="setup runs on"]').click()`,
     );
-    await until(ASKS("What should its runs use?"));
-    // C-g goes back to the list of settings, and again closes the box.
-    await press("C-g");
-    await until(ASKS("Change bike-watch:"));
-    await press("C-g");
-    await until(`!(${FORM_SHOWN})`);
+    await until(EDITS("/routines/local/bike-watch/edit"));
+    await until(`document.activeElement?.closest("${EDITOR}")`);
+    expect(await editorFocus()).toBe("runs-on");
+    await press("ESC q");
+    await until(`document.querySelector("${OPENED} .now")`);
     expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup runs on"]);
     await press("n n");
     expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup limits"]);
     expect(await text(`${OPENED} .selected .ret`)).toBe("RET changes");
     await press("RET");
-    await until(ASKS("What may it spend?"));
-    await press("C-g C-g");
-    await until(`!(${FORM_SHOWN})`);
+    await until(EDITS("/routines/local/bike-watch/edit"));
+    await until(`document.activeElement?.closest("${EDITOR}")`);
+    expect(await editorFocus()).toBe("limits");
+    await press("ESC q");
+    await until(`document.querySelector("${OPENED} .now")`);
     // The Events section shows three of the events that wait, and a
     // button shows them all.
     await press("3");
@@ -1991,7 +2001,7 @@ test("an opened routine leads with its open run, opens a run's agent, opens Chan
   }
 });
 
-test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded on every routine, and digits, ] and [ go to them; its tiles open Change and the runs; more ▾ lists its other commands, and RET on a file opens it", async () => {
+test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded on every routine, and digits, ] and [ go to them; its tiles open the editor and the runs; more ▾ lists its other commands, and RET on a file opens it", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   const headings = `${OPENED} h2.heading`;
   await until(`document.querySelector("${headings}")`);
@@ -2012,6 +2022,7 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
   expect(await keysOf(`${OPENED} [data-section="setup"] .setup`)).toEqual([
     "setup task",
     "setup when",
+    "setup trigger",
     "setup tells you",
     "setup runs on",
     "setup workspace",
@@ -2078,8 +2089,8 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
   await shot("morning-brief-wide", 1400, 2600);
   await shot("morning-brief-narrow", 680, 2600);
 
-  // The tiles: Next opens Change at When, Budget at Limits, and the funnel
-  // goes to the runs.
+  // The tiles: Next opens the editor at the schedule, Budget at the
+  // limits, and the funnel goes to the runs.
   const tiles = await js<string[]>(
     `[...document.querySelectorAll("${OPENED} .tile .tile-label")].map((l) => l.textContent)`,
   );
@@ -2090,15 +2101,19 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
   await js(
     `document.querySelector('${OPENED} .tile[data-step="when"]').click()`,
   );
-  await until(ASKS("When should morning-brief"));
-  await press("C-g C-g");
-  await until(`!(${FORM_SHOWN})`);
+  await until(EDITS("/routines/local/morning-brief/edit"));
+  await until(`document.activeElement?.closest("${EDITOR}")`);
+  expect(await editorFocus()).toBe("when");
+  await press("ESC q");
+  await until(`document.querySelector("${OPENED} .tile")`);
   await js(
     `document.querySelector('${OPENED} .tile[data-step="limits"]').click()`,
   );
-  await until(ASKS("What may it spend?"));
-  await press("C-g C-g");
-  await until(`!(${FORM_SHOWN})`);
+  await until(EDITS("/routines/local/morning-brief/edit"));
+  await until(`document.activeElement?.closest("${EDITOR}")`);
+  expect(await editorFocus()).toBe("limits");
+  await press("ESC q");
+  await until(`document.querySelector("${OPENED} .tile")`);
 
   await load(new URL("routines/local/mail-filer", base).href);
   await until(`document.querySelector("${OPENED} .tile")`);
@@ -2400,32 +2415,163 @@ test("P on a heading pauses its routines with one question and names a routine t
     "resume rss-digest true",
   ]);
 
-  // c on a heading starts a routine in its workspace, and c on a routine
-  // in the routine's.
-  /** Walks Start from c to its workspace question, and gives its active choice. */
+  // c on a heading opens the routine editor with its workspace, and c on
+  // a routine with the routine's.
+  /** Opens the editor with c, gives its workspace, and goes back. */
   const startsIn = async () => {
     await press("c");
-    await until(ASKS("What should it do?"));
-    await type("Sum up the news.");
-    await press("RET");
-    await until(ASKS("What do we call it?"));
-    await js(
-      `(() => { const f = document.activeElement; f.value = "news-sum"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+    await until(EDITS("/routines/new"));
+    const workspace = await js<string>(
+      `document.querySelector('${EDITOR} [data-field="workspace"]').value`,
     );
-    await press("RET");
-    await until(ASKS("Which workspace?"));
-    const choice = await js<string>(
-      `document.querySelector('#routine-ask .ask-list li[aria-selected="true"]')?.textContent ?? ""`,
+    await press("ESC q");
+    await until(
+      `location.pathname === "/routines" && !!document.querySelector(".window.active ${LEDGER} .selected")`,
     );
-    await press("C-c C-k");
-    await until(`!(${FORM_SHOWN})`);
-    return choice;
+    return workspace;
   };
   expect(await selectedKey()).toBe("workspace news");
-  expect(await startsIn()).toStartWith("news");
+  expect(await startsIn()).toBe("news");
   await js(
     `document.querySelector('${LEDGER} [data-key="local/mail-filer"]').click()`,
   );
   expect(await selectedKey()).toBe("local/mail-filer");
-  expect(await startsIn()).toStartWith("mail");
+  expect(await startsIn()).toBe("mail");
+});
+
+test("the trigger's row shows none, on, or off: RET adds one through the keeper or offers its acts, an off over the runs a day offers Allow N, t r switches it, its removal asks yes, and the Ledger marks one that is off", async () => {
+  const row = `${OPENED} [data-key="setup trigger"]`;
+  const palette = (words: string) =>
+    until(
+      `document.getElementById("palette").open && document.getElementById("palette").textContent.includes(${JSON.stringify(words)})`,
+    );
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  // Off: morning-brief's row, and the mark beside its state.
+  await load(new URL("routines/local/morning-brief", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("off");
+  expect(await text(row)).toContain("each due time wakes a run");
+  expect(await text(`${OPENED} #state .trigger-off`)).toBe("trigger off");
+  await shot("trigger-setup-off", 1400, 900);
+
+  // On: mail-filer's row; RET offers its acts.
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("on");
+  await shot("trigger-setup-on", 1400, 900);
+  await js(`document.querySelector('${row}').click()`);
+  await palette("Turn the trigger off");
+  expect(await entries()).toEqual([
+    expect.stringContaining("Turn the trigger off"),
+    expect.stringContaining("Remove the trigger…"),
+    expect.stringContaining("Talk to its keeper"),
+  ]);
+  await shot("trigger-acts", 1400, 900);
+  // Every 5 min is 288 runs a day without the trigger: the machine
+  // refuses, and the palette offers Allow 288 first, and Change when.
+  await press("RET");
+  await palette("Allow 288 runs a day, and turn it off");
+  expect(await activeEntry()).toContain(
+    "Allow 288 runs a day, and turn it off",
+  );
+  expect(await entries()).toEqual([
+    expect.stringContaining("local refused to turn it off"),
+    expect.stringContaining("Allow 288"),
+    expect.stringContaining("Change when"),
+    expect.stringContaining("Cancel"),
+  ]);
+  await shot("trigger-off-refused", 1400, 900);
+  await press("RET");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("off")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "mail-filer",
+    args: [{ do: "off", runsPerDay: 288 }],
+  });
+  expect(await text(`${OPENED} #state .trigger-off`)).toBe("trigger off");
+  // t r turns it on again; "more ▾" names it too.
+  await press("t r");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("on")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "mail-filer",
+    args: [{ do: "on", runsPerDay: null }],
+  });
+  await js(`document.querySelector("${OPENED} #more").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(await text(".menu:popover-open")).toContain("remove trigger…");
+  await press("ESC");
+
+  // The Ledger marks the trigger that is off, and t r on a row switches it.
+  await press("q");
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
+  const mark = (name: string) =>
+    js<boolean>(
+      `!!document.querySelector('${LEDGER} [data-key="local/${name}"] .trigger-off')`,
+    );
+  expect(await mark("morning-brief")).toBe(true);
+  expect(await mark("mail-filer")).toBe(false);
+  expect(
+    await text(`${LEDGER} [data-key="local/mail-filer"] .line2`),
+  ).toContain("trigger");
+  await shot("trigger-ledger", 1400, 900);
+  await js(
+    `document.querySelector('${LEDGER} [data-key="local/morning-brief"]').click()`,
+  );
+  await press("t r");
+  await until(
+    `!document.querySelector('${LEDGER} [data-key="local/morning-brief"] .trigger-off')`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "morning-brief",
+    args: [{ do: "on", runsPerDay: null }],
+  });
+
+  // The removal asks yes, without the keeper.
+  await press("RET");
+  await until(`document.querySelector('${row}')`);
+  await js(`document.querySelector('${row}').click()`);
+  await palette("Remove the trigger…");
+  await press("C-n RET");
+  await palette("Remove morning-brief's trigger");
+  await press("RET");
+  await until(
+    `document.querySelector('${row} .v')?.textContent.startsWith("none")`,
+  );
+  expect(await sentNext("trigger")).toEqual({
+    action: "trigger",
+    name: "morning-brief",
+    args: [{ do: "remove", runsPerDay: null }],
+  });
+
+  // None: RET asks what it should watch, and its keeper builds it.
+  await load(new URL("routines/local/backup-check", base).href);
+  await until(`document.querySelector('${row}')`);
+  expect(await setupValue("trigger")).toBe("none");
+  await shot("trigger-setup-none", 1400, 900);
+  await press("t r");
+  await until(
+    `document.getElementById("echo").textContent.includes("backup-check has no trigger")`,
+  );
+  await js(`document.querySelector('${row}').click()`);
+  await palette("What it watches");
+  expect(
+    (await entries()).some((e) => e.includes("new mails in your inboxes")),
+  ).toBe(true);
+  await type("a new backup");
+  await press("RET");
+  await until(`location.pathname.includes("backup-check-keeper")`);
+  expect(await sentNext("keeper")).toEqual({
+    action: "keeper",
+    name: "backup-check",
+    args: ["a new backup"],
+  });
 });

@@ -1,5 +1,5 @@
-// A check: one run of a routine's watch script (P3, ROUTINES.org, "The
-// watch script"). The script runs in the routine's folder with Robert's
+// A check: one run of a routine's trigger script (P3, ROUTINES.org, "The
+// trigger script"). The script runs in the routine's folder with Robert's
 // rights and prints one JSON object per line. An exit with 0 is a check
 // that worked, also with no line. Another exit, a line that is no JSON
 // object or has no ID, more than 60 s, more than 1 MB, or more than 500

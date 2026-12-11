@@ -64,6 +64,7 @@ import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
 import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
 import type { Conversation, Guard, RequestQuestion } from "./record.ts";
+import { ownCommandRefusal } from "./routines/sandbox.ts";
 import { INSTRUCTIONS, pluginDir } from "./skills.ts";
 
 /** The permission modes of a Claude agent, which are the SDK's. */
@@ -250,6 +251,16 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       tool !== "ExitPlanMode"
     ) {
       return { behavior: "allow", updatedInput: input };
+    }
+    // A guard marks a routine's run, which never waits for Robert on the
+    // words of its own command.
+    const refusal = guard ? ownCommandRefusal(tool, input) : null;
+    if (refusal) {
+      onEvent({
+        type: "note",
+        text: "declined Claude's question about the run's own ama routine command, whose words the shell splits or expands",
+      });
+      return { behavior: "deny", message: refusal };
     }
     const asked = askOf(tool, input, context);
     if (!asked) {

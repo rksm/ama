@@ -563,7 +563,7 @@ test("the overview's ama menu opens the search, which runs only on RET, on each 
   // Newest first, each with its state.
   expect(
     await js<string[]>(
-      `[...document.querySelectorAll("#results .head .state")].map((el) => el.textContent.trim())`,
+      `[...document.querySelectorAll("#results .heading .state")].map((el) => el.textContent.trim())`,
     ),
   ).toEqual(["working", "outside", "closed", "outside"]);
   expect(
@@ -664,6 +664,98 @@ test("n and p move over the lines, M-n and M-p over the sessions, and TAB folds 
   expect(
     await js<number>(`document.querySelectorAll("#results .match").length`),
   ).toBe(5);
+});
+
+test("S-TAB while the search runs folds the sessions that come later too, until S-TAB unfolds them all", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await until(
+    `!!document.querySelector('#results [data-key="s:local:found-a"]')`,
+  );
+  expect(await js<boolean>(`!!document.querySelector("#tally .spin")`)).toBe(
+    true,
+  );
+  await press("S-TAB");
+  await searched();
+  expect(await lines()).toContain("s:away:outside:sess-2");
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#results :is(.match, .cmd, .more)").length`,
+    ),
+  ).toBe(0);
+  await press("S-TAB");
+  expect(
+    await js<number>(`document.querySelectorAll("#results .match").length`),
+  ).toBe(5);
+});
+
+test("the lines have a cursor: C-n and C-f move it, C-s searches their text, and h , goes to a character", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  /** The cursor's line, the text after it in its text node, and the region. */
+  const cursor = () =>
+    js<{ line: string; after: string; region: string }>(`(() => {
+      const s = getSelection();
+      const line = s.focusNode?.parentElement?.closest("#results .line");
+      return {
+        line: line?.dataset.key ?? "",
+        after: s.focusNode?.data?.slice(s.focusOffset) ?? "",
+        region: s.toString(),
+      };
+    })()`);
+  await press("M-< n");
+  expect(await cursor()).toEqual({
+    line: "m:local:found-a:0",
+    after: "prompt",
+    region: "",
+  });
+  expect(
+    await js<boolean>(`document.querySelector(".search-page .point")?.hidden`),
+  ).toBe(false);
+  await press("C-f C-f");
+  expect((await cursor()).after).toBe("ompt");
+  // A move into another line selects it.
+  await press("C-n");
+  expect((await cursor()).line).toBe("m:local:found-a:1");
+  expect(await selected()).toEqual(["m:local:found-a:1"]);
+  // C-s searches the lines' text, and / still goes to the query.
+  await press("C-s");
+  await type("loads");
+  expect(await cursor()).toMatchObject({
+    line: "m:local:gone-b:0",
+    region: "loads",
+  });
+  expect(await selected()).toEqual(["m:local:gone-b:0"]);
+  await press("RET");
+  expect(await cursor()).toEqual({
+    line: "m:local:gone-b:0",
+    after: " at document-idle.",
+    region: "",
+  });
+  await press("h ,");
+  await type("u");
+  expect((await cursor()).after).toBe("ment-idle.");
+  await press("C-g /");
+  await until(`document.activeElement?.id === "q"`);
+});
+
+test("E exports the shown sessions as a grep buffer into $EDITOR", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("E");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Opened ")`,
+  );
+  const file = (await text("#echo"))?.match(/^Opened (\S+) in/)?.[1] ?? "";
+  const exported = (await Bun.file(file).text()).split("\n");
+  expect(exported[0]).toBe("-*- mode: grep -*-");
+  expect(exported[1]).toStartWith('ama search for "TamperMonkey" (literal');
+  expect(exported).toContain(
+    "found-a · local · claude opus · open · /tmp/search · 2 matches · ama:local:found-a",
+  );
+  const hit = exported.find((l) => l.startsWith(`${FOUND_A_FILE}:12:prompt `));
+  expect(hit).toEndWith(
+    "Port the TamperMonkey script into the extension's content script.",
+  );
 });
 
 test("t c, t w, and t r change the query's switches in the address and search again", async () => {
@@ -866,7 +958,7 @@ test("a machine that times out says so, and g searches again", async () => {
     `document.getElementById("tally").textContent.includes("timed out")`,
   );
   expect(await text("#tally")).toContain("away: no answer in time");
-  expect(await text("#tally .link")).toContain("Search again");
+  expect(await text('#tally [data-act="run"]')).toContain("Search again");
   expect(
     await js<number>(`document.querySelectorAll("#results .ses").length`),
   ).toBe(3);
@@ -1173,7 +1265,7 @@ test("a session's heading shows its labels as tags, the AI's alone marked", asyn
   await load(new URL("search?q=TamperMonkey", base).href);
   await searched();
   const labels = await js<[string, string, string[]][]>(
-    `[...document.querySelectorAll("#results .head")].map((head) => [
+    `[...document.querySelectorAll("#results .heading")].map((head) => [
       head.querySelector(".name").firstChild.textContent,
       head.querySelector(".labels")?.textContent ?? "",
       [...head.querySelectorAll(".labels .label-chip.ai")].map((chip) => chip.textContent),
@@ -1188,7 +1280,7 @@ test("a session's heading shows its labels as tags, the AI's alone marked", asyn
   // The tags stand apart from the name, in the plain weight.
   const [gap, weight] = await js<[number, string]>(
     `(() => {
-      const tags = document.querySelector("#results .head .labels");
+      const tags = document.querySelector("#results .heading .labels");
       const name = tags.parentElement.firstChild;
       const range = document.createRange();
       range.selectNodeContents(name);
@@ -1213,7 +1305,7 @@ test("the longest states, in progress and not summarized, end before the session
       });
       await until(`innerWidth === ${width}`);
       const gaps = await js<[string, number, number][]>(
-        `[...document.querySelectorAll("#results .head")].map((head) => {
+        `[...document.querySelectorAll("#results .heading")].map((head) => {
           const badge = head.querySelector(".state .badge").getBoundingClientRect();
           const state = head.querySelector(".state").getBoundingClientRect();
           const name = head.querySelector(".name").getBoundingClientRect();

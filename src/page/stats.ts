@@ -95,7 +95,6 @@ import {
   splitOf,
   unpricedCalls,
 } from "../view/stats-routines.ts";
-import { agentStartEntries } from "./agent-starts.ts";
 import { commandSlug } from "./commands.ts";
 import {
   type BufferHandle,
@@ -2159,7 +2158,6 @@ export function openStats(
           section: "Stats",
           run: () => setShare(100),
         },
-        ...agentStartEntries(root, (text) => echo(text), signal),
       ];
     }
 

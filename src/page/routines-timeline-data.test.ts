@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
-import type { CheckLine, RoutineView } from "../view/routines.ts";
+import type { CheckLine, RoutineRun, RoutineView } from "../view/routines.ts";
 import {
   buildLane,
   buildLoadStrip,
@@ -103,12 +103,12 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
       ),
     ).toBe(true);
 
-    // bike-watch has an asking run with waitingSince tether.
+    // bike-watch has an asking run, whose open wait is its tether.
     const bike = lanes.find((l) => l.view.name === "bike-watch");
     const asking = bike?.items.find((i) => i.kind === "run" && i.asks);
     expect(asking).toBeDefined();
     if (asking?.kind === "run") {
-      expect(asking.waitingSince).not.toBeNull();
+      expect(asking.waits.at(-1)?.[1]).toBe(asking.end);
     }
 
     // infra-guard is broken -> failed checks in past and retry projections in future.
@@ -618,7 +618,7 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     expect(summary).toContain("1 triage failed");
     expect(summary).not.toContain("no run");
 
-    // Asking run separates workEnd from end so tether has positive span
+    // Asking run's open wait leaves its work before it, so the tether has a positive span
     const bike = fixtures.find((r) => r.name === "bike-watch") as RoutineView;
     const bikeLane = buildLane(bike, NOW, NOW - 4 * HOUR, NOW + HOUR, {
       showRuns: true,
@@ -629,8 +629,87 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     const asking = bikeLane.items.find((i) => i.kind === "run" && i.asks);
     expect(asking?.kind).toBe("run");
     if (asking?.kind === "run") {
-      expect(asking.workEnd).toBeLessThan(asking.end);
+      const [asked, until] = asking.waits.at(-1) ?? [0, 0];
+      expect(asked).toBeGreaterThanOrEqual(asking.start);
+      expect(asked).toBeLessThan(until);
     }
+  });
+
+  test("a scheduled time's tooltip names the end of its late window", () => {
+    const at = Date.UTC(2026, 11, 10, 8, 0); // 09:00 in Berlin
+    const scheduled = (graceMs: number, customGrace: boolean) =>
+      itemSummary(
+        {
+          kind: "future",
+          id: "local/prom:cron:1",
+          routineKey: "local/prom",
+          at,
+          futureKind: "cron",
+          graceMs,
+          customGrace,
+          held: false,
+          heldReason: null,
+          stepCount: 1,
+          label: "0 9 * * *",
+        },
+        "prom",
+        NOW,
+        "Europe/Berlin",
+      );
+    expect(scheduled(12 * HOUR, true)).toContain(
+      "if missed, it may still run until",
+    );
+    expect(scheduled(12 * HOUR, true)).toContain("21:00");
+    // The default grace draws no visible window, so the tooltip leaves it out.
+    expect(scheduled(5 * MINUTE, false)).not.toContain("if missed");
+  });
+
+  test("a finished run's answered waits are spans, not work", () => {
+    const base = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    const done = (n: number, extra: Partial<RoutineRun>): RoutineRun => ({
+      ...(base.runs[0] as RoutineRun),
+      n,
+      startedAt: NOW - 4 * HOUR,
+      endedAt: NOW - HOUR,
+      verdict: "done",
+      ...extra,
+    });
+    const asked = NOW - 4 * HOUR + MINUTE;
+    const view: RoutineView = {
+      ...base,
+      runs: [
+        // A run that keeps its waits.
+        done(1, { waited: HOUR, waits: [[asked, asked + HOUR]] }),
+        // A run from before waits: its one question is in the log book.
+        done(2, { waited: 2 * HOUR }),
+        // Two questions with only their sum: no span to draw.
+        done(3, { waited: HOUR }),
+      ],
+      log: [2, 3, 3].map((run) => ({
+        at: asked,
+        routine: base.name,
+        kind: "run",
+        run,
+        verdict: "needs-you",
+        line: null,
+        dollars: null,
+      })),
+    };
+    const lane = buildLane(view, NOW, NOW - 6 * HOUR, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "off",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    const waits = (n: number) => {
+      const item = lane.items.find((i) => i.kind === "run" && i.run.n === n);
+      return item?.kind === "run" ? item.waits : null;
+    };
+    expect(waits(1)).toEqual([[asked, asked + HOUR]]);
+    expect(waits(2)).toEqual([[asked, asked + 2 * HOUR]]);
+    expect(waits(3)).toEqual([]);
   });
 
   test("CheckItem IDs remain stable across rolling 200-check refreshes", () => {

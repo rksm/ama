@@ -28,7 +28,7 @@ listener's unit names in $AMA_ROUTINE_DIR. The first start writes it.`;
 /** The file in ama's record of the routine that holds the path's secret. */
 export const SECRET_FILE = "webhook-secret";
 
-/** The largest body that it takes, as the largest output of a watch script. */
+/** The largest body that it takes, as the largest output of a trigger script. */
 const MAX_BODY = 1_000_000;
 
 export async function webhookCommand(

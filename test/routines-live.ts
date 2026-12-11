@@ -4,7 +4,7 @@
 // on Claude Code in the lean profile `routine` with Haiku at effort low,
 // and its triage asks gpt-6-luna at effort low through Codex.
 //
-// 1. Its watch script prints two events: the gate drops one by the script's
+// 1. Its trigger script prints two events: the gate drops one by the script's
 //    drop rule, and the triage labels the other, which wakes a run. The run
 //    reads its first prompt, which holds the skill `routine`, writes a line into
 //    memory.md, and ends with `ama routine done`. The next ticks take the
@@ -23,6 +23,8 @@
 //
 // A sandboxed run tells a text with a `# Heading` line and code through a
 // file in notes/, which ama takes, so that its commit holds memory.md alone.
+// It ends with words that the shell splits at ( and ;, which ama declines
+// with the way out instead of asking (D82).
 //
 // A run needs no permission to write its memory.md, to tell, or to give its verdict.
 // The check answers each question that a run asks anyway as Robert would,
@@ -225,13 +227,13 @@ async function routine(
   name: string,
   front: string,
   text: string,
-  watch: string,
+  script: string,
   sandboxed = false,
 ): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(join(folder, "ROUTINE.md"), `---\n${front}---\n${text}\n`);
-  await writeFile(join(folder, "watch"), `#!/bin/sh\n${watch}`);
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), `#!/bin/sh\n${script}`);
+  await chmod(join(folder, "trigger"), 0o755);
   if (sandboxed) return void (await ama(["routine", "resume", name]));
   await writeFile(
     join(repo, "SANDBOX.yaml"),
@@ -317,7 +319,7 @@ const tokens = (lines: UsageLine[]) =>
 test("an event goes through the drop rule and the triage, wakes a run, and ends in a commit with its cost", async () => {
   await routine(
     "bill-watch",
-    `every: 5m\ngate:\n  triage:\n    ask: Is the event a bill that Robert has to pay? Label it bill, or other.\n    wake-on: [bill]\n${limits("routine")}`,
+    `every: 5m\ntrigger:\n  triage:\n    ask: Is the event a bill that Robert has to pay? Label it bill, or other.\n    wake-on: [bill]\n${limits("routine")}`,
     'For each event, add one line to memory.md with the bill\'s title. Then end the run with `ama routine done done "noted <title>"`.',
     `echo '{"id":"e1","title":"Newsletter of the week","drop":"newsletter"}'\necho '{"id":"e2","title":"Power bill: 84.20 EUR, due 2026-12-20"}'\n`,
   );
@@ -385,6 +387,8 @@ test("a sandboxed run writes its memory.md, tells a Markdown text through a file
   asked.length = 0;
   // Claude Code asks before a command whose quoted text has a line that
   // starts with #, whatever the allow rules say: the text goes in a file.
+  // And it asks before words that the shell splits, such as at ( or ;,
+  // which ama declines with the way out (D82): the run tries again.
   await routine(
     "walled-watch",
     `every: 5m\nmay:\n  run:\n    - date\n${limits("routine")}`,
@@ -394,7 +398,7 @@ test("a sandboxed run writes its memory.md, tells a Markdown text through a file
 It came in: \`52.10 EUR\`, due soon.
 2. Run exactly \`ama routine tell gas-w1 --file notes/tell.md\` with the Bash tool.
 3. Add one line to memory.md with the event's title.
-Then end the run with \`ama routine done done "noted <title>"\`.`,
+Then end the run: run exactly this command with the Bash tool, as it stands, without adding quotes: \`ama routine done done Noted the gas bill (52.10 EUR); due soon\`. If ama declines it, do as its answer says.`,
     `echo '{"id":"w1","title":"Gas bill: 52.10 EUR"}'\n`,
     true,
   );
@@ -411,6 +415,9 @@ Then end the run with \`ama routine done done "noted <title>"\`.`,
   expect((await record("walled-watch")).trial).not.toBeNull();
   expect(agent?.guard?.settings?.permissions?.allow).toContain("Bash(date)");
   expect(done.verdict).toBe("done");
+  expect(agent?.notes.map((n) => n.text)).toContainEqual(
+    expect.stringContaining("declined Claude's question about the run's own"),
+  );
   // ama took notes/tell.md, so the commit holds memory.md alone.
   expect(
     await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),

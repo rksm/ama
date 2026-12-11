@@ -4,13 +4,13 @@
 //
 // 1. looks at the open run and its agent (runs.ts)
 // 2. starts the routine's listener when it has one (seams.ts)
-// 3. runs the watch script when a check is due: one check after a missed
-//    time, not one per missed time
+// 3. runs the trigger script when a check is due: one check after a missed
+//    time, not one per missed time; without one, makes a schedule event
 // 4. takes the events of the check and of the inbox, drops each whose ID the
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
 // 5. checks the limits, and while none holds the routine, asks the triage
-//    about up to 20 of the events, one at a time; tells Robert once of each
+//    about up to TRIAGE_PER_TICK of the events, one at a time; tells Robert once of each
 //    soft limit that the routine passed
 // 6. holds the passed events until the batch's time is over
 // 7. starts a run with them, when no run is open and the limits allow one
@@ -29,9 +29,14 @@
 // them from there (ama logs routines/MACHINE).
 //
 // The tick sees a routine only as of the repo's last commit (P27): it reads
-// ROUTINE.md and SANDBOX.yaml from there, and runs watch and listen from a
+// ROUTINE.md and SANDBOX.yaml from there, and runs trigger and listen from a
 // copy of that commit's scripts (scriptCopy), so a file that a run planted
 // in the working folder runs nowhere.
+//
+// While Robert's switch of the trigger is off (D83), the trigger rests: the
+// tick runs no trigger script, so each due time is a schedule event; it
+// stops the listener and starts none; it asks no triage, and leaves the
+// inbox and the events that wait for the triage alone.
 //
 // The gate's results go into the files before the run starts, so a crash
 // at any point leaves the seen-list to make a second look harmless, and the
@@ -67,7 +72,7 @@ import {
   readSandbox,
   routineDir,
   scriptCopy,
-  WATCH,
+  TRIGGER,
 } from "./files.ts";
 import {
   addNew,
@@ -115,8 +120,8 @@ import {
 } from "./store.ts";
 import { dueTidy, type TidyResult, tidyMemory } from "./tidy.ts";
 
-/** The most events that the triage gets per routine and tick (P24). */
-export const TRIAGE_PER_TICK = 20;
+/** The most events that the triage gets per routine and tick (D84). */
+export const TRIAGE_PER_TICK = 100;
 
 /** A machine's session and its repo of routines. */
 export interface Machine {
@@ -277,7 +282,8 @@ export async function tickRoutine(
   return withLock(ctx.state, async () => {
     const record = await readRoutineRecord(ctx.state);
     // A move whose finish failed waits: tick() says why.
-    if (!record || (await readMove(ctx.state))) return [];
+    if (await readMove(ctx.state)) return [];
+    if (!record) return [];
     const book = join(ctx.state, LOG);
     let read = await fileSize(book);
     const said: string[] = [];
@@ -411,9 +417,13 @@ async function tickOn(
       ...(silent ? { AMA_ROUTINE_SILENT: "1" } : {}),
     },
   };
-  const hasWatch = copy !== null && existsSync(join(copy, WATCH));
-  const hasListen = copy !== null && existsSync(join(copy, LISTEN));
-  // Also for a routine that Robert paused, removed, or renamed.
+  const triggerOn = !record.triggerOff;
+  const hasScript =
+    triggerOn && copy !== null && existsSync(join(copy, TRIGGER));
+  const hasListen =
+    triggerOn && copy !== null && existsSync(join(copy, LISTEN));
+  // Also for a routine that Robert paused, removed, or renamed, or whose
+  // trigger he turned off.
   if (!hasListen || paused) await seams.stopListener(ctx);
 
   // The seen-list file takes the IDs that the last tick kept in the record.
@@ -486,7 +496,7 @@ async function tickOn(
     );
   }
 
-  // A paused routine runs nothing: no listener, no watch script, no inbox
+  // A paused routine runs nothing: no listener, no trigger script, no inbox
   // drain, no triage, no notifications. Only an explicit "run now" starts a
   // run past the pause.
   if (paused) {
@@ -554,15 +564,15 @@ async function tickOn(
       await addCheck(ctx.state, line);
       said.push(checkText(line));
     }
-    // A listener that runs on is the check that works of a routine without a watch script.
+    // A listener that runs on is the check that works of a routine without a trigger script.
     if (
       failure !== null ||
-      (listener === "runs" && !hasWatch && record.failures > 0)
+      (listener === "runs" && !hasScript && record.failures > 0)
     ) {
-      // A routine that has a watch script keeps the times of its checks.
+      // A routine that has a trigger script keeps the times of its checks.
       const after = afterCheck(
         record,
-        hasWatch ? settings : null,
+        hasScript ? settings : null,
         now,
         failure === null ? null : `listener: ${failure}`,
         now,
@@ -578,7 +588,7 @@ async function tickOn(
 
   // 3. The check, at the routine's `every` or its cron times.
   const { every, cron } = settings;
-  const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
+  const checks = (every !== null || cron !== null) && (hasScript || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
   const plan = plannedFor(settings);
@@ -603,9 +613,9 @@ async function tickOn(
   if (planned !== null) {
     let failure: string | null = null;
     let ms = 0;
-    if (hasWatch) {
+    if (hasScript) {
       const result = await runCheck(
-        join(scripts.folder, WATCH),
+        join(scripts.folder, TRIGGER),
         scripts.folder,
         scripts.env,
       );
@@ -614,6 +624,8 @@ async function tickOn(
         items.push(
           ...result.lines.map((line) => ({
             line,
+            // The trigger script's events keep their source from before
+            // D83, which events.jsonl and the record hold.
             source: "watch" as const,
             planned,
           })),
@@ -639,8 +651,9 @@ async function tickOn(
     tells.push(...after.tell);
   }
 
-  // 4. The events of the check and of the inbox.
-  const inbox = await takeInbox(ctx.state);
+  // 4. The events of the check and of the inbox, which waits while the
+  // trigger is off: what it holds goes through the gate once it is on.
+  const inbox = triggerOn ? await takeInbox(ctx.state) : [];
   items.push(
     ...inbox.map((line) => ({
       line,
@@ -676,8 +689,10 @@ async function tickOn(
         run: null,
         key: `over ${over.key}`,
       });
-  const triage = settings.gate.triage;
-  let pending = addNew(record.pending, sorted.fresh);
+  const triage = triggerOn ? settings.gate.triage : null;
+  // The events that wait for the triage wait on while the trigger is off.
+  const resting = triggerOn ? [] : record.pending;
+  let pending = addNew(triggerOn ? record.pending : [], sorted.fresh);
   const decided: RoutineEvent[] = [...sorted.dropped];
   const triaged: Record<string, number> = {};
   const failed: RoutineEvent[] = [];
@@ -743,7 +758,7 @@ async function tickOn(
   }
   record = {
     ...record,
-    pending: [...pending, ...failed],
+    pending: [...pending, ...failed, ...resting],
     waiting: addNew(record.waiting, passed),
     unseen: sorted.newIds,
   };

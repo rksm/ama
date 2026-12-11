@@ -74,6 +74,7 @@ import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { HealthIssue } from "../shared/status.ts";
+import { newRoutineAddress } from "../view/routines.ts";
 import {
   agentAddress,
   agentName,
@@ -82,6 +83,7 @@ import {
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
+import { startMetaAgent, startScratchAgent } from "./agent-starts.ts";
 import { appBridge } from "./app-bridge.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
@@ -140,7 +142,7 @@ import {
   windmove,
   windows,
 } from "./layout.ts";
-import { openOverview } from "./main.ts";
+import { openOverview, overviewRows } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { captureNote, findNote, noteAddress } from "./note-commands.ts";
 import { openNotes } from "./notes.ts";
@@ -149,7 +151,7 @@ import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import { openRoutines } from "./routines.ts";
-import { askStartRoutine } from "./routines-forms.ts";
+import { openEditRoutine, openNewRoutine } from "./routines-editor.ts";
 import { openRoutine } from "./routines-open.ts";
 import { openRoutinesTimeline } from "./routines-timeline.ts";
 import { openSearch } from "./search.ts";
@@ -233,6 +235,8 @@ const OPENS: Record<BufferKind, Open> = {
   routines: openRoutines,
   "routines-timeline": openRoutinesTimeline,
   routine: openRoutine,
+  "routine-new": openNewRoutine,
+  "routine-edit": openEditRoutine,
   search: openSearch,
   notes: openNotes,
   status: openStatus,
@@ -708,6 +712,7 @@ function sendMarks(): void {
   const next = tabMarks(
     windows(layout).map((window) => window.address),
     store.targets,
+    overviewRows,
   );
   if (
     lastMarks &&
@@ -940,6 +945,8 @@ export function setAddress(root: HTMLElement, address: string): void {
   }));
   // Not render: a buffer may call it while it mounts, inside render.
   saveLayout();
+  // The overview's address holds its filters, which choose the agents that it marks.
+  sendMarks();
 }
 
 /**
@@ -1205,9 +1212,18 @@ const BUFFER_COMMANDS: Partial<
   quota: () => show(active, "/quota"),
   routines: () => show(active, "/routines"),
   "routines-timeline": () => show(active, "/routines/timeline"),
-  "routine-start": () => askStartRoutine((address) => show(active, address)),
+  "routine-start": () => show(active, newRoutineAddress()),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
+  // The new agent's conversation shows in the active window.
+  "agent-start-meta": () => {
+    const buffer = shown.get(active);
+    if (buffer) startMetaAgent(buffer.root, buffer.unmount.signal);
+  },
+  "agent-start-scratch": () => {
+    const buffer = shown.get(active);
+    if (buffer) startScratchAgent(buffer.root, buffer.unmount.signal);
+  },
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
   "winner-redo": winnerRedo,
@@ -1276,11 +1292,13 @@ setWindowCommand((command, arg) => {
     runPageCommand(targetRoot, scrollCmd, arg);
     return;
   }
-  // From the box, a move between windows goes back to the layout, and the
-  // other commands act on the layout's active window, which takes the keys.
+  // From the box, a move between windows goes back to the layout, C-x k
+  // closes Clippy, the box's buffer, and the other commands act on the
+  // layout's active window, which takes the keys.
   if (boxActive) {
     if (command === "other-window" || command.startsWith("windmove-"))
       return enter(active);
+    if (command === "kill-buffer") return clippyCommand("clippy-close");
     activate(active);
   }
   const run = BUFFER_COMMANDS[command];

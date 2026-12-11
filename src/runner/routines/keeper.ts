@@ -20,6 +20,8 @@ import {
   parseSandbox,
   readSandbox,
   SANDBOX_FILE,
+  type Schedule,
+  scheduleLines,
   unwrittenText,
   withAddedEntry,
 } from "./files.ts";
@@ -34,6 +36,17 @@ export interface AgentChoice {
   profile: string;
   model: string | null;
   effort: string | null;
+}
+
+/**
+ * What Robert gave a new routine that its keeper builds, for its first
+ * prompt: the task, what its trigger should watch (D83), and the schedule,
+ * which then says how often the trigger looks. Each may be null.
+ */
+export interface KeeperStart {
+  task: string | null;
+  trigger: string | null;
+  schedule: Schedule | null;
 }
 
 /** A new routine's wall (D9): outside the sandbox, or inside it with the domains that its runs reach. */
@@ -116,36 +129,36 @@ export async function makeRoutine(
 
 /**
  * Makes the routine (makeRoutine), in the sandbox or not, with the line of
- * its `workspace` (D79), and starts its keeper with its first prompt, which
- * holds Robert's `task` for the routine when he gave one. Returns the
- * keeper's ID.
+ * its `workspace` (D79) and the schedule of `start`, and starts its keeper
+ * with its first prompt, which holds what Robert gave in `start`. The
+ * routine stays off. Returns the keeper's ID.
  */
 export async function createWithKeeper(
   ctx: RoutineContext,
   sandbox: boolean,
   choice: AgentChoice,
-  task: string | null,
+  start: KeeperStart,
   workspace: string | null,
 ): Promise<string> {
   await makeRoutine(
     ctx,
     sandbox ? { sandbox, domains: [] } : { sandbox },
-    unwrittenText(workspace),
+    unwrittenText(workspace, start.schedule),
   );
-  return talkToKeeper(ctx, null, choice, task);
+  return talkToKeeper(ctx, null, choice, start);
 }
 
 /**
  * Prompts the routine's keeper: it starts when it does not exist, and
  * resumes when it closed. Without a text, a keeper that exists only
- * resumes. A new one gets its first prompt, before the text, with Robert's
- * `task` for a routine that he starts. Returns its ID.
+ * resumes. A new one gets its first prompt, before the text, with what
+ * Robert gave a routine that he starts. Returns its ID.
  */
 export async function talkToKeeper(
   ctx: RoutineContext,
   text: string | null,
   choice: AgentChoice,
-  task: string | null = null,
+  start: KeeperStart = { task: null, trigger: null, schedule: null },
 ): Promise<string> {
   const id = keeperId(ctx.name);
   const agent = await shownRecord(ctx.session, id, ctx.env);
@@ -170,7 +183,7 @@ export async function talkToKeeper(
   if (!agent) {
     const repo = join(ctx.folder, "..");
     const { sandbox } = await readSandbox(repo, ctx.name, ctx.env);
-    const first = keeperPrompt(ctx, sandbox.sandbox, task);
+    const first = keeperPrompt(ctx, sandbox.sandbox, start);
     prompt = text === null ? first : `${first}\n\n${text}`;
   }
   if (prompt !== null) await amaCommand(ctx, ["agent", "prompt", id], prompt);
@@ -228,14 +241,19 @@ export async function startAgent(
 function keeperPrompt(
   ctx: RoutineContext,
   sandbox: boolean,
-  task: string | null,
+  { task, trigger, schedule }: KeeperStart,
 ): string {
+  const given = [
+    task !== null && `He said what it should do:\n\n${task}`,
+    trigger !== null &&
+      `It gets a trigger, which should watch for this:\n\n${trigger}`,
+    schedule !== null &&
+      `ama wrote his schedule into ROUTINE.md, as how often the trigger looks:\n\n${scheduleLines(schedule).join("\n")}`,
+  ].filter((part) => typeof part === "string");
   const start =
-    task === null
+    given.length === 0
       ? `If the routine is new, start by asking him what it should watch for and do. If it runs already, as one that he made without a keeper, read its files and its log book (\`ama routine log ${ctx.name}\`) first, and ask him what he wants from you.`
-      : `He said what it should do:
-
-${task}
+      : `${given.join("\n\n")}
 
 Find out first what you can by yourself, such as which tools and logins this machine has for it. Then ask him only what is left.`;
   return `You are the keeper of the routine ${ctx.name}: you build it with Robert, rehearse it, hand it to him to turn on, and fix it when he asks. Your folder is the routine's folder, ${ctx.folder}, in the machine's repo of routines.

@@ -237,6 +237,13 @@
     border: 1.5px dashed var(--working);
     background: transparent;
   }
+  /* As .grace-whisker: how late a missed scheduled time may still run. */
+  .lg-late {
+    display: inline-block;
+    width: 16px;
+    height: 2px;
+    background: color-mix(in srgb, var(--working) 35%, transparent);
+  }
   .lg-dia {
     display: inline-block;
     width: 7px;

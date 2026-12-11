@@ -1,12 +1,13 @@
 // The Routines pages over the machine's real side (ROUTINES.org, step 4), in
 // headless Chrome: a test dashboard reads a scratch repo of routines with
 // `ama routine list --json` (machineRoutines in src/server/routines.ts), and
-// the page's pause, run, trial switch, correction, undo, "Start routine",
-// talk to the keeper, "allow for this routine", the mark of an unknown
-// action, and apply of a script change run `ama routine` there.
+// the page's pause, run, trial switch, correction, undo, the routine
+// editor's start of a routine with a trigger, talk to the keeper, "allow
+// for this routine", the mark of an unknown action, and apply of a script
+// change run `ama routine` there.
 //
 // The repo ($AMA_ROUTINES_DIR) holds one made-up routine, errand, whose
-// watch script finds nothing, and whose runs are fake agents outside the
+// trigger script finds nothing, and whose runs are fake agents outside the
 // sandbox. It is on, on trial, and one tick has checked it. This process points HOME,
 // AMA_CONFIG, and AMA_ROUTINES_DIR at the session's folder, so the
 // dashboard's machine commands read nothing of Robert's.
@@ -94,8 +95,8 @@ beforeAll(async () => {
     join(folder, "ROUTINE.md"),
     "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nDo the errand.\n",
   );
-  await writeFile(join(folder, "watch"), "#!/bin/sh\n");
-  await chmod(join(folder, "watch"), 0o755);
+  await writeFile(join(folder, "trigger"), "#!/bin/sh\n");
+  await chmod(join(folder, "trigger"), 0o755);
   await routine("resume", "errand");
   // Only Claude Code keeps a sandbox (P19), so errand runs outside it.
   await appendFile(join(repo, "SANDBOX.yaml"), "errand:\n  sandbox: off\n");
@@ -242,7 +243,7 @@ async function finish(n: number, script = ""): Promise<void> {
 const slowly = (expression: string) =>
   waitFor(() => js<boolean>(expression), expression, 30_000);
 
-test("a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper", async () => {
+test("a correction from the page reopens the run, u undoes what it learned, and the routine editor's start with a trigger opens the new keeper", async () => {
   await routine("resume", "errand");
   await finish(1);
   expect((await routineView())?.record?.openRun).toBeNull();
@@ -284,33 +285,33 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
     `fetch("/api/routines").then((r) => r.json()).then((j) => j.routines.find((v) => v.name === "errand")?.memory === "")`,
   );
 
-  // Start routine makes chores and opens its keeper's conversation.
+  // Start routine makes chores with a trigger in the routine editor, and
+  // opens its keeper's conversation.
   await press("M-x");
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
-  // The questions: the task, the name, the workspace, a keeper (2), what it watches,
-  // the sandbox, and the review's start.
-  const asks = (prompt: string) =>
-    until(
-      `document.getElementById("routine-ask").open && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
-    );
-  await asks("What should it do?");
+  const editor = ".window.active .routine-editor";
+  await until(
+    `location.pathname === "/routines/new" && document.activeElement?.closest("${editor} .task-editor")`,
+  );
   await type("Do the chores.");
-  await press("RET");
-  await asks("What do we call it?");
-  await type("chores");
-  await press("RET");
-  await asks("Which workspace?");
-  await press("RET");
-  await asks("How does it wake?");
-  await press("2");
-  await asks("What does it watch?");
-  await press("RET");
-  await asks("Where should its runs work?");
-  await press("RET");
-  await asks("Start chores with a keeper?");
-  await press("RET");
+  await js(`(() => {
+    const name = document.querySelector('${editor} [data-field="name"]');
+    name.focus();
+    name.value = "chores";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await js(
+    `document.querySelector('${editor} [data-act="want-trigger"][data-arg="1"]').click()`,
+  );
+  await js(
+    `document.querySelector('${editor} [data-act="hint"][data-arg="mail"]').click()`,
+  );
+  expect(await text(`${editor} [data-out="commit-label"]`)).toBe(
+    "Start & open keeper",
+  );
+  await press("C-c C-c");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(
     join(process.env.AMA_ROUTINES_DIR ?? "", "chores"),
@@ -382,12 +383,12 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
 
   // The run asks for a script change, and its outside action loses its
   // result: the once command dies after the intent.
-  const watch = join(session.dir, "new-watch");
+  const trigger = join(session.dir, "new-trigger");
   await finish(
     2,
     [
-      `run printf '#!/bin/sh\\necho new\\n' > ${watch}`,
-      `run ${AMA} routine change watch ${watch} --reason 'Say new'`,
+      `run printf '#!/bin/sh\\necho new\\n' > ${trigger}`,
+      `run ${AMA} routine change trigger ${trigger} --reason 'Say new'`,
       `run ${AMA} routine once mail-1 -- sh -c 'kill -9 $PPID'`,
     ].join("\n"),
   );
@@ -424,7 +425,7 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
     "applied",
   ]);
   const repo = process.env.AMA_ROUTINES_DIR ?? "";
-  expect(await Bun.$`git -C ${repo} show HEAD:errand/watch`.text()).toBe(
+  expect(await Bun.$`git -C ${repo} show HEAD:errand/trigger`.text()).toBe(
     "#!/bin/sh\necho new\n",
   );
 }, 240_000);
@@ -515,12 +516,12 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
     yonderConfig,
     `routines:\n  telegram:\n    token-file: ${token}\n    chat: 1\n`,
   );
-  // Yonder runs the watch script once, and an earlier test made it print
+  // Yonder runs the trigger script once, and an earlier test made it print
   // what is no event.
   await move();
-  await echoes("errands's watch script fails on this machine: not-json");
+  await echoes("errands's trigger script fails on this machine: not-json");
   const repo = process.env.AMA_ROUTINES_DIR ?? "";
-  await writeFile(join(repo, "errands", "watch"), "#!/bin/sh\n");
+  await writeFile(join(repo, "errands", "trigger"), "#!/bin/sh\n");
   await routine("commit", "errands");
   await move();
   await slowly(`location.pathname === "/routines/yonder/errands"`);
@@ -539,4 +540,49 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
   await until(
     `document.querySelector("${OPENED}")?.textContent.includes("errands is now on yonder")`,
   );
+
+  // Moving back from the routine editor's machine menu: picks local, shows the
+  // move note, shows local's refusal in the footer while keeping the draft,
+  // and once local has a bot and quota snapshot, C-c C-c moves the routine back.
+  await load(new URL("routines/yonder/errands/edit", base).href);
+  await until(
+    `document.querySelector('.window.active .routine-editor [data-field="machine"]')?.value === "yonder"`,
+  );
+  await js(
+    `document.querySelector('.window.active .routine-editor [data-field="machine"]').click()`,
+  );
+  await until(`document.querySelector(".menu:popover-open .menu-item")`);
+  await js(`(() => {
+    const item = [...document.querySelectorAll(".menu:popover-open .menu-item")].find(
+      (b) => b.querySelector(".label")?.childNodes[0]?.textContent?.trim() === "local",
+    );
+    if (!item) throw new Error("no local item in machine menu");
+    item.click();
+  })()`);
+  await until(
+    `document.querySelector('.window.active .routine-editor [data-out="move-note"]')?.textContent.includes("Moves errands from yonder to local")`,
+  );
+  await press("C-c C-c");
+  await slowly(
+    `document.querySelector('.window.active .routine-editor [data-out="footer-error"]')?.textContent.includes("local refused errands")`,
+  );
+  const localConfig = join(session.dir, "machine-config.yaml");
+  await appendFile(
+    localConfig,
+    `routines:\n  telegram:\n    token-file: ${token}\n    chat: 1\n`,
+  );
+  await mkdir(join(session.dir, "ama-run"), { recursive: true });
+  await writeFile(
+    join(session.dir, "ama-run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+  await press("C-c C-c");
+  await slowly(`location.pathname === "/routines/local/errands"`);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
+  );
+  expect((await routineView("errands"))?.machine).toBe("local");
 }, 120_000);

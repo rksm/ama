@@ -3,10 +3,13 @@ import { fixtureEvents, fixtureRoutines } from "./fixtures/routines.ts";
 import {
   asRoutineChange,
   CHECKS_LISTED,
+  editRoutineAddress,
   failureWait,
   formChanges,
   formDelta,
   maySays,
+  NO_WORKSPACE,
+  newRoutineAddress,
   quietDays,
   ROUTINE_STATES,
   recentEvents,
@@ -198,4 +201,18 @@ test("maySays tells whether the rules of may decide what a run asks", () => {
   // The machine has no such profile, or its ama predates the field.
   expect(says(null)).toBeNull();
   expect(says(undefined)).toBeNull();
+});
+
+test("the routine editor's addresses carry the workspace and the property in focus", () => {
+  expect(newRoutineAddress()).toBe("/routines/new");
+  expect(newRoutineAddress(null)).toBe("/routines/new");
+  expect(newRoutineAddress(NO_WORKSPACE)).toBe("/routines/new");
+  expect(newRoutineAddress("home & mail")).toBe(
+    "/routines/new#workspace=home%20%26%20mail",
+  );
+  const routine = { machine: "storm one", name: "mail" };
+  expect(editRoutineAddress(routine)).toBe("/routines/storm%20one/mail/edit");
+  expect(editRoutineAddress(routine, "schedule")).toBe(
+    "/routines/storm%20one/mail/edit#focus=schedule",
+  );
 });

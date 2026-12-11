@@ -11,6 +11,7 @@ import {
   conversationAddress,
   findMachine,
   isUnread,
+  type Row,
   statusOf,
 } from "../view/view.ts";
 import { logSpecOfBufferPath } from "./agent-links.ts";
@@ -24,6 +25,8 @@ export type BufferKind =
   | "routines"
   | "routines-timeline"
   | "routine"
+  | "routine-new"
+  | "routine-edit"
   | "search"
   | "notes"
   | "status"
@@ -41,7 +44,10 @@ const KINDS: [RegExp, BufferKind][] = [
   // The log book's old address shows the Ledger (routines.ts).
   [/^\/routines\/log$/, "routines"],
   [/^\/routines\/timeline$/, "routines-timeline"],
+  // The routine editor (ROUTINES.org, D85), of a new routine and of one.
+  [/^\/routines\/new$/, "routine-new"],
   [/^\/routines\/[^/]+\/[^/]+$/, "routine"],
+  [/^\/routines\/[^/]+\/[^/]+\/edit$/, "routine-edit"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
   [/^\/status$/, "status"],
@@ -428,8 +434,9 @@ export interface MenuBuffers {
 /**
  * The addresses of the buffer menu's entries, whose kind bufferKind tells.
  * The menu lists the overview, the pages, the open agents,
- * the recently closed agents, and each subagent that the recent order holds
- * while its agent is open. The buffers shown before come first, the most
+ * the recently closed agents, each subagent that the recent order holds
+ * while its agent is open, and each routine editor that it holds, which may
+ * keep a draft. The buffers shown before come first, the most
  * recent first, and then the others in the order of that list. The buffers
  * that a window shows go last, as in helm-buffers-list.
  */
@@ -455,6 +462,8 @@ export function rankBuffers({
   const isListed = (address: string) =>
     listed.has(address) ||
     bufferKind(address) === "status-log" ||
+    bufferKind(address) === "routine-new" ||
+    bufferKind(address) === "routine-edit" ||
     (bufferKind(address) === "subagent" &&
       open.includes(address.slice(0, address.indexOf("/subagents/"))));
   const order = [...new Set([...recent.filter(isListed), ...listed])];
@@ -521,35 +530,46 @@ export function closedBuffers(
 }
 
 /**
- * Counts the distinct unread and blocked open agents among the buffers that a
- * tab's windows show, reading status and unread from the store as the overview
- * does (BRIEF.org, "Tabs and the strip"). A subagent window counts its parent
- * agent, and workers hidden while "Show sub-agents" is off are absent from the
- * store, as on the overview.
+ * Counts the distinct unread, blocked, and working open agents that a tab's
+ * windows show, reading status and unread from the store as the overview
+ * does (BRIEF.org, "Tabs and the strip"). A conversation window shows its
+ * agent, and a subagent window its parent agent. An overview window shows
+ * the agents that `listed` gives for its address, those that pass its
+ * filters, of which only the unread and blocked ones count: its working
+ * agents would mark nearly every tab. Workers hidden while "Show sub-agents"
+ * is off are absent from the store, as on the overview.
  */
 export function tabMarks(
   addresses: readonly string[],
   targets: StoreTargets,
+  listed: (address: string) => readonly Pick<Row, "target" | "agent">[],
 ): TabMarks {
   const infos = [...targets.values()].map((t) => t.info);
-  const seen = new Set<string>();
-  let unread = 0;
-  let blocked = 0;
-  let working = 0;
+  const unread = new Set<string>();
+  const blocked = new Set<string>();
+  const working = new Set<string>();
+  const mark = (target: string, agent: AgentView, countWorking: boolean) => {
+    const key = `${target}\0${agent.record.id}`;
+    if (isUnread(agent)) unread.add(key);
+    const status = statusOf(agent);
+    if (status === "blocked") blocked.add(key);
+    if (countWorking && status === "working") working.add(key);
+  };
   for (const address of addresses) {
+    if (bufferKind(bufferOf(address)) === "overview") {
+      for (const row of listed(address)) mark(row.target.id, row.agent, false);
+      continue;
+    }
     const ref = conversationAgent(address);
     if (!ref) continue;
     const machine = findMachine(infos, ref.machine);
     if (!machine) continue;
     const agent = targets.get(machine.id)?.agents.get(ref.id);
-    if (!agent) continue;
-    const key = `${machine.id}\0${agent.record.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (isUnread(agent)) unread += 1;
-    const status = statusOf(agent);
-    if (status === "blocked") blocked += 1;
-    if (status === "working") working += 1;
+    if (agent) mark(machine.id, agent, true);
   }
-  return { unread, blocked, working };
+  return {
+    unread: unread.size,
+    blocked: blocked.size,
+    working: working.size,
+  };
 }

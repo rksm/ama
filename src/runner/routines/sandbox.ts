@@ -40,7 +40,7 @@ export const HARNESS_FILES = [
  * do not exist: the scripts that the tick runs (D14), the scripts' own
  * notes, git, and the harnesses' files.
  */
-const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
+const CLOSED = ["trigger", "listen", "state", ".git", ...HARNESS_FILES];
 
 /**
  * Whether a path in a routine's folder is one that a harness loads, also
@@ -63,6 +63,27 @@ export function loadedOrHiding(own: string): boolean {
  * command, which matches any command, so it asks.
  */
 const OWN_COMMANDS = ["done", "tell", "change"];
+
+/**
+ * ama's answer to Claude Code's question about a run's own command, or null
+ * for any other question. A rule allows each of OWN_COMMANDS, so Claude Code
+ * asks about one only when the shell splits or expands its words, such as a
+ * line with `(` or `;` (D82). The answer declines at once and names the way
+ * out, so that the run tries again instead of waiting hours for Robert.
+ */
+export function ownCommandRefusal(
+  tool: string,
+  input: Record<string, unknown>,
+): string | null {
+  if (tool !== "Bash" || typeof input.command !== "string") return null;
+  const command = input.command.match(/^\s*ama\s+routine\s+(\S+)/)?.[1];
+  if (!command || !OWN_COMMANDS.includes(command)) return null;
+  const way =
+    command === "change"
+      ? 'Give --reason plain words in double quotes, without $, backticks, or ".'
+      : "Write the text into a file in notes/ with your Write tool, and pass it with --file, as the skill routine says.";
+  return `ama declined this command instead of asking Robert. A rule allows ama routine ${command}, so Claude Code asks only when the shell would split or expand its words, such as at ( ) ; & | ' " $ or a backtick. Run the command alone. ${way}`;
+}
 
 /**
  * What commands do not read outside the home folder: the machine's config,

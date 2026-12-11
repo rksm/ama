@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Codex turns in ~just live-harnesses~ run past their wait
+
+- File :: =test/live-harnesses.ts=, in ~just live-harnesses~ (run by ~update-harnesses~): the claude test, at its switch onto Codex, and the codex test.
+- Seen :: [2026-12-11 Fri], in each of four runs of ~update-harnesses~, and in one of four runs of a test alone, in ~update-harnesses~ at c6833c95 (claude-code 2.1.341, pi 1.9.0, Agent SDK 0.3.341; Codex unchanged), at a load below 2. Each time a Codex turn left the agent =working= when its wait ended: the codeword question after the switch (line 622, 120 s), the first prompt (line 551, 120 s), the branch (line 397, in ~checkBranch~), the fork's ping in the codex merge test (line 724), and the permission request (line 578, no request yet when the wait ended). Each test passed when run alone right after, the claude one twice and the codex one once. That day ~codex exec -m gpt-6-luna~ at effort ~low~ took 4 s for a one-word reply most times, but 32 s and 43 s now and then: the OpenAI API was slow at times. One call printed =ERROR: Reconnecting... 1/5=: the stream broke, and Codex retried it. OpenAI's status page showed the incident "Elevated errors with Codex and ChatGPT conversations" that morning.
+
 ** "the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again"
 
 - File :: =src/runner/routines/messages.test.ts=, in ~just test~.
@@ -127,6 +132,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-09 Wed], once, in the full ~just keys~ run on =live= at 16a48c5 (715 of 717 passed), at a load of about 2: after the mouse moved onto the block, the button was still hidden (line 3996). Run alone with ~-t~ it failed the same way, as it needs the file's earlier checks; the whole file passed right after, 103 of 103. The commits under test changed only the routines pages and the runner's keepers.
+- Seen :: [2026-12-10 Thu], once more, in the full ~just keys~ run on =live= at 8dac2c1e (729 of 730 passed), at a load of about 2.5. Here the clipboard never held the code: it timed out waiting for =navigator.clipboard.readText()= to give "just test\njust check". Run alone with ~-t~ it failed the same way, also at 7c0c4dc5 without the commits under test, and the whole file passed right after, 103 of 103. The commits under test changed the start commands and the prompt box's =RET=.
 
 ** "each window steps through its own buffers with C-x ←, C-x →, Back, and Forward, and the address bar follows the active window"
 

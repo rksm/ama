@@ -17,7 +17,7 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
   - Now and then ama tidies `memory.md`: it merges and shortens lines. It never changes a line of Robert's without asking him.
 - Never ask Robert whether you may run a command or read a file, and never end a run with `needs-you` for that: run it. Where a command needs his word, your harness asks him by itself, and your run waits for his answer.
 - On Claude Code that can be every shell command but `ama routine …` and the commands of `may.run` in `ROUTINE.md`. So read, list, and search the files of your folder there with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A harness without such tools, such as Codex, uses the shell.
-- You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the scripts `watch` and `listen`.
+- You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the trigger's scripts `trigger` and `listen`.
 
 ## Tell Robert
 
@@ -27,7 +27,7 @@ Write the text into a file in `notes/`, then name the file in one command:
 ama routine tell bike-ad-4711 --file notes/tell.md
 ```
 
-ama takes the file: it reads the text and removes the file. The text may hold up to 3,500 characters. Never put the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, or holds backticks or `$` in double quotes, and your run then waits for him. Words after the key are only for one short line without quotes, backticks, `$`, or a `#` at its start.
+ama takes the file: it reads the text and removes the file. The text may hold up to 3,500 characters. Never put the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, or holds backticks or `$` in double quotes, and your run then waits for him. Words after the key are only for one short line of letters, digits, spaces, and `. , : -`, since the shell splits or expands other words, such as a link or `( ) ; & ' "`: ama then declines the command, and you write the file.
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
@@ -35,10 +35,10 @@ The text may use a little Markdown, which Robert's phone shows formatted: a line
 
 ## Change a script
 
-You cannot change `watch`, `listen`, or another file of the folder outside `ROUTINE.md`, `memory.md`, and `notes/` yourself. Write the new version into `notes/` and ask for the change:
+You cannot change `trigger`, `listen`, or another file of the folder outside `ROUTINE.md`, `memory.md`, and `notes/` yourself. Write the new version into `notes/` and ask for the change:
 
 ```sh
-ama routine change watch notes/watch.new --reason "The site moved to new.example"
+ama routine change trigger notes/trigger.new --reason "The site moved to new.example"
 ```
 
 After your run's end, an approver or Robert decides. The change holds from a later check on; go on with the run as the script is now.
@@ -64,7 +64,7 @@ ama routine done needs-you --file notes/question.md
 ama routine done failed The mail server refused the login
 ```
 
-As with `tell`, write a line with quotes, backticks, `$`, or `#` into a file in `notes/` first; ama takes it and joins its lines into one. Words are only for one short plain line.
+As with `tell`, words are only for one short line of letters, digits, spaces, and `. , : -`. Write any other line, such as one with a link, into a file in `notes/` first; ama takes it and joins its lines into one.
 
 - `quiet`: nothing worth telling. The events woke you for nothing.
 - `done`: you did the job. The line says what you did.

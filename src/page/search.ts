@@ -4,7 +4,9 @@
 // as src/view/search.ts names them. A search runs only on RET, a click of
 // Search, g, or a change of a switch while the query holds text, never
 // while Robert types. It asks GET /api/search once per machine, side by
-// side, and shows each machine's sessions as they come, newest first.
+// side, and shows each machine's sessions as they come, newest first. The
+// lines have a cursor in their text, as a conversation's blocks have
+// (point.ts), and E exports the sessions as a grep buffer into $EDITOR.
 //
 // It is a page module as frame.ts says. openSearch opens the tab's one
 // buffer of the page, which holds what every window on it shares: the
@@ -31,8 +33,10 @@ import {
   type SearchSnippetJson,
   searchQueryParams,
   searchRegexError,
+  snippetExcerpt,
 } from "../view/search.ts";
 import { age, findMachine, STATUS, type Status } from "../view/view.ts";
+import { startAvy } from "./avy-ui.ts";
 import { commandSlug } from "./commands.ts";
 import {
   type BufferHandle,
@@ -57,6 +61,7 @@ import {
 import { keyName, SEARCH } from "./keys.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openActions, type PaletteEntry } from "./palette.ts";
+import { createPoint } from "./point.ts";
 import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -90,6 +95,8 @@ interface SavedBuffer {
   folded: string[];
   /** Missing in a snapshot from before the preview of a session's matches. */
   expanded?: string[];
+  /** Whether S-TAB folded all sessions, so that those still to come fold too. Missing in a snapshot from before it. */
+  foldAll?: boolean;
 }
 
 /**
@@ -154,6 +161,9 @@ const MARKUP = `
   <div class="results" id="results"></div>
 </main>`;
 
+/** The lines of the results, which the keys select and the cursor moves through. */
+const LINES = "#results .line";
+
 /** One of `allowed`, or `fallback`. */
 function choose<T extends string>(
   value: string | null,
@@ -196,34 +206,6 @@ function highlight(text: string, regex: RegExp | null): string {
     last = m.index + m[0].length;
   }
   return out + esc(text.slice(last));
-}
-
-/**
- * The part of a snippet's text that its line shows: for a tool call the line
- * that holds the match, and else the text from a little before the first
- * match, so that a long excerpt does not cut its match off. It keeps the
- * text's whitespace, so a match that spans spaces or lines is marked too:
- * the line's CSS shows each run of whitespace as one space.
- */
-function excerpt(snippet: SearchSnippetJson, regex: RegExp | null): string {
-  const text = snippet.text;
-  const first = regex ? text.matchAll(regex).next().value : undefined;
-  if (snippet.kind === "tool" && first) {
-    // The line that holds the match, unless the match spans lines.
-    const start = text.lastIndexOf("\n", first.index) + 1;
-    const end = text.indexOf("\n", first.index);
-    if (end < 0 || end >= first.index + first[0].length) {
-      const line = text.slice(start, end < 0 ? undefined : end);
-      // An empty match, such as "$" after a last newline, can fall on an
-      // empty line: the first line with text shows then.
-      if (line.trim() !== "") return line;
-      return text.split("\n").find((l) => l.trim() !== "") ?? text;
-    }
-  }
-  const at = first?.index ?? 0;
-  if (at < 40) return text;
-  const space = text.slice(at - 36, at).search(/\s/);
-  return `…${text.slice(space < 0 ? at - 36 : at - 36 + space + 1)}`;
 }
 
 /**
@@ -318,7 +300,7 @@ function sessionHtml(
   ]
     .filter(Boolean)
     .join(" · ");
-  const head = `<div class="line head" data-key="s:${key}" data-header ${group}>
+  const head = `<div class="line heading" data-key="s:${key}" data-header ${group}>
       <span class="fold" aria-hidden="true">${folded ? "▸" : "▾"}</span>
       <span class="state">${stateMark(r)}</span>
       <span class="name${r.state === "outside" ? " title" : ""}">${esc(r.name)}${tags}${labels}</span>
@@ -334,7 +316,7 @@ function sessionHtml(
     const where = [s.stint, s.subagent && `subagent ${s.subagent}`]
       .filter(Boolean)
       .join(", ");
-    const body = `<span class="kind k-${esc(s.kind)}">${esc(s.kind)}</span><span class="time">${esc(snippetTime(s.time, now))}</span><span class="text">${s.tool ? `<b>${esc(s.tool)}</b> ` : ""}${where ? `<span class="muted">(${esc(where)})</span> ` : ""}${highlight(excerpt(s, regex), regex)}</span>`;
+    const body = `<span class="kind k-${esc(s.kind)}">${esc(s.kind)}</span><span class="time">${esc(snippetTime(s.time, now))}</span><span class="text">${s.tool ? `<b>${esc(s.tool)}</b> ` : ""}${where ? `<span class="muted">(${esc(where)})</span> ` : ""}${highlight(snippetExcerpt(s, regex), regex)}</span>`;
     const address = s.address ?? r.address;
     return address
       ? `<a class="line match" href="${esc(matchAddress(address, ran))}" data-key="m:${key}:${i}" ${group}>${body}</a>`
@@ -373,6 +355,8 @@ export function openSearch(
   const folded = new Set<string>(restored?.folded ?? []);
   /** The keys of the sessions that show all their matches, not only the preview. */
   const expanded = new Set<string>(restored?.expanded ?? []);
+  /** Whether S-TAB folded all sessions: the sessions that a machine answers later fold too, until S-TAB unfolds them all. */
+  let foldAll = restored?.foldAll ?? false;
   /** Why the query cannot run, such as a regex that does not compile. */
   let problem = "";
   /** A search that waits for the store to name the machines. */
@@ -474,6 +458,7 @@ export function openSearch(
       ...(error || (!status && !answer) ? { error: error ?? "no answer" } : {}),
     };
     machines = machines.map((m) => (m.label === machine.label ? done : m));
+    if (answer && foldAll) for (const r of answer.results) folded.add(r.key);
     if (answer)
       results = [...results, ...answer.results].sort(
         (a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt),
@@ -498,6 +483,7 @@ export function openSearch(
     results = [];
     folded.clear();
     expanded.clear();
+    foldAll = false;
     problem = "";
     waiting = false;
     if (shownActive()) showTitle(title());
@@ -526,10 +512,14 @@ export function openSearch(
       ? results
       : results.filter((r) => r.parentId === null);
 
-  /** Folds every shown session, or unfolds them all when all are folded. */
+  /**
+   * Folds every shown session, and those that machines answer later, or
+   * unfolds them all when all are folded.
+   */
   function toggleFoldAll(): void {
     const shown = shownResults();
-    const all = shown.every((r) => folded.has(r.key));
+    const all = shown.length ? shown.every((r) => folded.has(r.key)) : foldAll;
+    foldAll = !all;
     if (all) folded.clear();
     else for (const r of shown) folded.add(r.key);
     update();
@@ -643,7 +633,10 @@ export function openSearch(
           ];
         return [];
       });
-      let html = `<p><b>${sum}</b>${hiddenNote}${pills.join("")}</p>`;
+      const exporting = shown.length
+        ? `<button type="button" class="link" data-act="export" title="Open the sessions as a grep buffer in $EDITOR">Export <kbd data-key="export-results"></kbd></button>`
+        : "";
+      let html = `<p><b>${sum}</b>${hiddenNote}${pills.join("")}${exporting}</p>`;
       for (let i = 0; i < notes.length; i += 2)
         html += `<p class="note">${esc(notes[i])}${notes[i + 1]}</p>`;
       return html;
@@ -696,6 +689,9 @@ export function openSearch(
         el.textContent = `${((now - Number(el.dataset.elapsed)) / 1000).toFixed(1)}s`;
     }
 
+    /** The lines' HTML that the list holds. */
+    let shownHtml: string | undefined;
+
     function render(): void {
       machineButton.innerHTML = `${query.machine === "all" ? "all machines" : `${esc(query.machine)} only`} <span class="drop">▾</span>`;
       for (const b of root.querySelectorAll<HTMLElement>(
@@ -723,7 +719,10 @@ export function openSearch(
       shownQ = query.q;
       const pinned = pinnedLine();
       tally.innerHTML = tallyHtml();
-      list.innerHTML = resultsHtml();
+      // The same lines stay, and with them the cursor and a region in them.
+      const html = resultsHtml();
+      if (html !== shownHtml) list.innerHTML = html;
+      shownHtml = html;
       showCommandKeys();
       if (!ticker && tally.querySelector("[data-elapsed]"))
         ticker = setInterval(tick, 100);
@@ -739,6 +738,7 @@ export function openSearch(
         awaited = undefined;
       } else if (!machines.some((m) => m.phase === "searching"))
         awaited = undefined;
+      point.restore();
       rendering = false;
       const line = list.querySelector<HTMLElement>(".selected");
       if (pinned && line?.dataset.key === pinned.key)
@@ -795,6 +795,7 @@ export function openSearch(
         const name = button?.dataset.act;
         if (name) {
           if (name === "run") act({}, true);
+          else if (name === "export") void exportResults();
           else if (name === "literal") act({ regex: false });
           else if (name === "regex") act({ regex: true });
           else if (name === "word") act({ word: !query.word });
@@ -1037,22 +1038,51 @@ export function openSearch(
       );
     }
 
+    /** E: the shown sessions with all their matches, as a grep buffer in $EDITOR (POST /api/search/export). */
+    async function exportResults(): Promise<void> {
+      const shown = shownResults();
+      if (!ran || !shown.length)
+        return echo("No sessions to export", false, signal);
+      try {
+        const res = await fetch("/api/search/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: `${searchQueryParams(ran)}`,
+            results: shown,
+          }),
+        });
+        const reply = await res.json().catch(() => undefined);
+        if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+        echo(`Opened ${reply.file} in $EDITOR`, false, signal);
+      } catch (err) {
+        echo(`Could not export: ${errorMessage(err)}`, false, signal);
+      }
+    }
+
     const screen = () =>
       root.clientHeight -
       (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
 
+    /** Runs a move of the selection, which takes the cursor along (point.ts, follow). */
+    function hold(action: () => void, follow = true): void {
+      action();
+      if (follow) point.follow();
+    }
+
     const RUN: Run<typeof SEARCH> = {
-      "next-row": (arg) => moveSelection("next-row", arg),
-      "previous-row": (arg) => moveSelection("previous-row", arg),
-      "next-group": (arg) => moveSelection("next-group", arg),
-      "previous-group": (arg) => moveSelection("previous-group", arg),
-      "group-header": () => moveSelection("group-header"),
+      "next-row": (arg) => hold(() => moveSelection("next-row", arg)),
+      "previous-row": (arg) => hold(() => moveSelection("previous-row", arg)),
+      "next-group": (arg) => hold(() => moveSelection("next-group", arg)),
+      "previous-group": (arg) =>
+        hold(() => moveSelection("previous-group", arg)),
+      "group-header": () => hold(() => moveSelection("group-header")),
       // The page's top too, so the query and the tally show.
       "first-row": () => {
-        moveSelection("first-row");
+        hold(() => moveSelection("first-row"));
         root.scrollTop = 0;
       },
-      "last-row": () => moveSelection("last-row"),
+      "last-row": () => hold(() => moveSelection("last-row")),
       // As the wheel does: the selection stays. A screen is the root's
       // height under the sticky mode line.
       "page-down": (arg) => {
@@ -1063,19 +1093,25 @@ export function openSearch(
         const n = checkedCount(arg);
         if (n) root.scrollTop -= n * screen();
       },
-      recenter: () => recenter(),
+      // The cursor's line, or else the selected line.
+      recenter: () => {
+        if (!point.recenter()) recenter();
+      },
 
       "toggle-fold": () => {
         const key = selectedItem()?.group;
         if (!key) return;
-        select(`s:${key}`);
-        toggleFold(key);
+        hold(() => {
+          select(`s:${key}`);
+          toggleFold(key);
+        });
       },
-      "toggle-fold-all": () => {
-        const key = selectedItem()?.group;
-        if (key) select(`s:${key}`);
-        toggleFoldAll();
-      },
+      "toggle-fold-all": () =>
+        hold(() => {
+          const key = selectedItem()?.group;
+          if (key) select(`s:${key}`);
+          toggleFoldAll();
+        }),
       conversation: () => open(false),
       "conversation-other-window": () => open(true, true),
       "display-other-window": () => open(true),
@@ -1090,7 +1126,11 @@ export function openSearch(
         else echo("No line selected", false, signal);
       },
 
+      "avy-goto-char-timer": () => startAvy("timer", [point.text()]),
+      "avy-goto-char-2-above": () => startAvy("above", [point.text()]),
+      "avy-goto-char-2-below": () => startAvy("below", [point.text()]),
       reload: () => act({}, true),
+      "export-results": () => void exportResults(),
       search: () => {
         input.focus();
         input.select();
@@ -1167,6 +1207,39 @@ export function openSearch(
       ];
     }
 
+    /** The top of the reading area, under the sticky mode line. */
+    const areaTop = () =>
+      Math.max(
+        root.getBoundingClientRect().top,
+        root.querySelector<HTMLElement>(".top")?.getBoundingClientRect()
+          .bottom ?? 0,
+      );
+
+    /** The cursor in the lines' text, which the editing keys move while the lines have the keys (point.ts). */
+    const point = createPoint({
+      view: root,
+      blocks: LINES,
+      block: () => list.querySelector<HTMLElement>(`${LINES}.selected`) ?? null,
+      // The fold's mark is no text of the line.
+      skip: ".fold",
+      select: (key) => select(key),
+      moveBlock: (direction) =>
+        moveSelection(direction === "forward" ? "next-row" : "previous-row"),
+      selectEdge: (edge) => moveSelection(`${edge}-row`),
+      part: () => "results",
+      below: () => {},
+      area: () => ({
+        top: areaTop(),
+        bottom: root.getBoundingClientRect().bottom,
+        scroller: root,
+      }),
+      hold,
+      saved: start.place?.text,
+      copy: (text) => void copy(text, "Copied"),
+      echo: (text) => echo(text, false, signal),
+      signal,
+    });
+
     const {
       bindKeys,
       keysOf,
@@ -1183,7 +1256,14 @@ export function openSearch(
         place: start.place,
         run: RUN,
         // The lines alone: a key of the notes, kbd[data-key], is no line.
-        items: "#results .line",
+        items: LINES,
+        point: {
+          commands: point.commands,
+          drop: point.drop,
+          fromPanel: point.fromPanel,
+        },
+        texts: () => [point.text()],
+        placeState: () => ({ text: point.save() }),
         paletteEntries,
         onSelect: () => {
           if (!rendering) awaited = undefined;
@@ -1235,13 +1315,22 @@ export function openSearch(
       results,
       folded: [...folded],
       expanded: [...expanded],
+      foldAll,
     };
   }
 
   return {
     title,
     view,
-    live: () => ({ query, ran, machines, results, folded, expanded }),
+    live: () => ({
+      query,
+      ran,
+      machines,
+      results,
+      folded,
+      expanded,
+      foldAll,
+    }),
     snapshot,
     changed: (change) => {
       for (const view of views) view.changed(change);

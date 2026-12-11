@@ -378,3 +378,136 @@ export interface SearchAnswerJson {
   machines: SearchMachineStatus[];
   results: SearchResultJson[];
 }
+
+/**
+ * The part of a snippet's text that a line shows: for a tool call the line
+ * that holds the match, and else the text from a little before the first
+ * match, so that a long excerpt does not cut its match off. It keeps the
+ * text's whitespace, so a match that spans spaces or lines is marked too:
+ * the page's CSS shows each run of whitespace as one space.
+ */
+export function snippetExcerpt(
+  snippet: Pick<SearchSnippetJson, "kind" | "text">,
+  regex: RegExp | null,
+): string {
+  const text = snippet.text;
+  const first = regex ? text.matchAll(regex).next().value : undefined;
+  if (snippet.kind === "tool" && first) {
+    // The line that holds the match, unless the match spans lines.
+    const start = text.lastIndexOf("\n", first.index) + 1;
+    const end = text.indexOf("\n", first.index);
+    if (end < 0 || end >= first.index + first[0].length) {
+      const line = text.slice(start, end < 0 ? undefined : end);
+      // An empty match, such as "$" after a last newline, can fall on an
+      // empty line: the first line with text shows then.
+      if (line.trim() !== "") return line;
+      return text.split("\n").find((l) => l.trim() !== "") ?? text;
+    }
+  }
+  const at = first?.index ?? 0;
+  if (at < 40) return text;
+  const space = text.slice(at - 36, at).search(/\s/);
+  return `…${text.slice(space < 0 ? at - 36 : at - 36 + space + 1)}`;
+}
+
+/** The most characters of text after a line's `file:line:` in an export, since a transcript's line can be very long. */
+export const EXPORT_LINE_CHARS = 500;
+
+/** Text on one line, with each run of whitespace as one space, cut to EXPORT_LINE_CHARS. */
+function exportLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= EXPORT_LINE_CHARS) return flat;
+  let end = EXPORT_LINE_CHARS - 1;
+  // Never cut a character beyond the BMP, such as an emoji, in two.
+  if ((flat.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+  return `${flat.slice(0, end)}…`;
+}
+
+/** A time as "2026-12-10 07:04" in the local zone, or "" for none. */
+function exportTime(time: string | null): string {
+  const date = time ? new Date(time) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/**
+ * The search's sessions as the text of an Emacs grep buffer, which the
+ * search page exports into $EDITOR: a heading line per session, and a line
+ * `<file>:<line>:<kind> <time> <text>` per match, all of a session's
+ * matches, folded or not. `fileName` names a machine's transcript file for
+ * the editor, such as through TRAMP for another machine's.
+ */
+export function searchExportText(
+  query: Omit<SearchQuery, "limit" | "excludeAgent">,
+  results: readonly SearchResultJson[],
+  fileName: (machine: string, file: string) => string,
+  now: Date,
+): string {
+  const regex = buildSearchRegex(query);
+  const how = [
+    query.regex ? "regex" : "literal",
+    query.word && "whole words",
+    `case ${query.case}`,
+    `state ${query.state}`,
+    `harness ${query.harness}`,
+    query.machine === "all" ? "all machines" : `machine ${query.machine}`,
+  ].filter(Boolean);
+  const lines = [
+    "-*- mode: grep -*-",
+    exportLine(
+      `ama search for ${JSON.stringify(query.q)} (${how.join(", ")}) at ${exportTime(now.toISOString())}`,
+    ),
+  ];
+  let matches = 0;
+  for (const r of results) {
+    matches += r.matches;
+    const count = `${r.matches}${r.matchesMore ? "+" : ""} ${r.matches === 1 && !r.matchesMore ? "match" : "matches"}`;
+    lines.push(
+      "",
+      exportLine(
+        [
+          r.name,
+          r.machine,
+          [r.harness, r.model].filter(Boolean).join(" "),
+          r.state,
+          r.cwd,
+          count,
+          r.amaLink,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+    for (const s of r.snippets) {
+      const where = [s.stint, s.subagent && `subagent ${s.subagent}`]
+        .filter(Boolean)
+        .join(", ");
+      const text = exportLine(
+        [
+          s.kind,
+          s.tool,
+          exportTime(s.time),
+          where && `(${where})`,
+          snippetExcerpt(s, regex),
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      // A match without its file and line is no line that grep-mode visits.
+      lines.push(
+        s.file && s.line
+          ? `${fileName(r.machine, s.file)}:${s.line}:${text}`
+          : `  ${text}`,
+      );
+    }
+  }
+  // The tally goes after a form feed: Emacs reads a file's local variables
+  // only after its last one, so no text of a transcript can set them.
+  lines.push(
+    "",
+    "\f",
+    `${matches} ${matches === 1 ? "match" : "matches"} in ${results.length} ${results.length === 1 ? "session" : "sessions"}`,
+  );
+  return `${lines.join("\n")}\n`;
+}

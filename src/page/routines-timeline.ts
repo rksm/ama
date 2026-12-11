@@ -1,5 +1,5 @@
 // The Routines timeline page, the frame's buffer at /routines/timeline:
-// swimlanes per routine across past activations, non-run watch/gate checks,
+// swimlanes per routine across past activations, checks that woke no run,
 // silent/paused bands, snapshot history floor, and projected future schedules
 // around a live NOW line.
 //
@@ -11,6 +11,7 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
   type EventRow,
+  editRoutineAddress,
   ROUTINE_STATES,
   type RoutineState,
   type RoutineView,
@@ -46,7 +47,6 @@ import {
   runNow,
   talkToKeeper,
 } from "./routines-actions.ts";
-import { changeRoutine } from "./routines-forms.ts";
 import { askCorrection } from "./routines-prompts.ts";
 import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
 import {
@@ -254,7 +254,7 @@ function buildMarkup(embedded: boolean): string {
     <span class="tl-sep"></span>
     <span class="tl-group">
       <button type="button" class="tl-btn" id="btn-runs" data-command="toggle-runs" aria-pressed="true"><span class="swatch runs"></span>Runs <kbd data-key="toggle-runs"></kbd></button>
-      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch" aria-pressed="true"><span class="swatch watch"></span><span id="watch-lbl">Watch: all</span> <kbd data-key="cycle-watch"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch" aria-pressed="true"><span class="swatch watch"></span><span id="watch-lbl">Checks: all</span> <kbd data-key="cycle-watch"></kbd></button>
       <button type="button" class="tl-btn" id="btn-future" data-command="toggle-future" aria-pressed="true"><span class="swatch future"></span>Future <kbd data-key="toggle-future"></kbd></button>
     </span>
     <span class="tl-spacer"></span>
@@ -272,10 +272,11 @@ function buildMarkup(embedded: boolean): string {
     <span class="lg-item"><span class="lg-pill quiet"></span>Run quiet</span>
     <span class="lg-item"><span class="lg-pill asks"></span>Asks</span>
     <span class="lg-item"><span class="lg-pill work"></span>Working</span>
-    <span class="lg-item"><span class="lg-dia"></span>Watch filtered (no run)</span>
+    <span class="lg-item"><span class="lg-dia"></span>Check filtered (no run)</span>
     <span class="lg-item"><span class="lg-tick"></span>Quiet check</span>
     <span class="lg-item"><span class="lg-fail">×</span>Failed</span>
     <span class="lg-item"><span class="lg-pill fut"></span>Scheduled</span>
+    <span class="lg-item"><span class="lg-late"></span>Late window</span>
     <span class="lg-item"><span class="lg-flag"></span>Once deadline</span>
     <span class="lg-item"><span class="lg-band"></span>Silent / paused</span>
   </div>
@@ -301,9 +302,9 @@ function buildMarkup(embedded: boolean): string {
 }
 
 const WATCH_LABELS: Record<WatchMode, string> = {
-  all: "Watch: all",
-  filtered: "Watch: filtered",
-  off: "Watch: off",
+  all: "Checks: all",
+  filtered: "Checks: filtered",
+  off: "Checks: off",
 };
 
 /** Mounts a Routines timeline inside `root` (standalone page or embedded pane). */
@@ -723,25 +724,48 @@ export function mountTimeline(
 
     switch (item.kind) {
       case "run": {
-        const left = Math.max(0, pctOf(item.start));
-        const right = Math.min(100, pctOf(item.workEnd));
-        const width = Math.max(0.8, right - left);
         const tone = item.open
           ? item.asks
             ? "v-asks"
             : "v-working"
           : safeVerdictClass(item.run.verdict);
+        // The run's stretches of work, between its waits for Robert.
+        const work: [number, number][] = [];
+        let from = item.start;
+        for (const [asked, answered] of item.waits) {
+          work.push([from, asked]);
+          from = answered;
+        }
+        work.push([from, item.end]);
+        const span = ([a, b]: [number, number]) => {
+          const left = Math.max(0, pctOf(a));
+          const right = Math.min(100, Math.max(left, pctOf(b)));
+          return { left, width: right - left };
+        };
+        const tethers = item.waits
+          .map(span)
+          .filter((s) => s.width > 0)
+          .map(
+            (s) =>
+              `<div class="asks-tether" style="left:${s.left.toFixed(3)}%;width:${s.width.toFixed(3)}%"></div>`,
+          )
+          .join("");
+        // The first stretch is the run's button and label; work after an
+        // answer draws as more of the run, without a tab stop of its own.
+        const first = span(work[0] as [number, number]);
+        const width = Math.max(0.8, first.width);
         const runN = Number(item.run.n) || 0;
         const lbl = width > 3.5 ? `r${runN}` : "";
-        let tether = "";
-        if (item.asks && item.waitingSince !== null) {
-          const tLeft = Math.min(100, Math.max(0, pctOf(item.waitingSince)));
-          const tRight = Math.min(100, Math.max(0, pctOf(currentNow)));
-          if (tRight > tLeft) {
-            tether = `<div class="asks-tether" style="left:${tLeft.toFixed(3)}%;width:${(tRight - tLeft).toFixed(3)}%"></div>`;
-          }
-        }
-        return `${tether}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>`;
+        const more = work
+          .slice(1)
+          .filter(([a, b]) => b > a)
+          .map(span)
+          .map(
+            (s) =>
+              `<span class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-hidden="true" style="left:${s.left.toFixed(3)}%;width:${Math.max(0.8, s.width).toFixed(3)}%"></span>`,
+          )
+          .join("");
+        return `${tethers}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${first.left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>${more}`;
       }
       case "check": {
         const left = pctOf(item.at);
@@ -962,6 +986,9 @@ export function mountTimeline(
         const run = item.run;
         const runN = Number(run.n) || 0;
         const dur = shortSpan(Math.max(1000, item.end - item.start));
+        const waitedMs = item.waits.reduce((ms, [a, b]) => ms + b - a, 0);
+        const waited =
+          waitedMs > 0 ? `, waited ${shortSpan(waitedMs)} for you` : "";
         const verdict = item.open
           ? item.asks
             ? "asks you"
@@ -986,7 +1013,7 @@ export function mountTimeline(
         el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Run ${runN}</span>
             <span class="insp-pill ${pillCls}">${esc(verdict)}</span>
-            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)})${esc(cost)}</span>
+            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)}${esc(waited)})${esc(cost)}</span>
             <span class="insp-acts">
               ${openBtn}
               ${wrongBtn}
@@ -1027,11 +1054,11 @@ export function mountTimeline(
                 : `<span class="insp-pill norun">no run started</span>`;
         const why =
           item.checkKind === "failed"
-            ? `${c.failure?.kind ?? "error"}: ${c.failure?.detail ?? "watch script failed"}`
+            ? `${c.failure?.kind ?? "error"}: ${c.failure?.detail ?? "the check failed"}`
             : item.checkKind === "skipped"
               ? (c.skipped ?? "skipped")
               : item.checkKind === "quiet"
-                ? "Watch script ran cleanly and found no new events."
+                ? "The check ran cleanly and found no new events."
                 : [
                     dropped ? `dropped by script (${dropReasons})` : "",
                     triaged ? `dropped by triage (${triageReasons})` : "",
@@ -1065,7 +1092,7 @@ export function mountTimeline(
           .map((e) => renderEventCard(rv, e))
           .join("");
         el.innerHTML = `<div class="insp-head">
-            <span class="insp-title">${esc(rv.name)} · Watch check</span>
+            <span class="insp-title">${esc(rv.name)} · Check</span>
             ${badge}
             <span class="insp-meta">${esc(clock(c.at, currentNow))} (<span data-rel-at="${c.at}">${esc(formatRelative(c.at, currentNow))}</span>) · ${ms} ms</span>
             <span class="insp-acts">
@@ -1100,7 +1127,7 @@ export function mountTimeline(
             </span>
           </div>
           <div class="insp-body">
-            <p>${item.count} contiguous quiet watch checks found no new events. Press <kbd data-key="open-item"></kbd> to zoom into 6h centered on this interval.</p>
+            <p>${item.count} contiguous quiet checks found no new events. Press <kbd data-key="open-item"></kbd> to zoom into 6h centered on this interval.</p>
           </div>`;
         break;
       }
@@ -1162,7 +1189,7 @@ export function mountTimeline(
           item.futureKind === "retry" ? "bad" : item.held ? "warn" : "norun";
         const grace = item.graceMs
           ? item.customGrace
-            ? ` · late grace ${shortSpan(item.graceMs)}`
+            ? ` · late window ${shortSpan(item.graceMs)}`
             : ` · default ${shortSpan(item.graceMs)} grace`
           : "";
         const zone = routineZone(rv);
@@ -1411,7 +1438,7 @@ export function mountTimeline(
     "toggle-fold": () => toggleInspectorEvent(),
     "run-routine": withLane((rv) => runNow(rv, signal)),
     "pause-routine": withLane((rv) => pauseOrResume(rv, signal)),
-    "change-routine": withLane((rv) => changeRoutine(rv, signal)),
+    "change-routine": withLane((rv) => go(root, editRoutineAddress(rv))),
     "talk-to-keeper": withLane((rv) => void talkToKeeper(root, rv, signal)),
     reload: () => void reloadRoutines(signal),
     "toggle-log-book": () => {
@@ -1870,7 +1897,8 @@ export function mountTimeline(
         if (picked) zoomIntoCluster(picked.item);
       } else if (act === "run-routine") runNow(lane.view, signal);
       else if (act === "pause-routine") pauseOrResume(lane.view, signal);
-      else if (act === "change-routine") changeRoutine(lane.view, signal);
+      else if (act === "change-routine")
+        go(root, editRoutineAddress(lane.view));
       else if (act === "talk-to-keeper")
         void talkToKeeper(root, lane.view, signal);
     },

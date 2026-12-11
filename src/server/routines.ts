@@ -26,6 +26,7 @@ import {
   runAgentId,
   scheduleOf,
   type TidySetting,
+  type TriggerChange,
   workspaceProblem,
 } from "../view/routines.ts";
 import type {
@@ -73,7 +74,7 @@ export interface RoutinesBackend {
   diff(target: Target, name: string, commit: string): Promise<string>;
   /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
   stats(target: Target): Promise<RoutineStatsJson[]>;
-  /** Robert's silence: watch scripts and listeners still run (with AMA_ROUTINE_SILENT=1), no triage, runs, or external alerts. */
+  /** Robert's silence: trigger scripts and listeners still run (with AMA_ROUTINE_SILENT=1), no triage, runs, or external alerts. */
   silent(target: Target, name: string, until: number | null): Promise<void>;
   /** Robert's pause: stops everything immediately until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
@@ -106,8 +107,18 @@ export interface RoutinesBackend {
     name: string,
     routine: NewRoutine,
   ): Promise<{ keeper: string | null }>;
-  /** Robert talks to the routine's keeper: it resumes, or starts when it is missing. */
-  keeper(target: Target, name: string): Promise<{ keeper: string }>;
+  /**
+   * Robert talks to the routine's keeper: it resumes, or starts when it is
+   * missing. With addTrigger, what the new trigger should watch (D83): the
+   * machine turns the trigger off first, and the keeper builds it.
+   */
+  keeper(
+    target: Target,
+    name: string,
+    addTrigger: string | null,
+  ): Promise<{ keeper: string }>;
+  /** Robert's switch of the trigger, or its removal (D83). */
+  trigger(target: Target, name: string, change: TriggerChange): Promise<void>;
   /** Robert's correction of a run's result (D6, D7, D19). */
   correct(target: Target, name: string, correction: Correction): Promise<void>;
   /** The undo of a change of the routine's folder by its commit: a Learned entry's, the approver's, or the keeper's (P21, D33). */
@@ -174,6 +185,13 @@ export interface TidyOutcome {
 export interface NewRoutine {
   sandbox: boolean;
   task: string | null;
+  /**
+   * What its trigger should watch, a hint for the keeper (D83), or null for
+   * a routine without a trigger. With it, ama starts the keeper, also for a
+   * routine with a schedule, which then stays off until Robert turns it on;
+   * of the schedule, the keeper gets only every, cron, late, and by.
+   */
+  trigger: string | null;
   /** The workspace that ROUTINE.md names (D79), or null for none. */
   workspace: string | null;
   schedule: {
@@ -348,7 +366,11 @@ export function machineRoutines(
       ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    start: async (target, name, { sandbox, task, workspace, schedule }) => {
+    start: async (
+      target,
+      name,
+      { sandbox, task, workspace, trigger, schedule },
+    ) => {
       // A task and a cron line are no words for a machine's shell, so the
       // flags' values go on stdin.
       const args = ["create", name, "--stdin"];
@@ -359,6 +381,21 @@ export function machineRoutines(
       };
       if (schedule === null)
         return keeperOf(target, args, JSON.stringify(values));
+      if (trigger !== null) {
+        const { every, cron, late, by } = schedule;
+        return keeperOf(
+          target,
+          args,
+          JSON.stringify({
+            ...values,
+            trigger,
+            ...(every === null ? {} : { every }),
+            ...(cron.length > 0 ? { cron } : {}),
+            ...(late === null ? {} : { late }),
+            ...(by === null ? {} : { by }),
+          }),
+        );
+      }
       const { every, cron, late, by, domains, trial, model, effort } = schedule;
       const { profile } = schedule;
       // A flag's value is text.
@@ -384,7 +421,20 @@ export function machineRoutines(
       );
       return { keeper: null };
     },
-    keeper: (target, name) => keeperOf(target, ["keeper", name]),
+    keeper: (target, name, addTrigger) =>
+      addTrigger === null
+        ? keeperOf(target, ["keeper", name])
+        : // The hint is no word for a machine's shell, so it goes on stdin.
+          keeperOf(target, ["keeper", name, "--add-trigger"], addTrigger),
+    trigger: (target, name, change) =>
+      action(target, [
+        "trigger",
+        name,
+        change.do,
+        ...(change.runsPerDay === null
+          ? []
+          : ["--runs-per-day", String(change.runsPerDay)]),
+      ]),
     correct: async (target, name, { run, line, to }) => {
       const agent =
         to.kind === "new"
@@ -525,7 +575,7 @@ export async function moveRoutine(
 }
 
 /**
- * How long the target's move-in may take: it runs the routine's watch
+ * How long the target's move-in may take: it runs the routine's trigger
  * script once, for up to 60 s, beside the git fetch and the writes.
  */
 const MOVE_IN_MS = 300_000;
@@ -551,6 +601,7 @@ export const ROUTINE_ACTIONS = [
   "resume",
   "run",
   "trial",
+  "trigger",
   "limits",
   "approver",
   "answer",
@@ -598,8 +649,11 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
     schedule = null,
     by = null,
     workspace = null,
+    trigger = null,
   } = body;
   if (typeof sandbox !== "boolean") return "sandbox must be true or false";
+  if (trigger !== null && !isText(trigger, 2000))
+    return "trigger must be a text of at most 2000 characters, or null";
   if (workspace !== null) {
     if (typeof workspace !== "string")
       return "workspace must be a name or null";
@@ -614,7 +668,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   if (by !== null && !isText(by, 40))
     return "by must be a date and time such as 2026-12-12 18:00, or null";
   if (schedule === null && by === null)
-    return { sandbox, task, workspace: named, schedule: null };
+    return { sandbox, task, workspace: named, trigger, schedule: null };
   if (task === null) return "a routine with a schedule needs its task";
   const {
     late = null,
@@ -646,6 +700,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
     sandbox,
     task,
     workspace: named,
+    trigger,
     schedule: {
       ...scheduleOf(schedule ?? ""),
       late: late as string | null,
@@ -901,7 +956,7 @@ export class Routines {
       )
     )
       return errorResponse(404, `No routine ${params.name} on ${target.label}`);
-    // An ID of the watch script is one line (check.ts, parseLines).
+    // An ID of the trigger script is one line (check.ts, parseLines).
     const id = new URL(req.url).searchParams.get("id") ?? "";
     if (!id || /[\n\r]/.test(id))
       return errorResponse(400, "id must be an event's ID");
@@ -1044,8 +1099,28 @@ export class Routines {
         if (typeof routine === "string") return routine;
         return b.start(target, name, routine);
       }
-      case "keeper":
-        return b.keeper(target, name);
+      case "keeper": {
+        const { addTrigger = null } = body;
+        if (addTrigger !== null && !isText(addTrigger, 2000))
+          return "addTrigger must be a text of at most 2000 characters, or null";
+        return b.keeper(target, name, addTrigger);
+      }
+      case "trigger": {
+        const { do: act, runsPerDay = null } = body;
+        if (act !== "on" && act !== "off" && act !== "remove")
+          return "do must be on, off, or remove";
+        if (
+          runsPerDay !== null &&
+          !(Number.isInteger(runsPerDay) && (runsPerDay as number) > 0)
+        )
+          return "runsPerDay must be a whole number above 0, or null";
+        if (runsPerDay !== null && act === "on")
+          return "runsPerDay goes with off or remove";
+        return b.trigger(target, name, {
+          do: act,
+          runsPerDay: runsPerDay as number | null,
+        });
+      }
       case "correct": {
         const correction = correctionOf(body);
         if (typeof correction === "string") return correction;

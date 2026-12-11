@@ -1,5 +1,6 @@
 // A stand-in for the machines' routines (routines.ts, RoutinesBackend): the
-// made-up routines of src/view/fixtures/routines.ts on the first machine
+// made-up routines of src/view/fixtures/routines.ts, with their triggers
+// (D83), on the first machine
 // that the dashboard follows, and none on the others until a move brings
 // one there. Its actions change the routines in memory and write a "you"
 // line into the log book, as the machine's commands will, so a check sees
@@ -9,6 +10,7 @@
 
 import {
   fixtureEvents,
+  record as fixtureRecord,
   fixtureRoutines,
   MACHINE_APPROVER,
 } from "../../view/fixtures/routines.ts";
@@ -40,6 +42,26 @@ export function fixtureRoutinesBackend(
   refuses: string | null;
 } {
   const views = fixtureRoutines(now);
+  // Each routine's trigger (D83): the script is "trigger", and a routine
+  // without a trigger has no script. morning-brief's is off.
+  const triggers: Record<string, "none" | "off"> = {
+    "morning-brief": "off",
+    "backup-check": "none",
+    "photo-sorter": "none",
+  };
+  for (const view of views) {
+    const trigger = triggers[view.name] ?? "on";
+    view.trigger = trigger;
+    view.files = view.files.flatMap((f) =>
+      !f.endsWith("/watch")
+        ? [f]
+        : trigger === "none"
+          ? []
+          : [f.replace(/watch$/, "trigger")],
+    );
+    if (trigger === "off" && view.record)
+      view.record.triggerOff = { since: now - 2 * 86_400_000 };
+  }
   const removed: RemovedRoutine[] = [];
   /** The routines and the removed ones of the other machines, by their IDs. */
   const others = new Map<
@@ -164,8 +186,8 @@ export function fixtureRoutinesBackend(
         view,
         "silent",
         until === null
-          ? "Silenced for good (watching only, no runs or alerts)."
-          : "Silenced (watching only, no runs or alerts).",
+          ? "Silenced for good (checking only, no runs or alerts)."
+          : "Silenced (checking only, no runs or alerts).",
       );
     },
     pause: async (target, name, until) => {
@@ -271,19 +293,81 @@ export function fixtureRoutinesBackend(
       if (target.id !== first || !off) throw new Error("no machine for it");
       const { workspace } = routine;
       const made = structuredClone(off);
-      views.push({
+      // As the machine: one with a schedule and no trigger turns on at once.
+      const on = routine.schedule !== null && routine.trigger === null;
+      const view: RoutineView = {
         ...made,
         name,
         folder: `${name}/`,
         workspace,
         form: made.form && { ...made.form, workspace },
-      });
-      return { keeper: routine.schedule ? null : `${name}-keeper` };
+        record: on
+          ? fixtureRecord(name, Date.now(), {
+              trial: routine.schedule?.trial ? { since: Date.now() } : null,
+              keeper: null,
+            })
+          : null,
+      };
+      restate(view);
+      views.push(view);
+      return {
+        keeper:
+          routine.schedule && routine.trigger === null
+            ? null
+            : `${name}-keeper`,
+      };
     },
-    keeper: async (target, name) => {
-      sent.push({ action: "keeper", name, args: [] });
+    keeper: async (target, name, addTrigger) => {
+      sent.push({
+        action: "keeper",
+        name,
+        args: addTrigger === null ? [] : [addTrigger],
+      });
       if (target.id !== first) throw new Error(`no routine ${name}`);
+      if (addTrigger !== null) {
+        const view = find(target, name, true);
+        if (view.record) view.record.triggerOff = { since: Date.now() };
+        view.trigger = "off";
+      }
       return { keeper: `${name}-keeper` };
+    },
+    // As the machine: off and remove refuse a routine without due times,
+    // and a schedule due more often than its runs a day, which runsPerDay
+    // raises in the same act. A cron line counts as once a day here.
+    trigger: async (target, name, change) => {
+      const view = find(target, name, true);
+      sent.push({ action: "trigger", name, args: [change] });
+      const s = view.settings;
+      if (change.do !== "on" && s) {
+        const perDay = s.every
+          ? Math.ceil(86_400_000 / s.every)
+          : s.cron?.length || null;
+        if (perDay === null && s.by === null)
+          throw new Error(
+            `${name} has no every, cron, or by: without its trigger, nothing would wake a run. Give it a schedule first`,
+          );
+        const most = change.runsPerDay ?? s.budget.runsPerDay;
+        if (perDay !== null && most !== null && perDay > most)
+          throw new Error(
+            `without its trigger, each due time wakes a run, and the schedule is due ${perDay} times a day, above the ${most} runs a day that ${name} gets: allow ${perDay} with --runs-per-day ${perDay}, or change the schedule first`,
+          );
+        if (change.runsPerDay !== null) {
+          s.budget.runsPerDay = change.runsPerDay;
+          if (view.form) view.form.limits["runs-per-day"] = change.runsPerDay;
+        }
+      }
+      if (view.record)
+        view.record.triggerOff =
+          change.do === "off" ? { since: Date.now() } : null;
+      view.trigger =
+        change.do === "remove" ? "none" : change.do === "on" ? "on" : "off";
+      did(
+        view,
+        `trigger-${change.do}`,
+        change.do === "remove"
+          ? "Removed the trigger."
+          : `Turned the trigger ${change.do}.`,
+      );
     },
     correct: async (target, name, correction) => {
       sent.push({ action: "correct", name, args: [correction] });
@@ -325,6 +409,11 @@ export function fixtureRoutinesBackend(
       if (!view.form) throw new Error(`${name}'s ROUTINE.md does not parse`);
       const before = view.form;
       view.form = withChange(before, change);
+      // As the machine reads ROUTINE.md again: the runs a day that a
+      // switch of the trigger checks.
+      const runs = view.form.limits["runs-per-day"];
+      if (view.settings && runs !== undefined)
+        view.settings.budget.runsPerDay = runs;
       view.workspace = view.form.workspace;
       view.sandbox = {
         ...view.sandbox,

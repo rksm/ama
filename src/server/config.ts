@@ -375,6 +375,7 @@ export const DEFAULT_CONFIG: Config = {
     routines: {},
     "routines-log": {},
     "routines-timeline": {},
+    "routine-editor": {},
     search: {},
     notes: {},
     status: {},

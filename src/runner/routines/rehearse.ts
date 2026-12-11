@@ -1,7 +1,7 @@
 // `ama routine rehearse NAME` (ROUTINES.org, "The keeper and the rehearsal",
 // D2, D27): the gate on real events and on the routine's test events, as
 // the tick runs it, with the same triage seam. It starts no run and changes
-// no record: the watch script runs from a copy of the working folder with
+// no record: the trigger script runs from a copy of the working folder with
 // a copy of its notes, and the seen-list stays as it is. It reads the
 // working folder, so that the keeper rehearses a change before its commit.
 
@@ -17,7 +17,7 @@ import type {
   RoutineSettings,
 } from "../../view/routines.ts";
 import { failureText, parseLines, runCheck } from "./check.ts";
-import { readRoutine, WATCH } from "./files.ts";
+import { readRoutine, TRIGGER } from "./files.ts";
 import { sortEvents } from "./gate.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
@@ -85,7 +85,7 @@ const NOT_JUDGED = [NOT_ASKED, TRIAGE_FAILED];
 
 export interface Rehearsal {
   name: string;
-  /** The check now, or null for a routine without a watch script. */
+  /** The check now, or null for a routine without a trigger script. */
   check: { events: number; failure: string | null } | null;
   /**
    * The recorded events of the last RECORDED_DAYS, the days that they
@@ -149,6 +149,7 @@ export async function rehearse(
   const fromCheck = sortEvents(
     (check?.lines ?? []).map((line) => ({
       line,
+      // The trigger script's events keep their source from before D83.
       source: "watch" as const,
       planned: now,
     })),
@@ -284,7 +285,7 @@ async function readTests(file: string): Promise<TestEvent[]> {
 }
 
 /**
- * One check of the working folder's watch script, from a copy of the folder
+ * One check of the working folder's trigger script, from a copy of the folder
  * with a copy of the scripts' notes, so that it changes neither. The copy
  * keeps its links as they are, and a script that writes through
  * $AMA_ROUTINE_FOLDER writes the working folder, as at a tick.
@@ -296,7 +297,7 @@ async function checkNow(
   // into the copy would go where it points.
   if (!(await lstat(ctx.folder)).isDirectory())
     throw new Error(`${ctx.folder} is no folder`);
-  if (!(await Bun.file(join(ctx.folder, WATCH)).exists())) return null;
+  if (!(await Bun.file(join(ctx.folder, TRIGGER)).exists())) return null;
   const scratch = await mkdtemp(join(tmpdir(), "ama-rehearse-"));
   try {
     const copy = join(scratch, ctx.name);
@@ -310,7 +311,7 @@ async function checkNow(
         verbatimSymlinks: true,
       });
     else await mkdir(join(copy, "state"));
-    const result = await runCheck(join(copy, WATCH), copy, {
+    const result = await runCheck(join(copy, TRIGGER), copy, {
       ...ctx.env,
       AMA_ROUTINE_FOLDER: ctx.folder,
     });
@@ -490,7 +491,7 @@ export function rehearsalText(r: Rehearsal): string {
   const lines = [`Rehearsal of ${r.name}: it starts no run.`];
   lines.push(
     r.check === null
-      ? "Check now: none, without a watch script."
+      ? "Check now: none, without a trigger script."
       : r.check.failure
         ? `Check now: failed: ${r.check.failure}`
         : `Check now: ${r.check.events} events.`,

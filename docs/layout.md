@@ -73,16 +73,16 @@ When an agent has no transcript, the AI module returns no excerpt, and the agent
 
 ## Routines
 
-A routine is a standing task that an agent does without a prompt from Robert. `ROUTINES.org` is its running plan and spec. Each machine runs its own routines from a git repo, `$AMA_ROUTINES_DIR` or `~/projects/ai/routines/<session>`, with one subfolder per routine (`ROUTINE.md`, `memory.md`, `notes/`, and the scripts `watch` and `listen`). The tick reads a routine only as of the repo's last commit.
+A routine is a standing task that an agent does without a prompt from Robert. `ROUTINES.org` is its running plan and spec. Each machine runs its own routines from a git repo, `$AMA_ROUTINES_DIR` or `~/projects/ai/routines/<session>`, with one subfolder per routine (`ROUTINE.md`, `memory.md`, `notes/`, and the scripts `trigger` and `listen`). The tick reads a routine only as of the repo's last commit.
 
 `src/runner/routines/`, one line per file:
 
 - `commands.ts`: `ama routine` and its usage text. A run's own commands (`done`, `tell`, `once`, `change`) only write a request into the run's outbox. `tell --file` and `done --file` take their text from a file in the run's `notes/`, which `AMA_ROUTINE_FOLDER` names, and remove it.
-- `files.ts`: the repo, a new routine's subfolder, the readers of `ROUTINE.md` and `SANDBOX.yaml` (errors name the line), and the copy of the scripts of the last commit.
+- `files.ts`: the repo, a new routine's subfolder, the readers of `ROUTINE.md` and `SANDBOX.yaml` (errors name the line), the copy of the scripts of the last commit, and the texts of `ROUTINE.md` without its trigger and with `gate.triage` moved (D83).
 - `git.ts`: git in the repo, with literal paths, ama's own identity, the repo's lock, and the commits from an index of ama's own.
 - `store.ts`: ama's record of a routine in the state folder (see below), with the lock, whole-file writes, and added lines.
-- `tick.ts`: `ama routine tick`, which the timer runs each minute: the open run, the listener, the check, the gate, the limits, the triage, the batch, a run's start, and, after every routine, the tidies of `memory.md` that are due.
-- `check.ts`: a run of the `watch` script and its contract.
+- `tick.ts`: `ama routine tick`, which the timer runs each minute: the open run, the listener, the check, the gate, the limits, the triage, the batch, a run's start, and, after every routine, the tidies of `memory.md` that are due. While Robert's switch of the trigger is off, it runs no trigger script, listener, or triage (D83), and once per routine it renames the trigger's old names.
+- `check.ts`: a run of the `trigger` script and its contract.
 - `gate.ts`: the gate's rules without files: the seen-list, the drops, the batch, and the waits after failed checks.
 - `limits.ts`: a routine's own limits and the machine's share of each pool, and the guard that keeps a test session on the fake harness.
 - `triage.ts`: one call of a cheap model (Codex, `runCodex`) per event, which answers with one label.
@@ -98,13 +98,14 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 - `rehearse.ts`: `ama routine rehearse`, the gate on real and test events without a run.
 - `corrections.ts`: Robert's corrections of a run, and the undo of a commit.
 - `moves.ts`: `ama routine rename` and `ama routine remove`: one commit each, the record's move, the mark that lets a second call or the next tick finish a move that a crash cut, and the refusal of a name that a standing mark names.
-- `machine-move.ts`: a routine's move to another machine, which the dashboard drives (`moveRoutine` in `src/server/routines.ts`, the one place that reaches both machines): `ama routine move-out` holds the routine under a mark and prints its bundle (the folder's history as a git bundle, its `SANDBOX.yaml` entry, and the record's files), `move-in` checks the bundle as untrusted input and whether this machine can run the routine, with one run of its watch script on a copy, before it writes, and `move-out --done` lets go as a removal does. Each step first looks whether it is done.
+- `machine-move.ts`: a routine's move to another machine, which the dashboard drives (`moveRoutine` in `src/server/routines.ts`, the one place that reaches both machines): `ama routine move-out` holds the routine under a mark and prints its bundle (the folder's history as a git bundle, its `SANDBOX.yaml` entry, and the record's files), `move-in` checks the bundle as untrusted input and whether this machine can run the routine, with one run of its trigger script on a copy, before it writes, and `move-out --done` lets go as a removal does. Each step first looks whether it is done.
 - `webhook.ts`: `ama routine webhook`, ama's own listener for webhooks, which a routine's `listen` runs.
 - `seams.ts`: what the tick hands to the other parts (see below).
 
 Elsewhere:
 
 - `src/view/routines.ts`: the shapes that the machine, the server, the pages, and the CLI share (`RoutineSettings`, `RoutineRecord`, `RoutineRun`, `RoutineView`, the log book's `LogEntry`), and pure rules such as `routineState` and `routineNameError`. `src/view/fixtures/routines.ts` holds made-up routines in every state.
+- `src/page/routines-editor.ts`: the routine editor, the buffer at `/routines/new` and `/routines/<machine>/<name>/edit` that starts a routine or saves its changes (ROUTINES.org, D85), with its state in `routines-editor-state.ts` and its look in `routines-editor.css`. Its keys are `ROUTINE_EDITOR` in `keys.ts`, and `newRoutineAddress` and `editRoutineAddress` in `src/view/routines.ts` build its addresses. The short questions (rename, move, remove, allow, the correction, and the trigger's acts) stay in the palette (`routines-prompts.ts`).
 - `src/runner/skills/routine/SKILL.md`: what a run does and how it ends. A run's first prompt holds its text, and no plugin lists it. `ama skill routine` prints it.
 - `src/runner/skills/keeper/SKILL.md`: how a keeper builds and fixes a routine. The keeper's first prompt has it read with `ama skill keeper`.
 - `src/runner/units.ts`: a routine's listener unit, `ama-listen-<session>_<routine>` (`ensureListener`, `stopListener`).
