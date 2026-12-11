@@ -14,7 +14,8 @@
 // back through the marks, and the chords v m and d h expand and contract the
 // selection. C-s and C-r search all blocks and leave the cursor at the
 // match. RET follows a link at the cursor, but not where the cursor only
-// rests after a move by blocks. It stops only its own units.
+// rests after a move by blocks, until a key moves it, also back there. It
+// stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -1015,6 +1016,13 @@ test("RET follows the link at the cursor, and goes to the prompt box elsewhere, 
   expect(await js<string | undefined>("window.followed")).toBeUndefined();
   await press("ESC C-f");
   expect((await point()).at).toBe("S|tart");
+  await press("RET");
+  expect(await js<string>("window.followed")).toBe("https://example.com/start");
+  // A key that brings the cursor back to the block's start: RET follows
+  // the link there too.
+  await js("window.followed = undefined");
+  await press("C-b");
+  expect((await point()).at).toBe("|Start");
   await press("RET");
   expect(await js<string>("window.followed")).toBe("https://example.com/start");
   await press("p p M-f M-f");

@@ -199,7 +199,11 @@ export function createPoint(options: {
     string,
     { anchor: Place; focus: Place; marked: boolean }
   >();
-  /** Where `place` last put the point. There it only rests, and RET follows no link (node). */
+  /**
+   * Where `place` last put the point. There it only rests, and RET follows
+   * no link (node), until a key, avy, or a click moves the point: one that
+   * comes back to the same place does not rest there.
+   */
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
   let pressed = false;
@@ -689,6 +693,7 @@ export function createPoint(options: {
     pending = undefined;
     selection.collapse(...place);
     marked = false;
+    resting = null;
     settle();
   }
 
@@ -1173,7 +1178,6 @@ export function createPoint(options: {
       marked = false;
     }
     recentered = undefined;
-    resting = null;
     const key = blockOf(to[0])?.dataset.key;
     if (key !== undefined) options.select(key);
     draw();
@@ -1740,6 +1744,7 @@ export function createPoint(options: {
       if (!blockOf(e.target as Node)) return;
       marked = false;
       pending = undefined;
+      resting = null;
       pressed = true;
     },
     { signal },
@@ -1773,6 +1778,8 @@ export function createPoint(options: {
             name !== "goto-window-top-center-up" &&
               name !== "goto-window-top-center-down",
           );
+          // After the run, whose start may first place the point (enter).
+          resting = null;
           if (
             result === EDGE ||
             (typeof result === "object" &&
