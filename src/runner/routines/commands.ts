@@ -71,7 +71,7 @@ import {
 } from "../profiles.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord, stopListener } from "../units.ts";
-import { tickWaits } from "../waits.ts";
+import { tickWaits, tickWaitsToMinute } from "../waits.ts";
 import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
@@ -481,11 +481,13 @@ export const USAGE = `Usage:
       is open, while those files have changes that are not committed, and
       as commit does, a ROUTINE.md that the tick would not take. It takes
       back a script change that the approver or Robert applied, too.
-  ama routine tick [--waits-only]
+  ama routine tick [--waits-only] [--once]
       Does what is due for each routine that is on, and for each agent's
       wait (ama wait --help), and ends. A timer runs it each minute, with
-      --waits-only on a machine whose routines are off. It reads ROUTINE.md and SANDBOX.yaml of the last
-      commit, and runs trigger and listen from a copy of that commit's
+      --waits-only on a machine whose routines are off. While the session
+      has waits, it looks at them each second until the next minute's
+      tick; --once looks once only. It reads ROUTINE.md and SANDBOX.yaml
+      of the last commit, and runs trigger and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
       It prints a routine's problem when it starts and when it ends, and
@@ -580,6 +582,7 @@ const OPTIONS = {
   done: { type: "boolean" },
   undo: { type: "boolean" },
   "waits-only": { type: "boolean" },
+  once: { type: "boolean" },
   manual: { type: "boolean" },
   trigger: { type: "string" },
   "add-trigger": { type: "boolean" },
@@ -1728,8 +1731,14 @@ const COMMANDS: Record<string, Command> = {
     // The tick printed each problem that started; one that lasts is no new failure.
     // The agents' waits (src/runner/waits.ts), also on a machine without
     // routines, and beside the routines, so that neither holds up the other.
+    // The timer starts a tick at each full minute: the waits' passes end
+    // a second before the next one.
+    const now = Date.now();
+    const until = now - (now % 60_000) + 59_000;
     const started = await Promise.all([
-      tickWaits(m.session, m.env),
+      values.once
+        ? tickWaits(m.session, m.env)
+        : tickWaitsToMinute(m.session, m.env, until),
       values["waits-only"] ? [] : tick(m),
     ]);
     return started.flat().length > 0 ? 1 : 0;

@@ -10,13 +10,15 @@
 // exists takes the folder's lock, so a cancel and the tick's fire cannot
 // cross.
 //
-// Each tick (tickWaits), a wait whose deadline came fires; else its check
-// runs when it is due, in the agent's folder, for 60 s at most: exit 0
+// Each pass of the tick (tickWaits), a wait whose deadline came fires; else
+// its check runs when it is due, in the agent's folder, for 60 s at most: exit 0
 // fires the wait, exit 1 checks again after `every`, and any other end
 // fires it with the error (S18). Firing writes why into the file, then
 // prompts the agent, after a resume when it is closed, and then removes the
 // file. One agent's waits go one after another, so that two never resume
-// it at once.
+// it at once. The tick makes a pass at its start each minute, and then one
+// each second until the next minute's tick while the session has waits
+// (tickWaitsToMinute), so a deadline and a check's pace keep their second.
 //
 // Each try of a prompt has its own request ID, which the file keeps
 // (`sent`) before the prompt goes out. A crash between the prompt and the
@@ -38,7 +40,6 @@ import {
   byText,
   DEFAULT_EVERY,
   everyText,
-  MIN_EVERY,
   parseBy,
   parseDuration,
   type Wait,
@@ -181,7 +182,7 @@ export const USAGE = `Usage:
       from now, such as 90m, 2h, or 1h30m. At the deadline the wait fires,
       also when the machine was off then and its tick comes later.
       --check runs CMD with sh in the agent's folder, with the agent's PATH,
-      every DURATION (2m by default, 1m at least), for 60 s at most. Exit 0
+      every DURATION (2m by default, 1s at least), for 60 s at most. Exit 0
       fires the wait, with the end of CMD's output. Exit 1 means not yet.
       Any other exit, or a timeout, fires the wait at once with the error.
       Without --check, the wait is a reminder that fires at --by.
@@ -199,7 +200,9 @@ export const USAGE = `Usage:
       one of its waits fired, since the tick then resumes the agent: a
       close that removes the agent's folder asks so.
 
-This machine's routine tick runs the waits, each minute. A wait is set in
+This machine's routine tick runs the waits: each minute, and each second
+while the session has waits, so a wait set while the session had none gets
+its first look at the next minute's tick. A wait is set in
 $AMA_SESSION; list and cancel act on the session of --session, or else of
 $AMA_SESSION, or else on the session "default". With --machine LABEL, list
 and cancel run on that machine of this machine's config.yaml, over SSH.
@@ -307,14 +310,12 @@ async function setCommand(
   if (values.every !== undefined) {
     if (values.check === undefined)
       throw new UsageError("--every needs --check");
+    // parseDuration takes whole seconds, so 1s is the shortest: the pace of
+    // the tick's passes.
     const given = parseDuration(values.every);
     if (given === null)
       throw new UsageError(
-        `--every takes a duration, such as 5m, not ${JSON.stringify(values.every)}`,
-      );
-    if (given < MIN_EVERY || given % 60_000 !== 0)
-      throw new UsageError(
-        "--every takes whole minutes, 1m at least: the tick's pace",
+        `--every takes a duration, such as 10s or 5m, not ${JSON.stringify(values.every)}`,
       );
     every = given;
   }
@@ -344,7 +345,7 @@ async function setCommand(
     check,
     every,
     prompt,
-    // The first check runs at the next tick.
+    // The first check runs at the tick's next pass.
     nextCheck: now,
     fired: null,
     error: null,
@@ -566,20 +567,57 @@ export const WAIT_SEAMS: WaitSeams = {
   check: (command, cwd, env) => runWaitCheck(command, cwd, env),
 };
 
+/** How often the tick makes a pass over the waits within its minute. */
+const PASS_MS = 1000;
+
+/**
+ * Runs the session's waits in a pass now, and then in a pass each second
+ * while the session has waits that did not fire, until a second before
+ * `until`, the next minute's tick, which starts no second tick while this
+ * one runs. A pass runs after the one before it ended, so a slow check
+ * holds back the others' passes, as it holds back the tick. Returns the
+ * problems that started, as tickWaits.
+ */
+export async function tickWaitsToMinute(
+  session: string,
+  env: Env,
+  until: number,
+  seams: WaitSeams = WAIT_SEAMS,
+): Promise<string[]> {
+  const started = await tickWaits(session, env, seams);
+  while (Date.now() + PASS_MS < until) {
+    if ((await readWaits(session, env)).every((w) => w.fired)) break;
+    // On the whole second, so a check every 5 s runs on its second.
+    await Bun.sleep(PASS_MS - (Date.now() % PASS_MS));
+    started.push(...(await tickWaits(session, env, seams, false)));
+  }
+  return started;
+}
+
 /**
  * Runs the session's waits once: fires those whose deadline came or whose
  * check ended other than with 1, and prompts their agents. Returns the
  * problems that started at this tick, which it printed: a prompt or a
  * resume that failed, and which the next tick tries again.
+ *
+ * The tick's first pass in a minute looks at every wait. A later pass
+ * (`first` false) looks only at waits that are due and did not fire, so it
+ * reads no record for the others, and tries a failed prompt again only at
+ * the next minute, not each second.
  */
 export async function tickWaits(
   session: string,
   env: Env,
   seams: WaitSeams = WAIT_SEAMS,
+  first = true,
 ): Promise<string[]> {
+  const now = Date.now();
   const agents = new Map<string, StoredWait[]>();
-  for (const w of await readWaits(session, env))
-    agents.set(w.agent, [...(agents.get(w.agent) ?? []), w]);
+  for (const w of await readWaits(session, env)) {
+    const due = now >= w.by || (w.check !== null && now >= w.nextCheck);
+    if (first || (due && !w.fired))
+      agents.set(w.agent, [...(agents.get(w.agent) ?? []), w]);
+  }
   // One agent's waits go in turn; other agents' waits do not wait for them.
   const started = await Promise.all(
     [...agents.values()].map(async (own) => {
@@ -700,7 +738,7 @@ async function whyFire(
 ): Promise<string | null> {
   const now = Date.now();
   if (now >= wait.by) {
-    // The tick runs each minute, so a few minutes late is on time.
+    // A tick may come a minute late, so a few minutes late is on time.
     const late = now - wait.by;
     return `its deadline ${byText(wait.by, wait.setAt)} came${late >= 5 * 60_000 ? `, ${lateText(late)} late, as the machine was off or asleep then` : ""}.`;
   }

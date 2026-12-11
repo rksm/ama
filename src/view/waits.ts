@@ -32,9 +32,8 @@ export interface Wait {
   error: string | null;
 }
 
-/** How often a check runs without --every, and at most (S25): the tick's pace. */
+/** How often a check runs without --every (S25). The tick's pass each second is the shortest pace. */
 export const DEFAULT_EVERY = 2 * 60_000;
-export const MIN_EVERY = 60_000;
 
 const UNITS: Record<string, number> = {
   s: 1000,
@@ -126,9 +125,10 @@ export function byText(by: number, now: number): string {
   });
 }
 
-/** A duration as "2 min" or "1 h". */
+/** A duration as "5 s", "2 min", or "1 h". */
 export function everyText(ms: number): string {
-  return ms % 3_600_000 === 0 ? `${ms / 3_600_000} h` : `${ms / 60_000} min`;
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000} h`;
+  return ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms / 1000} s`;
 }
 
 /** The longest text of a wait that its line shows. */

@@ -9,6 +9,7 @@ import {
   runWaitCheck,
   type StoredWait,
   tickWaits,
+  tickWaitsToMinute,
   WAIT_SEAMS,
   type WaitSeams,
   waitCommand,
@@ -145,19 +146,19 @@ test("ama wait sets a wait on its own agent, and lists and cancels it", async ()
 
 test("ama wait refuses what the spec refuses", async () => {
   await writeAgent();
-  // No --by, a time that passed today, --every below a minute or without a check.
+  // No --by, a time that passed today, --every of no time or without a check.
   expect(await waitCommand(["text"], env)).toBe(2);
   expect(await waitCommand(["--by", "00:00", "text"], env)).toBe(2);
   expect(
     await waitCommand(
-      ["--by", "1h", "--check", "true", "--every", "30s", "t"],
+      ["--by", "1h", "--check", "true", "--every", "0s", "t"],
       env,
     ),
   ).toBe(2);
   expect(await waitCommand(["--by", "1h", "--every", "5m", "t"], env)).toBe(2);
   expect(
     await waitCommand(
-      ["--by", "1h", "--check", "true", "--every", "90s", "t"],
+      ["--by", "1h", "--check", "true", "--every", "1.5s", "t"],
       env,
     ),
   ).toBe(2);
@@ -264,6 +265,61 @@ test("a check that says not yet waits for its next time, from when it was due", 
   );
   expect(ran).toBe(0);
   expect(seams.prompts).toEqual([]);
+});
+
+test("within its minute, the tick checks each second and fires a wait on its second", async () => {
+  await writeAgent();
+  expect(
+    await waitCommand(
+      ["--by", "1h", "--check", "x", "--every", "1s", "t"],
+      env,
+    ),
+  ).toBe(0);
+  // A reminder 2.5 s off, and a wait whose prompt failed: later passes
+  // read no record for them until the reminder is due, and try no failed
+  // prompt again.
+  const start = Date.now();
+  await addWait({ id: "w2", agent: "a2", by: start + 2500 });
+  await addWait({
+    id: "w3",
+    agent: "a3",
+    fired: { at: 1, why: "its deadline came." },
+    error: "the prompt failed",
+  });
+  let checks = 0;
+  const looked: string[] = [];
+  const seams = fakeSeams(record(), {
+    record: async (_s, agent) => {
+      looked.push(agent);
+      return record({ id: agent });
+    },
+    check: async () => ({
+      code: ++checks < 3 ? 1 : 0,
+      output: "",
+      timedOut: false,
+    }),
+    prompt: async (_s, agent, _e, request) => {
+      if (agent === "a3") return "refused";
+      seams.prompts.push(request);
+      return null;
+    },
+  });
+  await tickWaitsToMinute(SESSION, env, start + 30_000, seams);
+  // The check passes at the third pass. The reminder fires at the pass on
+  // the first whole second after its deadline, and then only the failed
+  // prompt's wait is left, so the loop ends.
+  const took = Date.now() - start;
+  expect(checks).toBe(3);
+  expect(took).toBeGreaterThanOrEqual(2500);
+  expect(took).toBeLessThan(4500);
+  expect(seams.prompts.map((p) => p.id.split(" ")[1]).sort()).toEqual([
+    expect.any(String),
+    "w2",
+  ]);
+  // a2's record at the first pass, and at its fire, before and after.
+  expect(looked.filter((a) => a === "a2")).toHaveLength(3);
+  expect(looked.filter((a) => a === "a3")).toEqual(["a3"]);
+  expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual(["w3"]);
 });
 
 test("an odd exit or a timeout fires the wait with the error", async () => {
