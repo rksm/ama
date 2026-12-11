@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "within its minute, the tick checks each second and fires a wait on its second"
+
+- File :: =src/runner/waits.test.ts=, in ~just test~.
+- Seen :: [2026-12-11 Fri], twice in a row at about 10:15, on the branch ~meta-machine~ at a load of about 3.8, first in ~just test~ beside ~just keys~ and then alone: line 315 expected the prompts ~[any, "w2"]~ and got ~"yst2ed"~ in place of the first. =yst2ed= is the ID of a wait that ~ama wait~ set in an earlier test of the file, so that wait was still there and fired in this test. Two more runs alone right after passed. The branch changes the start of a meta agent, nothing under =src/runner/=.
+
 ** Codex turns in ~just live-harnesses~ run past their wait
 
 - File :: =test/live-harnesses.ts=, in ~just live-harnesses~ (run by ~update-harnesses~): the claude test, at its switch onto Codex, and the codex test.
