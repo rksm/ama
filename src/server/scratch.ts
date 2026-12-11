@@ -16,12 +16,11 @@ import { runScript, shellQuote } from "../conversation/read.ts";
 import { isName } from "../runner/paths.ts";
 import type { AgentRecord } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { nextName } from "./meta.ts";
 import { started } from "./resume.ts";
-import { startAgent } from "./start.ts";
+import { startAgent, startMachine } from "./start.ts";
 import type { Store } from "./state.ts";
 
 /** The workspace of every scratch agent. */
@@ -78,17 +77,10 @@ export async function startScratchAgent(
 ): Promise<Response> {
   const { scratchDir, profiles } = store.getConfig();
   const body = await req.json().catch(() => undefined);
-  const { id, workspaceId, profile, machine: machineName } = body ?? {};
-  if (machineName !== undefined && typeof machineName !== "string") {
-    return errorResponse(400, "machine must be a machine's ID or label");
-  }
-  const target =
-    machineName !== undefined
-      ? findMachine(targets, machineName)
-      : targets.find((t) => t.ssh === null);
-  const machine = target && machines.get(target.id);
-  if (!target) return errorResponse(404, "no such machine");
-  if (!machine) return errorResponse(502, `${target.label} has no client`);
+  const { id, workspaceId, profile } = body ?? {};
+  const picked = startMachine(body?.machine, targets, machines);
+  if (picked instanceof Response) return picked;
+  const { target, machine } = picked;
   if (![id, workspaceId].every((v) => typeof v === "string" && isName(v))) {
     return errorResponse(
       400,

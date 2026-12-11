@@ -1,53 +1,143 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
-  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { allowEnvrc, nextName, removeMetaWorktree } from "./meta.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
+import { record } from "./fixtures/record.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { nextName, removeMetaWorktree, startMetaAgent } from "./meta.ts";
+import { agentOf } from "./records.ts";
+import { Store } from "./state.ts";
 
 let dir: string;
 let env: Record<string, string>;
 
-beforeEach(async () => {
-  // Real, since direnv names the folder as $PWD has it, and macOS's /tmp is a link.
+beforeEach(() => {
+  // Real, since git names the folders as $PWD has them, and macOS's /tmp is a link.
   dir = realpathSync(mkdtempSync(join(tmpdir(), "ama-meta-test-")));
-  // A stand-in for direnv, which notes its arguments and its folder.
-  const direnv = join(dir, "direnv");
-  await Bun.write(direnv, `#!/bin/sh\necho "$* in $PWD" >> "${dir}/calls"\n`);
-  chmodSync(direnv, 0o755);
-  env = { PATH: `${dir}:${process.env.PATH}` };
+  env = { PATH: process.env.PATH ?? "" };
 });
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const calls = () => {
-  try {
-    return readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  } catch {
-    return [];
-  }
+/** Git's settings of the scratch repos' own. */
+const GIT_IDENTITY = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@t",
 };
 
-test("a meta agent's worktree with an .envrc gets it allowed, in that folder", async () => {
-  const folder = join(dir, "worktree");
-  await Bun.write(join(folder, ".envrc"), "use flake\n");
-  await allowEnvrc(folder, env);
-  expect(calls()).toEqual([`allow in ${folder}`]);
-});
+test("a meta agent starts on the named machine, in a worktree of the repo under that machine's home", async () => {
+  // A stand-in for another machine: its own home folder, where the repo
+  // sits at meta-repo's place under this machine's home.
+  const remoteHome = join(dir, "home");
+  const name = `ama-meta-test-${process.pid}`;
+  const repo = join(remoteHome, "projects", name);
+  mkdirSync(repo, { recursive: true });
+  const gitEnv = { ...env, ...GIT_IDENTITY };
+  const git = (cwd: string, ...args: string[]) =>
+    Bun.$`git ${args}`.cwd(cwd).env(gitEnv).quiet().text();
+  await git(repo, "init", "--quiet", "--initial-branch=main");
+  await git(repo, "commit", "--quiet", "--allow-empty", "-m", "first");
+  await git(repo, "branch", "live");
+  const targets: Target[] = [
+    { id: "local", label: "airy", session: "s1", ssh: null },
+    {
+      id: "storm",
+      label: "storm",
+      session: "s2",
+      ssh: ["env", `HOME=${remoteHome}`],
+    },
+  ];
+  const store = new Store(targets);
+  store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      metaRepo: join(homedir(), "projects", name),
+      profiles: {
+        meta: {
+          harness: "claude",
+          command: "claude",
+          args: [],
+          env: {},
+          permissionMode: null,
+        },
+      },
+    },
+    null,
+  );
+  const starts: { args: string[]; stdin: string }[] = [];
+  const client: MachineClient = {
+    call: async () => ({ ok: true }),
+    run: async (args, stdin) => {
+      const text = typeof stdin === "string" ? stdin : "";
+      starts.push({ args, stdin: text });
+      if (args[0] === "agent") {
+        const { id, workspace, folder } = JSON.parse(text);
+        store.applySnapshot("storm", {
+          workspaces: [
+            { id: workspace, label: "ama meta", number: 1, folder: repo },
+          ],
+          agents: [
+            agentOf(
+              record({
+                id,
+                cwd: folder,
+                workspace: { id: workspace, name: "ama meta", folder: repo },
+              }),
+            ),
+          ],
+        });
+      }
+      return "";
+    },
+    stream: () => ({ stop: () => {} }),
+    stop: () => {},
+  };
+  const machines = new Map([["storm", client]]);
+  const post = (body: object) =>
+    startMetaAgent(
+      new Request("http://127.0.0.1/api/meta-agents", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      { timeout: () => {} },
+      store,
+      targets,
+      machines,
+    );
 
-test("a worktree without an .envrc, and a machine without direnv, ask direnv nothing", async () => {
-  const folder = join(dir, "plain");
-  await Bun.write(join(folder, "README"), "");
-  await allowEnvrc(folder, env);
-  await Bun.write(join(folder, ".envrc"), "use flake\n");
-  await allowEnvrc(folder, { PATH: join(dir, "no-such-folder") });
-  expect(calls()).toEqual([]);
+  expect(
+    (await post({ id: "m1", workspaceId: "w1", machine: "nope" })).status,
+  ).toBe(404);
+  const res = await post({ id: "m1", workspaceId: "w1", machine: "storm" });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    workspace: "w1",
+    agentId: "m1",
+    conversation: "/agents/storm/m1",
+  });
+  const folder = `${repo}.meta-m1`;
+  expect((await git(folder, "branch", "--show-current")).trim()).toBe(
+    "meta-m1",
+  );
+  expect(JSON.parse(starts[0]?.stdin ?? "{}")).toMatchObject({
+    name: "ama meta",
+    folder: repo,
+  });
+  expect(JSON.parse(starts[1]?.stdin ?? "{}")).toMatchObject({
+    id: "m1",
+    folder,
+  });
 });
 
 test("a meta agent gets the number after the highest of the agents named meta <n>", () => {
@@ -61,15 +151,7 @@ test("a meta agent gets the number after the highest of the agents named meta <n
 });
 
 test("a meta agent that closed on request loses its worktree and branch, unless that loses work", async () => {
-  const gitEnv = {
-    ...env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@t",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@t",
-  };
+  const gitEnv = { ...env, ...GIT_IDENTITY };
   const repo = join(dir, "app");
   const git = (cwd: string, ...args: string[]) =>
     Bun.$`git ${args}`.cwd(cwd).env(gitEnv).quiet().text();

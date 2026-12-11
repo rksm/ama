@@ -12,6 +12,7 @@ import {
   test,
 } from "bun:test";
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Target } from "../src/server/machine.ts";
 import type { AgentView } from "../src/server/state.ts";
@@ -364,4 +365,68 @@ test("Start scratch agent and Resume a session by its ID offer every machine", a
   );
   expect(scratchAgent).toBeDefined();
   await remoteSession.ama(["agent", "close", scratchAgent?.record.id ?? ""]);
+});
+
+test("Start meta agent asks for the machine and starts in a worktree of that machine's repo", async () => {
+  // The repo sits at meta-repo's place under worker's home folder; the
+  // local path stays unmade.
+  const name = `${remoteSession.name}-app`;
+  const repo = join(remoteHome, name);
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    Bun.$`git -C ${repo} ${args}`
+      .env({
+        ...process.env,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "keys",
+        GIT_AUTHOR_EMAIL: "keys@check",
+        GIT_COMMITTER_NAME: "keys",
+        GIT_COMMITTER_EMAIL: "keys@check",
+      })
+      .quiet();
+  await git("init", "--quiet", "--initial-branch=main");
+  await git("commit", "--quiet", "--allow-empty", "-m", "first");
+  await git("branch", "live");
+  const profiles = `profiles:\n  claude: ${fakeConfigProfile()}\n  codex: ${fakeConfigProfile()}\n  pi: ${fakeConfigProfile()}\n`;
+  await Bun.write(
+    CONFIG_FILE,
+    `${profiles}  meta: ${fakeConfigProfile()}\nmeta-repo: ${join(homedir(), name)}\n`,
+  );
+  try {
+    await waitFor(async () => {
+      await press("M-x");
+      await type("start meta agent");
+      const shown = await js<boolean>(
+        `[...document.querySelectorAll("#palette-list li")].some((li) => li.checkVisibility() && li.textContent.includes("Start meta agent"))`,
+      );
+      await press("C-g");
+      return shown;
+    }, "Start meta agent in the palette");
+    await press("M-x");
+    await type("start meta agent");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder.includes("machine")`,
+    );
+    await type("worker");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await js<string>("location.pathname")).startsWith("/agents/worker/"),
+      "the meta agent's conversation page",
+      25_000,
+    );
+    const started = decodeURIComponent(
+      (await js<string>("location.pathname")).split("/").at(-1) ?? "",
+    );
+    const agent = (await targetState("worker")).agents.find(
+      (a) => a.record.id === started,
+    );
+    expect(agent?.record.cwd).toBe(`${repo}.meta-${started}`);
+    expect(agent?.record.runner?.profile).toBe("meta");
+    await remoteSession.ama(["agent", "close", started]);
+  } finally {
+    await Bun.write(CONFIG_FILE, profiles);
+  }
 });

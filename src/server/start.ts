@@ -348,6 +348,29 @@ async function findSession(
 }
 
 /**
+ * The machine that a start of a meta or scratch agent names in its body's
+ * `machine`, by ID or label, or this machine without one, with its client;
+ * or the error answer.
+ */
+export function startMachine(
+  name: unknown,
+  targets: Target[],
+  machines: Map<string, MachineClient>,
+): { target: Target; machine: MachineClient } | Response {
+  if (name !== undefined && typeof name !== "string") {
+    return errorResponse(400, "machine must be a machine's ID or label");
+  }
+  const target =
+    name !== undefined
+      ? findMachine(targets, name)
+      : targets.find((t) => t.ssh === null);
+  if (!target) return errorResponse(404, "no such machine");
+  const machine = machines.get(target.id);
+  if (!machine) return errorResponse(502, `${target.label} has no client`);
+  return { target, machine };
+}
+
+/**
  * The profile of a runner's agent as config.yaml has it now, or undefined
  * when config.yaml no longer names it for the agent's harness: a profile of
  * another harness cannot go on with the conversation.
