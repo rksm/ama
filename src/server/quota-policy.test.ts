@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuotaAccount } from "../view/quota.ts";
-import type { PoolPolicyView } from "../view/quota-policy.ts";
+import type { PoolPolicyView, QuotaPolicyView } from "../view/quota-policy.ts";
 import { cannedProxy } from "./fixtures/quota.ts";
 import type { Target } from "./machine.ts";
 import { type AskProxy, Quota } from "./quota.ts";
@@ -93,6 +93,7 @@ describe("loadQuotaPolicy", () => {
         managedExclusions: {},
         enabledSince: {},
         overrides: {},
+        capacities: {},
       });
       await writeFile(
         file,
@@ -112,6 +113,12 @@ describe("loadQuotaPolicy", () => {
             "claude-4.json": { priority: -4, until: NOW },
             "claude-5.json": { priority: 1 },
           },
+          capacities: {
+            "claude-1.json": 0.6,
+            "claude-2.json": 1,
+            "claude-3.json": 0,
+            "claude-4.json": "half",
+          },
         }),
       );
       expect(await loadQuotaPolicy(file)).toEqual({
@@ -123,6 +130,7 @@ describe("loadQuotaPolicy", () => {
           "claude-1.json": { priority: 3, until: NOW },
           "claude-2.json": { priority: -3, until: null },
         },
+        capacities: { "claude-1.json": 0.6 },
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -550,6 +558,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       managedExclusions: {},
       enabledSince: {},
       overrides: {},
+      capacities: {},
     });
   });
 
@@ -566,6 +575,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       managedExclusions: { gone: ["claude-fable-*"] },
       enabledSince: {},
       overrides: {},
+      capacities: {},
     });
     expect(manager.hasActiveWork()).toBe(false);
   });
@@ -802,6 +812,66 @@ describe("Quota /api/quota/policy", () => {
       (await post({ account: "claude-1.json", priority: -4 })).status,
     ).toBe(400);
     expect((await post({ account: "nobody.json", priority: 1 })).status).toBe(
+      404,
+    );
+  });
+
+  test("sets an account's capacity, which the policy reads each window against, and removes it", async () => {
+    const manager = new QuotaPolicyManager();
+    const quota = new Quota(
+      config("/key"),
+      [here],
+      () => {},
+      cannedProxy(),
+      undefined,
+      manager,
+    );
+    const post = (body: unknown) =>
+      quota.respondPolicy(
+        new Request("http://127.0.0.1:4791/api/quota/policy", {
+          method: "POST",
+          headers: {
+            Host: "127.0.0.1:4791",
+            "Content-Type": "application/json",
+            Origin: "http://127.0.0.1:4791",
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const decision = async (res: Response) => {
+      expect(res.status).toBe(200);
+      const { policy } = (await res.json()) as { policy: QuotaPolicyView };
+      return policy.pools
+        .flatMap((p) => p.accounts)
+        .find((d) => d.id === "claude-2.json");
+    };
+    const full = await decision(await post({ action: "apply" }));
+    const capped = await decision(
+      await post({ account: "claude-2.json", capacity: 0.5 }),
+    );
+    expect(manager.saved().capacities).toEqual({ "claude-2.json": 0.5 });
+    expect(capped?.weekly?.used).toBeCloseTo((full?.weekly?.used ?? 0) * 2);
+    expect(capped?.reason).toEndWith(", at a capacity of 50%");
+    expect(
+      (await quota.get()).accounts.find((a) => a.id === "claude-2.json")
+        ?.capacity,
+    ).toBe(0.5);
+
+    const again = await decision(
+      await post({ account: "claude-2.json", capacity: null }),
+    );
+    expect(manager.saved().capacities).toEqual({});
+    expect(again?.weekly?.used).toBeCloseTo(full?.weekly?.used ?? 0);
+    expect(
+      (await quota.get()).accounts.find((a) => a.id === "claude-2.json")
+        ?.capacity,
+    ).toBeUndefined();
+
+    for (const capacity of [0, 1, 1.5, "half"])
+      expect((await post({ account: "claude-2.json", capacity })).status).toBe(
+        400,
+      );
+    expect((await post({ account: "nobody.json", capacity: 0.5 })).status).toBe(
       404,
     );
   });

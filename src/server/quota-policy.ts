@@ -1,14 +1,15 @@
 // Persistent state and CLIProxyAPI patch runner for the quota routing policy.
 // Stores the per-pool enabled and resetPending flags, when each pool was
 // turned on, the excluded_models that ama wrote (managedExclusions), and
-// Robert's overrides of single accounts in quota-policy.json inside
-// --state-dir; the proxy's own current priorities
+// Robert's overrides and capacities of single accounts in quota-policy.json
+// inside --state-dir; the proxy's own current priorities
 // serve as hysteresis memory for +1/+2.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import {
   evaluateQuotaPolicy,
+  isCapacity,
   OVERRIDE_PRIORITIES,
   type PolicyOverride,
   type PoolPolicyRuntime,
@@ -31,6 +32,8 @@ export interface SavedQuotaPolicy {
   enabledSince?: Record<string, number>;
   /** Robert's overrides, by account id. An apply drops each whose time ended. */
   overrides?: Record<string, PolicyOverride>;
+  /** Robert's capacities, by account id: the share of the quota that routing plans on, until he removes it. */
+  capacities?: Record<string, number>;
 }
 
 export function quotaPolicyFile(stateDir: string): string {
@@ -46,6 +49,7 @@ const empty = (): SavedQuotaPolicy => ({
   managedExclusions: {},
   enabledSince: {},
   overrides: {},
+  capacities: {},
 });
 
 /** The priorities that an override may set: -3 to +3 (the tiers' -2 to +2, plus ±3 to untie an account). */
@@ -92,12 +96,19 @@ export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
           overrides[k] = { priority: v.priority, until: v.until };
       }
     }
+    const capacities: Record<string, number> = {};
+    if (isObject(data.capacities)) {
+      for (const [k, v] of Object.entries(data.capacities)) {
+        if (k && isCapacity(v)) capacities[k] = v;
+      }
+    }
     return {
       enabled: boolMap(data.enabled),
       resetPending: boolMap(data.resetPending),
       managedExclusions,
       enabledSince,
       overrides,
+      capacities,
     };
   });
 }
@@ -122,6 +133,7 @@ export class QuotaPolicyManager {
   private readonly managedExclusions: Record<string, string[]>;
   private readonly enabledSince: Record<string, number>;
   private readonly overrides: Record<string, PolicyOverride>;
+  private readonly capacities: Record<string, number>;
   /** A pool that this run never applied counts as stale from here or from its enabledSince, whichever is later. */
   private readonly startedAt = Date.now();
   /** The accounts whose exclusion this run wrote. An owned one that it did not write, as after a restart or a failed write, goes out again once. */
@@ -143,6 +155,7 @@ export class QuotaPolicyManager {
     this.managedExclusions = { ...initial.managedExclusions };
     this.enabledSince = { ...initial.enabledSince };
     this.overrides = { ...initial.overrides };
+    this.capacities = { ...initial.capacities };
   }
 
   saved(): SavedQuotaPolicy {
@@ -152,6 +165,7 @@ export class QuotaPolicyManager {
       managedExclusions: { ...this.managedExclusions },
       enabledSince: { ...this.enabledSince },
       overrides: { ...this.overrides },
+      capacities: { ...this.capacities },
     };
   }
 
@@ -193,19 +207,32 @@ export class QuotaPolicyManager {
     this.onSave();
   }
 
+  /** Sets an account's capacity, or removes it with null, and persists the change. */
+  setCapacity(accountId: string, capacity: number | null): void {
+    if (capacity === null) delete this.capacities[accountId];
+    else this.capacities[accountId] = capacity;
+    this.onSave();
+  }
+
   /**
    * Evaluates the current policy view without patching the proxy. A pool
    * turns stale `staleAfterMs` after its last successful apply, or else
    * after its start: when it was turned on, or when the server started,
    * whichever is later. While its applies since that start all failed, it
    * is stale at once. The view says so only for a pool that is on and
-   * eligible.
+   * eligible. Sets each account's capacity in place, so that the quota's
+   * answer carries it to the page's look-ahead.
    */
   evaluate(
     accounts: QuotaAccount[],
     now: number,
     staleAfterMs = DEFAULT_STALE_MS,
   ): QuotaPolicyView {
+    for (const a of accounts) {
+      const capacity = this.capacities[a.id];
+      if (capacity === undefined) delete a.capacity;
+      else a.capacity = capacity;
+    }
     const events = this.events?.summary(now);
     const providers = new Set<string>([
       ...accounts.map((a) => a.provider),

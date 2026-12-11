@@ -576,6 +576,57 @@ test("an open account's override sets its priority until its week resets, and Re
   }
 });
 
+test("an open account's capacity field sets the share of the quota that routing plans on, warns of a value out of range, and Remove plans on the full quota again", async () => {
+  await quotaPage();
+  const row = `#routing .crow[data-id="claude-3.json"]`;
+  const line = "#routing .readout .capacity";
+  const field = `document.querySelector("${line} .capacity-field")`;
+  const capacity = async () =>
+    (await answer()).accounts.find((a) => a.id === "claude-3.json")?.capacity;
+  await until(`document.querySelector('${row}')`);
+  await js(`(() => {
+    const row = document.querySelector('${row}');
+    if (!row.classList.contains("sel")) row.click();
+  })()`);
+  await until(`document.querySelector("${line}")`);
+  expect(await text(line)).toStartWith(
+    "Routing plans on the full quota. Capacity:",
+  );
+  expect(await js<string>(`${field}.value`)).toBe("100");
+  // Typed keys go into the field, and Enter sends it.
+  await js(`${field}.focus(); ${field}.select()`);
+  await type("60");
+  await press("RET");
+  await until(
+    `document.querySelector("${line}")?.textContent.startsWith("Routing reads each window against 60% of the quota.")`,
+  );
+  expect(await capacity()).toBe(0.6);
+  expect(await js<string>(`${field}.value`)).toBe("60");
+  // A value out of range stays in the field with a warning.
+  await js(`${field}.focus(); ${field}.select()`);
+  await type("0");
+  await js(`document.querySelector('${line} [data-capacity="set"]').click()`);
+  await until(
+    `document.getElementById("echo").textContent.includes("Capacity takes a percent from 1 to 100")`,
+  );
+  expect(await js<string>(`${field}.value`)).toBe("0");
+  expect(await capacity()).toBe(0.6);
+  // A closed row names the capacity in its note.
+  await js(`document.querySelector('${row}').click()`);
+  await until(`document.querySelector('${row} .note.manual')`);
+  expect(await text(`${row} .note.manual`)).toContain("Capacity 60%");
+  await js(`document.querySelector('${row}').click()`);
+  await until(`document.querySelector("${line}")`);
+  await js(
+    `document.querySelector('${line} [data-capacity="remove"]').click()`,
+  );
+  await until(
+    `document.querySelector("${line}")?.textContent.startsWith("Routing plans on the full quota.")`,
+  );
+  expect(await capacity()).toBeUndefined();
+  expect(await js<string>(`${field}.value`)).toBe("100");
+});
+
 test("Past weeks mark the weeks since a pool's routing went on, and a pool that stopped applying raises the alarm", async () => {
   await quotaPage();
   // Of codex-5's two past weeks, only the last ended after its routing went

@@ -1317,15 +1317,21 @@
   .routing .readout .err {
     color: var(--blocked);
   }
-  .routing .readout .override .tools {
+  .routing .readout :is(.override, .capacity) .tools {
     display: inline-flex;
     flex-wrap: wrap;
     gap: 4px 0.6ch;
     vertical-align: middle;
   }
-  .routing .readout .override .tool {
+  .routing .readout :is(.override, .capacity) .tool {
     height: 22px;
     font: 12px / 20px var(--mono);
+  }
+  .routing .readout .capacity-field {
+    width: 6ch;
+    height: 22px;
+    font: 12px / 20px var(--mono);
+    text-align: right;
   }
   .routing .crow .note.manual {
     color: var(--t);

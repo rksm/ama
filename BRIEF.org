@@ -3446,6 +3446,17 @@ Robert can give one account a priority of his own, which replaces the policy's u
 - ~POST /api/quota/policy~ takes ~{ "account": ID, "priority": -3 to 3 }~ to set one and ~{ "account": ID, "priority": null }~ to remove it, and applies at once.
 - An account row keeps the policy's tier in its tier column and its place in the order, and its priority column shows the override's priority, which applies. A closed row names the override under the account. An open row shows a button per priority, with the override's pressed, and Remove, such as "Manual +2 until Sat 12 Dec. The policy says 0.". After an override ends, the account's priority is still the override's, so the policy's hysteresis treats it as one that it set.
 
+*** Capacity
+
+Robert can give one account a capacity: the share of its quota that routing plans on, as he asked on 2026-12-11. Without one, routing plans on the full quota. With one, such as 60%, the policy treats 60% of the quota as the account's whole quota, so it promotes, holds back, and demotes the account as if 60% were its limit.
+
+- The policy reads every window of the account against the capacity: the week, the 5-hour window, and Fable's own week, as Robert picked. At 60%, a window 30% used reads 50%, and one 60% used reads 100%, so the account is over its limit (-2) while its provider still serves it. The look-ahead spends and fills the windows themselves, which the provider cuts off at 100%, and plots them against the capacity, as the policy reads them. The quota page's Ledger and forecast show the windows themselves.
+- A capacity lasts until Robert removes it. =quota-policy.json= keeps the capacities (~capacities~, by account ID, as a share from 0.01 to below 1). The server sets each account's ~capacity~ in the quota's answer, so the page's look-ahead reads it too.
+- A capacity changes only what the policy recommends. An override still sets the priority, and a pool whose routing is off still changes nothing on the proxy.
+- Each reason of a tier from the windows ends with the capacity, such as "On pace (50% used vs 40% elapsed), at a capacity of 60%", also in the routing log.
+- ~POST /api/quota/policy~ takes ~{ "account": ID, "capacity": 0.01 to below 1 }~ to set one and ~{ "account": ID, "capacity": null }~ to remove it, and applies at once.
+- An open account row shows a field with the capacity in percent, Set, and Remove, as in "Routing reads each window against 60% of the quota. Capacity: [60] % Set Remove". Enter in the field sends it too. 100% removes the capacity. A value outside 1 to 100 stays in the field with a warning. A render keeps what Robert typed but did not send. A closed row names the capacity in its note, such as "Capacity 60%". Like an override's buttons, the field shows only in a pool that routing may steer, or once the account has a capacity.
+
 *** Sessions of an account
 
 An open account row of the Routing section names the sessions that the proxy served from the account last, as Robert asked on 2026-12-05: each open agent's as a link to its page, with its model and its last request, each closed agent's as a link to its read-only page, marked "closed", and the others as a count with their models in its tooltip, as in "Sessions: ama meta · meta 4 (claude-opus-5-5, 3 min ago), 2 without an agent."

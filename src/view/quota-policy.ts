@@ -235,11 +235,16 @@ export const liveOverride = (
     ? override
     : null;
 
-/** What POST /api/quota/policy takes: a pool's switch, an apply now, or an account's override, which a null priority removes. */
+/** Whether `v` is a capacity that Robert may set: from 1% to just below the full quota, which no capacity means. */
+export const isCapacity = (v: unknown): v is number =>
+  typeof v === "number" && v >= 0.01 && v < 1;
+
+/** What POST /api/quota/policy takes: a pool's switch, an apply now, an account's override, which a null priority removes, or an account's capacity, which null removes. */
 export type QuotaPolicyRequest =
   | { provider: string; enabled: boolean }
   | { action: "apply" }
-  | { account: string; priority: number | null };
+  | { account: string; priority: number | null }
+  | { account: string; capacity: number | null };
 
 export interface AccountPolicyDecision {
   id: string;
@@ -444,6 +449,20 @@ export function routingDrift(
 
 const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];
 
+/**
+ * The account's windows as the routing policy reads them: each window's use
+ * against Robert's capacity of the account, so at a capacity of 60% a window
+ * 30% used reads 50%, and 60% reads 100%, the policy's over-limit. The
+ * look-ahead spends and fills the windows themselves, which the provider
+ * limits at 100%.
+ */
+function policyWindows(account: QuotaAccount): QuotaWindow[] {
+  const c = account.capacity;
+  return c === undefined
+    ? account.windows
+    : account.windows.map((w) => ({ ...w, used: w.used / c }));
+}
+
 function summarizeWindows(
   entries: { w: QuotaWindow; span: number }[],
   now: number,
@@ -520,7 +539,7 @@ export function accountPolicyWindows(
   now: number,
 ): { weekly: PolicyWindowSummary | null; short: ShortWindowSummary | null } {
   const unqualified: { w: QuotaWindow; span: number }[] = [];
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     const parsed = parseWindow(w.name);
     const span = windowSpan(w.name);
     if (!parsed || parsed.before || parsed.after || !span) continue;
@@ -543,7 +562,7 @@ export function accountGroupWindows(
   short: ShortWindowSummary | null;
 }[] {
   const byGroup = new Map<string, { w: QuotaWindow; span: number }[]>();
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     const parsed = parseWindow(w.name);
     const span = windowSpan(w.name);
     if (!parsed?.before || parsed.after || !span) continue;
@@ -628,7 +647,7 @@ export function fableQuota(
       detail: `Fable in cooldown until ${quotaTime(cooldown.retryAt, now)}`,
     };
   let top: QuotaWindow | null = null;
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     if (!parseWindow(w.name)?.after || windowSpan(w.name) !== 7 * DAY) continue;
     if (!windowBinds(w.name, "claude-fable", null)) continue;
     if (w.resetAt !== null && w.resetAt <= now) continue;
@@ -818,7 +837,11 @@ export function evaluateAccountPolicy(
     currentWeight,
     recommendedPriority,
     tier,
-    reason,
+    // The numbers of the reason are those against the capacity.
+    reason:
+      account.capacity === undefined || tier === "disabled" || tier === "hold"
+        ? reason
+        : `${reason}, at a capacity of ${pct(account.capacity)}`,
     weekly,
     short,
     warnings,
@@ -1363,7 +1386,7 @@ function windowSummaryAt(
   t: number,
 ): PolicyWindowSummary | null {
   if (weeklyName === null) return accountPolicyWindows(account, t).weekly;
-  const w = account.windows.find((x) => x.name === weeklyName);
+  const w = policyWindows(account).find((x) => x.name === weeklyName);
   const span = w ? windowSpan(w.name) : null;
   return w && span ? summarizeWindows([{ w, span }], t).weekly : null;
 }
