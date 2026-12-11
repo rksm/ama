@@ -1014,6 +1014,13 @@ test("RET follows the link at the cursor, and goes to the prompt box elsewhere, 
   await press("RET");
   await until(inBox);
   expect(await js<string | undefined>("window.followed")).toBeUndefined();
+  // s-p from the prompt box is a step into the blocks: RET follows the link.
+  await press("s-p");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("|Start");
+  await press("RET");
+  expect(await js<string>("window.followed")).toBe("https://example.com/start");
+  await js("window.followed = undefined");
   await press("ESC C-f");
   expect((await point()).at).toBe("S|tart");
   await press("RET");

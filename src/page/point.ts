@@ -123,6 +123,7 @@ export interface Point {
    * A step into a part, as windmove takes one: puts the point where it last
    * was in the part, or else at the start of its first block (forward) or
    * of its last block (backward). Returns whether the part shows a block.
+   * The point does not rest there: RET follows a link at it (node).
    */
   intoPart(part: string, direction: Direction): boolean;
   /**
@@ -201,8 +202,9 @@ export function createPoint(options: {
   >();
   /**
    * Where `place` last put the point. There it only rests, and RET follows
-   * no link (node), until a key, avy, or a click moves the point: one that
-   * comes back to the same place does not rest there.
+   * no link (node), until a key, a step into the part (s-p), avy, or a
+   * click moves the point: one that comes back to the same place does not
+   * rest there.
    */
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
@@ -1891,10 +1893,12 @@ export function createPoint(options: {
         );
         marked = saved.marked;
         settle();
+        resting = null;
         return true;
       }
       options.select(block.dataset.key);
       toEdge("backward");
+      resting = null;
       return true;
     },
     toLink(direction) {
