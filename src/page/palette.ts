@@ -73,6 +73,8 @@ export interface ShownEntry {
   tag?: string;
   /** The label starts with a blue dot, as an unread agent's name does. */
   unread?: boolean;
+  /** Grays the label out, as for an entry that its actions cannot act on. */
+  muted?: boolean;
   /**
    * Shows the entry as a switch that is on or off, as the label pickers do,
    * or "excluded", as a label of the filter by label can be.
@@ -628,8 +630,9 @@ function showMatching(): void {
     if (entry.checked !== undefined)
       li.setAttribute("aria-checked", String(entry.checked !== false));
     if (entry.checked === "excluded") li.dataset.excluded = "";
+    if (entry.muted) li.classList.add("muted");
     if (entry.heading) {
-      li.className = "heading";
+      li.classList.add("heading");
       const fold = document.createElement("span");
       fold.className = "fold-mark";
       fold.ariaHidden = "true";

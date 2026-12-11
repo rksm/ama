@@ -14,6 +14,7 @@ import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { KeepWarm } from "../view/keep-warm.ts";
 import type { Wait } from "../view/waits.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
@@ -75,6 +76,12 @@ export interface AgentRecord {
    * a harness switch or /clear, and in a record of an older runner.
    */
   cache?: CacheCall;
+  /**
+   * Prompt cache keep-warm schedule (BRIEF.org, "Keep cache warm"): while set,
+   * the runner refreshes the Claude prompt cache via `/btw` shortly before it
+   * expires until `until` passes. Absent when off and in older records.
+   */
+  keepWarm?: KeepWarm;
   /**
    * The session's accumulated cost in dollars and cumulative tokens, as Pi's
    * `get_session_stats` reports it while cost > 0. Absent for other harnesses,
@@ -658,6 +665,13 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       read: isCount,
       life: orNull(isCount),
       estimated: (v) => isAbsent(v) || isFlag(v),
+    })(v),
+  keepWarm: (v) =>
+    isAbsent(v) ||
+    hasFields({
+      until: isTime,
+      pings: isCount,
+      lastAt: (v) => isAbsent(v) || isTime(v),
     })(v),
   cost: (v) =>
     isAbsent(v) ||

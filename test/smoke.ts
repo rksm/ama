@@ -1001,7 +1001,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   const bare = await newRepo("no-live");
   await configure(bare);
   const refused = await startMeta("meta-refused");
-  expect(refused.status).toBe(400);
+  expect(refused.status).toBe(502);
   expect(await refused.text()).toContain("no branch live");
 
   const repo = await newRepo("app");

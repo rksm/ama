@@ -111,7 +111,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
           call: {
             prompt: Number(line.prompt),
             read: Number(line.read),
-            life: 3600,
+            life: typeof line.life === "number" ? line.life : 3600,
           },
         });
       case "call-start":

@@ -14,6 +14,7 @@ import {
 } from "../view/quota.ts";
 import {
   type AccountPolicyDecision,
+  CREDITS_WARNING,
   fableQuota,
   OVERRIDE_PRIORITIES,
   POLICY_CONSTRAINTS,
@@ -373,7 +374,7 @@ function nextPriority(d: AccountPolicyDecision): number | null {
 }
 
 function shortWarning(d: AccountPolicyDecision, acc?: QuotaAccount): string {
-  if (acc?.credits && d.tier === "over")
+  if (d.warnings.includes(CREDITS_WARNING))
     return "On credits: its bound chats stay, new sessions go elsewhere.";
   if (acc && acc.weight !== null && acc.weight !== undefined && acc.weight <= 0)
     return `Weight ${acc.weight} in the proxy keeps all sessions away; ama leaves weight alone.`;
@@ -807,6 +808,8 @@ export function mountRoutingSection(
   let selectedId: string | null = null;
   let hoverId: string | null = null;
   let busy: string | null = null;
+  /** What Robert typed into an account's capacity field and has not sent yet, which a render keeps. */
+  let capacityDraft: { account: string; value: string } | null = null;
   let byKeys = false;
   let planeWidth: number | null = (() => {
     try {
@@ -942,9 +945,22 @@ export function mountRoutingSection(
     }
     section.hidden = false;
 
-    const activeFocus = byKeys
-      ? (document.activeElement as HTMLElement | null)?.dataset?.focus
-      : undefined;
+    // A text field keeps its focus and cursor also after a click, since
+    // keys typed after the render would run the page's commands.
+    const active = document.activeElement;
+    const owned =
+      // The plane's dots are SVG elements.
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+      container.contains(active)
+        ? active
+        : null;
+    const field =
+      owned instanceof HTMLInputElement && owned.type === "text" ? owned : null;
+    const cursor = field && {
+      start: field.selectionStart,
+      end: field.selectionEnd,
+    };
+    const activeFocus = byKeys || field ? owned?.dataset.focus : undefined;
 
     if (!paceAvailable(json, pace, now)) {
       pace = paceAvailable(json, "recent", now) ? "recent" : "window";
@@ -1053,9 +1069,12 @@ export function mountRoutingSection(
 
     measure();
     if (activeFocus) {
-      container
-        .querySelector<HTMLElement>(`[data-focus="${CSS.escape(activeFocus)}"]`)
-        ?.focus();
+      const el = container.querySelector<HTMLElement>(
+        `[data-focus="${CSS.escape(activeFocus)}"]`,
+      );
+      el?.focus();
+      if (cursor && el instanceof HTMLInputElement && el.type === "text")
+        el.setSelectionRange(cursor.start, cursor.end);
     }
   }
 
@@ -1382,15 +1401,19 @@ export function mountRoutingSection(
       : "";
     const sel = d.id === selectedId;
     const acc = byId.get(d.accountId ?? d.id);
-    const note = sel
-      ? ""
-      : d.override
-        ? `<span class="note manual">${esc(overrideText(d.override, p, now + ahead))}</span>`
-        : d.warnings.length
-          ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
-          : "";
+    const manual = [
+      d.override ? overrideText(d.override, p, now + ahead) : "",
+      acc?.capacity !== undefined ? `Capacity ${pct(acc.capacity)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const warning = shortWarning(d, acc);
+    const note =
+      sel || !(manual || warning)
+        ? ""
+        : `<span class="note ${warning ? "" : "manual"}">${esc([manual, warning].filter(Boolean).join(" · "))}</span>`;
 
-    const row = `<li class="crow t-${d.tier} ${d.override ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
+    const row = `<li class="crow t-${d.tier} ${manual ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
       <span class="g">${t ? sign(t.priority) : "="}</span>
       <span class="nm"><span class="dot"></span>${esc(d.label)}</span>
       <span class="pv">${pv}</span>
@@ -1416,6 +1439,7 @@ export function mountRoutingSection(
       ${d.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
       ${sessionsLine(d, latest?.sessions ?? [], now)}
       ${overrideLine(d, p, now)}
+      ${capacityLine(d, p, acc)}
       <ol class="trace">${steps.map((s) => `<li class="${s.hit ? "hit" : ""}"><span class="mk"></span><span>${esc(s.text)}</span><span class="res">${esc(s.result ?? "")}</span></li>`).join("")}</ol>
     </li>`;
   }
@@ -1446,6 +1470,66 @@ export function mountRoutingSection(
     return `<p class="override" data-account="${esc(d.id)}">${pending ? `<span class="spin"></span> ` : ""}${esc(what)} <span class="tools">${buttons}${remove}</span></p>`;
   }
 
+  /**
+   * The open account's capacity: a field of the percent of the quota that
+   * routing plans on, Set, and Remove. Like an override, it shows only in a
+   * pool that routing may steer, or once it is set, also on a disabled
+   * account, so that Remove stays at hand.
+   */
+  function capacityLine(
+    d: AccountPolicyDecision,
+    p: PoolPolicyView,
+    acc: QuotaAccount | undefined,
+  ): string {
+    const capacity = acc?.capacity;
+    if (capacity === undefined && (d.disabled || !p.eligible)) return "";
+    const id = d.accountId ?? d.id;
+    const value =
+      capacityDraft?.account === id
+        ? capacityDraft.value
+        : String(Math.round((capacity ?? 1) * 100));
+    const what =
+      capacity === undefined
+        ? "Routing plans on the full quota. Capacity:"
+        : `Routing reads each window against ${pct(capacity)} of the quota. Capacity:`;
+    const remove =
+      capacity !== undefined
+        ? `<button type="button" class="tool" data-capacity="remove" data-focus="c-${esc(id)}-remove" ${busy ? "disabled" : ""} title="Plan on the full quota again">Remove</button>`
+        : "";
+    return `<p class="capacity" data-account="${esc(id)}">${busy === `capacity-${id}` ? `<span class="spin"></span> ` : ""}${esc(what)} <span class="tools"><input type="text" inputmode="numeric" class="capacity-field" data-focus="c-${esc(id)}" value="${esc(value)}" size="4" aria-label="Capacity in percent of the quota" title="The whole percent of the quota that routing plans on, from 1 to 100, until you remove it">%<button type="button" class="tool" data-capacity="set" data-focus="c-${esc(id)}-set" ${busy ? "disabled" : ""}>Set</button>${remove}</span></p>`;
+  }
+
+  /** Sends the capacity of the field in `line`, or warns of a value out of range and keeps it to fix. */
+  function sendCapacity(line: HTMLElement, remove: boolean): void {
+    const account = line.dataset.account ?? "";
+    const typed =
+      line.querySelector<HTMLInputElement>(".capacity-field")?.value.trim() ??
+      "";
+    const percent = Number(typed);
+    if (
+      !remove &&
+      !(Number.isInteger(percent) && percent >= 1 && percent <= 100)
+    ) {
+      echo(`Capacity takes a whole percent from 1 to 100, not "${typed}"`);
+      return;
+    }
+    // 100% is the full quota, which no capacity means.
+    const capacity = remove || percent === 100 ? null : percent / 100;
+    const draft = capacityDraft?.account === account ? capacityDraft : null;
+    void mutate(
+      `capacity-${account}`,
+      { account, capacity },
+      capacity === null
+        ? "Capacity removed: routing plans on the full quota"
+        : `Capacity set: routing plans on ${pct(capacity)} of the quota`,
+      // A failed send keeps what he typed, and so does a send that ended
+      // after he typed again.
+      () => {
+        if (draft && capacityDraft === draft) capacityDraft = null;
+      },
+    );
+  }
+
   function pick(id: string, fromMap: boolean): void {
     selectedId = selectedId === id ? null : id;
     if (latest) render(latest, Date.now());
@@ -1460,6 +1544,7 @@ export function mountRoutingSection(
     which: string,
     body: QuotaPolicyRequest,
     label: string,
+    sent = () => {},
   ): Promise<void> {
     if (busy) return;
     busy = which;
@@ -1467,6 +1552,7 @@ export function mountRoutingSection(
     try {
       await postQuotaPolicy(body, signal);
       if (signal.aborted) return;
+      sent();
       echo(label);
       onApplied();
     } catch (err) {
@@ -1512,6 +1598,11 @@ export function mountRoutingSection(
             ? "Override removed: the policy decides again"
             : `Override set: ${sign(priority)} until the week resets`,
         );
+        return;
+      }
+      const line = el.closest<HTMLElement>("p.capacity");
+      if (el.dataset.capacity && line) {
+        sendCapacity(line, el.dataset.capacity === "remove");
         return;
       }
       if (el.dataset.act === "apply") {
@@ -1563,6 +1654,14 @@ export function mountRoutingSection(
           return;
         }
       }
+      const line = target?.matches(".capacity-field")
+        ? target.closest<HTMLElement>("p.capacity")
+        : null;
+      if (e.key === "Enter" && line) {
+        e.preventDefault();
+        sendCapacity(line, false);
+        return;
+      }
       if ((e.key === "Enter" || e.key === " ") && target?.dataset?.id) {
         e.preventDefault();
         pick(target.dataset.id, target.matches(".acc"));
@@ -1595,6 +1694,18 @@ export function mountRoutingSection(
       split.addEventListener("pointermove", move, { signal });
       split.addEventListener("pointerup", end, { signal });
       split.addEventListener("pointercancel", end, { signal });
+    },
+    { signal },
+  );
+
+  container.addEventListener(
+    "input",
+    (e) => {
+      const field = e.target as HTMLInputElement;
+      const account = field.matches(".capacity-field")
+        ? field.closest<HTMLElement>("p.capacity")?.dataset.account
+        : undefined;
+      if (account) capacityDraft = { account, value: field.value };
     },
     { signal },
   );

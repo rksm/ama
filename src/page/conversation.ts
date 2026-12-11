@@ -72,6 +72,12 @@ import {
   closedApiPath,
   cutOffText,
 } from "../view/closed.ts";
+import {
+  canKeepWarm,
+  formatKeepWarmLeft,
+  isKeepingWarm,
+  nextKeepWarmPingAt,
+} from "../view/keep-warm.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -103,7 +109,7 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { type Wait, waitLine, waitTitle } from "../view/waits.ts";
+import { byText, type Wait, waitLine, waitTitle } from "../view/waits.ts";
 import {
   agentMarkdownLink,
   blockLink,
@@ -272,6 +278,7 @@ import {
 import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
+  keepWarmAgent,
   moveAgent,
   newConversation,
   renameAgent,
@@ -286,6 +293,7 @@ import {
 } from "./scroll-follow.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
 import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
+import { openSkillFiles } from "./skill-files.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -342,11 +350,11 @@ const MARKUP = `
       <!-- The agent's notes (cards.ts): a click shows them beside their blocks, or hides them. -->
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
-      <span class="segment" id="cache" hidden></span>
+      <button type="button" class="segment" id="cache" data-command="keep-warm" hidden></button>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
-      <button type="button" class="segment" id="waits" data-command="cancel-wait" hidden><span class="wait-head"></span><span class="wait-text muted"></span></button>
+      <button type="button" class="segment" id="waits" data-command="cancel-wait" aria-haspopup="menu" aria-expanded="false" hidden><span class="wait-head"></span><span class="wait-text muted"></span> <span class="drop">▾</span></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
@@ -1936,35 +1944,71 @@ export function openConversation(
       const segment = byId("cache");
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
       const cache = agent?.record.runner.cache;
+      const keepWarm = agent?.record.runner.keepWarm;
+      const keeping = isKeepingWarm(keepWarm, now);
       segment.hidden = !agent || !cache;
       if (!agent || !cache) return;
       const state = cacheState(cache, agent.record.status === "working", now);
       const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
       const label = el("span", "cache-label wide", "cache");
-      segment.className = `segment${state.kind === "cold" ? " cache-cold" : ""}`;
+      segment.className = `segment${state.kind === "cold" ? " cache-cold" : ""}${keeping ? " cache-keeping" : ""}`;
       if (state.kind === "share") {
         const percent = Math.round(state.share * 100);
         const gauge = el("span", "gauge");
         gauge.append(el("span"));
         (gauge.firstChild as HTMLElement).style.width = `${percent}%`;
-        segment.replaceChildren(label, gauge, `${percent}%`);
-        segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
+        if (keeping) {
+          const until = byText(keepWarm.until, now);
+          segment.replaceChildren(
+            label,
+            gauge,
+            `${percent}%`,
+            el("span", "muted tokens", ` → ${until}`),
+          );
+          segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache. Keeping warm until ${until}. Click or press W to change or stop.`;
+        } else {
+          segment.replaceChildren(label, gauge, `${percent}%`);
+          segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
+        }
       } else if (state.kind === "warm") {
         const tilde = state.estimated ? "~" : "";
         const left = `${tilde}${Math.ceil((state.until - now) / 60_000)}m`;
         const until = `${tilde}${cacheClock(state.until)}`;
         // The text shortens with an ellipsis where the line has no room (.clip).
         const text = el("span", "clip");
-        text.append(
-          "warm",
-          el("span", "muted tokens", " until"),
-          el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
-          el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
-        );
+        if (keeping) {
+          const keepUntil = byText(keepWarm.until, now);
+          const keepLeft = formatKeepWarmLeft(keepWarm.until - now);
+          text.append(
+            "warm",
+            el("span", "muted tokens", " →"),
+            el("span", "tokens", ` ${keepUntil}`),
+            el("span", "muted", ` (${keepLeft})`),
+          );
+          const nextPing = nextKeepWarmPingAt(cache, keepWarm, now);
+          const nextNote = nextPing
+            ? `; next refresh around ${cacheClock(nextPing)}`
+            : "; current cache covers deadline";
+          const pingsNote =
+            keepWarm.pings > 0
+              ? `; ${keepWarm.pings} ${keepWarm.pings === 1 ? "refresh" : "refreshes"} so far`
+              : "";
+          segment.title = `Keeping prompt cache warm until ${keepUntil} (${keepLeft} left${nextNote}${pingsNote}). Current cache holds until ${until}. Click or press W to change or stop.`;
+        } else {
+          text.append(
+            "warm",
+            el("span", "muted tokens", " until"),
+            el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
+            el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
+          );
+          const hint = canKeepWarm(agent.record.harness)
+            ? " Click or press W to keep warm."
+            : "";
+          segment.title = state.estimated
+            ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.`
+            : `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.${hint}`;
+        }
         segment.replaceChildren(label, text);
-        segment.title = state.estimated
-          ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.`
-          : `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
       } else {
         const model = agent.model?.model ?? agent.record.runner.model;
         const price = model ? snapshotPrice(model, store.prices) : null;
@@ -2282,11 +2326,12 @@ export function openConversation(
       if (firstWait) {
         const now = Date.now();
         const [head, ...text] = waitLine(firstWait, now).split(": ");
-        (waitSegment.firstChild as HTMLElement).textContent =
+        (waitSegment.querySelector(".wait-head") as HTMLElement).textContent =
           `${head}${waits.length > 1 ? ` (+${waits.length - 1})` : ""}`;
-        (waitSegment.lastChild as HTMLElement).textContent = text.join(": ");
+        (waitSegment.querySelector(".wait-text") as HTMLElement).textContent =
+          text.join(": ");
         const cancelKey = commandKey("cancel-wait");
-        waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click cancels ${waits.length === 1 ? "it" : "one"}${cancelKey ? ` (${cancelKey})` : ""}.`;
+        waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click lists them to cancel one${cancelKey ? ` (${cancelKey})` : ""}.`;
       }
 
       // The server ends the stream on purpose to read again, so a closed
@@ -7110,6 +7155,10 @@ export function openConversation(
         }
       },
       "open-link": () => void openConversationLinks(),
+      "open-skill": () => {
+        if (closed) echo("Only a live agent's page lists its skills");
+        else void openSkillFiles(machine, pane, signal);
+      },
       model: () => void pickModel("palette"),
       "edit-labels": () => void pickLabels(),
       stop: () => {
@@ -7123,20 +7172,9 @@ export function openConversation(
       "cancel-wait": () => {
         const waits = shownWaits();
         const now = Date.now();
-        const [only] = waits;
-        if (!only) echo("This agent has no waits");
-        else if (waits.length === 1)
-          void askConfirm(
-            {
-              question: "Cancel this wait?",
-              title: waitLine(only, now),
-              detail: waitTitle(only, now).split("\n").slice(1).join(" "),
-              yes: "Cancel the wait",
-            },
-            signal,
-          ).then((yes) => {
-            if (yes) void cancelWait(only);
-          });
+        if (waits.length === 0) echo("This agent has no waits");
+        // A drop-down of the waits, even of one, so a click shows them all;
+        // a pick asks before it cancels, since the list is also for looking.
         else
           toggleMenu("waits", () =>
             showMenu(
@@ -7144,9 +7182,20 @@ export function openConversation(
               waits.map((w) => ({
                 label: waitLine(w, now),
                 title: waitTitle(w, now),
-                run: () => void cancelWait(w),
+                run: () =>
+                  void askConfirm(
+                    {
+                      question: "Cancel this wait?",
+                      title: waitLine(w, now),
+                      detail: waitTitle(w, now).split("\n").slice(1).join(" "),
+                      yes: "Cancel the wait",
+                    },
+                    signal,
+                  ).then((yes) => {
+                    if (yes) void cancelWait(w);
+                  }),
               })),
-              { note: "Cancel which wait?" },
+              { note: "Pick a wait to cancel it" },
             ),
           );
       },
@@ -7195,6 +7244,10 @@ export function openConversation(
           );
       },
       "new-branch": forkAgent,
+      "keep-warm": () =>
+        withLiveAgent("keeps its cache warm", (a) =>
+          keepWarmAgent(lastingNotice, signal, machine, a),
+        ),
       "branch-menu": () => branchMenu(openBranchMenu),
       "reset-branch": () => branchMenu(resetBranch),
       "merge-menu": () => branchMenu(openMergeMenu),

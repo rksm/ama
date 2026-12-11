@@ -57,6 +57,8 @@ export interface QuotaAccount {
   excludedModels?: string[];
   /** The proxy's cooldowns of single models on this account, such as Fable's at its own weekly limit. */
   modelCooldowns?: { model: string; retryAt: number; reason?: string }[];
+  /** Robert's capacity for routing, a share of the quota above 0 and below 1, or absent for the full quota. ama's own setting, not the proxy's: the routing policy reads each window against it (BRIEF.org, "Capacity"). */
+  capacity?: number;
 }
 
 /** A window of a pool: the mean of its accounts' use. */

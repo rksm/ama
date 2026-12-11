@@ -1,11 +1,12 @@
 // agent-start-meta and agent-start-scratch, window commands of every page
 // (keys.ts, WINDOWS), which the frame runs.
-// The server starts a meta agent on this machine in a worktree of
-// config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), and a
-// scratch agent on the picked machine (or this machine when there is only one)
-// in a new folder under its scratch-dir with the profile that Robert picks
-// (BRIEF.org, "Scratch agents", src/server/scratch.ts), and answers once the
-// store lists it. The window then shows its conversation.
+// Both ask for the machine first, when the dashboard follows more than one.
+// The server starts a meta agent on that machine in a worktree of its
+// checkout of config.yaml's meta-repo (BRIEF.org, "Meta agents",
+// src/server/meta.ts), and a scratch agent in a new folder under its
+// scratch-dir with the profile that Robert picks (BRIEF.org, "Scratch
+// agents", src/server/scratch.ts), and answers once the store lists it. The
+// window then shows its conversation.
 
 import type { Config } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -18,10 +19,11 @@ import { openPalette } from "./palette.ts";
 import { store } from "./store.ts";
 
 /**
- * agent-start-meta: starts a meta agent, after a palette of the meta profiles
- * when config.yaml has more than one. Needs config.yaml's meta-repo.
- * `root` is the root of the page whose window shows the new agent, and
- * after `signal` aborted, the window stays where it went.
+ * agent-start-meta: starts a meta agent after palettes of the machine (when
+ * there is more than one) and the meta profile (when config.yaml has more
+ * than one). Needs config.yaml's meta-repo. `root` is the root of the page
+ * whose window shows the new agent, and after `signal` aborted, the window
+ * stays where it went.
  */
 export function startMetaAgent(root: HTMLElement, signal?: AbortSignal): void {
   const config = store.config;
@@ -30,26 +32,29 @@ export function startMetaAgent(root: HTMLElement, signal?: AbortSignal): void {
     echo("A meta agent needs meta-repo in config.yaml");
     return;
   }
-  const startMeta = (profile: string) =>
-    void startAgent(root, signal, "a meta agent", "/api/meta-agents", {
-      id: agentId("", { meta: true }),
-      workspaceId: randomId(),
-      profile,
-    });
   const metas = metaProfileNames(config);
-  if (metas.length <= 1) {
-    startMeta(metas[0] ?? META_PROFILE);
-    return;
-  }
-  openPalette(
-    metas.map((profile) => ({
-      label: profile,
-      aside: config.profiles[profile]?.harness,
-      run: () => startMeta(profile),
-    })),
-    "Start a meta agent with the profile",
-    { signal },
-  );
+  pickMachine("Start a meta agent on the machine", signal, (machine) => {
+    const startMeta = (profile: string) =>
+      void startAgent(root, signal, "a meta agent", "/api/meta-agents", {
+        id: agentId("", { meta: true }),
+        workspaceId: randomId(),
+        profile,
+        ...(machine ? { machine } : {}),
+      });
+    if (metas.length <= 1) {
+      startMeta(metas[0] ?? META_PROFILE);
+      return;
+    }
+    openPalette(
+      metas.map((profile) => ({
+        label: profile,
+        aside: config.profiles[profile]?.harness,
+        run: () => startMeta(profile),
+      })),
+      "Start a meta agent with the profile",
+      { signal },
+    );
+  });
 }
 
 /**
@@ -63,7 +68,7 @@ export function startScratchAgent(
 ): void {
   const config = store.config;
   if (!config) return;
-  const pickProfile = (machine?: string) =>
+  pickMachine("Start a scratch agent on the machine", signal, (machine) =>
     openPalette(
       profileNames(config).map((profile) => ({
         label: profile,
@@ -83,19 +88,32 @@ export function startScratchAgent(
       })),
       "Start a scratch agent with the profile",
       { signal },
-    );
+    ),
+  );
+}
+
+/**
+ * Runs `then` with the machine that Robert picks in a palette, in the
+ * dashboard's order (this machine first), or with none when the dashboard
+ * follows only this machine.
+ */
+function pickMachine(
+  title: string,
+  signal: AbortSignal | undefined,
+  then: (machine?: string) => void,
+): void {
   const machines = [...store.targets.values()].map((t) => t.info);
   if (machines.length <= 1) {
-    pickProfile();
+    then();
     return;
   }
   openPalette(
     machines.map((m) => ({
       label: m.label,
       aside: m.status === "online" ? undefined : m.status,
-      run: () => pickProfile(m.id),
+      run: () => then(m.id),
     })),
-    "Start a scratch agent on the machine",
+    title,
     { signal },
   );
 }

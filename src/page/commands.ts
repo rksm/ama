@@ -230,6 +230,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   close: { mx: "agent-close", section: "Agents" },
   "close-and-cleanup": { mx: "agent-close-and-cleanup", section: "Agents" },
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },
+  "keep-warm": { mx: "agent-keep-warm", section: "Agents" },
   stop: { mx: "agent-stop", section: "Agents" },
   resume: { mx: "agent-resume", section: "Agents" },
   restart: { mx: "agent-restart", section: "Agents" },
@@ -564,6 +565,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     section: "Navigation",
   },
   "open-link": { mx: "nav-open-link", section: "Navigation" },
+  "open-skill": { mx: "nav-open-skill", section: "Navigation" },
   "agent-link-other-window": {
     mx: "nav-open-link-other-window",
     section: "Navigation",
@@ -663,6 +665,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
   "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
   "cache-only": { mx: "view-toggle-cache-only", section: "View & Filters" },
+  "waits-only": { mx: "view-toggle-waits-only", section: "View & Filters" },
   "sort-cache": { mx: "view-toggle-sort-by-cache", section: "View & Filters" },
   "group-by": { mx: "view-group-by", section: "View & Filters" },
   "toggle-group": {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stands in for codex in tests. It records how it was called and answers
-# with $FAKE_CODEX_OUTPUT and $FAKE_CODEX_EXIT.
+# with $FAKE_CODEX_OUTPUT, $FAKE_CODEX_EVENT, and $FAKE_CODEX_EXIT.
 log=$FAKE_CODEX_LOG
 echo "args: $*" > "$log"
 echo "cwd: $PWD" >> "$log"
@@ -16,5 +16,6 @@ echo "schema: $(cat "$schema")" >> "$log"
 echo "stdin: $(cat)" >> "$log"
 printf '%s' "$FAKE_CODEX_OUTPUT" > "$out"
 echo '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":5}}'
+[ -n "$FAKE_CODEX_EVENT" ] && echo "$FAKE_CODEX_EVENT"
 echo "fake codex error" >&2
 exit "${FAKE_CODEX_EXIT:-0}"

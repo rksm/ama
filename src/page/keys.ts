@@ -692,7 +692,7 @@ export const STEER_QUEUED = {
 
 /**
  * Cancels one of the agent's waits (src/view/waits.ts), which it set with
- * `ama wait`: the only one after a question, or the one picked from a menu.
+ * `ama wait`: the one picked from a menu of them, after a question.
  * The conversation page binds it in the list and in the panel, for an open
  * or a closed agent.
  */
@@ -893,6 +893,19 @@ export const FORK = {
   name: "new-branch",
   label: "Create branch at selected block (with side chat)",
   keys: ["F", "C-c f"],
+} as const;
+
+/**
+ * Keeps a Claude Code agent's warm prompt cache alive via lightweight `/btw`
+ * pings until a chosen duration or clock time (keep-warm-dialog.ts). On other
+ * harnesses it warns that keep-warm is not supported. The overview and the
+ * conversation page bind it in the list and in the panel, where only C-c W
+ * runs it.
+ */
+export const KEEP_WARM = {
+  name: "keep-warm",
+  label: "Keep prompt cache warm",
+  keys: ["W", "C-c W"],
 } as const;
 
 /**
@@ -1586,6 +1599,7 @@ export const OVERVIEW = [
       STEER_QUEUED,
       RESUME,
       OVERVIEW_FORK,
+      KEEP_WARM,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -1727,6 +1741,11 @@ export const OVERVIEW = [
         label: "Toggle sort by cache expiry",
         keys: ["t K"],
       },
+      {
+        name: "waits-only",
+        label: "Toggle waits-only filter",
+        keys: ["t W"],
+      },
       { name: "filter-label", label: "Filter agents by label", keys: ["t l"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
       {
@@ -1768,6 +1787,7 @@ export const OVERVIEW = [
       STEER_QUEUED,
       ...IMMEDIATE_SEND,
       OVERVIEW_FORK,
+      KEEP_WARM,
       { name: "next-agent", label: "Show next agent in panel", keys: ["M-n"] },
       {
         name: "previous-agent",
@@ -2492,6 +2512,11 @@ export const CONVERSATION = [
         label: "Open link, file, or working directory",
         keys: ["o"],
       },
+      {
+        name: "open-skill",
+        label: "Open a skill's or command's file in the editor",
+        keys: [],
+      },
     ],
   },
   BRANCH_MOVES,
@@ -2528,6 +2553,7 @@ export const CONVERSATION = [
         label: "Resume another conversation, or resume closed agent",
       },
       FORK,
+      KEEP_WARM,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -2623,6 +2649,7 @@ export const CONVERSATION = [
       CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
+      KEEP_WARM,
       MODEL,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,

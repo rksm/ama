@@ -430,6 +430,10 @@ export async function runCodexCounted(
         "--skip-git-repo-check",
         "-s",
         "read-only",
+        // A summary asks for no approval, and Codex 0.175 warns on stderr
+        // of each run that may ask, which hid the real error of a failure.
+        "-c",
+        'approval_policy="never"',
         "-m",
         codex.model,
         "-c",
@@ -461,9 +465,10 @@ export async function runCodexCounted(
       const reason = proc.signalCode
         ? `killed by ${proc.signalCode}`
         : `exit ${code}`;
-      throw new Error(
-        `codex failed (${reason}): ${stderr.trim().split("\n").slice(-5).join("\n")}`,
-      );
+      // With --json, Codex reports a failed turn on stdout, not stderr.
+      const error =
+        codexError(events) ?? stderr.trim().split("\n").slice(-5).join("\n");
+      throw new Error(`codex failed (${reason}): ${error}`);
     }
     return {
       answer: JSON.parse(await Bun.file(join(dir, "out.json")).text()),
@@ -472,6 +477,28 @@ export async function runCodexCounted(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The message of the last error or turn.failed event of `codex exec
+ * --json`, or null when it printed none.
+ */
+function codexError(events: string): string | null {
+  let message: string | null = null;
+  for (const line of events.split("\n")) {
+    if (!line.includes('"error"')) continue;
+    try {
+      const event = JSON.parse(line);
+      const text =
+        event.type === "error"
+          ? event.message
+          : event.type === "turn.failed"
+            ? event.error?.message
+            : undefined;
+      if (typeof text === "string" && text.trim()) message = text.trim();
+    } catch {}
+  }
+  return message;
 }
 
 /**

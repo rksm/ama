@@ -10,6 +10,7 @@ import {
   branchesMarkdown,
   closedMarkdown,
   codeSpan,
+  commandHelp,
   filterStatusByMachine,
   formatLogEntry,
   markdown,
@@ -474,6 +475,7 @@ const VIEW: AgentsJson = {
     hideStale: false,
     unreadOnly: false,
     cacheOnly: false,
+    waitsOnly: false,
     labels: [],
     sort: "date-desc",
     group: "workspace",
@@ -2577,3 +2579,39 @@ test("ama logs --follow streams SSE entries (including CRLF), drops unfinished E
     }
   }
 }, 15_000);
+
+test("a command's --help prints its entries of its usage text, and the notes after them", () => {
+  const usage = `Usage:
+  ama agents [FILTERS]
+      Prints the agents.
+  ama label add|remove NAME
+      Adds or removes a label.
+
+Filters: --show and --label.`;
+  const group = `Usage:
+  ama agent read ID
+      Prints replies.
+  ama agent get ID
+      Prints the record.
+
+Exit codes: 0 done.`;
+  const help = (...args: string[]) =>
+    commandHelp(args, { agent: group }, usage);
+  expect(help("agents", "--help")).toBe(
+    "Usage:\n  ama agents [FILTERS]\n      Prints the agents.\n\nFilters: --show and --label.",
+  );
+  // A word of "add|remove", and an ID that no head names.
+  expect(help("label", "remove", "-h")).toStartWith(
+    "Usage:\n  ama label add|remove NAME",
+  );
+  expect(help("agent", "read", "abc123", "--turns", "2", "--help")).toBe(
+    "Usage:\n  ama agent read ID\n      Prints replies.\n\nExit codes: 0 done.",
+  );
+  // The group's word alone: its whole usage.
+  expect(help("agent", "--help")).toBe(group);
+  // No help flag, one after --, a word that names nothing, no command.
+  expect(help("agents")).toBeNull();
+  expect(help("agent", "prompt", "abc", "--", "--help")).toBeNull();
+  expect(help("bogus", "--help")).toBeNull();
+  expect(help("--help")).toBeNull();
+});

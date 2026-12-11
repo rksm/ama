@@ -48,6 +48,7 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { parseKeepWarmUntil } from "../view/keep-warm.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
@@ -202,6 +203,10 @@ export const USAGE = `Usage:
       conversation does not keep the question, and a running turn goes on.
       FILE holds the earlier questions and answers of the same side chat as
       JSON: [{"question": Q, "response": A}, ...].
+  ama agent keep-warm ID (DURATION|TIME | --off)
+      Keeps a Claude Code agent's warm prompt cache alive until DURATION
+      (such as 4h or 90m) or TIME (such as 18:00) by sending lightweight
+      side-question pings shortly before expiry. --off stops it.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
@@ -654,6 +659,26 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!answer.ok) return printAnswer(answer);
     console.log(answer.answer);
     return 0;
+  },
+
+  async "keep-warm"(args, env) {
+    const { values, positionals } = parse(args, {
+      off: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [id, ...rest] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    if (values.off || rest[0] === "off") {
+      return printAnswer(
+        await send(paths, id, { type: "keep-warm", until: null }),
+      );
+    }
+    const text = rest.join(" ").trim();
+    const parsed = parseKeepWarmUntil(text, Date.now());
+    if ("error" in parsed) throw new UsageError(parsed.error);
+    return printAnswer(
+      await send(paths, id, { type: "keep-warm", until: parsed.until }),
+    );
   },
 
   async merge(args, env) {

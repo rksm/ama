@@ -9,8 +9,14 @@
 
 import type { AgentView, TargetInfo, WorkspaceView } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  canKeepWarm,
+  isKeepingWarm,
+  UNSUPPORTED_KEEP_WARM,
+} from "../view/keep-warm.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
+import { openKeepWarmDialog } from "./keep-warm-dialog.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 import { askFolder } from "./resume.ts";
@@ -393,6 +399,44 @@ function askName(
         : undefined;
     },
   });
+}
+
+/**
+ * Opens the Keep cache warm dialog for a Claude Code agent with a warm cache
+ * (or an active keep-warm schedule). On other harnesses it warns in the echo
+ * area that keep-warm is not supported.
+ */
+export function keepWarmAgent(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  agent: AgentView,
+): void {
+  if (!canKeepWarm(agent.record.harness)) {
+    echo(UNSUPPORTED_KEEP_WARM, false, signal);
+    return;
+  }
+  const { cache, closed, keepWarm } = agent.record.runner;
+  if (closed) {
+    echo("Only a running agent's cache can be kept warm", false, signal);
+    return;
+  }
+  const now = Date.now();
+  const keeping = isKeepingWarm(keepWarm, now);
+  if (!keeping) {
+    if (!cache || cache.life === null) {
+      echo("This agent has no warm prompt cache yet", false, signal);
+      return;
+    }
+    if (
+      agent.record.status !== "working" &&
+      cache.at + cache.life * 1000 <= now
+    ) {
+      echo("The prompt cache is already cold", false, signal);
+      return;
+    }
+  }
+  openKeepWarmDialog(notice, signal, machine, agent);
 }
 
 /** Sends the change. A failure shows in `notice`. */

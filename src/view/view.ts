@@ -28,6 +28,7 @@ import type {
   WorkspaceView,
 } from "../server/state.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { KeepWarm } from "./keep-warm.ts";
 import type { Wait } from "./waits.ts";
 
 export type Status =
@@ -99,6 +100,10 @@ export function statusOf(agent: AgentView): Status {
 
 /** An idle agent with a turn that nobody has read since. Its conversation page marks it read. */
 export const isUnread = (agent: AgentView) => agent.record.unread;
+
+/** An agent that set a wait with `ama wait` (BRIEF.org, "Agent waits"). */
+export const hasWaits = (agent: AgentView) =>
+  (agent.record.runner.waits?.length ?? 0) > 0;
 
 /** Only an idle agent is marked unread. An unread agent is unread already. */
 export const canMarkUnread = (agent: AgentView) =>
@@ -300,6 +305,8 @@ export interface Filters {
   unreadOnly: boolean;
   /** Only the idle agents whose prompt cache still holds (cacheLeft). */
   cacheOnly: boolean;
+  /** Only the agents with a wait (BRIEF.org, "Agent waits"). */
+  waitsOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
    * EXCLUDE, as in ["herdr", "!urgent"]. NO_LABEL: it has no label, and
@@ -318,6 +325,7 @@ export const DEFAULT_FILTERS: Filters = {
   hideStale: false,
   unreadOnly: false,
   cacheOnly: false,
+  waitsOnly: false,
   labels: [],
   sort: "date-desc",
   group: "workspace",
@@ -420,6 +428,7 @@ export const PARAMS = [
   "stale",
   "unread",
   "cache",
+  "waits",
   "label",
   "sort",
   "group",
@@ -470,6 +479,8 @@ export function parseFilters(params: URLSearchParams): {
   if (unread) filters.unreadOnly = unread === "only";
   const cache = choose("cache", ["all", "warm"]);
   if (cache) filters.cacheOnly = cache === "warm";
+  const waits = choose("waits", ["all", "only"]);
+  if (waits) filters.waitsOnly = waits === "only";
   const labels = readLabelFilter(params.get("label"));
   if (typeof labels === "string") errors.push(labels);
   else filters.labels = labels;
@@ -541,6 +552,7 @@ export function filtersQuery(filters: Filters): string {
   if (filters.hideStale) params.set("stale", "hide");
   if (filters.unreadOnly) params.set("unread", "only");
   if (filters.cacheOnly) params.set("cache", "warm");
+  if (filters.waitsOnly) params.set("waits", "only");
   if (filters.labels.length) params.set("label", filters.labels.join(","));
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
@@ -777,6 +789,7 @@ export function buildView(
         !(filters.hideStale && row.stale) &&
         (!filters.unreadOnly || isUnread(row.agent)) &&
         (!filters.cacheOnly || cacheLeft(row.agent, now) !== null) &&
+        (!filters.waitsOnly || hasWaits(row.agent)) &&
         matchesLabels(row.labels, filters.labels) &&
         (!search || searchText(row).includes(search))),
   );
@@ -955,6 +968,8 @@ export interface AgentJson {
   context: ContextUse | null;
   /** The agent's last model call, for the prompt cache's state, from its record. Absent before the first call. */
   cache?: CacheCall;
+  /** Prompt cache keep-warm schedule while active, from the agent's record. */
+  keepWarm?: KeepWarm;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
@@ -1226,6 +1241,7 @@ function agentJson(row: Row): AgentJson {
     background: record.runner.background,
     context: row.agent.context,
     ...(record.runner.cache && { cache: record.runner.cache }),
+    ...(record.runner.keepWarm && { keepWarm: record.runner.keepWarm }),
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     branch: record.runner.branch ?? null,

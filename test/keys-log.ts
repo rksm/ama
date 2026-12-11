@@ -299,6 +299,21 @@ test("C-x g opens the log on the left of the conversation, with the keys, at the
   );
 });
 
+test("C-x g in the prompt box gives the new log the keys", async () => {
+  await load(new URL(`agents/local/${b}`, base).href);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("C-x g");
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
+  expect(await logHasKeys()).toBe(true);
+  expect(
+    await js<boolean>(`document.activeElement instanceof HTMLTextAreaElement`),
+  ).toBe(false);
+  const was = await logRow();
+  await press("p");
+  expect(await logRow()).not.toBe(was);
+});
+
 test("n and p move the cursor and leave the conversation beside as it is, and SPC shows the row's block there", async () => {
   await openLog();
   await press("p");

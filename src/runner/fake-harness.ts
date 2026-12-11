@@ -55,8 +55,11 @@ const { values } = parseArgs({
     before: { type: "string" },
     agent: { type: "string" },
     "config-dir": { type: "string" },
+    "cache-life": { type: "string" },
   },
 });
+const cacheLife =
+  values["cache-life"] !== undefined ? Number(values["cache-life"]) : undefined;
 
 // Typed by a cast: TypeScript narrows a plain null to it for good.
 let turn = null as { steps: string[]; stop: AbortController } | null;
@@ -94,7 +97,12 @@ async function runTurn(steps: string[]): Promise<void> {
   turns += 1;
   send({ type: "context", tokens: 1000 * turns, window: 200000 });
   // Each turn's call reads what the turn before sent, from an hour's cache.
-  send({ type: "cache", prompt: 1000 * turns, read: 1000 * (turns - 1) });
+  send({
+    type: "cache",
+    prompt: 1000 * turns,
+    read: 1000 * (turns - 1),
+    ...(cacheLife !== undefined && { life: cacheLife }),
+  });
   send({ type: "turn-end" });
 }
 

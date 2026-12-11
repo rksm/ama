@@ -6,6 +6,21 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
+
+- File :: =test/keys-conversation.ts=, line 3982: =timed out waiting for the link's tab= after 25 s.
+- Seen :: [2026-12-11 Fri], once at about 16:00, in ~just checks~ on =live= at b10a5298, with every check side by side: the load rose from 3.2 to about 17 during the run. 743 of 744 browser checks passed. The check passed alone right after, in 1.9 s, at a load of 18. The commits under test change the overview's waits and the keep-warm tests, not the conversation page's links.
+
+** Three browser checks in a full ~just keys~ beside ~just test~ and ~just smoke~
+
+- Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
+- Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+
+** "within its minute, the tick checks each second and fires a wait on its second"
+
+- File :: =src/runner/waits.test.ts=, in ~just test~.
+- Seen :: [2026-12-11 Fri], twice in a row at about 10:15, on the branch ~meta-machine~ at a load of about 3.8, first in ~just test~ beside ~just keys~ and then alone: line 315 expected the prompts ~[any, "w2"]~ and got ~"yst2ed"~ in place of the first. =yst2ed= is the ID of a wait that ~ama wait~ set in an earlier test of the file, so that wait was still there and fired in this test. Two more runs alone right after passed. The branch changes the start of a meta agent, nothing under =src/runner/=.
+
 ** Codex turns in ~just live-harnesses~ run past their wait
 
 - File :: =test/live-harnesses.ts=, in ~just live-harnesses~ (run by ~update-harnesses~): the claude test, at its switch onto Codex, and the codex test.

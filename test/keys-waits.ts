@@ -128,18 +128,40 @@ const waitLines = (selector: string) =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`,
   );
 
-test("the overview's row shows each wait of its agent", async () => {
+test("the overview's row shows each wait of its agent, the soonest first, and the mode line counts the agents with one", async () => {
   await load(base);
   await until(`document.querySelectorAll("tr.agent .wait").length === 4`);
   const lines = await waitLines(`tr.agent[data-key$="waiter"] .wait`);
   expect(lines[0]).toMatch(
-    /^waits until \d\d:\d\d: CI of PR 12 has a result\. Read it and go on with the merge\.$/,
+    /^until (\w{3} \d+ \w{3}, )?\d\d:\d\d · CI of PR 12 has a result\. Read it and go on with the merge\.$/,
   );
-  expect(lines[1]).toMatch(/^waits until \w{3} \d+ \w{3}, \d\d:\d\d: Look at/);
+  expect(lines[1]).toMatch(/^until \w{3} \d+ \w{3}, \d\d:\d\d · Look at/);
+  expect(await text('[data-ctl="waits"]')).toBe("3 waiting");
   await shot("overview");
 });
 
-test("the conversation page's mode line shows the waits, and C-c w cancels one from a menu, then the last after a question", async () => {
+test("a one-line row shows the soonest wait in place of the work, and the mode line's toggle shows only the agents with a wait", async () => {
+  await load(base);
+  await until(`document.querySelectorAll("tr.agent .wait").length === 4`);
+  const lead = `tr.agent[data-key$="waiter"] td.text .wait-lead`;
+  expect(await text(lead)).toMatch(/^(\w{3} )?\d\d:\d\d \+1$/);
+  expect(await text(`tr.agent[data-key$="waiter"] td.text`)).toContain(
+    "CI of PR 12 has a result",
+  );
+  await press("t c");
+  await until(
+    `document.querySelector('tr.compact[data-key$="waiter"] .what .wait-lead') !== null`,
+  );
+  await press("t c");
+  // The toggle is a filter, with its chip and its word in the URL.
+  await js(`document.querySelector('[data-ctl="waits"]').click()`);
+  await until(`location.search.includes("waits=only")`);
+  expect(await text('[data-ctl="remove-waits"]')).toBe("×");
+  await press("t W");
+  await until(`!location.search.includes("waits=only")`);
+});
+
+test("the conversation page's mode line shows the waits, and C-c w lists them in a menu, whose pick cancels one after a question", async () => {
   await load(new URL("agents/local/waiter", base).href);
   await until(`!document.getElementById("waits").hidden`);
   expect(await text("#waits")).toMatch(
@@ -149,17 +171,22 @@ test("the conversation page's mode line shows the waits, and C-c w cancels one f
   await press("C-c w");
   await until(`document.querySelectorAll(".menu button").length === 2`);
   await shot("conversation-cancel-menu");
-  // The first item has the focus: RET cancels the CI wait.
+  // The first item has the focus: RET picks the CI wait, y cancels it.
   await press("RET");
+  await until(`document.querySelector("dialog.confirm[open]") !== null`);
+  await shot("conversation-cancel-confirm");
+  await press("y");
   await until(
     `document.getElementById("waits").textContent.startsWith("waits until") && !document.getElementById("waits").textContent.includes("+1")`,
   );
   expect(
     (await readWaits(session.name, process.env)).map((w) => w.id).sort(),
   ).toEqual(["rem34c", "sl56de", "tmp78f"]);
+  // The last wait shows in a menu too.
   await press("C-c w");
+  await until(`document.querySelectorAll(".menu button").length === 1`);
+  await press("RET");
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
-  await shot("conversation-cancel-confirm");
   await press("y");
   await until(`document.getElementById("waits").hidden`);
   expect(
@@ -196,6 +223,8 @@ test("the Close dialog counts the waits, which a close keeps and Recently closed
   await until(`!document.getElementById("waits").hidden`);
   await shot("closed-conversation-head");
   await press("C-c w");
+  await until(`document.querySelectorAll(".menu button").length === 1`);
+  await press("RET");
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
   await press("y");
   await until(`document.getElementById("waits").hidden`);

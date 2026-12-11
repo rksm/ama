@@ -25,6 +25,12 @@ import type {
 } from "../server/state.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import {
+  canKeepWarm,
+  formatKeepWarmLeft,
+  isKeepingWarm,
+  nextKeepWarmPingAt,
+} from "../view/keep-warm.ts";
+import {
   ancestors,
   descendants,
   kindOf,
@@ -57,6 +63,7 @@ import {
   formatStaleInput,
   GROUPS,
   type Group,
+  hasWaits,
   isUnread,
   type LabelChoice,
   labelChoice as labelChoiceOf,
@@ -86,7 +93,13 @@ import {
   withLabelChoice,
   workspaceFilterStands,
 } from "../view/view.ts";
-import { waitLine, waitTitle } from "../view/waits.ts";
+import {
+  byText,
+  shortByText,
+  waitLine,
+  waitText,
+  waitTitle,
+} from "../view/waits.ts";
 import { agentMarkdownLink } from "./agent-links.ts";
 import {
   act,
@@ -169,6 +182,7 @@ import { openResume, resumeCommand } from "./resume.ts";
 import { counts as routineCounts, runOf } from "./routines-text.ts";
 import {
   changeFolder,
+  keepWarmAgent,
   moveAgent,
   moveWorkspace,
   newConversation,
@@ -423,6 +437,9 @@ interface Placed {
 
 /** What the row of an ancestor says that the filters hide. */
 const UNLISTED = `<span class="muted">hidden by the filters</span>`;
+
+/** The clock of an agent's waits, in the rows and the mode line. */
+const CLOCK = `<svg class="clock" viewBox="0 0 24 24" aria-hidden="true">${ICONS.clock}</svg>`;
 
 /** What the buffer asks of each of its views. */
 interface Shows {
@@ -848,13 +865,22 @@ export function openOverview(
         row.date === null
           ? `<span class="muted">—</span>`
           : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, now).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
-      // The agent's waits (src/view/waits.ts): one line each, with its check in the title.
-      const waitLines = (record.runner.waits ?? [])
+      // The agent's waits (src/view/waits.ts), the soonest first: one line
+      // each, with its check in the title.
+      const waits = (record.runner.waits ?? []).toSorted((a, b) => a.by - b.by);
+      const waitLines = waits
         .map(
           (w) =>
-            `<div class="meta wait" title="${esc(waitTitle(w, now))}">${esc(waitLine(w, now))}</div>`,
+            `<div class="wait" title="${esc(waitTitle(w, now))}">${CLOCK}<b class="wait-when">${esc(w.fired ? "fired" : `until ${byText(w.by, now)}`)}</b> · ${esc(waitText(w))}</div>`,
         )
         .join("");
+      // A one-line row (narrow, or compact) shows the soonest wait of an
+      // agent that does not work in place of its work: what it waits for.
+      const [soonest] = waits;
+      const waitLead =
+        soonest && row.status !== "working"
+          ? `<span class="wait-lead" title="${esc(waits.map((w) => waitTitle(w, now)).join("\n\n"))}">${CLOCK}${esc(soonest.fired ? "fired" : shortByText(soonest.by, now))}${waits.length > 1 ? ` +${waits.length - 1}` : ""}</span>${esc(waitText(soonest))}`
+          : "";
       const created =
         record.createdAt !== undefined
           ? `<span class="meta created" title="Created ${esc(when(record.createdAt))}">age ${esc(agentAge(record.createdAt, now))}</span>`
@@ -904,8 +930,8 @@ export function openOverview(
       const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
       const you: readonly Status[] = PRESETS.you;
-      const waits = you.includes(row.status);
-      const waiting = waits ? " data-waiting" : "";
+      const forRobert = you.includes(row.status);
+      const waiting = forRobert ? " data-waiting" : "";
       const status = STATUS[row.status].label;
       const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
       // The compact row: a dot in the status's color, the name and the work in
@@ -918,7 +944,7 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        const what = at?.node.listed === false ? unlisted : work;
+        const what = at?.node.listed === false ? unlisted : waitLead || work;
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
@@ -951,21 +977,21 @@ export function openOverview(
       <td class="more">${closed ? "" : `<button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button>`}</td>
     </tr>`;
       // A narrow window shows one text in place of the work and the next step
-      // (overview.css): what an agent that waits for Robert asks or needs, else
-      // its work. Its title holds both in full.
+      // (overview.css): what an agent that waits for Robert asks or needs,
+      // else what it waits for, else its work. Its title holds all in full.
       const next = asking || summary?.next || "";
-      const shown = waits && next ? next : (summary?.work ?? "");
       const full = [
         summary?.work,
         asking,
         summary?.next && `Next: ${summary.next}`,
-        ...(record.runner.waits ?? []).map((w) => waitLine(w, now)),
+        ...waits.map((w) => waitLine(w, now)),
       ]
         .filter(Boolean)
         .join("\n");
+      const lead = forRobert && next ? fmt(next) : waitLead || work;
       const text = workLink(
         conversationUrl(row),
-        `${merges.tag}${goneTag}${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
+        `${merges.tag}${goneTag}${foldedInLink}${lead}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
@@ -982,16 +1008,32 @@ export function openOverview(
     }
 
     /**
-     * With t C, how long an idle agent's prompt cache still holds, so that a
-     * quick answer goes out while it is cheap: "cache 41m", amber under 10
-     * minutes, and red "cold · 211k" once it expired (BRIEF.org, "Page").
-     * Nothing while the agent works or for an unknown life.
+     * With t C (or always while keep-warm is active), how long an idle
+     * agent's prompt cache still holds: "cache 41m", amber under 10 minutes,
+     * red "cold · 211k" once expired, or green "warm → 13:00" while keeping
+     * warm (BRIEF.org, "Page" and "Keep cache warm").
      */
     function cachePill(row: Row, now: number): string {
-      const { cache, closed } = row.agent.record.runner;
-      // The cache's filter and sort show the pill, whose time they are about.
-      const shows = view.showCache || view.cacheOnly || view.sort === "cache";
+      const { cache, closed, keepWarm } = row.agent.record.runner;
+      const keeping = isKeepingWarm(keepWarm, now);
+      // The cache's filter and sort show the pill, and active keep-warm always shows.
+      const shows =
+        keeping || view.showCache || view.cacheOnly || view.sort === "cache";
       if (!shows || !cache || closed) return "";
+      const ids = `data-machine="${esc(row.target.id)}" data-pane="${esc(row.agent.record.id)}"`;
+      if (keeping) {
+        const until = byText(keepWarm.until, now);
+        const left = formatKeepWarmLeft(keepWarm.until - now);
+        const nextPing = nextKeepWarmPingAt(cache, keepWarm, now);
+        const nextNote = nextPing
+          ? `; next refresh around ${cacheClock(nextPing)}`
+          : "";
+        const pingsNote =
+          keepWarm.pings > 0
+            ? `; ${keepWarm.pings} ${keepWarm.pings === 1 ? "refresh" : "refreshes"} so far`
+            : "";
+        return `<button type="button" class="cache-pill keeping" data-act="keep-warm" ${ids} title="${esc(`Keeping prompt cache warm until ${until} (${left} left${nextNote}${pingsNote}). Click or press W to change or stop.`)}">warm → ${esc(until)}</button>`;
+      }
       const state = cacheState(
         cache,
         row.agent.record.status === "working",
@@ -1001,7 +1043,10 @@ export function openOverview(
       if (state.kind === "cold")
         return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
       const tilde = state.estimated ? "~" : "";
-      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</span>`;
+      const hint = canKeepWarm(row.agent.record.harness)
+        ? ". Click or press W to keep warm"
+        : "";
+      return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</button>`;
     }
 
     /**
@@ -1288,6 +1333,8 @@ export function openOverview(
     interface Shown {
       counts: Record<Status, number>;
       unread: number;
+      /** How many of the listed agents have a wait. */
+      waiting: number;
       /** The newest summary of the listed agents, or null. */
       newest: number | null;
       running: number;
@@ -1296,6 +1343,7 @@ export function openOverview(
     let shownState: Shown = {
       counts: countStatuses([]),
       unread: 0,
+      waiting: 0,
       newest: null,
       running: 0,
       queued: 0,
@@ -1329,7 +1377,7 @@ export function openOverview(
      * "summaries", whose menu holds both menus (overview.css).
      */
     function modeLineHtml(): string {
-      const { counts, unread, newest, running, queued } = shownState;
+      const { counts, unread, waiting, newest, running, queued } = shownState;
       // Not summarized and Silenced show only while an agent has them; the
       // show chip's menu toggles them always.
       const statuses = ALL_STATUSES.filter(
@@ -1340,6 +1388,11 @@ export function openOverview(
         return `<button type="button" class="segment count${counts[s] ? "" : " zero"}" data-ctl="status-${s}" data-status="${s}" aria-pressed="${on}" title="${STATUS[s].label} on or off${key ? ` (${key})` : ""}. Ctrl-click: only this status, or all again.">${statusCount(s, counts[s], on)}</button>`;
       });
       const unreadKey = keyOf("unread-only");
+      const waitsKey = keyOf("waits-only");
+      const waitsToggle =
+        waiting || view.waitsOnly
+          ? `<button type="button" class="segment toggle" data-ctl="waits" aria-pressed="${view.waitsOnly}" title="Show only the agents with a wait${waitsKey ? ` (${waitsKey})` : ""}">${CLOCK}${waiting}<span class="wide-only"> waiting</span></button>`
+          : "";
       const busy =
         running || queued ? `summarizing ${running}, ${queued} queued` : "";
       const auto = store.settings.autoSummaries ? "✓" : "off";
@@ -1366,7 +1419,7 @@ export function openOverview(
               return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
             })()
           : "";
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${waitsToggle}${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1509,6 +1562,8 @@ export function openOverview(
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
       if (view.cacheOnly)
         chips.push(chipHtml("cache", "warm", { remove: "remove-cache" }));
+      if (view.waitsOnly)
+        chips.push(chipHtml("waits", "waits", { remove: "remove-waits" }));
       if (store.settings.showSubAgents)
         chips.push(
           chipHtml("sub-agents", "sub-agents", { remove: "remove-sub-agents" }),
@@ -1672,6 +1727,7 @@ export function openOverview(
         unread: countUnread(table.rows, {
           includeSilenced: view.statuses.includes("silenced"),
         }),
+        waiting: table.rows.filter((r) => hasWaits(r.agent)).length,
         newest: ran.length ? Math.max(...ran) : null,
         running: table.rows.filter((r) => r.agent.progress === "running")
           .length,
@@ -2077,6 +2133,7 @@ export function openOverview(
 
     const CACHE_FILTER_LABEL =
       "cache: only the idle agents whose prompt cache holds";
+    const WAITS_FILTER_LABEL = "waits: only the agents with a wait";
 
     function staleFilterLabel(): string {
       const overridden = store.settings.staleDaysOverride !== null;
@@ -2123,6 +2180,12 @@ export function openOverview(
           label: CACHE_FILTER_LABEL,
           key: keyOf("cache-only"),
           run: () => setView({ cacheOnly: true }),
+        });
+      if (!view.waitsOnly)
+        items.push({
+          label: WAITS_FILTER_LABEL,
+          key: keyOf("waits-only"),
+          run: () => setView({ waitsOnly: true }),
         });
       if (!store.settings.showSubAgents)
         items.push({
@@ -2176,6 +2239,12 @@ export function openOverview(
           run: () => setView({ cacheOnly: !view.cacheOnly }),
         },
         {
+          label: WAITS_FILTER_LABEL,
+          key: keyOf("waits-only"),
+          checked: view.waitsOnly,
+          run: () => setView({ waitsOnly: !view.waitsOnly }),
+        },
+        {
           label: "sub-agents: show them",
           checked: store.settings.showSubAgents,
           run: () => setSetting("showSubAgents", !store.settings.showSubAgents),
@@ -2216,6 +2285,7 @@ export function openOverview(
     /** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
+      waits: () => setView({ waitsOnly: !view.waitsOnly }),
       routines: () => go(root, "/routines"),
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
@@ -2233,6 +2303,7 @@ export function openOverview(
       "remove-stale": () => setView({ hideStale: false }),
       "remove-unread": () => setView({ unreadOnly: false }),
       "remove-cache": () => setView({ cacheOnly: false }),
+      "remove-waits": () => setView({ waitsOnly: false }),
       "remove-sub-agents": () => setSetting("showSubAgents", false),
       "new-workspace": () => askNewWorkspace(),
       commands: () => runCommand("palette"),
@@ -2273,6 +2344,7 @@ export function openOverview(
       stale: "hideStale",
       unread: "unreadOnly",
       cache: "cacheOnly",
+      waits: "waitsOnly",
       label: "labels",
       sort: "sort",
       group: "group",
@@ -2487,6 +2559,10 @@ export function openOverview(
           const agent = targets.get(machine)?.agents.get(pane);
           return agent && restartAgent(notice, signal, machine, agent);
         }
+        if (action === "keep-warm") {
+          const agent = targets.get(machine)?.agents.get(pane);
+          return agent && keepWarmAgent(notice, signal, machine, agent);
+        }
         if (action === "mcp") return openMcp(machine, pane);
       },
       { signal },
@@ -2596,6 +2672,14 @@ export function openOverview(
           disabled: !agent || !canMarkUnread(agent),
           title: "Only an idle agent can be marked unread",
           run: () => markUnread(machine, pane),
+        },
+        {
+          label:
+            agent && isKeepingWarm(agent.record.runner.keepWarm, Date.now())
+              ? `Keep cache warm (until ${byText(agent.record.runner.keepWarm.until, Date.now())})…`
+              : "Keep cache warm…",
+          key: keyOf("keep-warm"),
+          run: () => agent && keepWarmAgent(notice, signal, machine, agent),
         },
         {
           label: "MCP servers…",
@@ -3366,6 +3450,8 @@ export function openOverview(
             !workspaceRows.some((r) => cacheLeft(r.agent, Date.now()) !== null)
           )
             patch.cacheOnly = false;
+          if (view.waitsOnly && !workspaceRows.some((r) => hasWaits(r.agent)))
+            patch.waitsOnly = false;
           if (view.hideStale && workspaceRows.every((r) => r.stale))
             patch.hideStale = false;
           if (view.labels.length) patch.labels = [];
@@ -4009,6 +4095,8 @@ export function openOverview(
             where: `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
           }),
         ),
+      "keep-warm": () =>
+        withAgent((r) => keepWarmAgent(notice, signal, r.target.id, r.agent)),
       resume: () =>
         withAgent((r) =>
           resumeCommand(
@@ -4176,6 +4264,7 @@ export function openOverview(
       compact: () => setView({ compact: !view.compact }),
       "show-cache": () => setView({ showCache: !view.showCache }),
       "cache-only": () => setView({ cacheOnly: !view.cacheOnly }),
+      "waits-only": () => setView({ waitsOnly: !view.waitsOnly }),
       "sort-cache": () =>
         setView({
           sort: view.sort === "cache" ? DEFAULT_FILTERS.sort : "cache",
@@ -4434,6 +4523,7 @@ export function openOverview(
               "show-cache": view.showCache,
               compact: view.compact,
               "cache-only": view.cacheOnly,
+              "waits-only": view.waitsOnly,
               "sort-cache": view.sort === "cache",
             }) as Record<string, boolean | undefined>
           )[command],

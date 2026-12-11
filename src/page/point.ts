@@ -123,6 +123,7 @@ export interface Point {
    * A step into a part, as windmove takes one: puts the point where it last
    * was in the part, or else at the start of its first block (forward) or
    * of its last block (backward). Returns whether the part shows a block.
+   * The point does not rest there: RET follows a link at it (node).
    */
   intoPart(part: string, direction: Direction): boolean;
   /**
@@ -199,7 +200,12 @@ export function createPoint(options: {
     string,
     { anchor: Place; focus: Place; marked: boolean }
   >();
-  /** Where `place` last put the point. There it only rests, and RET follows no link (node). */
+  /**
+   * Where `place` last put the point. There it only rests, and RET follows
+   * no link (node), until a key, a step into the part (s-p), avy, or a
+   * click moves the point: one that comes back to the same place does not
+   * rest there.
+   */
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
   let pressed = false;
@@ -689,6 +695,7 @@ export function createPoint(options: {
     pending = undefined;
     selection.collapse(...place);
     marked = false;
+    resting = null;
     settle();
   }
 
@@ -1173,7 +1180,6 @@ export function createPoint(options: {
       marked = false;
     }
     recentered = undefined;
-    resting = null;
     const key = blockOf(to[0])?.dataset.key;
     if (key !== undefined) options.select(key);
     draw();
@@ -1740,6 +1746,7 @@ export function createPoint(options: {
       if (!blockOf(e.target as Node)) return;
       marked = false;
       pending = undefined;
+      resting = null;
       pressed = true;
     },
     { signal },
@@ -1773,6 +1780,8 @@ export function createPoint(options: {
             name !== "goto-window-top-center-up" &&
               name !== "goto-window-top-center-down",
           );
+          // After the run, whose start may first place the point (enter).
+          resting = null;
           if (
             result === EDGE ||
             (typeof result === "object" &&
@@ -1884,10 +1893,12 @@ export function createPoint(options: {
         );
         marked = saved.marked;
         settle();
+        resting = null;
         return true;
       }
       options.select(block.dataset.key);
       toEdge("backward");
+      resting = null;
       return true;
     },
     toLink(direction) {

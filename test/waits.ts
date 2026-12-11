@@ -123,7 +123,7 @@ test("a wait's check fires into the open agent, and its deadline resumes the clo
     own,
   );
   // The check says not yet: nothing fires.
-  await ok(["routine", "tick", "--waits-only"]);
+  await ok(["routine", "tick", "--waits-only", "--once"]);
   expect(await readWaits(session, env)).toHaveLength(1);
   // The watch shows the wait with the agent's record.
   const listed = JSON.parse(await ok(["agent", "list"]));
@@ -136,7 +136,7 @@ test("a wait's check fires into the open agent, and its deadline resumes the clo
   // The check passes in the agent's folder: the open agent gets the prompt.
   await writeFile(join(folder, "flag"), "");
   await due();
-  await ok(["routine", "tick", "--waits-only"]);
+  await ok(["routine", "tick", "--waits-only", "--once"]);
   expect(await readWaits(session, env)).toEqual([]);
   expect((await idle()).turns).toBe(1);
 
@@ -150,7 +150,7 @@ test("a wait's check fires into the open agent, and its deadline resumes the clo
   );
   expect(closed.waits[0].prompt).toBe("Look again.");
   await Bun.sleep(1000);
-  await ok(["routine", "tick", "--waits-only"]);
+  await ok(["routine", "tick", "--waits-only", "--once"]);
   const resumed = await idle();
   expect(resumed.closed).toBeNull();
   expect(resumed.turns).toBe(2);

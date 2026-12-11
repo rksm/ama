@@ -340,6 +340,90 @@ describe("evaluateAccountPolicy", () => {
   });
 });
 
+describe("an account's capacity", () => {
+  // 2 days left of the week, so 71% of it gone.
+  const at = (used: number[], capacity?: number) =>
+    evaluateAccountPolicy(
+      acct(
+        "a",
+        [
+          win("7d", used[0] ?? 0, 2 * DAY),
+          win("5h", used[1] ?? 0, 3 * HOUR),
+          win("7d_oi", used[2] ?? 0, 2 * DAY),
+        ],
+        capacity === undefined ? {} : { capacity },
+      ),
+      NOW,
+    );
+
+  test("the policy reads each window against it", () => {
+    const full = at([0.3, 0.1]);
+    const half = at([0.3, 0.1], 0.5);
+    expect(full.weekly?.used).toBe(0.3);
+    expect(half.weekly?.used).toBe(0.6);
+    expect(half.short?.used).toBe(0.2);
+    // 70% left of the full quota needs 2.45x pace, 40% of the capacity 1.4x.
+    expect([full.recommendedPriority, half.recommendedPriority]).toEqual([
+      2, 1,
+    ]);
+    expect(half.reason).toEndWith(", at a capacity of 50%");
+  });
+
+  test("used up at the capacity is over the limit, also in the 5 h window", () => {
+    expect(at([0.5, 0.1], 0.5)).toMatchObject({
+      recommendedPriority: -2,
+      reason: "Weekly limit reached (100%), at a capacity of 50%",
+    });
+    expect(at([0.3, 0.5], 0.5)).toMatchObject({
+      recommendedPriority: -2,
+      reason: "5h limit reached (100%), at a capacity of 50%",
+    });
+    expect(at([0.3, 0.4], 0.5).recommendedPriority).toBe(-1);
+    expect(at([0.3, 0.4]).recommendedPriority).toBe(2);
+  });
+
+  test("a window reads a whole percent of it exactly, as 30% of 75% does 40%", () => {
+    expect(at([0.3, 0.3], 0.75).short?.used).toBe(0.4);
+  });
+
+  test("a Codex account at its capacity spends no credits until its week is used up", () => {
+    const codex = (used: number) =>
+      evaluateAccountPolicy(
+        acct("c", [win("7d", used, 2 * DAY)], {
+          provider: "codex",
+          capacity: 0.6,
+          credits: { balance: 100, unlimited: false },
+        }),
+        NOW,
+      );
+    expect(codex(0.6)).toMatchObject({
+      recommendedPriority: -2,
+      reason: "Weekly limit reached (100%), at a capacity of 60%",
+      warnings: [],
+    });
+    expect(codex(1).reason).toBe(
+      "Weekly limit reached (100% — spends credits), at a capacity of 60%",
+    );
+  });
+
+  test("a cooldown's reason names no capacity", () => {
+    const d = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.3, 2 * DAY)], {
+        capacity: 0.5,
+        coolingUntil: NOW + HOUR,
+      }),
+      NOW,
+    );
+    expect(d.reason).toStartWith("In cooldown until");
+    expect(d.reason).not.toContain("capacity");
+  });
+
+  test("Fable's own week counts against it too", () => {
+    expect(at([0.3, 0.1, 0.5], 0.5).warnings).toEqual([]);
+    expect(at([0.3, 0.1, 0.5], 0.5).reason).toContain("Fable's 7d_oi at 100%");
+  });
+});
+
 describe("evaluateQuotaPolicy", () => {
   test("previews would-set when disabled, set when enabled, and reset when resetPending", () => {
     const accounts = [

@@ -58,6 +58,12 @@ export interface AgentCommand {
   description: string;
   /** Only the program's terminal UI takes it, so a runner's agent cannot. */
   terminal?: true;
+  /** The file that holds it, when the program names one: Codex names a skill's, and Pi a skill's, a prompt template's, or an extension's. */
+  path?: string;
+  /** The program's own, without a file (Claude Code marks them). */
+  builtin?: true;
+  /** Its other names, among them the folder of a Claude Code skill whose SKILL.md names it otherwise. */
+  aliases?: string[];
 }
 
 /** What a program says about itself. */
@@ -155,12 +161,7 @@ export function askProgram(
   return info;
 }
 
-/**
- * Handles GET commands. The caller has checked the request's Host. An agent
- * of another program has none. For Antigravity, whose `agy acp` announces its
- * commands only inside a session, the server asks the agent's runner instead
- * of the probe.
- */
+/** Handles GET commands. The caller has checked the request's Host. An agent of another program has none. */
 export async function answerCommands(
   req: Request,
   server: { timeout(req: Request, seconds: number): void },
@@ -173,32 +174,47 @@ export async function answerCommands(
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
-  const { target, agent } = found;
-  const program = programOf(agent.record);
+  const program = programOf(found.agent.record);
   if (!program) return Response.json([]);
   // A first answer over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
-    if (program === "antigravity") {
-      const machine = machines?.get(target.id);
-      if (!machine) return errorResponse(502, "the machine has no client");
-      const answer = await machine.call(agent.record.id, { type: "commands" });
-      if (!answer.ok) {
-        if (answer.error === "unknown_request") return Response.json([]);
-        return errorResponse(502, `${answer.message ?? answer.error}`);
-      }
-      return Response.json(commandsOf(answer.commands, "/"));
-    }
-    const info = await ask(
-      program,
-      target,
-      agent.record.cwd,
-      programRun(agent.record, store.getConfig().profiles),
-    );
-    return Response.json(info.commands.filter((c) => !c.terminal));
+    const commands = await agentCommands(program, found, store, ask, machines);
+    return Response.json(commands.filter((c) => !c.terminal));
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
+}
+
+/**
+ * The commands of the agent's program, also those of its terminal UI. For
+ * Antigravity, whose `agy acp` announces its commands only inside a
+ * session, the agent's runner answers instead of the probe.
+ */
+export async function agentCommands(
+  program: Harness,
+  { target, agent }: NonNullable<ReturnType<typeof findAgent>>,
+  store: Store,
+  ask: ProgramAsker,
+  machines?: Map<string, MachineClient>,
+): Promise<AgentCommand[]> {
+  if (program === "antigravity") {
+    const machine = machines?.get(target.id);
+    if (!machine) throw new Error("the machine has no client");
+    const answer = await machine.call(agent.record.id, { type: "commands" });
+    if (!answer.ok) {
+      if (answer.error === "unknown_request") return [];
+      throw new Error(`${answer.message ?? answer.error}`);
+    }
+    return commandsOf(answer.commands, "/");
+  }
+  const info = await ask(
+    program,
+    target,
+    agent.record.cwd,
+    programRun(agent.record, store.getConfig().profiles),
+  );
+  return info.commands;
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +454,7 @@ const CODEX_BUILT_IN = table([
 ]).map(({ name, description, terminal }) =>
   // The adapter's own commands work without the terminal UI.
   CODEX_COMMANDS.has(name)
-    ? { name, description }
+    ? { name, description, builtin: true as const }
     : { name, description, terminal },
 );
 
@@ -682,19 +698,32 @@ export function withBuiltIn(
   return [...listed, ...builtIn.filter((c) => !names.has(c.name))];
 }
 
-/** The commands in a program's answer, with `sigil` before each name. Drops what is not a command. */
+/**
+ * The commands in a program's answer, with `sigil` before each name. Drops
+ * what is not a command. Keeps the file that the program names: Codex's
+ * `path`, Pi's `sourceInfo.path`.
+ */
 export function commandsOf(list: unknown, sigil: "/" | "$"): AgentCommand[] {
   if (!Array.isArray(list)) return [];
-  return list.flatMap((c) =>
-    typeof c?.name === "string" && WORD.test(c.name)
-      ? [
-          {
-            name: `${sigil}${c.name}`,
-            description: typeof c.description === "string" ? c.description : "",
-          },
-        ]
-      : [],
-  );
+  return list.flatMap((c) => {
+    if (typeof c?.name !== "string" || !WORD.test(c.name)) return [];
+    const path = c.path ?? c.sourceInfo?.path;
+    const aliases = Array.isArray(c.aliases)
+      ? c.aliases.filter((a: unknown) => typeof a === "string" && WORD.test(a))
+      : [];
+    return [
+      {
+        name: `${sigil}${c.name}`,
+        description: typeof c.description === "string" ? c.description : "",
+        ...(typeof path === "string" && path.startsWith("/") && { path }),
+        // Claude marks its own; Pi names its built-in extensions' source.
+        ...((c.builtin === true || c.sourceInfo?.source === "builtin") && {
+          builtin: true as const,
+        }),
+        ...(aliases.length > 0 && { aliases }),
+      },
+    ];
+  });
 }
 
 // ---------------------------------------------------------------------------

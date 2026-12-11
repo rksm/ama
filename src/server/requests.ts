@@ -66,6 +66,11 @@ import { agentId } from "../shared/ids.ts";
 import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
 import {
+  canKeepWarm,
+  MAX_KEEP_WARM_MS,
+  UNSUPPORTED_KEEP_WARM,
+} from "../view/keep-warm.ts";
+import {
   type MergeAnswer,
   type MergeBody,
   type MergeDraft,
@@ -132,6 +137,7 @@ const ACTIONS = new Set([
   "edit",
   "fork",
   "side",
+  "keep-warm",
   "model",
   "mode",
   "harness",
@@ -951,6 +957,31 @@ export async function runnerRoute(
       // The harness's answer can take minutes.
       server.timeout(req, 0);
       return call({ type: "side", question, history });
+    }
+    case "keep-warm": {
+      const until = body?.until;
+      if (until === null) return call({ type: "keep-warm", until: null });
+      if (!canKeepWarm(found.agent.record.harness)) {
+        return errorResponse(400, UNSUPPORTED_KEEP_WARM);
+      }
+      if (
+        typeof until !== "number" ||
+        !Number.isFinite(until) ||
+        !Number.isInteger(until)
+      ) {
+        return errorResponse(400, "keep-warm needs until as epoch ms or null");
+      }
+      const now = Date.now();
+      if (until <= now) {
+        return errorResponse(400, "keep-warm deadline has passed");
+      }
+      if (until - now > MAX_KEEP_WARM_MS) {
+        return errorResponse(
+          400,
+          "keep-warm can be set for at most 24 hours at once",
+        );
+      }
+      return call({ type: "keep-warm", until });
     }
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);

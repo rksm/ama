@@ -53,6 +53,7 @@ import {
 import { esc, iconButton } from "./html.ts";
 import type { Shift } from "./indent.ts";
 import { joinLines, joinLinesWith, moveLines } from "./join.ts";
+import { keepWarmDialogKey } from "./keep-warm-dialog.ts";
 import {
   ARG_COMMANDS,
   type Commands,
@@ -683,7 +684,7 @@ export function openLinks(
 }
 
 /** Copies links or paths, one per line, and says so in the echo area. */
-async function copyText(text: string): Promise<void> {
+export async function copyText(text: string): Promise<void> {
   try {
     await copyToClipboard(text);
     const lines = text.split("\n").length;
@@ -4768,6 +4769,7 @@ function modalKey(dialog: Element, name: string): boolean {
       : dialog === help
         ? helpKey(name)
         : staleDialogKey(name) ||
+          keepWarmDialogKey(name) ||
           // The confirm dialog asks on every page, so its keys hold on every page.
           confirmDialogKey(name) ||
           (active()?.page.dialogKey?.(name) ?? false);

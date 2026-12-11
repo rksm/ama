@@ -403,13 +403,14 @@ test("query parameters round-trip, and only the statuses always show", () => {
     hideStale: true,
     unreadOnly: true,
     cacheOnly: true,
+    waitsOnly: true,
     labels: ["!urgent", "herdr"],
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&cache=warm&label=%21urgent%2Cherdr&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&cache=warm&waits=only&label=%21urgent%2Cherdr&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -442,7 +443,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, label, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, waits, label, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
@@ -752,6 +753,36 @@ test("the cache filter keeps idle agents with a warm cache, and the cache sort p
     "w2:none",
     "w2:cold",
   ]);
+});
+
+test("the waits filter keeps the agents with a wait", () => {
+  const runner = agent("x").record.runner;
+  const wait = {
+    id: "ci12ab",
+    agent: "w1:waits",
+    setAt: NOW,
+    by: NOW + 3_600_000,
+    check: null,
+    every: 120_000,
+    prompt: "Look again.",
+    fired: null,
+    error: null,
+  };
+  const s: State = {
+    ...state(),
+    targets: [
+      target("local", "storm", [
+        agent("w1:waits", { runner: { ...runner, waits: [wait] } }),
+        agent("w1:none"),
+      ]),
+    ],
+  };
+  const shown = buildView(
+    s,
+    { ...DEFAULT_FILTERS, group: "none", waitsOnly: true },
+    NOW,
+  ).shown.map((r) => r.agent.record.id);
+  expect(shown).toEqual(["w1:waits"]);
 });
 
 test("the JSON carries the session reference without its source", () => {

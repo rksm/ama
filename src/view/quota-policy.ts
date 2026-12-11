@@ -235,11 +235,19 @@ export const liveOverride = (
     ? override
     : null;
 
-/** What POST /api/quota/policy takes: a pool's switch, an apply now, or an account's override, which a null priority removes. */
+/** Whether `v` is a capacity that Robert may set: a whole percent from 1% to 99%, since 100% is the full quota, which no capacity means. */
+export const isCapacity = (v: unknown): v is number =>
+  typeof v === "number" &&
+  v >= 0.01 &&
+  v <= 0.99 &&
+  Math.abs(v * 100 - Math.round(v * 100)) < 1e-9;
+
+/** What POST /api/quota/policy takes: a pool's switch, an apply now, an account's override, which a null priority removes, or an account's capacity, which null removes. */
 export type QuotaPolicyRequest =
   | { provider: string; enabled: boolean }
   | { action: "apply" }
-  | { account: string; priority: number | null };
+  | { account: string; priority: number | null }
+  | { account: string; capacity: number | null };
 
 export interface AccountPolicyDecision {
   id: string;
@@ -444,6 +452,24 @@ export function routingDrift(
 
 const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];
 
+/**
+ * The account's windows as the routing policy reads them: each window's use
+ * against Robert's capacity of the account, so at a capacity of 60% a window
+ * 30% used reads 50%, and 60% reads 100%, the policy's over-limit. The
+ * look-ahead spends and fills the windows themselves, which the provider
+ * limits at 100%. The quotient is rounded to 9 digits, so that 30% of 75%
+ * reads 40%, as the rules' thresholds do, not 39.999…%.
+ */
+function policyWindows(account: QuotaAccount): QuotaWindow[] {
+  const c = account.capacity;
+  return c === undefined
+    ? account.windows
+    : account.windows.map((w) => ({
+        ...w,
+        used: Math.round((w.used / c) * 1e9) / 1e9,
+      }));
+}
+
 function summarizeWindows(
   entries: { w: QuotaWindow; span: number }[],
   now: number,
@@ -520,7 +546,7 @@ export function accountPolicyWindows(
   now: number,
 ): { weekly: PolicyWindowSummary | null; short: ShortWindowSummary | null } {
   const unqualified: { w: QuotaWindow; span: number }[] = [];
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     const parsed = parseWindow(w.name);
     const span = windowSpan(w.name);
     if (!parsed || parsed.before || parsed.after || !span) continue;
@@ -543,7 +569,7 @@ export function accountGroupWindows(
   short: ShortWindowSummary | null;
 }[] {
   const byGroup = new Map<string, { w: QuotaWindow; span: number }[]>();
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     const parsed = parseWindow(w.name);
     const span = windowSpan(w.name);
     if (!parsed?.before || parsed.after || !span) continue;
@@ -566,6 +592,10 @@ export function accountGroupWindows(
   }
   return out;
 }
+
+/** The warning of an account whose week is used up and that spends Codex credits. */
+export const CREDITS_WARNING =
+  "At 100% weekly with credits: existing bound sessions stay on this account via session affinity; new sessions go to higher-priority accounts.";
 
 function hasCredits(account: QuotaAccount): boolean {
   return Boolean(
@@ -628,7 +658,7 @@ export function fableQuota(
       detail: `Fable in cooldown until ${quotaTime(cooldown.retryAt, now)}`,
     };
   let top: QuotaWindow | null = null;
-  for (const w of account.windows) {
+  for (const w of policyWindows(account)) {
     if (!parseWindow(w.name)?.after || windowSpan(w.name) !== 7 * DAY) continue;
     if (!windowBinds(w.name, "claude-fable", null)) continue;
     if (w.resetAt !== null && w.resetAt <= now) continue;
@@ -802,6 +832,7 @@ export function evaluateAccountPolicy(
     );
   }
 
+  const cooling = account.coolingUntil !== null && account.coolingUntil > now;
   const decide = (
     recommendedPriority: number | null,
     tier: PolicyTier,
@@ -818,7 +849,14 @@ export function evaluateAccountPolicy(
     currentWeight,
     recommendedPriority,
     tier,
-    reason,
+    // The numbers of the reason are those against the capacity.
+    reason:
+      account.capacity === undefined ||
+      tier === "disabled" ||
+      tier === "hold" ||
+      cooling
+        ? reason
+        : `${reason}, at a capacity of ${pct(account.capacity)}`,
     weekly,
     short,
     warnings,
@@ -831,7 +869,7 @@ export function evaluateAccountPolicy(
 
   // 2. Active credential cooldown from CLIProxyAPI itself always demotes to -2,
   // even if the provider's live /usage endpoint failed to answer.
-  if (account.coolingUntil !== null && account.coolingUntil > now) {
+  if (cooling && account.coolingUntil !== null) {
     return decide(
       -2,
       "over",
@@ -882,12 +920,10 @@ export function evaluateAccountPolicy(
 
   // 4. Over limit -> -2
   if (weekly !== null && weekly.used >= 1) {
-    const credits = hasCredits(account);
-    if (credits) {
-      warnings.push(
-        "At 100% weekly with credits: existing bound sessions stay on this account via session affinity; new sessions go to higher-priority accounts.",
-      );
-    }
+    // Credits pay only once the week itself is used up, not the capacity.
+    const credits =
+      hasCredits(account) && weekly.used * (account.capacity ?? 1) >= 1 - 1e-6;
+    if (credits) warnings.push(CREDITS_WARNING);
     return decide(
       -2,
       "over",
@@ -1189,9 +1225,7 @@ export function evaluateQuotaPolicy(
     const notes: string[] = [];
     if (
       provider === "codex" &&
-      decisions.some(
-        (d) => !d.disabled && d.tier === "over" && d.warnings.length > 0,
-      )
+      decisions.some((d) => !d.disabled && d.warnings.includes(CREDITS_WARNING))
     ) {
       notes.push(
         "Bound Codex sessions stay on their current account via 24h session affinity; priority -2 steers new sessions to accounts with free weekly quota.",
@@ -1363,7 +1397,7 @@ function windowSummaryAt(
   t: number,
 ): PolicyWindowSummary | null {
   if (weeklyName === null) return accountPolicyWindows(account, t).weekly;
-  const w = account.windows.find((x) => x.name === weeklyName);
+  const w = policyWindows(account).find((x) => x.name === weeklyName);
   const span = w ? windowSpan(w.name) : null;
   return w && span ? summarizeWindows([{ w, span }], t).weekly : null;
 }
