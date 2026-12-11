@@ -28,6 +28,7 @@ import type {
   WorkspaceView,
 } from "../server/state.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { KeepWarm } from "./keep-warm.ts";
 import type { Wait } from "./waits.ts";
 
 export type Status =
@@ -955,6 +956,8 @@ export interface AgentJson {
   context: ContextUse | null;
   /** The agent's last model call, for the prompt cache's state, from its record. Absent before the first call. */
   cache?: CacheCall;
+  /** Prompt cache keep-warm schedule while active, from the agent's record. */
+  keepWarm?: KeepWarm;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
@@ -1226,6 +1229,7 @@ function agentJson(row: Row): AgentJson {
     background: record.runner.background,
     context: row.agent.context,
     ...(record.runner.cache && { cache: record.runner.cache }),
+    ...(record.runner.keepWarm && { keepWarm: record.runner.keepWarm }),
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     branch: record.runner.branch ?? null,

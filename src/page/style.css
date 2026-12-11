@@ -1781,10 +1781,17 @@ a.work:focus-visible {
 #start-dialog input,
 #start-dialog select,
 #fork-dialog input,
-#stale-dialog input {
+#stale-dialog input,
+#keep-warm-dialog input {
   display: block;
   width: 100%;
   margin: 4px 0 8px;
+}
+.keep-warm-presets {
+  margin: 4px 0 10px;
+}
+.keep-warm-preset {
+  min-width: 44px;
 }
 .confirm ul {
   padding-left: 20px;

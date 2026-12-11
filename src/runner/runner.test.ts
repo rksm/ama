@@ -2902,3 +2902,66 @@ test("a merge by message or by blocks is a prompt with the merge's marker", asyn
     }),
   ).toMatchObject({ ok: false, error: "bad_request" });
 });
+
+test("keep-warm refreshes a warm cache via side questions, stops at deadline or off, and clears on model switch", async () => {
+  const { agent } = await idleAgent({
+    profile: {
+      name: "fake",
+      command: process.execPath,
+      args: [FAKE_HARNESS, "--cache-life", "1"],
+      env: {},
+    },
+  });
+
+  // Refused before any model call.
+  expect(
+    await call(agent, { type: "keep-warm", until: Date.now() + 60_000 }),
+  ).toMatchObject({ ok: false, error: "no_cache" });
+
+  // Run one turn to establish a 1-second prompt cache.
+  await call(agent, { type: "prompt", text: "hi" });
+  const afterTurn = await until(
+    agent,
+    (r) => r.turns === 1 && r.activity === "idle" && r.cache !== undefined,
+  );
+  const initialCacheAt = afterTurn.cache?.at ?? 0;
+
+  // Enable keep-warm for 1.6s: with 1s life and 150ms lead, one ping fires at ~850ms
+  // and covers the 1.6s deadline, then clears once the deadline passes.
+  const deadline = Date.now() + 1_600;
+  expect(
+    await call(agent, { type: "keep-warm", until: deadline }),
+  ).toMatchObject({ ok: true, keepWarm: { until: deadline, pings: 0 } });
+
+  // Wait for at least one keep-warm ping to bump cache.at and keepWarm.pings.
+  const warmed = await until(agent, (r) => (r.keepWarm?.pings ?? 0) >= 1);
+  expect(warmed.cache?.at).toBeGreaterThan(initialCacheAt);
+  expect(warmed.keepWarm?.lastAt).toBeGreaterThanOrEqual(initialCacheAt);
+  // Side question ping does not add turns.
+  expect(warmed.turns).toBe(1);
+
+  // Once deadline passes, keepWarm clears itself.
+  await until(agent, (r) => r.keepWarm === undefined);
+
+  // Run another turn so cache is warm again, enable keep-warm, then cancel with null.
+  await call(agent, { type: "prompt", text: "hi2" });
+  await until(agent, (r) => r.turns === 2 && r.activity === "idle");
+  expect(
+    await call(agent, { type: "keep-warm", until: Date.now() + 60_000 }),
+  ).toMatchObject({ ok: true });
+  expect(await call(agent, { type: "keep-warm", until: null })).toMatchObject({
+    ok: true,
+  });
+  expect((await call(agent, { type: "get" })).record?.keepWarm).toBeUndefined();
+
+  // Changing model clears keepWarm as well as cache.
+  await call(agent, { type: "prompt", text: "hi3" });
+  await until(agent, (r) => r.turns === 3 && r.activity === "idle");
+  expect(
+    await call(agent, { type: "keep-warm", until: Date.now() + 60_000 }),
+  ).toMatchObject({ ok: true });
+  await call(agent, { type: "set", model: "fake-2" });
+  const afterSwitch = (await call(agent, { type: "get" })).record;
+  expect(afterSwitch?.cache).toBeUndefined();
+  expect(afterSwitch?.keepWarm).toBeUndefined();
+});

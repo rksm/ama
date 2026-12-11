@@ -689,6 +689,10 @@ describe("lookup", () => {
           label: "Create branch from agent",
         },
         {
+          key: "W",
+          label: "Keep prompt cache warm",
+        },
+        {
           key: "n l",
           label: "List all notes",
         },

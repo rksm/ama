@@ -57,6 +57,13 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
+import {
+  canKeepWarm,
+  KEEP_WARM_PROMPT,
+  MAX_KEEP_WARM_MS,
+  nextKeepWarmPingAt,
+  UNSUPPORTED_KEEP_WARM,
+} from "../view/keep-warm.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -410,6 +417,7 @@ export async function startRunner(
           // its own MCP servers.
           background: [],
           mcpIssues: undefined,
+          keepWarm: undefined,
           closed: null,
         }
       : {
@@ -468,6 +476,10 @@ export async function startRunner(
   const streams = new Map<Socket, { id: string; length: number } | null>();
   /** The next send of the reply to the streams, or null. */
   let replyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The timer for the next keep-warm refresh or deadline clear, or null. */
+  let keepWarmTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True while a keep-warm `/btw` call is in flight. */
+  let warming = false;
   let closing: Promise<Closed> | null = null;
   let terminated = false;
   let harnessExited = false;
@@ -578,6 +590,134 @@ export async function startRunner(
       record.seq += 1;
     }
     record.activity = activity;
+    if (activity === "idle") scheduleKeepWarm();
+  }
+
+  /** Cancels any pending keep-warm timer without changing the record. */
+  function stopKeepWarmTimer(): void {
+    if (keepWarmTimer) {
+      clearTimeout(keepWarmTimer);
+      keepWarmTimer = null;
+    }
+  }
+
+  /** Clears keep-warm from the record and cancels its timer. */
+  function clearKeepWarm(): void {
+    stopKeepWarmTimer();
+    record.keepWarm = undefined;
+  }
+
+  /**
+   * Arms (or disarms) the keep-warm timer from `record.keepWarm` and
+   * `record.cache`. Runs on start/attach, after each turn or cache update,
+   * and after each successful keep-warm refresh.
+   */
+  function scheduleKeepWarm(): void {
+    stopKeepWarmTimer();
+    if (closing || reloading || detached || warming) return;
+    const kw = record.keepWarm;
+    if (!kw) return;
+    const now = Date.now();
+    if (now >= kw.until) {
+      record.keepWarm = undefined;
+      log("keep-warm ended (deadline reached)");
+      void saveAndLog();
+      return;
+    }
+    const cache = record.cache;
+    if (!cache || cache.life === null) {
+      record.keepWarm = undefined;
+      void saveAndLog();
+      return;
+    }
+    // While a turn runs, its own calls keep the cache warm; re-arm once idle.
+    if (record.activity === "working" || record.activity === "starting") return;
+    const expiry = cache.at + cache.life * 1000;
+    if (expiry <= now) {
+      record.keepWarm = undefined;
+      note("Keep cache warm stopped: the cache expired before the refresh ran");
+      log("keep-warm stopped (cache already expired)");
+      void saveAndLog();
+      return;
+    }
+    const pingAt = nextKeepWarmPingAt(cache, kw, now);
+    if (pingAt === null) {
+      // Cache already covers `kw.until`; clear `keepWarm` once the deadline passes.
+      const delay = Math.max(1, kw.until - now);
+      keepWarmTimer = setTimeout(() => {
+        keepWarmTimer = null;
+        scheduleKeepWarm();
+      }, delay);
+      keepWarmTimer.unref?.();
+      return;
+    }
+    const delay = Math.max(1, pingAt - now);
+    keepWarmTimer = setTimeout(() => {
+      keepWarmTimer = null;
+      void runKeepWarmPing();
+    }, delay);
+    keepWarmTimer.unref?.();
+  }
+
+  /**
+   * Sends one lightweight Claude `/btw` side question to refresh the prompt
+   * cache TTL without adding a turn to the conversation transcript.
+   */
+  async function runKeepWarmPing(): Promise<void> {
+    if (closing || reloading || detached || warming) return;
+    const kw = record.keepWarm;
+    const cache = record.cache;
+    const harness = adapter;
+    if (!kw || !cache || cache.life === null || !harness) {
+      scheduleKeepWarm();
+      return;
+    }
+    const now = Date.now();
+    if (now >= kw.until) {
+      scheduleKeepWarm();
+      return;
+    }
+    if (record.activity === "working" || record.activity === "starting") return;
+    if (cache.at + cache.life * 1000 <= now) {
+      scheduleKeepWarm();
+      return;
+    }
+    warming = true;
+    const startedAt = Date.now();
+    const ownGen = generation;
+    try {
+      await inTime(harness.side(KEEP_WARM_PROMPT, []), SIDE_MS);
+      if (
+        closing ||
+        reloading ||
+        detached ||
+        ownGen !== generation ||
+        !record.keepWarm ||
+        !record.cache
+      ) {
+        return;
+      }
+      record.cache = { ...record.cache, at: startedAt };
+      record.keepWarm = {
+        ...record.keepWarm,
+        pings: record.keepWarm.pings + 1,
+        lastAt: Date.now(),
+      };
+      log(
+        `keep-warm ping #${record.keepWarm.pings} succeeded (until ${new Date(record.keepWarm.until).toISOString()})`,
+      );
+      await saveAndLog();
+    } catch (err) {
+      if (closing || reloading || detached || ownGen !== generation) return;
+      const msg = errorMessage(err);
+      record.keepWarm = undefined;
+      note(`Keep cache warm stopped: ${msg}`);
+      log(`keep-warm ping failed: ${msg}`);
+      await saveAndLog();
+    } finally {
+      warming = false;
+      scheduleKeepWarm();
+    }
   }
 
   /**
@@ -660,6 +800,7 @@ export async function startRunner(
           void close("request", "closed itself at the end of its turn");
           return;
         }
+        scheduleKeepWarm();
         break;
       case "conversation": {
         const named = event.conversation;
@@ -674,10 +815,12 @@ export async function startRunner(
           Object.assign(record, naming.setup, {
             context: null,
             cache: undefined,
+            keepWarm: undefined,
             cost: undefined,
             background: [],
             mcpIssues: undefined,
           });
+          stopKeepWarmTimer();
         }
         if (naming?.request) remember(naming.request, ok());
         record.conversation = { ...named, ...chain };
@@ -718,6 +861,7 @@ export async function startRunner(
         break;
       case "cache":
         record.cache = { at: Date.now(), ...event.call };
+        scheduleKeepWarm();
         break;
       case "cost": {
         const next = event.cost ?? undefined;
@@ -1205,6 +1349,7 @@ export async function startRunner(
     // An adapter names its conversation, and so goes idle, before it
     // returns, so a prompt that came meanwhile goes now.
     pump();
+    scheduleKeepWarm();
   }
 
   /**
@@ -1253,6 +1398,7 @@ export async function startRunner(
       if (turn || record.requests.length > 0) record.seq += 1;
       record.activity = "closed";
       record.requests = [];
+      clearKeepWarm();
       const closed = { at: Date.now(), by, reason, turn, call };
       record.closed = closed;
       await saveAndLog();
@@ -1298,6 +1444,7 @@ export async function startRunner(
    */
   function reload(): void {
     reloading ??= (async () => {
+      stopKeepWarmTimer();
       const answered = new Promise<void>((resolve) =>
         server.close(() => resolve()),
       );
@@ -1587,6 +1734,59 @@ export async function startRunner(
         return ok({ answer });
       },
     },
+    "keep-warm": {
+      fields: ["until"],
+      run: async (r) => {
+        if (r.until === null) {
+          clearKeepWarm();
+          log("keep-warm stopped on request");
+          return accept(r);
+        }
+        if (!canKeepWarm(record.harness)) {
+          return refuse("unsupported", UNSUPPORTED_KEEP_WARM);
+        }
+        if (
+          typeof r.until !== "number" ||
+          !Number.isFinite(r.until) ||
+          !Number.isInteger(r.until)
+        ) {
+          return refuse(
+            "bad_request",
+            "keep-warm needs until as epoch ms or null",
+          );
+        }
+        const now = Date.now();
+        if (r.until <= now) {
+          return refuse("bad_request", "keep-warm deadline has passed");
+        }
+        if (r.until - now > MAX_KEEP_WARM_MS) {
+          return refuse(
+            "bad_request",
+            "keep-warm can be set for at most 24 hours at once",
+          );
+        }
+        const cache = record.cache;
+        if (!cache || cache.life === null) {
+          return refuse("no_cache", "This agent has no warm prompt cache yet");
+        }
+        if (
+          record.activity !== "working" &&
+          cache.at + cache.life * 1000 <= now
+        ) {
+          return refuse("cold_cache", "The prompt cache is already cold");
+        }
+        record.keepWarm = {
+          until: r.until,
+          pings: record.keepWarm?.pings ?? 0,
+          ...(record.keepWarm?.lastAt !== undefined && {
+            lastAt: record.keepWarm.lastAt,
+          }),
+        };
+        log(`keep-warm set until ${new Date(r.until).toISOString()}`);
+        scheduleKeepWarm();
+        return accept(r, ok({ keepWarm: record.keepWarm }));
+      },
+    },
     prompt: {
       fields: ["text", "mode", "images"],
       run: async (r) => {
@@ -1762,6 +1962,7 @@ export async function startRunner(
         if ("model" in harness && harness.model !== record.model) {
           record.context = null;
           record.cache = undefined;
+          clearKeepWarm();
         }
         Object.assign(record, harness);
         if (typeof r.name === "string") record.name = r.name;
@@ -1812,6 +2013,7 @@ export async function startRunner(
         record.conversation = to;
         record.cost = undefined;
         record.cache = undefined;
+        clearKeepWarm();
         // The harness that asked them is gone.
         record.requests = [];
         setActivity("starting");
@@ -1851,6 +2053,7 @@ export async function startRunner(
         // longer holds. It has no chain, since naming stays null.
         record.context = null;
         record.cache = undefined;
+        clearKeepWarm();
         record.cost = undefined;
         await (adapter as Adapter).clear();
         return accept(r);

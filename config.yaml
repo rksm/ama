@@ -619,6 +619,7 @@ keys:
     stop: [C-c C-k]
     resume: [R]
     new-branch: [F, C-c f]
+    keep-warm: [W, C-c W]
     restart: []
     manage-mcp: []
     new-conversation: [s-k]

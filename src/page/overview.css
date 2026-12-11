@@ -107,16 +107,23 @@
     font-size: 13px;
     text-align: right;
   }
-  /* The prompt cache's pill (cachePill, t C): amber under 10 minutes, red once cold. */
+  /* The prompt cache's pill (cachePill, t C): amber under 10 minutes, red once cold, green while keeping warm. */
   .cache-pill {
     display: inline-block;
     margin-left: 1ch;
     padding: 0 7px;
     border: 1px solid var(--edge);
     border-radius: 9px;
+    background: transparent;
     color: var(--dim);
     font: 11.5px / 17px var(--mono);
     white-space: nowrap;
+  }
+  button.cache-pill {
+    cursor: pointer;
+  }
+  button.cache-pill:hover {
+    background: var(--sel);
   }
   /* The compact line puts the age right after the pill. */
   tr.compact .line .cache-pill {
@@ -129,6 +136,10 @@
   .cache-pill.cold {
     border-color: var(--blocked);
     color: var(--blocked);
+  }
+  .cache-pill.keeping {
+    border-color: var(--done);
+    color: var(--done);
   }
   tr.compact .line .dot {
     width: 10px;

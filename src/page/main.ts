@@ -25,6 +25,12 @@ import type {
 } from "../server/state.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import {
+  canKeepWarm,
+  formatKeepWarmLeft,
+  isKeepingWarm,
+  nextKeepWarmPingAt,
+} from "../view/keep-warm.ts";
+import {
   ancestors,
   descendants,
   kindOf,
@@ -86,7 +92,7 @@ import {
   withLabelChoice,
   workspaceFilterStands,
 } from "../view/view.ts";
-import { waitLine, waitTitle } from "../view/waits.ts";
+import { byText, waitLine, waitTitle } from "../view/waits.ts";
 import { agentMarkdownLink } from "./agent-links.ts";
 import {
   act,
@@ -169,6 +175,7 @@ import { openResume, resumeCommand } from "./resume.ts";
 import { counts as routineCounts, runOf } from "./routines-text.ts";
 import {
   changeFolder,
+  keepWarmAgent,
   moveAgent,
   moveWorkspace,
   newConversation,
@@ -982,16 +989,32 @@ export function openOverview(
     }
 
     /**
-     * With t C, how long an idle agent's prompt cache still holds, so that a
-     * quick answer goes out while it is cheap: "cache 41m", amber under 10
-     * minutes, and red "cold · 211k" once it expired (BRIEF.org, "Page").
-     * Nothing while the agent works or for an unknown life.
+     * With t C (or always while keep-warm is active), how long an idle
+     * agent's prompt cache still holds: "cache 41m", amber under 10 minutes,
+     * red "cold · 211k" once expired, or green "warm → 13:00" while keeping
+     * warm (BRIEF.org, "Page" and "Keep cache warm").
      */
     function cachePill(row: Row, now: number): string {
-      const { cache, closed } = row.agent.record.runner;
-      // The cache's filter and sort show the pill, whose time they are about.
-      const shows = view.showCache || view.cacheOnly || view.sort === "cache";
+      const { cache, closed, keepWarm } = row.agent.record.runner;
+      const keeping = isKeepingWarm(keepWarm, now);
+      // The cache's filter and sort show the pill, and active keep-warm always shows.
+      const shows =
+        keeping || view.showCache || view.cacheOnly || view.sort === "cache";
       if (!shows || !cache || closed) return "";
+      const ids = `data-machine="${esc(row.target.id)}" data-pane="${esc(row.agent.record.id)}"`;
+      if (keeping) {
+        const until = byText(keepWarm.until, now);
+        const left = formatKeepWarmLeft(keepWarm.until - now);
+        const nextPing = nextKeepWarmPingAt(cache, keepWarm, now);
+        const nextNote = nextPing
+          ? `; next refresh around ${cacheClock(nextPing)}`
+          : "";
+        const pingsNote =
+          keepWarm.pings > 0
+            ? `; ${keepWarm.pings} ${keepWarm.pings === 1 ? "refresh" : "refreshes"} so far`
+            : "";
+        return `<button type="button" class="cache-pill keeping" data-act="keep-warm" ${ids} title="${esc(`Keeping prompt cache warm until ${until} (${left} left${nextNote}${pingsNote}). Click or press W to change or stop.`)}">warm → ${esc(until)}</button>`;
+      }
       const state = cacheState(
         cache,
         row.agent.record.status === "working",
@@ -1001,7 +1024,10 @@ export function openOverview(
       if (state.kind === "cold")
         return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
       const tilde = state.estimated ? "~" : "";
-      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</span>`;
+      const hint = canKeepWarm(row.agent.record.harness)
+        ? ". Click or press W to keep warm"
+        : "";
+      return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</button>`;
     }
 
     /**
@@ -2487,6 +2513,10 @@ export function openOverview(
           const agent = targets.get(machine)?.agents.get(pane);
           return agent && restartAgent(notice, signal, machine, agent);
         }
+        if (action === "keep-warm") {
+          const agent = targets.get(machine)?.agents.get(pane);
+          return agent && keepWarmAgent(notice, signal, machine, agent);
+        }
         if (action === "mcp") return openMcp(machine, pane);
       },
       { signal },
@@ -2596,6 +2626,14 @@ export function openOverview(
           disabled: !agent || !canMarkUnread(agent),
           title: "Only an idle agent can be marked unread",
           run: () => markUnread(machine, pane),
+        },
+        {
+          label:
+            agent && isKeepingWarm(agent.record.runner.keepWarm, Date.now())
+              ? `Keep cache warm (until ${byText(agent.record.runner.keepWarm.until, Date.now())})…`
+              : "Keep cache warm…",
+          key: keyOf("keep-warm"),
+          run: () => agent && keepWarmAgent(notice, signal, machine, agent),
         },
         {
           label: "MCP servers…",
@@ -4009,6 +4047,8 @@ export function openOverview(
             where: `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
           }),
         ),
+      "keep-warm": () =>
+        withAgent((r) => keepWarmAgent(notice, signal, r.target.id, r.agent)),
       resume: () =>
         withAgent((r) =>
           resumeCommand(

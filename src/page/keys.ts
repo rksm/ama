@@ -896,6 +896,19 @@ export const FORK = {
 } as const;
 
 /**
+ * Keeps a Claude Code agent's warm prompt cache alive via lightweight `/btw`
+ * pings until a chosen duration or clock time (keep-warm-dialog.ts). On other
+ * harnesses it warns that keep-warm is not supported. The overview and the
+ * conversation page bind it in the list and in the panel, where only C-c W
+ * runs it.
+ */
+export const KEEP_WARM = {
+  name: "keep-warm",
+  label: "Keep prompt cache warm",
+  keys: ["W", "C-c W"],
+} as const;
+
+/**
  * Restarts the runner of a runner's agent with the current code, also one
  * that hangs (runner-actions.ts). The overview and the conversation page
  * bind it, without default keys.
@@ -1586,6 +1599,7 @@ export const OVERVIEW = [
       STEER_QUEUED,
       RESUME,
       OVERVIEW_FORK,
+      KEEP_WARM,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -1768,6 +1782,7 @@ export const OVERVIEW = [
       STEER_QUEUED,
       ...IMMEDIATE_SEND,
       OVERVIEW_FORK,
+      KEEP_WARM,
       { name: "next-agent", label: "Show next agent in panel", keys: ["M-n"] },
       {
         name: "previous-agent",
@@ -2528,6 +2543,7 @@ export const CONVERSATION = [
         label: "Resume another conversation, or resume closed agent",
       },
       FORK,
+      KEEP_WARM,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -2623,6 +2639,7 @@ export const CONVERSATION = [
       CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
+      KEEP_WARM,
       MODEL,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,

@@ -271,3 +271,28 @@ test("a record reads with and without its last model call, and a malformed one s
     await expect(readRecord(dir)).rejects.toThrow("has bad fields: cache");
   }
 });
+
+test("a record reads with and without keepWarm, and rejects malformed values", async () => {
+  for (const keepWarm of [
+    { until: 1_795_003_600_000, pings: 0 },
+    { until: 1_795_003_600_000, pings: 2, lastAt: 1_795_003_300_000 },
+  ]) {
+    const withKeepWarm = { ...newRecord(), keepWarm };
+    await writeRecord(dir, withKeepWarm);
+    expect(await readRecord(dir)).toEqual(withKeepWarm);
+  }
+
+  for (const bad of [
+    { until: 1 },
+    { until: 1, pings: -1 },
+    { until: "2h", pings: 0 },
+    { until: 1, pings: 0, lastAt: "now" },
+    null,
+  ]) {
+    await writeFile(
+      join(dir, "agent.json"),
+      JSON.stringify({ ...newRecord(), keepWarm: bad }),
+    );
+    await expect(readRecord(dir)).rejects.toThrow("has bad fields: keepWarm");
+  }
+});
