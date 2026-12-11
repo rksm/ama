@@ -281,19 +281,18 @@ export function logPart(
     });
     const onePart = () => page.classList.contains("one-part");
 
-    function showKeys(): void {
-      root.classList.toggle("inactive-part", !kept.keys);
-      main.classList.toggle("inactive-part", kept.keys);
-    }
     /** Gives the keys to the log, or with false to the conversation. */
     function setKeys(keys: boolean): void {
       kept.keys = keys;
+      // The log takes the keys from a focused field of the conversation,
+      // such as the prompt box, which would keep them otherwise.
       const focus = document.activeElement;
       if (keys && focus instanceof HTMLElement && main.contains(focus))
         focus.blur();
-      showKeys();
+      root.classList.toggle("inactive-part", !keys);
+      main.classList.toggle("inactive-part", keys);
     }
-    showKeys();
+    setKeys(kept.keys);
     // A click in a part gives it the keys, before the part's own click acts.
     const click = { capture: true, signal: partSignal };
     root.addEventListener("click", () => setKeys(true), click);
