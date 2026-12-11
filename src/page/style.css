@@ -1149,14 +1149,14 @@ a.work:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -1px;
 }
-/* With emacs-selection, the cursor is a block in the focus color that does
-   not blink, as in Emacs. Chrome 155 draws it; Firefox 158 knows no
-   caret-shape and keeps its line. The prompt box draws its text behind a
-   transparent field, so a solid block would hide the character under it.
-   OverType draws the caret in --cursor. */
+/* With emacs-selection, the cursor of every text field, where the Emacs
+   keys work, is a block in the focus color that does not blink, as in
+   Emacs. Chrome 155 draws it; Firefox 158 knows no caret-shape and keeps
+   its line. The prompt box draws its text behind a transparent field, so a
+   solid block would hide the character under it. OverType draws the caret
+   in --cursor. */
 @supports (caret-shape: block) {
-  :root[data-emacs-selection] .agent-panel :is(input, textarea),
-  :root[data-emacs-selection] .text-editor textarea {
+  :root[data-emacs-selection] :is(input, textarea) {
     caret-shape: block;
     caret-animation: manual;
     --cursor: color-mix(in srgb, var(--focus) 70%, transparent);

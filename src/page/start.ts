@@ -197,7 +197,7 @@ export function savedLinksOnDesktop(): boolean {
   return savedView().openLinks === "desktop";
 }
 
-/** With config.yaml's emacs-selection, the panel's text fields show a block cursor where the browser can (style.css). */
+/** With config.yaml's emacs-selection, the text fields show a block cursor where the browser can (style.css). */
 export function showEmacsSelection(on: boolean): void {
   document.documentElement.toggleAttribute("data-emacs-selection", on);
 }
