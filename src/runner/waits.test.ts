@@ -312,10 +312,10 @@ test("within its minute, the tick checks each second and fires a wait on its sec
   expect(checks).toBe(3);
   expect(took).toBeGreaterThanOrEqual(2500);
   expect(took).toBeLessThan(4500);
-  expect(seams.prompts.map((p) => p.id.split(" ")[1]).sort()).toEqual([
-    expect.any(String),
-    "w2",
-  ]);
+  // The set wait's ID is random, so its place in a sort is too.
+  const prompted = seams.prompts.map((p) => p.id.split(" ")[1]);
+  expect(prompted).toHaveLength(2);
+  expect(prompted).toContain("w2");
   // a2's record at the first pass, and at its fire, before and after.
   expect(looked.filter((a) => a === "a2")).toHaveLength(3);
   expect(looked.filter((a) => a === "a3")).toEqual(["a3"]);
