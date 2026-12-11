@@ -283,6 +283,59 @@ Filters, as on the page and in GET /api/agents:
 Exit codes: 0 done; 1 the dashboard failed or did not answer; 2 bad
 arguments; 3 the wait ran out, and the output shows the summaries so far.`;
 
+/**
+ * The help of a command, for `--help` or `-h` after its words, such as
+ * `ama agent read ID --help`: the entries of its usage text that the
+ * longest run of its leading words names, and the notes after the entries,
+ * such as the filters. `usages` holds the usage text of each command group
+ * that has one, and `fallback` the text of the others. Returns null without
+ * a help flag, or for words that name no entry. Agents ask for a command's
+ * help this way more than for its group's.
+ */
+export function commandHelp(
+  args: string[],
+  usages: Record<string, string>,
+  fallback: string,
+): string | null {
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  const flags = args.slice(0, end);
+  if (!flags.includes("--help") && !flags.includes("-h")) return null;
+  const words = flags.slice(
+    0,
+    flags.findIndex((a) => a.startsWith("-")),
+  );
+  const [group] = words;
+  if (group === undefined) return null;
+  const own = Object.hasOwn(usages, group) ? usages[group] : undefined;
+  const usage = own ?? fallback;
+
+  // An entry is an "  ama …" line with the indented lines under it; the
+  // notes are the unindented lines after the entries.
+  const lines = usage.split("\n").slice(1);
+  const notesAt = lines.findIndex((l) => /^\S/.test(l));
+  const notes = notesAt === -1 ? "" : lines.slice(notesAt).join("\n");
+  const entries: string[][] = [];
+  for (const line of notesAt === -1 ? lines : lines.slice(0, notesAt)) {
+    if (line.startsWith("  ama ")) entries.push([line]);
+    else if (line.trim()) entries.at(-1)?.push(line);
+  }
+  // A word fits a head's word as it is, or as one of "add|remove".
+  const fits = (entry: string[], n: number) => {
+    const head = (entry[0] ?? "").trim().split(/\s+/).slice(1);
+    return words
+      .slice(0, n)
+      .every((w, i) => head[i] === w || head[i]?.split("|").includes(w));
+  };
+  for (let n = words.length; n >= 1; n--) {
+    // A group's word alone asks for the group's whole usage.
+    if (n === 1 && own !== undefined) return usage;
+    const found = entries.filter((e) => fits(e, n));
+    if (found.length > 0)
+      return `Usage:\n${found.map((e) => e.join("\n")).join("\n")}${notes ? `\n\n${notes}` : ""}`;
+  }
+  return null;
+}
+
 /** Longer than the server's own limit on a wait, which ends a wait first. */
 const WAIT_DEADLINE_MS = 10 * 60_000;
 const DEADLINE_MS = 30_000;

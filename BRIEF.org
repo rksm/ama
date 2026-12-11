@@ -3797,7 +3797,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 
 ** CLI
 
-The executable that runs the server, as ~ama serve~, is also the CLI. A bare ~ama~ starts nothing, since a command that lost its words, as one that SSH joined for a shell, would start a second server. Flags without a command still start the server, as the systemd units from before ~ama serve~ do. ~ama --help~ prints the usage.
+The executable that runs the server, as ~ama serve~, is also the CLI. A bare ~ama~ starts nothing, since a command that lost its words, as one that SSH joined for a shell, would start a second server. Flags without a command still start the server, as the systemd units from before ~ama serve~ do. ~ama --help~ prints the usage. Each command takes ~--help~ or ~-h~ after its words, as in ~ama agent read ID --help~, and prints the entries of its usage that its words name, with the notes after them, such as the filters (~commandHelp~ in =src/cli.ts=): agents ask a command for its help more than its group (2026-12-11).
 
 These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 - ~ama agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#ama #urgent=. A workspace's heading lists the workspace's labels the same way. The next-step cell ends with each of the agent's waits, as "(waits until 18:00: CI of PR 12)" ([[*Agent waits]]).

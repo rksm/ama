@@ -4,25 +4,28 @@
 
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
-import { COMMANDS, routineMove, runCli, USAGE } from "./cli.ts";
-import { liveCommand } from "./live/commands.ts";
+import { COMMANDS, commandHelp, routineMove, runCli, USAGE } from "./cli.ts";
+import { USAGE as LIVE_USAGE, liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
-import { notesCommand } from "./notes/command.ts";
+import { NOTES_USAGE, notesCommand } from "./notes/command.ts";
 import { showCommand } from "./runner/artifacts.ts";
-import { machineCommand } from "./runner/commands.ts";
-import { mcpCommand } from "./runner/mcp-cli.ts";
+import { USAGE as MACHINE_USAGE, machineCommand } from "./runner/commands.ts";
+import { MCP_USAGE, mcpCommand } from "./runner/mcp-cli.ts";
 import {
   dashboardStateDir,
   type Env,
   configFile as machineConfigFile,
   sessionName,
 } from "./runner/paths.ts";
-import { quotaCommand } from "./runner/quota.ts";
-import { routineCommand } from "./runner/routines/commands.ts";
+import { QUOTA_USAGE, quotaCommand } from "./runner/quota.ts";
+import {
+  USAGE as ROUTINE_USAGE,
+  routineCommand,
+} from "./runner/routines/commands.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
-import { waitCommand } from "./runner/waits.ts";
-import { appCommand } from "./server/app.ts";
+import { USAGE as WAIT_USAGE, waitCommand } from "./runner/waits.ts";
+import { APP_USAGE, appCommand } from "./server/app.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
 import { machineTargets, type Target } from "./server/machine.ts";
@@ -45,6 +48,25 @@ async function exit(code: number): Promise<never> {
 }
 
 const args = process.argv.slice(2);
+const help = commandHelp(
+  args,
+  {
+    agent: MACHINE_USAGE,
+    workspace: MACHINE_USAGE,
+    routine: ROUTINE_USAGE,
+    wait: WAIT_USAGE,
+    mcp: MCP_USAGE,
+    live: LIVE_USAGE,
+    notes: NOTES_USAGE,
+    quota: QUOTA_USAGE,
+    app: APP_USAGE,
+  },
+  USAGE,
+);
+if (help !== null) {
+  console.log(help);
+  await exit(0);
+}
 if (args[0] === "run") {
   await exit(await runCommand(args.slice(1), process.env));
 }
