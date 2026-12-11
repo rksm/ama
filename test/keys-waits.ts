@@ -139,7 +139,7 @@ test("the overview's row shows each wait of its agent", async () => {
   await shot("overview");
 });
 
-test("the conversation page's mode line shows the waits, and C-c w cancels one from a menu, then the last after a question", async () => {
+test("the conversation page's mode line shows the waits, and C-c w lists them in a menu, whose pick cancels one after a question", async () => {
   await load(new URL("agents/local/waiter", base).href);
   await until(`!document.getElementById("waits").hidden`);
   expect(await text("#waits")).toMatch(
@@ -149,17 +149,22 @@ test("the conversation page's mode line shows the waits, and C-c w cancels one f
   await press("C-c w");
   await until(`document.querySelectorAll(".menu button").length === 2`);
   await shot("conversation-cancel-menu");
-  // The first item has the focus: RET cancels the CI wait.
+  // The first item has the focus: RET picks the CI wait, y cancels it.
   await press("RET");
+  await until(`document.querySelector("dialog.confirm[open]") !== null`);
+  await shot("conversation-cancel-confirm");
+  await press("y");
   await until(
     `document.getElementById("waits").textContent.startsWith("waits until") && !document.getElementById("waits").textContent.includes("+1")`,
   );
   expect(
     (await readWaits(session.name, process.env)).map((w) => w.id).sort(),
   ).toEqual(["rem34c", "sl56de", "tmp78f"]);
+  // The last wait shows in a menu too.
   await press("C-c w");
+  await until(`document.querySelectorAll(".menu button").length === 1`);
+  await press("RET");
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
-  await shot("conversation-cancel-confirm");
   await press("y");
   await until(`document.getElementById("waits").hidden`);
   expect(
@@ -196,6 +201,8 @@ test("the Close dialog counts the waits, which a close keeps and Recently closed
   await until(`!document.getElementById("waits").hidden`);
   await shot("closed-conversation-head");
   await press("C-c w");
+  await until(`document.querySelectorAll(".menu button").length === 1`);
+  await press("RET");
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
   await press("y");
   await until(`document.getElementById("waits").hidden`);

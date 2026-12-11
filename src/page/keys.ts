@@ -692,7 +692,7 @@ export const STEER_QUEUED = {
 
 /**
  * Cancels one of the agent's waits (src/view/waits.ts), which it set with
- * `ama wait`: the only one after a question, or the one picked from a menu.
+ * `ama wait`: the one picked from a menu of them, after a question.
  * The conversation page binds it in the list and in the panel, for an open
  * or a closed agent.
  */

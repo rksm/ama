@@ -346,7 +346,7 @@ const MARKUP = `
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
-      <button type="button" class="segment" id="waits" data-command="cancel-wait" hidden><span class="wait-head"></span><span class="wait-text muted"></span></button>
+      <button type="button" class="segment" id="waits" data-command="cancel-wait" aria-haspopup="menu" aria-expanded="false" hidden><span class="wait-head"></span><span class="wait-text muted"></span> <span class="drop">▾</span></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
@@ -2282,11 +2282,12 @@ export function openConversation(
       if (firstWait) {
         const now = Date.now();
         const [head, ...text] = waitLine(firstWait, now).split(": ");
-        (waitSegment.firstChild as HTMLElement).textContent =
+        (waitSegment.querySelector(".wait-head") as HTMLElement).textContent =
           `${head}${waits.length > 1 ? ` (+${waits.length - 1})` : ""}`;
-        (waitSegment.lastChild as HTMLElement).textContent = text.join(": ");
+        (waitSegment.querySelector(".wait-text") as HTMLElement).textContent =
+          text.join(": ");
         const cancelKey = commandKey("cancel-wait");
-        waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click cancels ${waits.length === 1 ? "it" : "one"}${cancelKey ? ` (${cancelKey})` : ""}.`;
+        waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click lists them to cancel one${cancelKey ? ` (${cancelKey})` : ""}.`;
       }
 
       // The server ends the stream on purpose to read again, so a closed
@@ -7123,20 +7124,9 @@ export function openConversation(
       "cancel-wait": () => {
         const waits = shownWaits();
         const now = Date.now();
-        const [only] = waits;
-        if (!only) echo("This agent has no waits");
-        else if (waits.length === 1)
-          void askConfirm(
-            {
-              question: "Cancel this wait?",
-              title: waitLine(only, now),
-              detail: waitTitle(only, now).split("\n").slice(1).join(" "),
-              yes: "Cancel the wait",
-            },
-            signal,
-          ).then((yes) => {
-            if (yes) void cancelWait(only);
-          });
+        if (waits.length === 0) echo("This agent has no waits");
+        // A drop-down of the waits, even of one, so a click shows them all;
+        // a pick asks before it cancels, since the list is also for looking.
         else
           toggleMenu("waits", () =>
             showMenu(
@@ -7144,9 +7134,20 @@ export function openConversation(
               waits.map((w) => ({
                 label: waitLine(w, now),
                 title: waitTitle(w, now),
-                run: () => void cancelWait(w),
+                run: () =>
+                  void askConfirm(
+                    {
+                      question: "Cancel this wait?",
+                      title: waitLine(w, now),
+                      detail: waitTitle(w, now).split("\n").slice(1).join(" "),
+                      yes: "Cancel the wait",
+                    },
+                    signal,
+                  ).then((yes) => {
+                    if (yes) void cancelWait(w);
+                  }),
               })),
-              { note: "Cancel which wait?" },
+              { note: "Pick a wait to cancel it" },
             ),
           );
       },
