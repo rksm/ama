@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
+
+- File :: =test/keys-machines.ts=, line 414: =timed out waiting for the meta agent's conversation page= after 25 s.
+- Seen :: [2026-12-11 Fri], once at about 20:40, in a full ~just keys~ run right after ~just test~, on =live= at 3e0c98ab, at a load of about 2.3. 744 of 745 browser checks passed. The check passed alone right after, at a load of 2.8. The commits under test add a line-wrap toggle to the text editors, not the start of a meta agent.
+
 ** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
 
 - File :: =test/keys-conversation.ts=, line 3982: =timed out waiting for the link's tab= after 25 s.

@@ -129,6 +129,13 @@ test("overview shows top-left list, top-right log book, and bottom timeline with
     expect(
       await js<boolean>(`document.querySelector("${TL}.embedded").hidden`),
     ).toBe(true);
+    // The list alone fills the page, though its divider shares stay under 1.
+    const alone = await js<{ page: DOMRect; list: DOMRect }>(`({
+      page: document.querySelector(".routines-page").getBoundingClientRect().toJSON(),
+      list: document.querySelector("${LEDGER}").getBoundingClientRect().toJSON(),
+    })`);
+    expect(alone.list.width).toBeGreaterThan(alone.page.width - 2);
+    expect(alone.list.height).toBeGreaterThan(alone.page.height - 2);
     await js("window.old = true; location.reload()");
     await until(
       `!window.old && document.querySelectorAll("${LEDGER} #rows .routine").length > 0`,

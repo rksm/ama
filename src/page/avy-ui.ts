@@ -439,13 +439,14 @@ export function measureField(
 }
 
 /**
- * The line of the field's cursor, from its top to its bottom, in the
- * field's scrolled text (measureField), or null in a plain field. The
- * prompt box scrolls its cursor into view by it, and C-l centers it.
+ * The line of the field's cursor, from its top to its bottom, and the
+ * cursor's x, in the field's scrolled text (measureField), or null in a
+ * plain field. The prompt box scrolls its cursor into view by it, and C-l
+ * centers it.
  */
 export function pointLine(
   field: HTMLTextAreaElement,
-): { top: number; bottom: number } | null {
+): { top: number; bottom: number; x: number } | null {
   const preview = field
     .closest(".overtype-wrapper")
     ?.querySelector<HTMLElement>(".overtype-preview");
@@ -455,7 +456,8 @@ export function pointLine(
       : field.selectionEnd;
   // The character after the cursor, or at a line's end the one before.
   const { rangeOf } = measureField(field);
-  const char = rangeOf([point, point + 1]) ?? rangeOf([point - 1, point]);
+  const after = rangeOf([point, point + 1]);
+  const char = after ?? rangeOf([point - 1, point]);
   if (!preview || !char) return null;
   const at = char.getBoundingClientRect();
   // The whole line is higher than its character.
@@ -463,9 +465,10 @@ export function pointLine(
   const leading = (lineHeight - at.height) / 2;
   // The copy scrolls with the field, maybe a frame later, so the place is
   // the copy's own.
-  const y = at.top - preview.getBoundingClientRect().top;
-  const top = y + preview.scrollTop - leading;
-  return { top, bottom: top + lineHeight };
+  const frame = preview.getBoundingClientRect();
+  const top = at.top - frame.top + preview.scrollTop - leading;
+  const x = (after ? at.left : at.right) - frame.left + preview.scrollLeft;
+  return { top, bottom: top + lineHeight, x };
 }
 
 /** One visual line shown inside an OverType or org-editor text field. */

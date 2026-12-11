@@ -878,6 +878,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     section: "Text Editing",
   },
   "recenter-top-bottom": { mx: "recenter-top-bottom", section: "Text Editing" },
+  "toggle-truncate-lines": {
+    mx: "toggle-truncate-lines",
+    section: "Text Editing",
+  },
   "beginning-of-line": { mx: "beginning-of-line", section: "Text Editing" },
   "end-of-line": { mx: "end-of-line", section: "Text Editing" },
   "next-line": { mx: "next-line", section: "Text Editing" },

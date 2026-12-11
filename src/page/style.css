@@ -1177,6 +1177,47 @@ a.work:focus-visible {
   font-style: inherit !important;
 }
 /*
+ * An editor whose long lines do not wrap (toggle-truncate-lines,
+ * agent-panel.ts), as Emacs's truncate-lines: the field and its copy keep
+ * each line on one row, and scroll sideways only with the cursor. A
+ * scrollbar would take height from one of them alone and move the copy's
+ * rows off the field's, and a code block of the copy must not scroll on its
+ * own either. The right padding turns into a border of the same width
+ * (--text-end, agent-panel.ts), so the text scrolls in an area that ends
+ * where the padding began, clear of the prompt box's buttons: Chrome leaves
+ * a field's right padding out of its scroll range.
+ */
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  .overtype-preview
+  .code-block {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-x: visible !important;
+}
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  :is(
+    .overtype-input,
+    .overtype-preview,
+    .overtype-preview .code-block,
+    .overtype-preview .copilot
+  ) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set both with !important */
+  white-space: pre !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-wrap: normal !important;
+}
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  :is(.overtype-input, .overtype-preview) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-x: hidden !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  padding-right: 0 !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  border-right: var(--text-end) solid transparent !important;
+}
+/*
  * Org's colors in an org editor's copy of its text (org-editor.ts). They
  * change no letter's width: Iosevka keeps it in bold and in italic, and a
  * background or a line takes no room. A meta line is --dim, which holds

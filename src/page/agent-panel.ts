@@ -94,6 +94,7 @@ import {
   PASS,
   sequencePending,
   echo as showEcho,
+  wrapToggles,
 } from "./keyboard.ts";
 import {
   type COPILOT,
@@ -849,6 +850,8 @@ export interface TextEditor {
   reset(): void;
   /** Sets the box's height to fit its text, within its limits. */
   fit(): void;
+  /** Sets the text's padding, in CSS's shorthand, as the option `padding` does. */
+  setPadding(padding: string): void;
   /** Ends the editor: its listeners, its observer, a wait for Copilot, and OverType's hold on its element. */
   destroy(): void;
   /** The copy of an editor of org source, or null in a Markdown editor. */
@@ -919,11 +922,12 @@ export function createTextEditor(options: {
   // setTheme puts OverType's styles into the document again on each call,
   // so the document gets them once.
   if (OverType.currentTheme !== PAGE_THEME) OverType.setTheme(PAGE_THEME);
+  const firstPadding = options.padding ?? `${padding}px ${padding + 2}px`;
   const [editor] = new OverType(options.parent, {
     fontFamily: "var(--mono)",
     fontSize: `${fontSize}px`,
     lineHeight: LINE_HEIGHT,
-    padding: options.padding ?? `${padding}px ${padding + 2}px`,
+    padding: firstPadding,
     autoResize: !options.org,
     placeholder: options.placeholder,
     // RET sends in the panel, so it does not continue a list. newline() does,
@@ -955,6 +959,18 @@ export function createTextEditor(options: {
     if (!e.defaultPrevented && e.key !== "Tab") overtypeKeydown(e);
   };
   const box = editor.textarea;
+  /**
+   * Keeps the right side of the padding in --text-end too. A field without
+   * wrap takes it as a border in place of the padding (style.css): Chrome
+   * leaves a field's right padding out of its scroll range, so the end of a
+   * long line would scroll into the padding, under the prompt box's buttons.
+   */
+  function setPadding(padding: string): void {
+    const [top, right = top] = padding.trim().split(/\s+/);
+    editor.container.style.setProperty("--text-end", right ?? "0");
+    if (padding !== editor.options.padding) editor.reinit({ padding });
+  }
+  setPadding(firstPadding);
   /**
    * OverType takes the box's limits in pixels, so they follow the window.
    * Each call measures the text again.
@@ -996,21 +1012,46 @@ export function createTextEditor(options: {
   fit();
   // Chrome scrolls a text field to its cursor only when the browser itself
   // moves it, as when it types. So after each move of the cursor, also a
-  // command's, the box scrolls its cursor into view.
+  // command's, the box scrolls its cursor into view: up or down, and
+  // sideways while its long lines do not wrap.
+  function followPoint(): void {
+    const scrolls = box.scrollHeight > box.clientHeight;
+    const truncates = box.scrollWidth > box.clientWidth;
+    if (!scrolls && !truncates) return;
+    const point = pointLine(box);
+    if (!point) return;
+    const style = getComputedStyle(box);
+    const margin = Number.parseFloat(style.paddingTop);
+    if (point.top < box.scrollTop + margin) box.scrollTop = point.top - margin;
+    else if (point.bottom > box.scrollTop + box.clientHeight - margin)
+      box.scrollTop = point.bottom - box.clientHeight + margin;
+    if (!truncates) return;
+    // Without wrap, the field has no right padding (style.css).
+    const left = Number.parseFloat(style.paddingLeft);
+    if (point.x < box.scrollLeft + left) box.scrollLeft = point.x - left;
+    else if (point.x > box.scrollLeft + box.clientWidth)
+      box.scrollLeft = point.x - box.clientWidth;
+  }
   box.addEventListener(
     "selectionchange",
     () => {
-      if (document.activeElement !== box) return;
-      if (box.scrollHeight <= box.clientHeight) return;
-      const line = pointLine(box);
-      if (!line) return;
-      const margin = Number.parseFloat(getComputedStyle(box).paddingTop);
-      if (line.top < box.scrollTop + margin) box.scrollTop = line.top - margin;
-      else if (line.bottom > box.scrollTop + box.clientHeight - margin)
-        box.scrollTop = line.bottom - box.clientHeight + margin;
+      if (document.activeElement === box) followPoint();
     },
     { signal: ended.signal },
   );
+  // toggle-truncate-lines (keyboard.ts) turns the wrap of long lines off
+  // and on in this editor alone, as Emacs's truncate-lines in a buffer.
+  // Without it, each line keeps to one row, and the text scrolls sideways
+  // only with the cursor (style.css).
+  wrapToggles.set(box, () => {
+    const truncates = editor.container.classList.toggle("truncate-lines");
+    box.scrollLeft = 0;
+    editor.preview.scrollLeft = 0;
+    // The text's height changes with its rows.
+    fit();
+    followPoint();
+    echo(`Truncate long lines ${truncates ? "enabled" : "disabled"}`);
+  });
   /**
    * The texts of the other conversations' newest prompts and replies, as the
    * server orders them for the agent (words.ts), and when their load began.
@@ -1237,6 +1278,7 @@ export function createTextEditor(options: {
     box,
     completion,
     fit,
+    setPadding,
     org,
     get scrollTop() {
       return box.scrollTop;
@@ -1971,8 +2013,7 @@ export function createAgentPanel(options: {
     const sends = sending.has(agentKey());
     const rewinds = rewinding.has(agentKey());
     // The text keeps clear of the button.
-    if (stopButton.hidden === shows)
-      editor.reinit({ padding: paddingFor(shows) });
+    if (stopButton.hidden === shows) text.setPadding(paddingFor(shows));
     // The browser takes the focus off a button that hides or is disabled,
     // and the keys would go to the list, where letters are commands. Not on
     // a touch screen, where the focus brings up the keyboard.

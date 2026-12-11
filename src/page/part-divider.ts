@@ -58,8 +58,10 @@ export function dragDivider(
   function show(shares: Shares): void {
     const stacked = layout() === "stacked";
     const share = shares[layout()] ?? rules.share;
-    first.style.flexGrow = String(share);
-    second.style.flexGrow = String(1 - share);
+    // Grows in hundredths, not fractions: a part alone, when the page hides
+    // the other, fills its box only with a grow of 1 or more.
+    first.style.flexGrow = String(share * 100);
+    second.style.flexGrow = String((1 - share) * 100);
     divider.className = `part-divider ${stacked ? "column" : "row"}`;
     divider.setAttribute(
       "aria-orientation",

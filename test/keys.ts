@@ -2854,6 +2854,55 @@ test("the prompt box scrolls its cursor into view after a move that the page mak
   await press("ESC");
 });
 
+test("s-L l t turns the wrap of long lines off and on in the prompt box, and without it the text follows the cursor sideways, its copy in line", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  const long = `start ${"word ".repeat(80)}end`;
+  const lines = `one\n${long}\nthree`;
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(lines)})`,
+  );
+  const height = () => js<number>(`${box}.clientHeight`);
+  const wrapped = await height();
+  await press("s-L l t");
+  expect(await text("#echo")).toBe("Truncate long lines enabled");
+  // Three lines, each on one row, and no scrollbar.
+  await until(`${box}.clientHeight < ${wrapped}`);
+  expect(await js<boolean>(`${box}.scrollWidth > ${box}.clientWidth`)).toBe(
+    true,
+  );
+  expect(await js<number>(`${box}.offsetHeight - ${box}.clientHeight`)).toBe(0);
+  // C-e on the long line scrolls its end into view, clear of the buttons,
+  // and the copy scrolls along, so the copy's "end" lies under the cursor.
+  await js(`${box}.setSelectionRange(4, 4)`);
+  await press("C-e");
+  await until(
+    `${box}.scrollLeft > 0 && ${preview}.scrollLeft === ${box}.scrollLeft`,
+  );
+  expect(
+    await js<boolean>(`(() => {
+      const row = [...${preview}.querySelectorAll("div")].find((d) => d.textContent.endsWith("end"));
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      const end = range.getBoundingClientRect().right;
+      const buttons = document.querySelector("#panel .prompt-buttons").getBoundingClientRect();
+      return end > ${box}.getBoundingClientRect().left && end <= buttons.left;
+    })()`),
+  ).toBe(true);
+  await press("C-a");
+  await until(`${box}.scrollLeft === 0 && ${preview}.scrollLeft === 0`);
+  await press("s-L l t");
+  expect(await text("#echo")).toBe("Truncate long lines disabled");
+  await until(`${box}.clientHeight === ${wrapped}`);
+  expect(await js<boolean>(`${box}.scrollWidth > ${box}.clientWidth`)).toBe(
+    false,
+  );
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selection C-c j , and C-c j SPC join the region's lines", async () => {
   const setting = () =>
     js<unknown>(

@@ -1174,8 +1174,9 @@ export const MULTIPLE_CURSORS = {
 
 /**
  * Line commands of the prompt box and the block editor: the joins, as
- * Robert's rk/join-line and rk/join-lines-with in Emacs (join.ts), and
- * Emacs's recenter-top-bottom. keyboard.ts runs them.
+ * Robert's rk/join-line and rk/join-lines-with in Emacs (join.ts), Emacs's
+ * recenter-top-bottom, and toggle-truncate-lines, which Robert's Emacs
+ * binds to M-L l t. keyboard.ts runs them.
  */
 export const LINES = {
   title: "Lines",
@@ -1205,6 +1206,11 @@ export const LINES = {
       name: "recenter-top-bottom",
       label: "Recenter cursor line (center, top, bottom)",
       keys: ["C-l"],
+    },
+    {
+      name: "toggle-truncate-lines",
+      label: "Toggle line wrap in this field",
+      keys: ["s-L l t"],
     },
   ],
 } as const satisfies Section;

@@ -4210,6 +4210,12 @@ function gotoWindowLineField(field: TextField, direction: "up" | "down"): void {
   field.scrollTop = scrollTop;
 }
 
+/**
+ * The line-wrap toggle of each text editor's field (createTextEditor in
+ * agent-panel.ts), which toggle-truncate-lines runs in the focused field.
+ */
+export const wrapToggles = new WeakMap<HTMLTextAreaElement, () => void>();
+
 const lineCommands: Record<
   Commands<[typeof LINES]>,
   (arg?: PrefixArg) => unknown
@@ -4227,6 +4233,12 @@ const lineCommands: Record<
     joinLinesWith(value, start, end, " "),
   ),
   "recenter-top-bottom": onCursor(({ field }) => recenterField(field)),
+  "toggle-truncate-lines": onCursor(({ field }) => {
+    const toggle =
+      field instanceof HTMLTextAreaElement && wrapToggles.get(field);
+    if (toggle) toggle();
+    else echo("This field always wraps its lines");
+  }),
 };
 
 /** Maximum cursors added by a counted mc/mark-next-lines or mc/mark-previous-lines. */
