@@ -209,12 +209,12 @@ test("A plugin that a project installed counts only in that project, before the 
   expect(pluginFolders(text, "/work/minefield").get("plug")).toEqual([
     "/cache/user",
   ]);
-  // A deeper project's install comes before its parent's, in any order.
+  // A deeper project's install comes before its parent's, also when the file lists the parent last.
   const nested = JSON.stringify({
     plugins: {
       "plug@a": [
-        { installPath: "/cache/repo", projectPath: "/work/repo/" },
         { installPath: "/cache/sub", projectPath: "/work/repo/sub" },
+        { installPath: "/cache/repo", projectPath: "/work/repo/" },
       ],
     },
   });
