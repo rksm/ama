@@ -127,7 +127,7 @@ import {
 } from "./record.ts";
 import { outboxDir } from "./routines/outbox.ts";
 import { routineStateDir } from "./routines/store.ts";
-import { startInstructions, writeSkills } from "./skills.ts";
+import { instructionsOf, startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
   bootId,
@@ -1266,9 +1266,10 @@ export async function startRunner(
     };
     // The list of the project's notes is as of a start: an attach keeps the
     // harness that started with its own.
+    const run = record.routine !== undefined;
     const instructions = attach
-      ? undefined
-      : await startInstructions(record.cwd, env);
+      ? instructionsOf(run)
+      : await startInstructions(record.cwd, run, env);
     const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${as.harness}`);

@@ -71,15 +71,28 @@ export const SKILLS: Record<string, string> = {
  * reads it at its start, so a running agent gets a change with its next
  * Restart.
  */
-export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent from \`ama agents\` or \`ama closed\`, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). Include its machine when known or on another machine, as in [the reviewer](ama:storm:quiet-otter-k7m2x). Links are stable whether the agent is live, closed, or resumed (including closed workers), and stay valid until forgotten; a click opens its conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers. Run \`ama agent side ID QUESTION\` (with \`--machine LABEL\` for another machine, and \`--history FILE\` for follow-ups) to ask another agent a read-only side question (\`/btw\`) about its conversation without touching its transcript, files, running turn, or last activity. Robert's notes are org headings in the org files of his notes folder: read and write them with \`ama notes\` (see the \`notes\` skill). Add headings, never files: write into your project's files by yourself, and elsewhere only when he asks. Tie each note to your conversation with \`--here\`, and prefer \`append\` to add to a note. A note link, as [Relay plan](ama:note:relay-plan-wen8j), names one of his notes: read it with \`ama notes show ama:note:relay-plan-wen8j\`. When you name one of his notes, link it the same way, with the note's ID after \`ama:note:\`. A log link, as [runner log](ama:log:runner:storm:quiet-otter-k7m2x) or with \`?source=unit\`, names a component's log on the dashboard: read any log link with \`ama logs ama:log:…\` (see the \`logs\` skill), and check runtime health with \`ama status\`. When you point Robert at a log, link it the same way with \`ama:log:…\`. To wait for something, such as CI or a deploy, run \`ama wait\` instead of polling or sleeping, and end your turn: ama prompts you when its check passes or its deadline comes, also after a close (see \`ama wait --help\`).`;
+const COMMON_INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent from \`ama agents\` or \`ama closed\`, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). Include its machine when known or on another machine, as in [the reviewer](ama:storm:quiet-otter-k7m2x). Links are stable whether the agent is live, closed, or resumed (including closed workers), and stay valid until forgotten; a click opens its conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers. Run \`ama agent side ID QUESTION\` (with \`--machine LABEL\` for another machine, and \`--history FILE\` for follow-ups) to ask another agent a read-only side question (\`/btw\`) about its conversation without touching its transcript, files, running turn, or last activity. Robert's notes are org headings in the org files of his notes folder: read and write them with \`ama notes\` (see the \`notes\` skill). Add headings, never files: write into your project's files by yourself, and elsewhere only when he asks. Tie each note to your conversation with \`--here\`, and prefer \`append\` to add to a note. A note link, as [Relay plan](ama:note:relay-plan-wen8j), names one of his notes: read it with \`ama notes show ama:note:relay-plan-wen8j\`. When you name one of his notes, link it the same way, with the note's ID after \`ama:note:\`. A log link, as [runner log](ama:log:runner:storm:quiet-otter-k7m2x) or with \`?source=unit\`, names a component's log on the dashboard: read any log link with \`ama logs ama:log:…\` (see the \`logs\` skill), and check runtime health with \`ama status\`. When you point Robert at a log, link it the same way with \`ama:log:…\`.`;
 
-/** INSTRUCTIONS with the list of the notes of the project in `cwd` as of the agent's start (D15). */
+/** INSTRUCTIONS' sentence of ama wait, which a routine's run lacks: ama wait refuses a run (waits.ts). */
+const WAIT_INSTRUCTION = `To wait for something, such as CI or a deploy, run \`ama wait\` instead of polling or sleeping, and end your turn: ama prompts you when its check passes or its deadline comes, also after a close (see \`ama wait --help\`).`;
+
+/** What every agent gets on top of its harness's system prompt, but a routine's run (instructionsOf). */
+export const INSTRUCTIONS = `${COMMON_INSTRUCTIONS} ${WAIT_INSTRUCTION}`;
+
+/** The instructions of an agent, or of a routine's run. */
+export function instructionsOf(run: boolean): string {
+  return run ? COMMON_INSTRUCTIONS : INSTRUCTIONS;
+}
+
+/** The agent's instructions with the list of the notes of the project in `cwd` as of the agent's start (D15). */
 export async function startInstructions(
   cwd: string,
+  run: boolean,
   env: Env,
 ): Promise<string> {
   const notes = await startNotes(cwd, env);
-  return notes ? `${INSTRUCTIONS}\n\n${notes}` : INSTRUCTIONS;
+  const instructions = instructionsOf(run);
+  return notes ? `${instructions}\n\n${notes}` : instructions;
 }
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */

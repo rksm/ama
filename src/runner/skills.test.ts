@@ -10,6 +10,7 @@ import { QUOTA_USAGE } from "./quota.ts";
 import { USAGE as ROUTINE_USAGE } from "./routines/commands.ts";
 import {
   INSTRUCTIONS,
+  instructionsOf,
   pluginDir,
   SKILLS,
   skillsDir,
@@ -218,4 +219,11 @@ test("the skill keeper names only commands and options that ama routine has", ()
       if (option !== "--help") expect(ROUTINE_USAGE).toContain(option);
     }
   }
+});
+
+test("a routine's run gets the instructions without ama wait, which refuses a run", () => {
+  expect(instructionsOf(false)).toBe(INSTRUCTIONS);
+  expect(INSTRUCTIONS).toContain("ama wait");
+  expect(instructionsOf(true)).not.toContain("ama wait");
+  expect(instructionsOf(true)).toContain("ama notes");
 });
