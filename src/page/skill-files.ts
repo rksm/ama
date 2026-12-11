@@ -59,26 +59,29 @@ export async function openSkillFiles(
       muted: !s.path,
     }))
     .sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section));
-  openActions(
-    entries,
-    "Open a skill's or command's file",
-    [
-      {
-        label: "Open",
-        run: (chosen) => {
-          for (const e of chosen) {
-            if (e.path) void openFileOnServer(e.machine, e.path);
-            else echo(`${e.name} has no file: ${e.detail}`);
-          }
+  // resume-list (s-R) opens the same list again, without asking anew.
+  const show = () =>
+    openActions(
+      entries,
+      "Open a skill's or command's file",
+      [
+        {
+          label: "Open",
+          run: (chosen) => {
+            for (const e of chosen) {
+              if (e.path) void openFileOnServer(e.machine, e.path);
+              else echo(`${e.name} has no file: ${e.detail}`);
+            }
+          },
         },
-      },
-      {
-        label: "Copy",
-        command: "copy-entry",
-        run: (chosen) =>
-          void copyText(chosen.map((e) => e.path ?? e.name).join("\n")),
-      },
-    ],
-    { signal },
-  );
+        {
+          label: "Copy",
+          command: "copy-entry",
+          run: (chosen) =>
+            void copyText(chosen.map((e) => e.path ?? e.name).join("\n")),
+        },
+      ],
+      { resume: show, signal },
+    );
+  show();
 }

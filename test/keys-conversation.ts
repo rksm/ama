@@ -5498,6 +5498,49 @@ test("a buffer's sticky echo goes with the buffer, and another text stays", asyn
   expect(await text("#echo")).toStartWith("Copied");
 });
 
+test("open-skill lists the agent's skills, a skill without a file grayed, and s-R opens the same list again without asking anew", async () => {
+  await js(`(() => {
+    window.skillAsks = 0;
+    window.realFetch = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).endsWith("/skills")) return window.realFetch(url, init);
+      window.skillAsks++;
+      return Promise.resolve(Response.json([
+        { name: "/compact", description: "Compact", machine: "local", path: null, builtin: true },
+        { name: "/handoff", description: "Hand off", machine: "local", path: "/skills/handoff/SKILL.md" },
+      ]));
+    };
+  })()`);
+  const shown = () =>
+    js<{ label: string; muted: boolean }[]>(
+      `[...document.querySelectorAll("#palette-list li[role=option]")].map((li) => ({ label: li.querySelector(".label").firstChild.textContent, muted: li.classList.contains("muted") }))`,
+    );
+  await press("M-x");
+  await type("nav-open-skill");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Open a skill's or command's file"`,
+  );
+  // Those with a file first.
+  expect(await shown()).toEqual([
+    { label: "/handoff", muted: false },
+    { label: "/compact", muted: true },
+  ]);
+  await type("hand");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
+  await press("s-R");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Open a skill's or command's file"`,
+  );
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe("hand");
+  expect(await js<number>("window.skillAsks")).toBe(1);
+  await press("C-g");
+  await js("window.fetch = window.realFetch");
+});
+
 test("resume-list forgets the lists of a buffer that went, and keeps M-x", async () => {
   await js(`(() => {
     window.realFetch = window.fetch;
