@@ -8,6 +8,7 @@
 // in config.yaml's meta-repo, since each start of an agent writes its copy
 // anew.
 
+import { realpath } from "node:fs/promises";
 import { posix } from "node:path";
 import {
   type ConversationRef,
@@ -56,6 +57,8 @@ export async function answerSkills(
   machines?: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
+  if (!store.getConfig().openFiles)
+    return errorResponse(409, "config.yaml turns open-files off");
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const program = programOf(found.agent.record);
@@ -112,7 +115,12 @@ async function findSkillFiles(
   const plugins =
     harness === "claude" &&
     commands.some((c) => !c.path && !c.builtin && c.name.includes(":"))
-      ? await claudePlugins(run.env.CLAUDE_CONFIG_DIR, target, signal)
+      ? await claudePlugins(
+          run.env.CLAUDE_CONFIG_DIR,
+          record.cwd,
+          target,
+          signal,
+        )
       : new Map<string, string[]>();
   const places = commands.map((c): string[] => {
     if (c.path) return [shellQuote(c.path)];
@@ -127,13 +135,25 @@ async function findSkillFiles(
         plugins,
       );
     if (harness === "antigravity")
-      return antigravityPlaces(name, geminiDirFlag(run.args), configDir);
+      return antigravityPlaces(
+        name,
+        // As the adapter finds it: the profile's flag, else its HOME's.
+        geminiDirFlag(run.args) ??
+          (run.env.HOME?.startsWith("/")
+            ? posix.join(run.env.HOME, ".gemini")
+            : null),
+        configDir,
+      );
     return [];
   });
   if (!places.some((p) => p.length)) return places.map(() => null);
+  // Each found file comes as "<index>\t<path>", so a line that a login
+  // shell prints shifts nothing.
   const script = [
-    `first() { for f in "$@"; do if [ -f "$f" ]; then realpath -- "$f" 2>/dev/null || printf '%s\\n' "$f"; return; fi; done; echo; }`,
-    ...places.map((words) => ["first", ...words].join(" ")),
+    `first() { i=$1; shift; for f in "$@"; do if [ -f "$f" ]; then printf '%s\\t' "$i"; realpath -- "$f" 2>/dev/null || printf '%s\\n' "$f"; return; fi; done; }`,
+    ...places.flatMap((words, i) =>
+      words.length ? [["first", i, ...words].join(" ")] : [],
+    ),
   ].join("\n");
   const out = await runScript(
     script,
@@ -141,17 +161,24 @@ async function findSkillFiles(
     signal,
     "finding skill files",
   );
-  const lines = (out ?? "").split("\n");
-  return places.map((_, i) => lines[i] || null);
+  const found = new Map(
+    (out ?? "").split("\n").flatMap((line) => {
+      const match = line.match(/^(\d+)\t(\/.*)$/);
+      return match ? [[Number(match[1]), match[2] as string] as const] : [];
+    }),
+  );
+  return places.map((_, i) => found.get(i) ?? null);
 }
 
 /**
- * Where Claude Code reads a skill or a command `name`, as shell words: the
- * `.claude` folders of the working directory and the folders above it, then
- * the config folder. A skill is `skills/<folder>/SKILL.md`, whose folder is
- * the name or one of its aliases, and a command `commands/<name>.md`, whose
- * subfolders the name joins with ":". A plugin's skill or command is
- * `<plugin>:<name>`, in the folder that installed the plugin.
+ * Where Claude Code reads a skill or a command `name`, as shell words. A
+ * plugin's skill or command is `<plugin>:<name>`, in the folders that
+ * installed the plugin, which come first, so that a skill of the user's of
+ * the same short name does not stand in for it. Then the `.claude` folders
+ * of the working directory and the folders above it, then the config
+ * folder. A skill is `skills/<folder>/SKILL.md`, whose folder is the name or
+ * one of its aliases, and a command `commands/<name>.md`, whose subfolders
+ * the name joins with ":".
  */
 export function claudePlaces(
   name: string,
@@ -160,6 +187,16 @@ export function claudePlaces(
   configFolder: string,
   plugins: Map<string, string[]>,
 ): string[] {
+  const places: string[] = [];
+  const at = name.indexOf(":");
+  if (at > 0) {
+    const rest = name.slice(at + 1).replaceAll(":", "/");
+    for (const dir of plugins.get(name.slice(0, at)) ?? [])
+      places.push(
+        shellQuote(`${dir}/skills/${rest}/SKILL.md`),
+        shellQuote(`${dir}/commands/${rest}.md`),
+      );
+  }
   const roots: string[] = [];
   for (
     let dir = cwd?.startsWith("/") ? cwd : null;
@@ -170,25 +207,18 @@ export function claudePlaces(
   roots.push(configFolder);
   const folders = [name, ...aliases].filter((n) => !n.includes(":"));
   const command = `${name.replaceAll(":", "/")}.md`;
-  const places = roots.flatMap((root) => [
-    ...folders.map((f) => `${root}/${shellQuote(`skills/${f}/SKILL.md`)}`),
-    `${root}/${shellQuote(`commands/${command}`)}`,
-  ]);
-  const at = name.indexOf(":");
-  if (at > 0) {
-    const rest = name.slice(at + 1);
-    for (const dir of plugins.get(name.slice(0, at)) ?? [])
-      places.push(
-        shellQuote(`${dir}/skills/${rest}/SKILL.md`),
-        shellQuote(`${dir}/commands/${rest}.md`),
-      );
-  }
+  for (const root of roots)
+    places.push(
+      ...folders.map((f) => `${root}/${shellQuote(`skills/${f}/SKILL.md`)}`),
+      `${root}/${shellQuote(`commands/${command}`)}`,
+    );
   return places;
 }
 
-/** The folders of Claude Code's installed plugins by plugin name, from installed_plugins.json. */
+/** The folders of Claude Code's plugins for an agent in `cwd` by plugin name, from installed_plugins.json. */
 async function claudePlugins(
   configDir: string | undefined,
+  cwd: string | null | undefined,
   target: Target,
   signal: AbortSignal,
 ): Promise<Map<string, string[]>> {
@@ -199,11 +229,19 @@ async function claudePlugins(
     signal,
     "reading Claude Code's plugins",
   );
-  return pluginFolders(text);
+  return pluginFolders(text, cwd);
 }
 
-/** The plugin folders of installed_plugins.json's text, by plugin name ("name@marketplace" names one). */
-export function pluginFolders(text: string | null): Map<string, string[]> {
+/**
+ * The plugin folders of installed_plugins.json's text for an agent in
+ * `cwd`, by plugin name ("name@marketplace" names one): first those that a
+ * project installed for `cwd` or a folder above it, then the user's. An
+ * install for another project is left out.
+ */
+export function pluginFolders(
+  text: string | null,
+  cwd: string | null | undefined,
+): Map<string, string[]> {
   const folders = new Map<string, string[]>();
   let plugins: unknown;
   try {
@@ -218,7 +256,11 @@ export function pluginFolders(text: string | null): Map<string, string[]> {
     for (const install of installs) {
       const dir = install?.installPath;
       if (typeof dir !== "string" || !dir.startsWith("/")) continue;
-      folders.set(name, [...(folders.get(name) ?? []), dir]);
+      const project = install.projectPath;
+      const known = folders.get(name) ?? [];
+      if (typeof project !== "string") folders.set(name, [...known, dir]);
+      else if (cwd === project || cwd?.startsWith(`${project}/`))
+        folders.set(name, [dir, ...known]);
     }
   }
   return folders;
@@ -227,12 +269,13 @@ export function pluginFolders(text: string | null): Map<string, string[]> {
 /**
  * Where Antigravity reads a skill, as shell words: the Gemini folder's
  * `skills/`, then the built-in skills that agy writes into the agent's data
- * folder.
+ * folder, or into its default one, which a conversation from before the
+ * agent's own data folder names as the Gemini folder itself.
  *
  * lessismore: a project's own skills are left out. Revisit when Robert
  * keeps skills in a project for agy.
  */
-function antigravityPlaces(
+export function antigravityPlaces(
   name: string,
   geminiDir: string | null,
   dataDir: string | undefined,
@@ -240,12 +283,11 @@ function antigravityPlaces(
   const gemini = geminiDir?.startsWith("/")
     ? shellQuote(geminiDir)
     : "~/.gemini";
-  const data = dataDir?.startsWith("/")
-    ? shellQuote(dataDir)
-    : `${gemini}/antigravity-cli`;
+  const builtIn = shellQuote(`builtin/skills/${name}/SKILL.md`);
   return [
     `${gemini}/${shellQuote(`skills/${name}/SKILL.md`)}`,
-    `${data}/${shellQuote(`builtin/skills/${name}/SKILL.md`)}`,
+    ...(dataDir?.startsWith("/") ? [`${shellQuote(dataDir)}/${builtIn}`] : []),
+    `${gemini}/antigravity-cli/${builtIn}`,
   ];
 }
 
@@ -267,7 +309,7 @@ async function appSkills(
         name: `ama:${name}`,
         description,
         machine: here.id,
-        path: (await Bun.file(path).exists()) ? path : null,
+        path: await realpath(path).catch(() => null),
       };
     }),
   );

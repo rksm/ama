@@ -14,7 +14,12 @@ import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
 import type { AgentCommand, ProgramAsker } from "./programs.ts";
 import { agentOf, type RecordView } from "./records.ts";
-import { answerSkills, type SkillFile } from "./skill-files.ts";
+import {
+  answerSkills,
+  antigravityPlaces,
+  pluginFolders,
+  type SkillFile,
+} from "./skill-files.ts";
 import { Store } from "./state.ts";
 
 const dirs: string[] = [];
@@ -38,10 +43,19 @@ async function skillsOf(
     cwd,
     configDir,
     metaRepo,
-  }: { cwd: string; configDir?: string; metaRepo?: string },
+    openFiles = true,
+  }: {
+    cwd: string;
+    configDir?: string;
+    metaRepo?: string;
+    openFiles?: boolean;
+  },
 ): Promise<SkillFile[]> {
   const store = new Store([local]);
-  store.setConfig({ ...DEFAULT_CONFIG, metaRepo: metaRepo ?? null }, null);
+  store.setConfig(
+    { ...DEFAULT_CONFIG, metaRepo: metaRepo ?? null, openFiles },
+    null,
+  );
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1, folder: cwd }],
     agents: [
@@ -76,7 +90,7 @@ async function skillsOf(
     [local],
     ask,
   );
-  expect(res.status).toBe(200);
+  if (!res.ok) throw new Error(`${res.status} ${(await res.json()).error}`);
   return res.json();
 }
 
@@ -91,9 +105,12 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
   // A project's command in a subfolder, above the working directory.
   const project = join(tmp, "project");
   const command = file(join(project, ".claude/commands/hyper/fix.md"));
-  // A plugin's skill.
+  // A plugin's skill, whose short name a user skill has too, and its
+  // command in a subfolder.
   const plugin = join(tmp, "cache/plug/1.0");
   const pluginSkill = file(join(plugin, "skills/design/SKILL.md"));
+  file(join(config, "skills/design/SKILL.md"));
+  const pluginCommand = file(join(plugin, "commands/sub/run.md"));
   writeFileSync(
     file(join(config, "plugins/installed_plugins.json")),
     JSON.stringify({ plugins: { "plug@market": [{ installPath: plugin }] } }),
@@ -107,7 +124,8 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
     [
       { name: "/outline", description: "Outline", aliases: ["code__outline"] },
       { name: "/hyper:fix", description: "Fix" },
-      { name: "/plug:design", description: "Design" },
+      { name: "/plug:design", description: "Design", aliases: ["design"] },
+      { name: "/plug:sub:run", description: "Run" },
       { name: "/compact", description: "Compact", builtin: true },
       { name: "/gone", description: "Gone" },
       { name: "/rewind", description: "Rewind", terminal: true },
@@ -118,6 +136,7 @@ test("GET skills finds each Claude Code skill's and command's real file, and the
   expect(byName.get("/outline")?.path).toBe(source);
   expect(byName.get("/hyper:fix")?.path).toBe(command);
   expect(byName.get("/plug:design")?.path).toBe(pluginSkill);
+  expect(byName.get("/plug:sub:run")?.path).toBe(pluginCommand);
   expect(byName.get("/compact")).toEqual({
     name: "/compact",
     description: "Compact",
@@ -158,5 +177,43 @@ test("GET skills takes the file that Codex or Pi names, through realpath", async
       machine: "local",
       path: source,
     },
+  ]);
+});
+
+test("GET skills checks no file while config.yaml turns open-files off", async () => {
+  await expect(
+    skillsOf("pi", [], { cwd: tmpdir(), openFiles: false }),
+  ).rejects.toThrow("409 config.yaml turns open-files off");
+});
+
+test("A plugin that a project installed counts only in that project, before the user's", () => {
+  const text = JSON.stringify({
+    plugins: {
+      "plug@a": [
+        { installPath: "/cache/other", projectPath: "/work/other" },
+        { installPath: "/cache/user", projectPath: null },
+        { installPath: "/cache/mine", projectPath: "/work/mine" },
+      ],
+    },
+  });
+  expect(pluginFolders(text, "/work/mine/sub").get("plug")).toEqual([
+    "/cache/mine",
+    "/cache/user",
+  ]);
+  expect(pluginFolders(text, "/work/minefield").get("plug")).toEqual([
+    "/cache/user",
+  ]);
+  expect(pluginFolders("not json", "/work").size).toBe(0);
+});
+
+test("Antigravity's built-in skills come from the agent's data folder, else agy's default one", () => {
+  expect(antigravityPlaces("guide", "/g", "/g/ama/a1")).toEqual([
+    "'/g'/'skills/guide/SKILL.md'",
+    "'/g/ama/a1'/'builtin/skills/guide/SKILL.md'",
+    "'/g'/antigravity-cli/'builtin/skills/guide/SKILL.md'",
+  ]);
+  expect(antigravityPlaces("guide", null, undefined)).toEqual([
+    "~/.gemini/'skills/guide/SKILL.md'",
+    "~/.gemini/antigravity-cli/'builtin/skills/guide/SKILL.md'",
   ]);
 });

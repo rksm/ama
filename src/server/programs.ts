@@ -454,7 +454,7 @@ const CODEX_BUILT_IN = table([
 ]).map(({ name, description, terminal }) =>
   // The adapter's own commands work without the terminal UI.
   CODEX_COMMANDS.has(name)
-    ? { name, description }
+    ? { name, description, builtin: true as const }
     : { name, description, terminal },
 );
 
