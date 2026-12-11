@@ -2854,7 +2854,7 @@ test("the prompt box scrolls its cursor into view after a move that the page mak
   await press("ESC");
 });
 
-test("M-L l t turns the wrap of long lines off and on in the prompt box, and without it the text follows the cursor sideways, its copy in line", async () => {
+test("s-L l t turns the wrap of long lines off and on in the prompt box, and without it the text follows the cursor sideways, its copy in line", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
   await select(agentKey(pane.idle));
@@ -2866,7 +2866,7 @@ test("M-L l t turns the wrap of long lines off and on in the prompt box, and wit
   );
   const height = () => js<number>(`${box}.clientHeight`);
   const wrapped = await height();
-  await press("M-L l t");
+  await press("s-L l t");
   expect(await text("#echo")).toBe("Truncate long lines enabled");
   // Three lines, each on one row, and no scrollbar.
   await until(`${box}.clientHeight < ${wrapped}`);
@@ -2893,7 +2893,7 @@ test("M-L l t turns the wrap of long lines off and on in the prompt box, and wit
   ).toBe(true);
   await press("C-a");
   await until(`${box}.scrollLeft === 0 && ${preview}.scrollLeft === 0`);
-  await press("M-L l t");
+  await press("s-L l t");
   expect(await text("#echo")).toBe("Truncate long lines disabled");
   await until(`${box}.clientHeight === ${wrapped}`);
   expect(await js<boolean>(`${box}.scrollWidth > ${box}.clientWidth`)).toBe(
