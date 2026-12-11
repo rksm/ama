@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
+
+- File :: =test/keys-conversation.ts=, line 3982: =timed out waiting for the link's tab= after 25 s.
+- Seen :: [2026-12-11 Fri], once at about 16:00, in ~just checks~ on =live= at b10a5298, with every check side by side: the load rose from 3.2 to about 17 during the run. 743 of 744 browser checks passed. The check passed alone right after, in 1.9 s, at a load of 18. The commits under test change the overview's waits and the keep-warm tests, not the conversation page's links.
+
 ** Three browser checks in a full ~just keys~ beside ~just test~ and ~just smoke~
 
 - Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
