@@ -949,7 +949,9 @@ export function mountRoutingSection(
     // keys typed after the render would run the page's commands.
     const active = document.activeElement;
     const owned =
-      active instanceof HTMLElement && container.contains(active)
+      // The plane's dots are SVG elements.
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+      container.contains(active)
         ? active
         : null;
     const field =
@@ -1513,7 +1515,7 @@ export function mountRoutingSection(
     }
     // 100% is the full quota, which no capacity means.
     const capacity = remove || percent === 100 ? null : percent / 100;
-    const draft = capacityDraft;
+    const draft = capacityDraft?.account === account ? capacityDraft : null;
     void mutate(
       `capacity-${account}`,
       { account, capacity },
@@ -1523,7 +1525,7 @@ export function mountRoutingSection(
       // A failed send keeps what he typed, and so does a send that ended
       // after he typed again.
       () => {
-        if (capacityDraft === draft) capacityDraft = null;
+        if (draft && capacityDraft === draft) capacityDraft = null;
       },
     );
   }
