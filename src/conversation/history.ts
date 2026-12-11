@@ -283,7 +283,7 @@ function runnerMatcher(
       (m) => m.configPrefix === null || path.startsWith(m.configPrefix),
     ) ?? [];
   return (path: string): RunnerEntry[] => {
-    const found: RunnerEntry[] = [...keep(path, byPath.get(path))];
+    const found: RunnerEntry[] = [...(byPath.get(path) ?? [])];
     const agy = path.match(ANTIGRAVITY)?.[1];
     if (agy) found.push(...keep(path, antigravityById.get(agy)));
     const base = path.slice(path.lastIndexOf("/") + 1);

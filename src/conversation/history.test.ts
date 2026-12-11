@@ -324,4 +324,38 @@ test("readPromptHistory caches closed runners by cacheKey, skips runners outside
     "Open prompt 1",
     "Closed prompt",
   ]);
+
+  // A runner whose conversation is an explicit file path (such as Pi) matches
+  // even when that file sits outside the runner's configDir.
+  const piFile = join(home, "elsewhere/session.jsonl");
+  await Bun.write(
+    piFile,
+    lines(
+      { type: "session", version: 3, id: "p1", cwd: "/p/pi" },
+      {
+        type: "message",
+        id: "m1",
+        parentId: null,
+        timestamp: iso(5),
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "Pi path prompt" }],
+        },
+      },
+    ),
+  );
+  const piPrompts = await readPromptHistory("/p/pi", machine, undefined, [
+    {
+      conversation: {
+        agent: "pi",
+        kind: "path",
+        value: piFile,
+        configDir: join(home, "other-pi-config"),
+      },
+      cwd: "/p/pi",
+    },
+  ]);
+  expect(piPrompts.map((p) => [p.text, p.harness])).toEqual([
+    ["Pi path prompt", "pi"],
+  ]);
 });
