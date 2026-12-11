@@ -3538,6 +3538,7 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
     "Set the status…",
     "Silence",
     "Mark unread",
+    "Keep cache warm…",
     "MCP servers…",
     "Close",
   ]);
@@ -4178,7 +4179,7 @@ test("config.yaml's overview.show-cache starts the prompt cache's pill on idle a
   // On by default.
   await until(`${pill}?.textContent === "cache 60m"`);
   expect(await js<string>(`${pill}.title`)).toMatch(
-    /^Prompt cache warm until \d\d:\d\d$/,
+    /^Prompt cache warm until \d\d:\d\d\. Click or press W to keep warm$/,
   );
   // The blocked agent's turn made no call yet.
   expect(
