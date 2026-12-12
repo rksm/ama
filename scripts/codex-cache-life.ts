@@ -35,6 +35,17 @@ async function scan(file: string): Promise<void> {
   const seen = new Set<string>();
   let turnModel = "";
   let prev: (Call & { model: string }) | undefined;
+  // Hold the newest pause until the next distinct call or EOF: Codex writes a
+  // compaction call's usage right before the `compacted` marker, and a
+  // compaction or rollback is neither a hit nor a miss.
+  let pending: { model: string; pause: Pause } | undefined;
+  const flush = () => {
+    if (!pending) return;
+    const pauses = byModel.get(pending.model) ?? [];
+    pauses.push(pending.pause);
+    byModel.set(pending.model, pauses);
+    pending = undefined;
+  };
   // A rollout with screenshots can be too large for a single string.
   const lines = createInterface({
     input: createReadStream(file),
@@ -42,9 +53,20 @@ async function scan(file: string): Promise<void> {
   });
   for await (const line of lines) {
     if (
-      !/"type"\s*:\s*"(turn_context|token_usage_record|token_count)"/.test(line)
+      !/"type"\s*:\s*"(turn_context|token_usage_record|token_count|compacted|context_compacted|thread_rolled_back)"/.test(
+        line,
+      )
     )
       continue;
+    if (
+      /"type"\s*:\s*"(compacted|context_compacted|thread_rolled_back)"/.test(
+        line,
+      )
+    ) {
+      pending = undefined;
+      prev = undefined;
+      continue;
+    }
     for (const item of parseLines(line, "codex")) {
       if (item.kind === "model") turnModel = item.model;
       if (item.kind !== "usage" || !item.spent) continue;
@@ -57,9 +79,9 @@ async function scan(file: string): Promise<void> {
         if (seen.has(id)) continue;
         seen.add(id);
       }
+      flush();
       const prompt = input + cacheRead + cacheWrite;
       const call = { model, time, prompt, read: cacheRead, life: null };
-      // A compaction is neither a hit nor a miss.
       if (
         prev &&
         prev.model === model &&
@@ -68,14 +90,16 @@ async function scan(file: string): Promise<void> {
       ) {
         const minutes = (time - prev.time) / 60_000;
         if (minutes >= 1) {
-          const pauses = byModel.get(model) ?? [];
-          pauses.push({ minutes, hit: miss(prev, call) === null });
-          byModel.set(model, pauses);
+          pending = {
+            model,
+            pause: { minutes, hit: miss(prev, call) === null },
+          };
         }
       }
       prev = call;
     }
   }
+  flush();
 }
 
 let files = 0;
