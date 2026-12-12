@@ -89,11 +89,19 @@ async function contextUse(
   ssh: Ssh,
   signal?: AbortSignal,
 ): Promise<ContextUse | null> {
-  const usage = items.findLast((i) => i.kind === "usage");
-  if (!usage) return null;
-  const { tokens, window, model } = usage;
+  const usage = items.filter((i) => i.kind === "usage");
+  const last = usage.at(-1);
+  if (!last) return null;
+  const { tokens, model } = last;
+  // Codex can report the call before it reports the window.
+  const window = usage.findLast((u) => u.window !== null)?.window ?? null;
   const session = agent.conversation;
-  if (window === null && model !== null && session?.kind === "path") {
+  if (
+    window === null &&
+    model !== null &&
+    session?.agent === "pi" &&
+    session.kind === "path"
+  ) {
     const found = await piContextWindow(session.value, model, ssh, signal);
     return { tokens, window: found };
   }

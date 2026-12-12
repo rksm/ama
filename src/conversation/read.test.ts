@@ -2746,7 +2746,9 @@ test("a follower's seed finds a repeated Codex count's first line beyond its fir
     // Eleven minutes after the call, not one after its repeated count.
     expect(
       codexGot.flatMap((e) => (e.kind === "divider" && e.miss) || []),
-    ).toMatchObject([{ cause: "pause", gap: 660, lost: 50_000 }]);
+    ).toMatchObject([
+      { cause: "unexplained", life: 3600, gap: 660, lost: 50_000 },
+    ]);
   } finally {
     follower.stop();
     await follower.ended;
@@ -2956,6 +2958,7 @@ test("a page whose window starts inside Codex's turn context still names the tur
   expect(pages).toBe(2);
   expect(misses).toHaveLength(149);
   expect(new Set(misses.map((m) => m.model))).toEqual(new Set(["gpt-6.2-sol"]));
+  expect(new Set(misses.map((m) => m.life))).toEqual(new Set([3600]));
 });
 
 test("a page that starts inside a Codex turn prices its misses with the turn's model", async () => {
@@ -3021,6 +3024,125 @@ test("a page that starts inside a Codex turn prices its misses with the turn's m
   expect(pages).toBe(2);
   expect(models).toHaveLength(149);
   expect(new Set(models)).toEqual(new Set(["gpt-6.2-sol"]));
+});
+
+test("following a new Codex turn still seeds the previous turn's cache life across a 1 MB gap", async () => {
+  const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const dir = join(home, ".codex/sessions/2026/12/05");
+  await mkdir(dir, { recursive: true });
+  const time = (minutes: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minutes)).toISOString();
+  // Turn 1's turn_context sits >1 MB before the follower boundary, followed by
+  // two model-less token_count calls and then Turn 2's turn_context.
+  const initial = [
+    json({ type: "session_meta", payload: { id } }),
+    json({
+      timestamp: time(0),
+      type: "turn_context",
+      payload: { model: "gpt-6.3-astra", effort: "high" },
+    }),
+    json({
+      timestamp: time(0),
+      type: "event_msg",
+      payload: { type: "user_message", message: "turn 1" },
+    }),
+    ...Array.from({ length: 130 }, (_, i) =>
+      json({
+        timestamp: time(0),
+        type: "event_msg",
+        payload: {
+          type: "agent_message",
+          message: `${i} ${"x".repeat(9000)}`,
+        },
+      }),
+    ),
+    json({
+      timestamp: time(1),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: { total_tokens: 10_000 },
+          last_token_usage: { input_tokens: 10_000, total_tokens: 10_000 },
+        },
+      },
+    }),
+    json({
+      timestamp: time(2),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: { total_tokens: 22_000 },
+          last_token_usage: {
+            input_tokens: 12_000,
+            cached_input_tokens: 10_000,
+            total_tokens: 12_000,
+          },
+        },
+      },
+    }),
+    json({
+      timestamp: time(14),
+      type: "turn_context",
+      payload: { model: "gpt-6-luna", effort: "high" },
+    }),
+  ];
+  const { path, end } = await transcript(
+    join(dir, `rollout-2026-12-05T00-00-00-${id}.jsonl`),
+    initial,
+  );
+  const agent: Agent = {
+    conversation: { agent: "codex", kind: "id", value: id },
+  };
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(
+      path,
+      [
+        json({
+          timestamp: time(14),
+          type: "event_msg",
+          payload: { type: "agent_message", message: "turn 2" },
+        }),
+        json({
+          timestamp: time(14),
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: { total_tokens: 36_000 },
+              last_token_usage: {
+                input_tokens: 14_000,
+                cached_input_tokens: 0,
+                total_tokens: 14_000,
+              },
+            },
+          },
+        }),
+      ]
+        .map((l) => `${l}\n`)
+        .join(""),
+    );
+    await until(() => arrived.some((e) => e.kind === "divider"));
+    // Turn 1 ran on gpt-6.3-astra (7200s), so a miss 12 min later is unexplained
+    // under Turn 1's life, not a pause under the 5-minute default.
+    expect(arrived.filter((e) => e.kind === "divider")).toMatchObject([
+      {
+        miss: {
+          cause: "unexplained",
+          gap: 720,
+          life: 7200,
+          model: "gpt-6-luna",
+        },
+      },
+    ]);
+  } finally {
+    follower.stop();
+  }
 });
 
 test("following after a line above 1 MB still finds the call before it", async () => {
@@ -3166,7 +3288,7 @@ test("a branch's first call misses for the branch on real-shaped Claude and Anti
     );
     try {
       await appendFile(path, shape.own.map((l) => `${l}\n`).join(""));
-      await until(() => arrived.some((e) => e.kind === "divider"));
+      await until(() => arrived.some((e) => e.kind === "reply"));
     } finally {
       follower.stop();
       await follower.ended;

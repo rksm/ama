@@ -5,6 +5,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { codexLife } from "../conversation/cache.ts";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { source } from "../conversation/read.ts";
@@ -145,6 +146,8 @@ export async function startCodex(
   let threadId = from?.conversation.value ?? "";
   /** The running turn, or null. */
   let turnId: string | null = null;
+  /** A model change during a turn applies only to the next turn. */
+  let turnModel: string | null = null;
   /** The thread's billed input tokens at the last usage update, which grow with each model call. */
   let billed = 0;
   /**
@@ -257,7 +260,10 @@ export async function startCodex(
         return;
       case "turn/completed": {
         const turn = params.turn;
-        if (turn.id === turnId) turnId = null;
+        if (turn.id === turnId) {
+          turnId = null;
+          turnModel = null;
+        }
         turnEnded();
         // Before the turn's end, so that the runner sends no queued prompt.
         // An interrupted plan asks nothing, as in Codex's own prompt box.
@@ -327,17 +333,26 @@ export async function startCodex(
         // Only an update whose billed input grew names a new call: a resume
         // and a turn's start repeat the last call's usage, and the end of a
         // compaction updates the context without a call. Codex's input
-        // tokens hold the cached ones. Its cache's life varies by hours, so
-        // it stays unknown.
+        // tokens hold the cached ones.
         const grew = usage.total.inputTokens > billed;
         billed = usage.total.inputTokens;
-        if (grew && turnId !== null && params.turnId === turnId) {
+        // A model change clears the cache estimate for the next prompt.
+        const nextModel = model ?? (own.model || null);
+        if (
+          grew &&
+          turnId !== null &&
+          params.turnId === turnId &&
+          turnModel !== null &&
+          turnModel === nextModel
+        ) {
+          const life = codexLife(nextModel);
           onEvent({
             type: "cache",
             call: {
               prompt: usage.last.inputTokens,
               read: usage.last.cachedInputTokens,
-              life: null,
+              life,
+              ...(life !== null && { estimated: true }),
             },
           });
         }
@@ -990,6 +1005,7 @@ export async function startCodex(
   }
 
   async function startTurn(prompt: Prompt): Promise<void> {
+    turnModel = (model ?? own.model) || null;
     const command = CODEX_COMMANDS.get(prompt.text.trim());
     if (command) {
       compaction = "asked";

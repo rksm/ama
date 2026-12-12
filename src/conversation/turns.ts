@@ -176,7 +176,12 @@ export function foldTurns(
   for (const use of usage) {
     const i = starts.findLastIndex((at) => at <= use.at);
     const turn = turns[i];
-    if (turn) turn.context = { tokens: use.tokens, window: use.window };
+    if (turn) {
+      turn.context = {
+        tokens: use.tokens,
+        window: use.window ?? turn.context?.window ?? null,
+      };
+    }
   }
   return { turns, merges };
 }

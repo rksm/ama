@@ -93,6 +93,7 @@ import {
   age,
   buildView,
   cacheClock,
+  cacheLeftText,
   cacheState,
   canMarkUnread,
   closedAddress,
@@ -1938,7 +1939,7 @@ export function openConversation(
      * The prompt cache's state after the agent's last model call (BRIEF.org,
      * "Agent conversation page"): while the agent works, or without a known
      * life, the share that the call read from the cache; idle, until when the
-     * cache holds, or that it is cold and what writing the prompt again costs.
+     * cache holds, or that it is cold and what a miss would cost.
      */
     function renderCache(now: number): void {
       const segment = byId("cache");
@@ -1972,7 +1973,7 @@ export function openConversation(
         }
       } else if (state.kind === "warm") {
         const tilde = state.estimated ? "~" : "";
-        const left = `${tilde}${Math.ceil((state.until - now) / 60_000)}m`;
+        const left = `${tilde}${cacheLeftText(state.until - now)}`;
         const until = `${tilde}${cacheClock(state.until)}`;
         // The text shortens with an ellipsis where the line has no room (.clip).
         const text = el("span", "clip");
@@ -2012,7 +2013,8 @@ export function openConversation(
       } else {
         const model = agent.model?.model ?? agent.record.runner.model;
         const price = model ? snapshotPrice(model, store.prices) : null;
-        const usd = price ? lostCost(state.tokens, true, price) : null;
+        const writes = agent.record.harness === "claude";
+        const usd = price ? lostCost(state.tokens, writes, price) : null;
         const cost = usd === null ? "" : ` ≈ ${fmt.usd(usd)}`;
         const text = el("span", "clip");
         text.append(
@@ -2020,7 +2022,7 @@ export function openConversation(
           el("span", "cache-cost", ` · ${k(state.tokens)}${cost}`),
         );
         segment.replaceChildren(label, text);
-        segment.title = `Prompt cache: ${state.estimated ? "estimated " : ""}cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
+        segment.title = `Prompt cache: ${state.estimated ? "estimated " : ""}cold. The next prompt may ${writes ? "rewrite" : "read"} ${state.tokens.toLocaleString("en-US")} tokens ${writes ? "to the cache" : "as fresh input"}${usd === null ? "" : `, about ${fmt.usd(usd)} more at API prices`}.`;
       }
     }
 

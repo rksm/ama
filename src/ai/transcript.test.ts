@@ -138,6 +138,50 @@ test("codex: item_completed events, without injected context", async () => {
   });
 });
 
+test("codex: a response uses the last known window, never Pi's catalog", async () => {
+  const home = await mkdtemp(join(tmpdir(), "ama-codex-context-"));
+  try {
+    const path = join(home, "sessions", "demo", "rollout-test.jsonl");
+    const codex = agent("codex", "path", path);
+    await Bun.write(
+      join(home, "models-store.json"),
+      JSON.stringify({
+        openai: { models: [{ id: "gpt-6-astra", contextWindow: 999 }] },
+      }),
+    );
+    const record = JSON.stringify({
+      type: "token_usage_record",
+      payload: {
+        model: "openai/gpt-6-astra",
+        usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 },
+      },
+    });
+    const count = (window: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            last_token_usage: { total_tokens: 80 },
+            model_context_window: window,
+          },
+        },
+      });
+    await Bun.write(path, record);
+    expect((await readTranscript(codex, null)).context).toEqual({
+      tokens: 110,
+      window: null,
+    });
+    await Bun.write(path, [count(1000), count(2000), record].join("\n"));
+    expect((await readTranscript(codex, null)).context).toEqual({
+      tokens: 110,
+      window: 2000,
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("codex: an archived session in the older event format", async () => {
   const codex = agent("codex", "id", "33333333-3333-4333-8333-333333333333");
   expect(await readTranscript(codex, machine)).toEqual({

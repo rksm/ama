@@ -72,6 +72,7 @@ test("a model step gives its reply and how full the context is", () => {
       window: null,
       spent: {
         model: "gemini-3.8-flash-low",
+        life: null,
         input: 9306,
         cacheRead: 0,
         cacheWrite: 0,

@@ -138,7 +138,7 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
   // Codex's input tokens hold the cached ones.
   expect(events[7]).toEqual({
     type: "cache",
-    call: { prompt: 13660, read: 8192, life: null },
+    call: { prompt: 13660, read: 8192, life: 1800, estimated: true },
   });
 
   await adapter.stop();
@@ -199,13 +199,13 @@ test("a new thread from /clear reports its first call, though it bills less than
     ].join("\n"),
   );
   try {
-    const { adapter, events, until } = await replay(file);
+    const { adapter, events, until } = await replay(file, { model: "unknown" });
     await adapter.prompt({ text: "Reply with the word one.", images: [] });
     await until((e) => e.type === "turn-end");
     await adapter.clear();
     await adapter.prompt({ text: "Reply with the word one.", images: [] });
     await until((e) => e.type === "turn-end", 2);
-    expect(events.filter((e) => e.type === "cache")).toEqual([
+    expect(events.filter((e) => e.type === "cache")).toStrictEqual([
       { type: "cache", call: { prompt: 13660, read: 8192, life: null } },
       { type: "cache", call: { prompt: 5000, read: 0, life: null } },
     ]);
@@ -834,17 +834,29 @@ test("/compact compacts, and its turn is no turn of the agent", async () => {
   // and the compaction's last update bills nothing.
   await until((e) => e.type === "context", 5);
   expect(events.filter((e) => e.type === "cache")).toEqual([
-    { type: "cache", call: { prompt: 13695, read: 0, life: null } },
-    { type: "cache", call: { prompt: 13795, read: 0, life: null } },
-    { type: "cache", call: { prompt: 13896, read: 13568, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 13695, read: 0, life: 1800, estimated: true },
+    },
+    {
+      type: "cache",
+      call: { prompt: 13795, read: 0, life: 1800, estimated: true },
+    },
+    {
+      type: "cache",
+      call: { prompt: 13896, read: 13568, life: 1800, estimated: true },
+    },
   ]);
   await adapter.stop();
 });
 
 test("a steer goes into the running turn, and an interrupt ends it", async () => {
-  const { adapter, sent, until } = await replay("steer-interrupt");
+  const { adapter, events, sent, until } = await replay("steer-interrupt", {
+    model: "gpt-6.3-astra",
+  });
   await adapter.prompt({ text: "Run `sleep 6`.", images: [] });
   await until((e) => e.type === "call-start");
+  await adapter.set({ model: "gpt-6-luna" });
   await adapter.steer({ text: "Also add the word beta.", images: [] });
   const turn = sent().find((m) => m.method === "turn/start");
   expect(sent().at(-1)).toMatchObject({
@@ -855,12 +867,17 @@ test("a steer goes into the running turn, and an interrupt ends it", async () =>
     },
   });
   await until((e) => e.type === "turn-end");
+  // The running turn's calls cannot warm the next model's cache.
+  expect(events.some((e) => e.type === "cache")).toBe(false);
 
   await adapter.prompt({ text: "Run `sleep 30`.", images: [] });
   await until((e) => e.type === "call-start", 2);
   await adapter.interrupt();
   expect(sent().at(-1).method).toBe("turn/interrupt");
   await until((e) => e.type === "turn-end", 2);
+  expect(await until((e) => e.type === "cache")).toMatchObject({
+    call: { life: 1800, estimated: true },
+  });
   await adapter.stop();
 });
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexItems } from "./codex.ts";
-import { forPage, image } from "./entries.ts";
+import { forPage, image, isShown } from "./entries.ts";
 
 const fixtures = join(import.meta.dir, "fixtures", "codex");
 
@@ -48,6 +48,7 @@ test("a turn context names the model and effort of the turn's calls, for the sta
       kind: "model",
       model: "gpt-5.6",
       effort: "low",
+      life: null,
       time: "2026-11-01T10:00:05.000Z",
     },
   ]);
@@ -325,7 +326,9 @@ test("paginated: a script and its output are calls that the items repeat, so tha
   // The call that a SIGKILL cut off: the rollout has its script and no
   // output, and no item. Recorded lines at the kill, without instructions.
   const rollout = lines("cut-off.jsonl");
-  const shown = rollout.flatMap((line, i) => codexItems(line, rollout[i - 1]));
+  const shown = rollout
+    .flatMap((line, i) => codexItems(line, rollout[i - 1]))
+    .filter(isShown);
   expect(shown.map((item) => item.kind)).toEqual(["prompt", "call"]);
   expect(shown[1]).toMatchObject({
     id: "call_5b568ed09b9c44cb9eef13932429df2b",
@@ -539,6 +542,52 @@ test("legacy: an MCP tool by its server, and arguments that do not parse as text
       input: "{not json",
     },
   ]);
+});
+
+test("the response and its later count share one call ID and split the same input", () => {
+  const spent = {
+    id: "total 1240",
+    input: 100,
+    cacheRead: 800,
+    cacheWrite: 300,
+    output: 40,
+  };
+  expect(items(paginated, "usage")).toEqual([
+    {
+      kind: "usage",
+      tokens: 1240,
+      window: null,
+      model: "gpt-5.6",
+      spent: { ...spent, model: "gpt-5.6", life: null },
+      time: "2026-11-01T10:00:12.000Z",
+    },
+  ]);
+  expect(items(paginated, "count")).toEqual([
+    {
+      kind: "usage",
+      tokens: 1240,
+      window: 258_400,
+      model: null,
+      spent,
+      time: "2026-11-01T10:00:15.000Z",
+    },
+  ]);
+});
+
+test("without a thread total, only billed responses count, by response ID", () => {
+  const record = (usage: object) =>
+    codexItems(
+      {
+        type: "token_usage_record",
+        payload: { response_id: "r1", usage },
+      },
+      undefined,
+    );
+  expect(record({ output_tokens: 10, total_tokens: 10 })).toMatchObject([
+    { model: null, spent: { id: "resp r1", output: 10 } },
+  ]);
+  expect(record({ total_tokens: 10 })).toEqual([]);
+  expect(record({ input_tokens: 10, total_tokens: 0 })).toEqual([]);
 });
 
 test("a token count: the last call's tokens in the model's window, and none before the first call", () => {

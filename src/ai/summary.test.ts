@@ -293,6 +293,24 @@ test("runCodexCounted returns the call's tokens, without the cached ones in inpu
   expect(codexTokens('{"type":"thread.started"}\nnot json\n')).toBeNull();
 });
 
+test("Codex summaries count cache reads and writes once across turns", () => {
+  const event = JSON.stringify({
+    type: "turn.completed",
+    usage: {
+      input_tokens: 1000,
+      cached_input_tokens: 600,
+      cache_write_input_tokens: 350,
+      output_tokens: 5,
+    },
+  });
+  expect(codexTokens([event, event].join("\n"))).toEqual({
+    input: 100,
+    cacheRead: 1200,
+    cacheWrite: 700,
+    output: 10,
+  });
+});
+
 test("the prompt carries the first prompt", () => {
   const agent = { harness: "claude", id: "w1:p1", status: "idle" };
   const input = {

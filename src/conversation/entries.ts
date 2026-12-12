@@ -167,11 +167,15 @@ export type Item = { time: string | null } & (
    */
   | { kind: "spend"; spent: Spent }
   /**
-   * The model and effort of the model calls that follow, where the harness
-   * names them in a line of their own, as Codex does for each turn. The
-   * stats read it (stats.ts). The page shows no such entry.
+   * The model, effort and cache lifetime of the calls that follow, as Codex
+   * names them at the start of each turn. `life` works as in Spent.
    */
-  | { kind: "model"; model: string; effort: string | null }
+  | {
+      kind: "model";
+      model: string;
+      effort: string | null;
+      life?: number | null;
+    }
 );
 
 /**
@@ -180,9 +184,6 @@ export type Item = { time: string | null } & (
  * tokens that it wrote. `id` names the call where several lines repeat its
  * counts, as Claude's lines of one message do: the last one counts. `cost`
  * is the harness's own price of the call in dollars, which only Pi records.
- * `life` is how long the cache lives, in seconds, as Claude's writes asked for
- * it (claudeLife in cache.ts) or from an Antigravity model family's empirical
- * ceiling (antigravityLife in cache.ts).
  */
 export type Spent = {
   id?: string;
@@ -193,7 +194,12 @@ export type Spent = {
   cacheWrite: number;
   output: number;
   cost?: number;
-  life?: number;
+  /**
+   * Cache lifetime in seconds, reported by Claude (`claudeLife`) or estimated
+   * for the model (`antigravityLife`, `codexLife`). An omitted value inherits
+   * the last lifetime. An explicit null resets it to unknown.
+   */
+  life?: number | null;
 };
 
 /**

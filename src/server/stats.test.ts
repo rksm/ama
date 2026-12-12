@@ -364,6 +364,7 @@ test("a closed scan from before SCAN_VERSION rescans once and then stays cached"
   const stats = new Stats(
     {
       "local|pi|/p.jsonl": {
+        version: 5,
         reached: 100,
         fold: { turns: [], last: null, named: null },
         closedAt: 10,

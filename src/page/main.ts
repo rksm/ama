@@ -47,6 +47,7 @@ import {
   buildView,
   cacheClock,
   cacheLeft,
+  cacheLeftText,
   cacheState,
   canMarkUnread,
   closedAddress,
@@ -1041,12 +1042,12 @@ export function openOverview(
       );
       if (state.kind === "share") return "";
       if (state.kind === "cold")
-        return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
+        return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt may pay for ${state.tokens.toLocaleString("en-US")} uncached tokens">cold · ${Math.round(state.tokens / 1000)}k</span>`;
       const tilde = state.estimated ? "~" : "";
       const hint = canKeepWarm(row.agent.record.harness)
         ? ". Click or press W to keep warm"
         : "";
-      return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</button>`;
+      return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${cacheLeftText(state.until - now)}</button>`;
     }
 
     /**

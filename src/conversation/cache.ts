@@ -14,9 +14,8 @@ export type Call = {
   /** The tokens read from the cache. */
   read: number;
   /**
-   * How long the cache lives, in seconds, as the call's writes asked for
-   * it, or null when unknown. A conversation keeps the last life that one of
-   * its calls named, so for the call before, pass that life (see `miss`).
+   * Cache lifetime in seconds at the time of this call, as reported by the
+   * provider or estimated from the model's cache hits, or null if unknown.
    */
   life: number | null;
 };
@@ -114,7 +113,52 @@ export function antigravityLife(
 ): number | null {
   if (!model) return null;
   const base = model.replace(/-(?:low|medium|high|xhigh|max)$/, "");
-  return ANTIGRAVITY_CACHE_LIFE[base] ?? null;
+  return Object.hasOwn(ANTIGRAVITY_CACHE_LIFE, base)
+    ? (ANTIGRAVITY_CACHE_LIFE[base] ?? null)
+    : null;
+}
+
+/**
+ * Empirical prompt-cache lifetimes in seconds for Codex models on ChatGPT
+ * OAuth (`chatgpt.com/backend-api/codex/responses`). The OAuth backend reports
+ * `prompt_cache_retention: "24h"` as an upper bound and zeroes out
+ * `cache_write_tokens_details`, while real caches decay over 30m–3h depending
+ * on model family.
+ *
+ * Re-measure from local rollouts and print an updated table with:
+ *   just codex-cache-life
+ */
+export const CODEX_CACHE_LIFE: Readonly<Record<string, number>> = {
+  // 2026-12-12 on storm (4,183 sessions):
+  // gpt-6-astra (n=1,797): 84–96% hit up to 2h, 67% 2–3h, 33% 3–4h, 2% 4h+.
+  "gpt-6-astra": 7200,
+  // gpt-6.2-astra (n=341): 85–100% up to 1h, 75% 1–3h, 0% 4h+.
+  "gpt-6.2-astra": 7200,
+  // gpt-6.3-astra (n=34 so far): 100% up to 30m; same Astra family + 24h OAuth retention.
+  "gpt-6.3-astra": 7200,
+  // gpt-6-sol (n=58): 80–100% up to 1h, 50% 60–90m.
+  "gpt-6-sol": 3600,
+  // gpt-6.1-sol (n=415): 93–100% up to 1h, 50% 60–90m, 0% 4h+.
+  "gpt-6.1-sol": 3600,
+  // gpt-6.2-sol (n=109): 100% up to 15m and 30–60m, 0% 3h+.
+  "gpt-6.2-sol": 3600,
+  // gpt-6-luna (n=22): 100% up to 30m, 0/7 past 30m.
+  "gpt-6-luna": 1800,
+  // gpt-5.6-sol (n=2,698): 84–97% up to 30m, 50% 30–60m, 24% 60–90m, 0% 2h+.
+  "gpt-5.6-sol": 1800,
+};
+
+/**
+ * Empirical prompt-cache lifetime in seconds for a Codex model ID (with or
+ * without an `openai/` prefix or `-fast` suffix), or null when that model has
+ * no clear measured ceiling.
+ */
+export function codexLife(model: string | null | undefined): number | null {
+  if (!model) return null;
+  const base = model.replace(/^openai\//, "").replace(/-fast$/, "");
+  return Object.hasOwn(CODEX_CACHE_LIFE, base)
+    ? (CODEX_CACHE_LIFE[base] ?? null)
+    : null;
 }
 
 /**

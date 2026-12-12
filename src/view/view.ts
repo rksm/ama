@@ -1044,7 +1044,7 @@ export function contextTitle({ tokens, window }: ContextUse): string {
  * model call (the record's `cache`). While the agent works, or when the
  * cache's life is unknown: the share of that call that came from the
  * cache. Otherwise whether the cache still holds: warm until when, and
- * `soon` under 10 minutes left, or cold, so that the next call writes the
+ * `soon` under 10 minutes left, or cold, when the next call may pay for the
  * last call's whole prompt again.
  */
 export type CacheState =
@@ -1052,12 +1052,21 @@ export type CacheState =
   | { kind: "warm"; until: number; soon: boolean; estimated?: true }
   | { kind: "cold"; tokens: number; estimated?: true };
 
-/** The clock time when a cache expires, such as "00:30": it lives an hour at most, so the time names no day, also past midnight. */
+/** The clock time when a cache expires, such as "00:30": it lives a few hours at most, so the time names no day, also past midnight. */
 export function cacheClock(ms: number): string {
   return new Date(ms).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** Time left on a warm cache, rounded up to the next minute. */
+export function cacheLeftText(ms: number): string {
+  const mins = Math.ceil(ms / 60_000);
+  if (mins <= 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
 export function cacheState(

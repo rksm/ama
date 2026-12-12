@@ -9,7 +9,7 @@ import {
   type SavedHistory,
   summary,
 } from "./quota-history.ts";
-import type { Spend } from "./quota-seed.ts";
+import { SEED_VERSION, type Spend } from "./quota-seed.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -222,9 +222,9 @@ describe("the quota's history", () => {
     const history = new QuotaHistory(
       {
         last: {},
-        // The first seed's estimates, before the measured samples.
+        // The previous seed's estimates, before the measured samples.
         estimated: { "claude 7d": measured },
-        seed: 1,
+        seed: 2,
         ends: {},
         samples: {
           "claude 7d": [
@@ -259,7 +259,7 @@ describe("the quota's history", () => {
       [now, 0.24, null],
     ]);
     expect(estimated).toEqual({ "claude 7d": 0 });
-    expect(seed).toBe(2);
+    expect(seed).toBe(SEED_VERSION);
   });
 
   test("seeds no window whose history holds a week", async () => {
@@ -329,7 +329,7 @@ describe("the quota's history", () => {
       {
         last: {},
         estimated: {},
-        seed: 2,
+        seed: SEED_VERSION,
         ends: {},
         samples: { "claude 7d": [[now - 8 * DAY, 0.1, null]] },
       },

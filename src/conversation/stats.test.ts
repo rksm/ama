@@ -169,6 +169,51 @@ test("Codex names the model in a line of its own, before the calls", () => {
   });
 });
 
+test("Codex bills one response under its own model when its count repeats after a new turn context", () => {
+  const usage = {
+    input_tokens: 100,
+    cached_input_tokens: 60,
+    cache_write_input_tokens: 30,
+    output_tokens: 7,
+    total_tokens: 107,
+  };
+  const total = { total_tokens: 107 };
+  const record = {
+    timestamp: at(1),
+    type: "token_usage_record",
+    payload: { model: "gpt-6-astra", usage, thread_token_usage: total },
+  };
+  const count = {
+    timestamp: at(2),
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: { last_token_usage: usage, total_token_usage: total },
+    },
+  };
+  const fold = emptyFold();
+  const expected = {
+    model: "gpt-6-astra",
+    effort: null,
+    input: 10,
+    cacheRead: 60,
+    cacheWrite: 30,
+    output: 7,
+  };
+  foldTurns(fold, byLine(parseLines(JSON.stringify(record), "codex")), true);
+  expect(fold.turns).toMatchObject([expected]);
+  const context = JSON.stringify({
+    type: "turn_context",
+    payload: { model: "gpt-6-luna", effort: "high" },
+  });
+  const repeated = JSON.stringify(count);
+  foldTurns(
+    fold,
+    byLine(parseLines([context, repeated, repeated].join("\n"), "codex")),
+  );
+  expect(fold.turns).toMatchObject([expected]);
+});
+
 test("a merge of turns counts nowhere, and a merge as a prompt is a turn", () => {
   const source = {
     agent: "b",

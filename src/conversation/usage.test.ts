@@ -43,6 +43,86 @@ function claudeLine(id: string, time: string, output: number, text = "") {
 }
 
 describe("the model calls of a machine's transcripts", () => {
+  test("Codex counts a response once by thread total or response ID", async () => {
+    const home = await mkdtemp(join(tmpdir(), "usage-codex-"));
+    try {
+      const timestamp = "2026-11-28T20:47:45.216Z";
+      const usage = {
+        input_tokens: 1200,
+        cached_input_tokens: 800,
+        cache_write_input_tokens: 300,
+        cache_write_tokens_details: {
+          ttl_30m_tokens: 100,
+          ttl_12h_tokens: 200,
+          extra: { note: 'a "} and a backslash \\' },
+        },
+        output_tokens: 40,
+        total_tokens: 1240,
+      };
+      const total = { ...usage, total_tokens: 9000 };
+      const record = {
+        timestamp,
+        type: "token_usage_record",
+        payload: {
+          model: "gpt-6-astra",
+          response_id: "r1",
+          usage,
+          thread_token_usage: total,
+        },
+      };
+      const count = {
+        timestamp: "2026-11-28T20:47:46.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: usage, total_token_usage: total },
+        },
+      };
+      const next = {
+        ...record,
+        payload: { model: "gpt-6-luna", response_id: 'r"2', usage },
+      };
+      const lines = [
+        record,
+        { type: "turn_context", payload: { model: "gpt-6-astra" } },
+        count,
+        count,
+        // A compaction reports a smaller context without billing a call.
+        {
+          ...count,
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { total_tokens: 500 } },
+          },
+        },
+        next,
+        next,
+      ];
+      await Bun.write(
+        join(home, "sessions", "rollout-test.jsonl"),
+        lines.map((line) => JSON.stringify(line)).join("\n"),
+      );
+      const calls = await readCalls(null, 35, undefined, {
+        claude: [shellQuote(home)],
+        codex: [shellQuote(home)],
+      });
+      const call = {
+        harness: "codex" as const,
+        at: Date.parse(timestamp),
+        input: 100,
+        cacheRead: 800,
+        cacheWrite: 300,
+        output: 40,
+      };
+      expect(calls).toEqual([
+        { ...call, model: "gpt-6-astra" },
+        { ...call, model: "gpt-6-luna" },
+      ]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("cut Claude Code's to a call per message, and read Codex's with its model", async () => {
     const home = await mkdtemp(join(tmpdir(), "usage-"));
     try {
@@ -87,7 +167,11 @@ describe("the model calls of a machine's transcripts", () => {
       const usage = {
         input_tokens: 22_239,
         cached_input_tokens: 20_000,
-        cache_write_input_tokens: 0,
+        cache_write_input_tokens: 2000,
+        cache_write_tokens_details: {
+          ttl_30m_tokens: 500,
+          ttl_12h_tokens: 1500,
+        },
         output_tokens: 244,
         reasoning_output_tokens: 0,
         total_tokens: 22_483,
@@ -104,7 +188,7 @@ describe("the model calls of a machine's transcripts", () => {
           {
             timestamp: "2026-11-28T20:47:45.216Z",
             ordinal: 22,
-            type: "event_msg",
+            // The nested type comes before the outer one.
             payload: {
               type: "token_count",
               info: {
@@ -115,6 +199,7 @@ describe("the model calls of a machine's transcripts", () => {
               // The script cuts these off before the line leaves the machine.
               rate_limits: { limit_id: "codex", primary: null },
             },
+            type: "event_msg",
           },
         ]
           .map((line) => JSON.stringify(line))
@@ -176,9 +261,9 @@ describe("the model calls of a machine's transcripts", () => {
               harness: "codex",
               at: Date.parse(time),
               model: "gpt-6.2-sol",
-              input: 2239,
+              input: 239,
               cacheRead: 20_000,
-              cacheWrite: 0,
+              cacheWrite: 2000,
               output: 244,
             }),
           ),

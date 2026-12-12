@@ -9,6 +9,7 @@ import {
   agentAge,
   buildView,
   cacheClock,
+  cacheLeftText,
   cacheState,
   contextLabel,
   contextTitle,
@@ -668,6 +669,15 @@ test("a cache's expiry names the clock alone, also past midnight", () => {
   const night = new Date();
   night.setHours(23, 50, 0, 0);
   expect(cacheClock(night.getTime() + 40 * 60_000)).toBe("00:30");
+});
+
+test("cache countdowns keep 60m and show hours above it", () => {
+  const min = 60_000;
+  expect(cacheLeftText(1)).toBe("1m");
+  expect(cacheLeftText(60 * min)).toBe("60m");
+  expect(cacheLeftText(60 * min + 1)).toBe("1h 1m");
+  expect(cacheLeftText(118 * min)).toBe("1h 58m");
+  expect(cacheLeftText(120 * min)).toBe("2h");
 });
 
 test("the cache's state: the share while working or without a life, else warm or cold", () => {

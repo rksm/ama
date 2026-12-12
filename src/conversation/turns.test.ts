@@ -41,8 +41,10 @@ test("a turn runs from a prompt to the next, and absorbed prompts and steers go 
     prompt(60, "two"),
   ] as Entry[];
   const { turns } = foldTurns(entries, [
+    { at: 19, tokens: 100, window: null },
     { at: 20, tokens: 100, window: 1000 },
-    { at: 50, tokens: 300, window: 1000 },
+    // The next response has arrived before its token_count.
+    { at: 50, tokens: 300, window: null },
   ]);
   expect(
     turns.map((t) => [t.prompt.text, t.replies.length, t.context]),

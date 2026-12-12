@@ -23,6 +23,7 @@
 // ContextCompaction item or a context_compacted event. Only the compacted
 // line makes a divider, as it holds the message.
 
+import { codexLife } from "./cache.ts";
 import {
   type Entry,
   type Image,
@@ -37,7 +38,7 @@ import { markerDivider } from "./marker.ts";
  * user_message or agent_message event, or a UserMessage, AgentMessage, or
  * Plan item. Tool output fills most of a long rollout, so a read that needs
  * only the messages keeps the lines that hold one of these, and the
- * token_count events, which say how full the context is.
+ * usage records and counts, which say how full the context is.
  */
 export const MESSAGE_LINES = [
   '"type":"user_message"',
@@ -45,6 +46,7 @@ export const MESSAGE_LINES = [
   '"type":"UserMessage"',
   '"type":"AgentMessage"',
   '"type":"Plan"',
+  '"type":"token_usage_record"',
   '"type":"token_count"',
   '"turn_id":"auto-compact-', // the prompts and replies of a merge
 ];
@@ -54,6 +56,15 @@ type Line = {
   ordinal?: number;
   type?: string;
   payload?: Payload;
+};
+
+type TokenUsage = {
+  total_tokens?: number;
+  /** Includes both cache reads and cache writes. */
+  input_tokens?: number;
+  cached_input_tokens?: number;
+  cache_write_input_tokens?: number;
+  output_tokens?: number;
 };
 
 /** The payload fields that the parser reads, of all line types. */
@@ -69,22 +80,19 @@ type Payload = {
   /** An agent_reasoning event's text. */
   text?: string;
   num_turns?: number;
+  /** A token_usage_record names the response and its own and the thread's counts. */
+  response_id?: string;
+  usage?: TokenUsage;
+  thread_token_usage?: { total_tokens?: number };
   /** A token_count event's counts. Null before the first model call. */
   info?: {
     /** The thread's counts so far: a line that repeats a call's count repeats them. */
     total_token_usage?: { total_tokens?: number };
-    last_token_usage?: {
-      total_tokens?: number;
-      /** With the cached ones. */
-      input_tokens?: number;
-      cached_input_tokens?: number;
-      cache_write_input_tokens?: number;
-      output_tokens?: number;
-    };
+    last_token_usage?: TokenUsage;
     model_context_window?: number | null;
   } | null;
   item?: TurnItem;
-  /** A turn_context line's model and reasoning effort. */
+  /** The model of a response or turn, and the turn's reasoning effort. */
   model?: string;
   effort?: string;
   // Response items:
@@ -182,11 +190,19 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
   if (type === "event_msg") {
     return eventItems(p, previous as Line | undefined, time);
   }
-  // Codex names a turn's model and effort only here, for the stats.
+  if (type === "token_usage_record") return usageItems(p, time);
+  // Some rollouts name the model only at the start of a turn.
   if (type === "turn_context") {
-    return p.model
-      ? [{ kind: "model", model: p.model, effort: p.effort ?? null, time }]
-      : [];
+    if (!p.model) return [];
+    return [
+      {
+        kind: "model",
+        model: p.model,
+        effort: p.effort ?? null,
+        life: codexLife(p.model),
+        time,
+      },
+    ];
   }
   if (type !== "response_item") return [];
   // A message from another agent, such as a subagent's report. No other line
@@ -312,39 +328,9 @@ function eventItems(
       return p.text ? [{ kind: "thinking", text: p.text, time }] : [];
     case "turn_aborted":
       return [{ kind: "divider", label: "Interrupted", text: "", time }];
+    case "token_count":
+      return usageItems(p, time);
     // The turns before it stay in the file, though Codex dropped them.
-    // Codex writes one after each model call.
-    case "token_count": {
-      const last = p.info?.last_token_usage;
-      const tokens = last?.total_tokens ?? 0;
-      const window = p.info?.model_context_window ?? null;
-      const cacheRead = last?.cached_input_tokens ?? 0;
-      // Codex at times writes a call's count again, with the thread's same
-      // total: the total names the call (Spent.id), so it counts once.
-      const total = p.info?.total_token_usage?.total_tokens;
-      const spent = {
-        ...(total !== undefined && { id: `total ${total}` }),
-        input: Math.max(0, (last?.input_tokens ?? 0) - cacheRead),
-        cacheRead,
-        cacheWrite: last?.cache_write_input_tokens ?? 0,
-        output: last?.output_tokens ?? 0,
-      };
-      // After a compaction, Codex writes the context's new size with no
-      // tokens billed and the thread's total unchanged: no model call.
-      const billed = (last?.input_tokens ?? 0) + spent.output > 0;
-      return tokens > 0
-        ? [
-            {
-              kind: "usage",
-              tokens,
-              window,
-              model: null,
-              ...(billed && { spent }),
-              time,
-            },
-          ]
-        : [];
-    }
     case "thread_rolled_back": {
       const n = p.num_turns ?? 1;
       const turns = n === 1 ? "1 turn" : `${n} turns`;
@@ -352,6 +338,43 @@ function eventItems(
     }
   }
   return [];
+}
+
+/**
+ * A response's token_usage_record and the token_count events that repeat
+ * it share a thread total. Use that as the call ID so it counts once.
+ */
+function usageItems(p: Payload, time: Time): Item[] {
+  const u = p.usage ?? p.info?.last_token_usage;
+  const tokens = u?.total_tokens ?? 0;
+  if (!u || tokens <= 0) return [];
+  const window = p.info?.model_context_window ?? null;
+  const model = p.model || null;
+  const billed = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) > 0;
+  // After compaction a token_count updates the context size without a call.
+  if (!billed) {
+    return p.usage ? [] : [{ kind: "usage", tokens, window, model, time }];
+  }
+  const total =
+    p.thread_token_usage?.total_tokens ??
+    p.info?.total_token_usage?.total_tokens;
+  const id =
+    total !== undefined
+      ? `total ${total}`
+      : p.response_id
+        ? `resp ${p.response_id}`
+        : undefined;
+  const cacheRead = u.cached_input_tokens ?? 0;
+  const cacheWrite = u.cache_write_input_tokens ?? 0;
+  const spent = {
+    ...(id && { id }),
+    ...(model !== null && { model, life: codexLife(model) }),
+    input: Math.max(0, (u.input_tokens ?? 0) - cacheRead - cacheWrite),
+    cacheRead,
+    cacheWrite,
+    output: u.output_tokens ?? 0,
+  };
+  return [{ kind: "usage", tokens, window, model, spent, time }];
 }
 
 function turnItems(

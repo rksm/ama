@@ -39,7 +39,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
-import { antigravityLife } from "../src/conversation/cache.ts";
+import { antigravityLife, codexLife } from "../src/conversation/cache.ts";
 import { chainPage } from "../src/conversation/chain.ts";
 import { markMerged } from "../src/conversation/entries.ts";
 import { newestPage } from "../src/conversation/read.ts";
@@ -549,6 +549,12 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     );
     let now = await settle(id);
     expect(now.activity).toBe("idle");
+    if (harness === "codex") {
+      expect(now.cache?.prompt).toBeGreaterThan(0);
+      expect(now.cache?.read).toBeGreaterThanOrEqual(0);
+      expect(now.cache?.life).toBe(codexLife(now.model));
+      expect(now.cache?.estimated).toBe(true);
+    }
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
     const { excerpt } = await readTranscript(agentOf(now), null);
     expect(excerpt).toContain("Reply with exactly one word: pong");
