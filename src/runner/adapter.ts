@@ -292,6 +292,8 @@ export interface Adapter {
    * changes no files. It runs also during a turn and while a request waits.
    */
   side(question: string, history: SideExchange[]): Promise<string>;
+  /** Refreshes the idle thread's cache and reports the sample's token usage, if available. */
+  warmCache?(prompt: string): Promise<{ prompt: number; read: number } | null>;
   /**
    * Appends a merge's turns to the end of the conversation's history,
    * between its two markers. The runner calls it only while no turn runs.

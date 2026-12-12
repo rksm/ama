@@ -896,11 +896,9 @@ export const FORK = {
 } as const;
 
 /**
- * Keeps a Claude Code agent's warm prompt cache alive via lightweight `/btw`
- * pings until a chosen duration or clock time (keep-warm-dialog.ts). On other
- * harnesses it warns that keep-warm is not supported. The overview and the
- * conversation page bind it in the list and in the panel, where only C-c W
- * runs it.
+ * Keeps a Claude Code or Codex Astra agent's prompt cache warm until a
+ * chosen deadline (keep-warm-dialog.ts). The overview and the conversation
+ * page bind it in the list and in the panel, where only C-c W runs it.
  */
 export const KEEP_WARM = {
   name: "keep-warm",

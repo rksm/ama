@@ -1986,7 +1986,12 @@ export function openConversation(
             el("span", "tokens", ` ${keepUntil}`),
             el("span", "muted", ` (${keepLeft})`),
           );
-          const nextPing = nextKeepWarmPingAt(cache, keepWarm, now);
+          const nextPing = nextKeepWarmPingAt(
+            cache,
+            keepWarm,
+            now,
+            agent.record.harness,
+          );
           const nextNote = nextPing
             ? `; next refresh around ${cacheClock(nextPing)}`
             : "; current cache covers deadline";
@@ -2002,11 +2007,14 @@ export function openConversation(
             el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
             el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
           );
-          const hint = canKeepWarm(agent.record.harness)
+          const hint = canKeepWarm(
+            agent.record.harness,
+            agent.model?.model ?? agent.record.runner.model,
+          )
             ? " Click or press W to keep warm."
             : "";
           segment.title = state.estimated
-            ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.`
+            ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.${hint}`
             : `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.${hint}`;
         }
         segment.replaceChildren(label, text);

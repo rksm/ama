@@ -66,9 +66,9 @@ import { agentId } from "../shared/ids.ts";
 import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
 import {
-  canKeepWarm,
-  MAX_KEEP_WARM_MS,
-  UNSUPPORTED_KEEP_WARM,
+  clampKeepWarmUntil,
+  keepWarmLimitError,
+  keepWarmUnsupportedReason,
 } from "../view/keep-warm.ts";
 import {
   type MergeAnswer,
@@ -961,9 +961,12 @@ export async function runnerRoute(
     case "keep-warm": {
       const until = body?.until;
       if (until === null) return call({ type: "keep-warm", until: null });
-      if (!canKeepWarm(found.agent.record.harness)) {
-        return errorResponse(400, UNSUPPORTED_KEEP_WARM);
-      }
+      const { harness, runner } = found.agent.record;
+      const reason = keepWarmUnsupportedReason(
+        harness,
+        found.agent.model?.model ?? runner.model,
+      );
+      if (reason) return errorResponse(400, reason);
       if (
         typeof until !== "number" ||
         !Number.isFinite(until) ||
@@ -975,13 +978,11 @@ export async function runnerRoute(
       if (until <= now) {
         return errorResponse(400, "keep-warm deadline has passed");
       }
-      if (until - now > MAX_KEEP_WARM_MS) {
-        return errorResponse(
-          400,
-          "keep-warm can be set for at most 24 hours at once",
-        );
+      const clamped = clampKeepWarmUntil(until, now, harness);
+      if (clamped === null) {
+        return errorResponse(400, keepWarmLimitError(harness));
       }
-      return call({ type: "keep-warm", until });
+      return call({ type: "keep-warm", until: clamped });
     }
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);

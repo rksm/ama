@@ -1,7 +1,7 @@
 // The runner's code runs here in the test process, with its own state and
 // runtime folders, stand-ins for direnv and systemctl, and no systemd unit.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   chmod,
@@ -24,6 +24,7 @@ import {
 } from "../conversation/marker.ts";
 import { nextReply, type Streamed } from "../page/streamed.ts";
 import { FAKE_HARNESS } from "./fake.ts";
+import { notify, rpc } from "./fixtures/codex.ts";
 import {
   claudeTranscript,
   claudeFake as fakeProfile,
@@ -513,9 +514,10 @@ function codexReplay(...recordings: string[]): Partial<StartParams> {
       command: process.execPath,
       args: [
         new URL("codex-replay.ts", import.meta.url).pathname,
-        ...recordings.map(
-          (name) =>
-            new URL(`fixtures/codex/${name}.jsonl`, import.meta.url).pathname,
+        ...recordings.map((name) =>
+          name.startsWith("/")
+            ? name
+            : new URL(`fixtures/codex/${name}.jsonl`, import.meta.url).pathname,
         ),
       ],
       env: {},
@@ -2965,3 +2967,185 @@ test("keep-warm refreshes a warm cache via side questions, stops at deadline or 
   expect(afterSwitch?.cache).toBeUndefined();
   expect(afterSwitch?.keepWarm).toBeUndefined();
 });
+
+for (const [usage, expected] of [
+  ["120030:119900", 119_900],
+  ["120030:120020", 120_000],
+  ["120000:0", "cache missed on refresh (0% cached)"],
+  ["90000:90000", "sample prompt shrank (90k vs 120k tokens)"],
+  ["null", "the refresh returned no token usage"],
+] as const) {
+  test(`keep-warm verifies sample usage ${usage} before advancing the cache`, async () => {
+    const { agent } = await idleAgent({
+      profile: {
+        name: "fake",
+        command: process.execPath,
+        args: [FAKE_HARNESS, "--cache-life", "1", "--warm-cache", usage],
+        env: {},
+      },
+    });
+    await call(agent, { type: "prompt", text: "hi" });
+    const before = await until(
+      agent,
+      (r) => r.turns === 1 && r.activity === "idle",
+    );
+    expect(
+      await call(agent, { type: "keep-warm", until: Date.now() + 60_000 }),
+    ).toMatchObject({ ok: true, keepWarm: { pings: 0 } });
+    const after = await until(
+      agent,
+      (r) => r.keepWarm?.pings === 1 || r.notes.length > before.notes.length,
+    );
+    expect(after.turns).toBe(before.turns);
+    if (typeof expected === "string") {
+      expect(after.keepWarm).toBeUndefined();
+      expect(after.notes.at(-1)?.text).toBe(
+        `Keep cache warm stopped: ${expected}`,
+      );
+      expect(after.cache).toEqual(before.cache);
+    } else {
+      expect(after.keepWarm?.pings).toBe(1);
+      expect(after.cache?.at).toBeGreaterThan(before.cache?.at ?? 0);
+      expect(after.cache).toMatchObject({ prompt: 120_000, read: expected });
+    }
+  });
+}
+
+test("Codex enforces the Astra cap and clears its cache on reset to Luna", async () => {
+  const { agent } = await idleAgent(codexReplay("new-thread"));
+  const warm = (until: number) => call(agent, { type: "keep-warm", until });
+  const hour = 3_600_000;
+  expect(await warm(Date.now() + hour)).toMatchObject({
+    ok: false,
+    error: "unsupported",
+  });
+  await call(agent, { type: "set", model: "gpt-6.3-astra" });
+  await call(agent, { type: "prompt", text: "hi" });
+  const before = await until(agent, (r) => r.turns === 1);
+  expect(await warm(Date.now() + 4 * hour + 120_000)).toMatchObject({
+    ok: false,
+    error: "bad_request",
+  });
+  const cap = Date.now() + 4 * hour;
+  expect(await warm(cap + 30_000)).toMatchObject({ ok: true });
+  const deadline = (await call(agent, { type: "get" })).record?.keepWarm?.until;
+  expect(deadline).toBeGreaterThanOrEqual(cap);
+  expect(deadline).toBeLessThanOrEqual(Date.now() + 4 * hour);
+  await call(agent, { type: "set", model: null });
+  const reset = (await call(agent, { type: "get" })).record;
+  expect(reset?.model).toBe("gpt-6-luna");
+  expect(reset?.cache).toBeUndefined();
+  expect(reset?.keepWarm).toBeUndefined();
+  expect(before.cache?.life).toBe(7200);
+});
+
+function codexTurn(id: string, inputTokens: number, cachedInputTokens: number) {
+  const turn = { id, status: "inProgress" };
+  const last = { inputTokens, cachedInputTokens };
+  return [
+    ...rpc("turn/start", { turn }),
+    notify("turn/started", { turn }),
+    notify("thread/tokenUsage/updated", {
+      turnId: id,
+      tokenUsage: { total: last, last },
+    }),
+    notify("turn/completed", { turn: { id, status: "completed" } }),
+  ];
+}
+
+for (const change of ["restart", "turn", "extend", "small prompt"] as const) {
+  test(`keep-warm handles a pending Codex sample: ${change}`, async () => {
+    const file = join(root, "sample.jsonl");
+    const small = change === "small prompt";
+    const model = "gpt-6.3-astra";
+    await writeFile(
+      file,
+      [
+        ...rpc("initialize", {}),
+        JSON.stringify({ dir: "in", msg: { method: "initialized" } }),
+        ...rpc("thread/start", {
+          thread: { id: "thread" },
+          model,
+          reasoningEffort: "low",
+        }),
+        ...codexTurn("first", small ? 900 : 13_660, 0),
+        ...rpc("thread/turns/list", {
+          data: [{ id: "first", status: "completed" }],
+        }),
+        ...(change === "turn" ? codexTurn("next", 25_000, 13_600) : []),
+        ...rpc("thread/sample", {
+          inputTokens: small ? 900 : 14_000,
+          cachedInputTokens: small || change === "restart" ? 0 : 13_650,
+        }),
+      ].join("\n"),
+    );
+    const agent = await newAgent(codexReplay(file));
+    // Hold the sample until the competing change has reached the runner.
+    const pending = Promise.withResolvers<() => void>();
+    const link = holderHere().link();
+    const spawn = link.spawn;
+    link.spawn = (spec) => {
+      const child = spawn(spec);
+      const write = child.write;
+      child.write = (line) => {
+        if (JSON.parse(line).method === "thread/sample")
+          pending.resolve(() => write(line));
+        else write(line);
+      };
+      return child;
+    };
+    runners.push(await startRunner(agent.id, agent.session, agent.env, link));
+    await until(agent, (r) => r.activity === "idle");
+    await call(agent, { type: "prompt", text: "hi" });
+    const before = await until(agent, (r) => r.turns === 1);
+    const warm = (until: number | null) =>
+      call(agent, { type: "keep-warm", until });
+    try {
+      setSystemTime(Date.now() + 51 * 60_000);
+      let deadline = Date.now() + 2 * 3_600_000;
+      expect(await warm(deadline)).toMatchObject({ ok: true });
+      const release = await pending.promise;
+      let cache = before.cache;
+      if (change === "restart") {
+        expect(await warm(null)).toMatchObject({ ok: true });
+        // The new deadline is covered, so only the stale sample can finish.
+        deadline = Date.now() + 60_000;
+        expect(await warm(deadline)).toMatchObject({ ok: true });
+      } else if (change === "turn") {
+        await call(agent, { type: "prompt", text: "next" });
+        cache = (await until(agent, (r) => r.turns === 2)).cache;
+        expect(cache?.prompt).toBe(25_000);
+      } else if (change === "extend") {
+        await call(agent, { type: "set", model: null });
+        expect((await call(agent, { type: "get" })).record).toMatchObject({
+          model,
+          cache,
+          keepWarm: { until: deadline, pings: 0 },
+        });
+        deadline += 3_600_000;
+        expect(await warm(deadline)).toMatchObject({ ok: true });
+      }
+      release();
+      // A round trip on the same connection puts the sample response behind us.
+      expect(await call(agent, { type: "mcp-status" })).toMatchObject({
+        ok: true,
+      });
+      const after = (await call(agent, { type: "get" })).record;
+      if (small) {
+        expect(after?.keepWarm).toBeUndefined();
+        expect(after?.notes.at(-1)?.text).toContain(
+          "cache missed on refresh (0% cached)",
+        );
+      } else {
+        expect(after?.keepWarm).toMatchObject({
+          until: deadline,
+          pings: change === "extend" ? 1 : 0,
+        });
+        expect(after?.notes).toEqual(before.notes);
+      }
+      if (change !== "extend") expect(after?.cache).toEqual(cache);
+    } finally {
+      setSystemTime();
+    }
+  });
+}

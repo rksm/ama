@@ -1025,7 +1025,12 @@ export function openOverview(
       if (keeping) {
         const until = byText(keepWarm.until, now);
         const left = formatKeepWarmLeft(keepWarm.until - now);
-        const nextPing = nextKeepWarmPingAt(cache, keepWarm, now);
+        const nextPing = nextKeepWarmPingAt(
+          cache,
+          keepWarm,
+          now,
+          row.agent.record.harness,
+        );
         const nextNote = nextPing
           ? `; next refresh around ${cacheClock(nextPing)}`
           : "";
@@ -1044,7 +1049,10 @@ export function openOverview(
       if (state.kind === "cold")
         return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt may pay for ${state.tokens.toLocaleString("en-US")} uncached tokens">cold · ${Math.round(state.tokens / 1000)}k</span>`;
       const tilde = state.estimated ? "~" : "";
-      const hint = canKeepWarm(row.agent.record.harness)
+      const hint = canKeepWarm(
+        row.agent.record.harness,
+        row.agent.model?.model ?? row.agent.record.runner.model,
+      )
         ? ". Click or press W to keep warm"
         : "";
       return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${cacheLeftText(state.until - now)}</button>`;

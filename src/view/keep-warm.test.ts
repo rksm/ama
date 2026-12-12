@@ -1,22 +1,49 @@
 import { expect, test } from "bun:test";
 import {
   canKeepWarm,
+  clampKeepWarmUntil,
   formatKeepWarmLeft,
   isKeepingWarm,
   keepWarmEstimate,
   keepWarmLeadMs,
+  keepWarmPresets,
+  keepWarmUnsupportedReason,
   MAX_KEEP_WARM_MS,
   nextKeepWarmPingAt,
   parseKeepWarmUntil,
+  UNSUPPORTED_CODEX_KEEP_WARM,
+  UNSUPPORTED_KEEP_WARM,
 } from "./keep-warm.ts";
 
 const NOW = new Date("2026-12-11T09:00:00").getTime();
 const MIN = 60_000;
 const HOUR = 3_600_000;
 
-test("only Claude (and fake in tests) support keep-warm", () => {
+test("Claude, fake and the measured Codex Astra models support keep-warm", () => {
   expect(canKeepWarm("claude")).toBe(true);
   expect(canKeepWarm("fake")).toBe(true);
+  for (const model of [
+    "gpt-6-astra",
+    "gpt-6.2-astra-fast",
+    "openai/gpt-6.3-astra-fast",
+  ]) {
+    expect(canKeepWarm("codex", model)).toBe(true);
+    expect(keepWarmUnsupportedReason("codex", model)).toBeNull();
+  }
+  for (const model of [
+    null,
+    "gpt-6-luna",
+    "gpt-6.1-astra",
+    "__proto__",
+    "constructor",
+  ]) {
+    expect(keepWarmUnsupportedReason("codex", model)).toBe(
+      UNSUPPORTED_CODEX_KEEP_WARM,
+    );
+  }
+  expect(keepWarmUnsupportedReason("pi", "gpt-6-astra")).toBe(
+    UNSUPPORTED_KEEP_WARM,
+  );
   expect(canKeepWarm("codex")).toBe(false);
   expect(canKeepWarm("antigravity")).toBe(false);
   expect(canKeepWarm("pi")).toBe(false);
@@ -57,6 +84,56 @@ test("nextKeepWarmPingAt fires 5m before expiry and returns null once cache cove
       NOW,
     ),
   ).toBeNull();
+});
+
+test("Codex caps durations and clock times at four hours", () => {
+  expect(keepWarmPresets("codex")).toEqual(["1h", "2h", "3h", "4h"]);
+  expect(parseKeepWarmUntil("4h", NOW, "codex")).toEqual({
+    until: NOW + 4 * HOUR,
+  });
+  for (const text of ["4h1m", "13:01", "5h"]) {
+    expect(parseKeepWarmUntil(text, NOW, "codex")).toEqual({
+      error: "Keep cache warm on Codex can be set for at most 4 hours at once",
+    });
+  }
+});
+
+test("remote deadlines allow up to a minute of skew without extending the cap", () => {
+  for (const [harness, hours] of [
+    ["codex", 4],
+    ["claude", 24],
+  ] as const) {
+    const cap = NOW + hours * HOUR;
+    expect(clampKeepWarmUntil(cap - MIN, NOW, harness)).toBe(cap - MIN);
+    expect(clampKeepWarmUntil(cap + MIN, NOW, harness)).toBe(cap);
+    expect(clampKeepWarmUntil(cap + MIN + 1, NOW, harness)).toBeNull();
+  }
+});
+
+test("Codex schedules no refresh without a positive cache lifetime", () => {
+  for (const life of [null, 0]) {
+    const cache = { at: NOW, prompt: 120_000, read: 119_000, life };
+    const kw = { until: NOW + 4 * HOUR, pings: 0 };
+    expect(nextKeepWarmPingAt(cache, kw, NOW, "codex")).toBeNull();
+    expect(keepWarmEstimate(cache, kw.until, NOW, null, "codex").pings).toBe(0);
+  }
+});
+
+test("Codex covers 55 minutes per sample, refreshing every 50 minutes from the actual ping", () => {
+  const cache = { at: NOW, prompt: 120_000, read: 119_000, life: 7200 };
+  const kw = { until: NOW + 55 * MIN, pings: 0 };
+  expect(nextKeepWarmPingAt(cache, kw, NOW, "codex")).toBeNull();
+  kw.until = NOW + 3 * HOUR;
+  expect(nextKeepWarmPingAt(cache, kw, NOW, "codex")).toBe(NOW + 50 * MIN);
+  expect(keepWarmEstimate(cache, kw.until, NOW, null, "codex").pings).toBe(3);
+  cache.at -= 70 * MIN;
+  expect(nextKeepWarmPingAt(cache, kw, NOW, "codex")).toBe(NOW);
+  const price = { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 };
+  const est = keepWarmEstimate(cache, kw.until, NOW, price, "codex");
+  // Now, +50m, +100m and +150m.
+  expect(est.pings).toBe(4);
+  expect(est.coldUsd).toBeCloseTo(0.456, 6);
+  expect(est.pingUsd).toBeCloseTo(0.09688, 6);
 });
 
 test("isKeepingWarm checks deadline against now", () => {

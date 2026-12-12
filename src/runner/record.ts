@@ -78,8 +78,8 @@ export interface AgentRecord {
   cache?: CacheCall;
   /**
    * Prompt cache keep-warm schedule (BRIEF.org, "Keep cache warm"): while set,
-   * the runner refreshes the Claude prompt cache via `/btw` shortly before it
-   * expires until `until` passes. Absent when off and in older records.
+   * the runner refreshes the idle agent's cache until it covers the deadline.
+   * Absent when off and in older records.
    */
   keepWarm?: KeepWarm;
   /**

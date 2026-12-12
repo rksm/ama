@@ -9,11 +9,7 @@
 
 import type { AgentView, TargetInfo, WorkspaceView } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import {
-  canKeepWarm,
-  isKeepingWarm,
-  UNSUPPORTED_KEEP_WARM,
-} from "../view/keep-warm.ts";
+import { isKeepingWarm, keepWarmUnsupportedReason } from "../view/keep-warm.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
 import { openKeepWarmDialog } from "./keep-warm-dialog.ts";
@@ -405,7 +401,7 @@ function askName(
 }
 
 /**
- * Opens the Keep cache warm dialog for a Claude Code agent with a warm cache
+ * Opens the Keep cache warm dialog for an agent with a warm cache
  * (or an active keep-warm schedule). On other harnesses it warns in the echo
  * area that keep-warm is not supported.
  */
@@ -415,8 +411,12 @@ export function keepWarmAgent(
   machine: string,
   agent: AgentView,
 ): void {
-  if (!canKeepWarm(agent.record.harness)) {
-    echo(UNSUPPORTED_KEEP_WARM, false, signal);
+  const reason = keepWarmUnsupportedReason(
+    agent.record.harness,
+    agent.model?.model ?? agent.record.runner.model,
+  );
+  if (reason) {
+    echo(reason, false, signal);
     return;
   }
   const { cache, closed, keepWarm } = agent.record.runner;

@@ -766,7 +766,11 @@ export async function startCodex(
         threadId,
         limit: 1,
       });
-      if (data[0]?.status === "inProgress") turnId = data[0].id;
+      if (data[0]?.status === "inProgress") {
+        turnId = data[0].id;
+        // The record may already name a different model for the next turn.
+        turnModel = own.model || model || null;
+      }
     }
     for (const r of attach.requests) {
       if (r.kind === "plan") {
@@ -977,6 +981,8 @@ export async function startCodex(
       settings: { model: model ?? own.model, effort: effort ?? own.effort },
     });
     onEvent({ type: "activity", activity: "idle" });
+  } else if (model === null && own.model) {
+    onEvent({ type: "settings", settings: { model: own.model } });
   }
   // Codex starts the thread's MCP servers now, and tells each one's end.
   probeMcp();
@@ -1135,8 +1141,6 @@ export async function startCodex(
     },
     async set(settings) {
       // Codex takes them all with each turn.
-      if (settings.model !== undefined) model = settings.model;
-      if (settings.effort !== undefined) effort = settings.effort;
       if (settings.permissionMode !== undefined) {
         checkMode(settings.permissionMode);
         if (settings.permissionMode === "plan" && permissionMode !== "plan") {
@@ -1144,12 +1148,39 @@ export async function startCodex(
         }
         permissionMode = settings.permissionMode;
       }
+      if (settings.model !== undefined) model = settings.model;
+      if (settings.effort !== undefined) effort = settings.effort;
+      if (settings.model === null && own.model) {
+        onEvent({ type: "settings", settings: { model: own.model } });
+      }
     },
-    /**
-     * Drops the prompt's turn and every later one. A prompt's ID is the ID
-     * of its turn, which the rollout names in the prompt's line, so a steered
-     * prompt goes back to the start of the turn that it steered.
-     */
+    async warmCache(prompt) {
+      if (turnId !== null) throw new Error("Codex works on a turn");
+      const { data } = await request("thread/turns/list", {
+        threadId,
+        limit: 1,
+      });
+      if (turnId !== null) throw new Error("Codex works on a turn");
+      const latest = data?.[0];
+      if (!latest?.id) throw new Error("Codex thread has no finished turn yet");
+      if (latest.status === "inProgress")
+        throw new Error("Codex works on a turn");
+      // Inherit model and effort. Overriding effort breaks cache reuse on CLIProxyAPI.
+      const res = await request("thread/sample", {
+        threadId,
+        expectedTurnId: latest.id,
+        prompt,
+      });
+      const input = res?.inputTokens;
+      const cached = res?.cachedInputTokens;
+      return Number.isInteger(input) &&
+        input >= 0 &&
+        Number.isInteger(cached) &&
+        cached >= 0 &&
+        cached <= input
+        ? { prompt: input, read: cached }
+        : null;
+    },
     // An ephemeral fork of the thread, as Codex's own side chats, which
     // writes no rollout. Codex unloads it once it has no subscriber
     // (BRIEF.org, "Side question").
@@ -1186,6 +1217,11 @@ export async function startCodex(
         void request("thread/unsubscribe", { threadId: id }).catch(() => {});
       }
     },
+    /**
+     * Drops the prompt's turn and every later one. A prompt's ID is the ID
+     * of its turn, which the rollout names in the prompt's line, so a steered
+     * prompt goes back to the start of the turn that it steered.
+     */
     async rewind(promptId, files) {
       if (files) throw new Error("Codex cannot put the files back");
       if (!paginated) {
