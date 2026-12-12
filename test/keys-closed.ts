@@ -745,6 +745,8 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await press("M-x");
   await type("tab-rename");
   await press("RET");
+  // The field starts with the old name selected; Backspace clears it.
+  await press("Backspace");
   await press("RET");
   expect(await title()).not.toBe("Reviews");
   await press("q");
