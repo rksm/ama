@@ -4,6 +4,7 @@
 //
 //   bun fake-harness.ts [--conversation <id> | --fork <id> [--before <prompt>]]
 //                       [--agent <harness> --config-dir <dir>]
+//                       [--cache-life <seconds>] [--warm-cache <prompt>:<read>|null]
 //
 // With --agent and --config-dir, its conversation names that harness and
 // config folder, so a check can give a fake agent a transcript that it wrote.
@@ -56,6 +57,7 @@ const { values } = parseArgs({
     agent: { type: "string" },
     "config-dir": { type: "string" },
     "cache-life": { type: "string" },
+    "warm-cache": { type: "string" },
   },
 });
 const cacheLife =
@@ -99,7 +101,8 @@ async function runTurn(steps: string[]): Promise<void> {
   // Each turn's call reads what the turn before sent, from an hour's cache.
   send({
     type: "cache",
-    prompt: 1000 * turns,
+    // Give refresh tests a prefix large enough to measure a cache miss.
+    prompt: values["warm-cache"] === undefined ? 1000 * turns : 120_000,
     read: 1000 * (turns - 1),
     ...(cacheLife !== undefined && { life: cacheLife }),
   });

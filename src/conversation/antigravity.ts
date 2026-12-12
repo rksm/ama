@@ -402,22 +402,23 @@ function modelItems(
     });
   }
   if (typeof step.input_tokens === "number") {
-    const life = antigravityLife(step.model);
     items.push({
       kind: "usage",
-      model: step.model ?? null,
+      model: step.model || null,
       tokens:
         step.input_tokens +
         (step.cache_read_tokens ?? 0) +
         (step.output_tokens ?? 0),
       window: null,
       spent: {
-        ...(step.model && { model: step.model }),
+        ...(step.model && {
+          model: step.model,
+          life: antigravityLife(step.model),
+        }),
         input: step.input_tokens,
         cacheRead: step.cache_read_tokens ?? 0,
         cacheWrite: 0,
         output: step.output_tokens ?? 0,
-        ...(life !== null && { life }),
       },
       time,
     });

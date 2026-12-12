@@ -5,6 +5,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { codexLife } from "../conversation/cache.ts";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { source } from "../conversation/read.ts";
@@ -145,6 +146,8 @@ export async function startCodex(
   let threadId = from?.conversation.value ?? "";
   /** The running turn, or null. */
   let turnId: string | null = null;
+  /** A model change during a turn applies only to the next turn. */
+  let turnModel: string | null = null;
   /** The thread's billed input tokens at the last usage update, which grow with each model call. */
   let billed = 0;
   /**
@@ -257,7 +260,10 @@ export async function startCodex(
         return;
       case "turn/completed": {
         const turn = params.turn;
-        if (turn.id === turnId) turnId = null;
+        if (turn.id === turnId) {
+          turnId = null;
+          turnModel = null;
+        }
         turnEnded();
         // Before the turn's end, so that the runner sends no queued prompt.
         // An interrupted plan asks nothing, as in Codex's own prompt box.
@@ -327,17 +333,26 @@ export async function startCodex(
         // Only an update whose billed input grew names a new call: a resume
         // and a turn's start repeat the last call's usage, and the end of a
         // compaction updates the context without a call. Codex's input
-        // tokens hold the cached ones. Its cache's life varies by hours, so
-        // it stays unknown.
+        // tokens hold the cached ones.
         const grew = usage.total.inputTokens > billed;
         billed = usage.total.inputTokens;
-        if (grew && turnId !== null && params.turnId === turnId) {
+        // A model change clears the cache estimate for the next prompt.
+        const nextModel = model ?? (own.model || null);
+        if (
+          grew &&
+          turnId !== null &&
+          params.turnId === turnId &&
+          turnModel !== null &&
+          turnModel === nextModel
+        ) {
+          const life = codexLife(nextModel);
           onEvent({
             type: "cache",
             call: {
               prompt: usage.last.inputTokens,
               read: usage.last.cachedInputTokens,
-              life: null,
+              life,
+              ...(life !== null && { estimated: true }),
             },
           });
         }
@@ -751,7 +766,11 @@ export async function startCodex(
         threadId,
         limit: 1,
       });
-      if (data[0]?.status === "inProgress") turnId = data[0].id;
+      if (data[0]?.status === "inProgress") {
+        turnId = data[0].id;
+        // The record may already name a different model for the next turn.
+        turnModel = own.model || model || null;
+      }
     }
     for (const r of attach.requests) {
       if (r.kind === "plan") {
@@ -962,6 +981,8 @@ export async function startCodex(
       settings: { model: model ?? own.model, effort: effort ?? own.effort },
     });
     onEvent({ type: "activity", activity: "idle" });
+  } else if (model === null && own.model) {
+    onEvent({ type: "settings", settings: { model: own.model } });
   }
   // Codex starts the thread's MCP servers now, and tells each one's end.
   probeMcp();
@@ -990,6 +1011,7 @@ export async function startCodex(
   }
 
   async function startTurn(prompt: Prompt): Promise<void> {
+    turnModel = (model ?? own.model) || null;
     const command = CODEX_COMMANDS.get(prompt.text.trim());
     if (command) {
       compaction = "asked";
@@ -1119,8 +1141,6 @@ export async function startCodex(
     },
     async set(settings) {
       // Codex takes them all with each turn.
-      if (settings.model !== undefined) model = settings.model;
-      if (settings.effort !== undefined) effort = settings.effort;
       if (settings.permissionMode !== undefined) {
         checkMode(settings.permissionMode);
         if (settings.permissionMode === "plan" && permissionMode !== "plan") {
@@ -1128,12 +1148,39 @@ export async function startCodex(
         }
         permissionMode = settings.permissionMode;
       }
+      if (settings.model !== undefined) model = settings.model;
+      if (settings.effort !== undefined) effort = settings.effort;
+      if (settings.model === null && own.model) {
+        onEvent({ type: "settings", settings: { model: own.model } });
+      }
     },
-    /**
-     * Drops the prompt's turn and every later one. A prompt's ID is the ID
-     * of its turn, which the rollout names in the prompt's line, so a steered
-     * prompt goes back to the start of the turn that it steered.
-     */
+    async warmCache(prompt) {
+      if (turnId !== null) throw new Error("Codex works on a turn");
+      const { data } = await request("thread/turns/list", {
+        threadId,
+        limit: 1,
+      });
+      if (turnId !== null) throw new Error("Codex works on a turn");
+      const latest = data?.[0];
+      if (!latest?.id) throw new Error("Codex thread has no finished turn yet");
+      if (latest.status === "inProgress")
+        throw new Error("Codex works on a turn");
+      // Inherit model and effort. Overriding effort breaks cache reuse on CLIProxyAPI.
+      const res = await request("thread/sample", {
+        threadId,
+        expectedTurnId: latest.id,
+        prompt,
+      });
+      const input = res?.inputTokens;
+      const cached = res?.cachedInputTokens;
+      return Number.isInteger(input) &&
+        input >= 0 &&
+        Number.isInteger(cached) &&
+        cached >= 0 &&
+        cached <= input
+        ? { prompt: input, read: cached }
+        : null;
+    },
     // An ephemeral fork of the thread, as Codex's own side chats, which
     // writes no rollout. Codex unloads it once it has no subscriber
     // (BRIEF.org, "Side question").
@@ -1170,6 +1217,11 @@ export async function startCodex(
         void request("thread/unsubscribe", { threadId: id }).catch(() => {});
       }
     },
+    /**
+     * Drops the prompt's turn and every later one. A prompt's ID is the ID
+     * of its turn, which the rollout names in the prompt's line, so a steered
+     * prompt goes back to the start of the turn that it steered.
+     */
     async rewind(promptId, files) {
       if (files) throw new Error("Codex cannot put the files back");
       if (!paginated) {

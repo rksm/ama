@@ -803,6 +803,7 @@ echo "$base $floor $start"
     /** The window's calls, and whether a rewind came after its last. */
     let count = 0;
     let rewound = false;
+    let lastNeedsContext = false;
     const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
     for (const line of lines) {
       const { items } = await reader(line.at, line.text, line.bytes);
@@ -811,6 +812,7 @@ echo "$base $floor $start"
       if (calls.last !== null && calls.last !== previous) {
         count++;
         rewound = false;
+        lastNeedsContext = calls.model === null && calls.last.life === null;
       } else if (items.some((item) => item.kind === "rewind")) rewound = true;
     }
     // After a rewind, the next call has nothing to compare with. Else it
@@ -819,7 +821,8 @@ echo "$base $floor $start"
     const known =
       (rewound || count >= 2) &&
       (file.format !== "claude" || calls.life !== null) &&
-      (file.format !== "codex" || calls.model !== null);
+      (file.format !== "codex" ||
+        (calls.model !== null && (rewound || !lastNeedsContext)));
     if (known || start === floor) return calls;
     end = lines[0]?.at ?? end;
     length *= 2;

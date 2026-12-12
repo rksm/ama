@@ -503,7 +503,7 @@ function codexError(events: string): string | null {
 
 /**
  * The tokens of `codex exec --json`'s turn.completed events. Codex counts
- * the cached tokens within input_tokens, as its transcripts do
+ * cache reads and writes within input_tokens, as its transcripts do
  * (src/conversation/codex.ts).
  */
 export function codexTokens(events: string): CallTokens | null {
@@ -519,10 +519,11 @@ export function codexTokens(events: string): CallTokens | null {
     const count = (key: string) =>
       typeof usage?.[key] === "number" ? usage[key] : 0;
     const cacheRead = count("cached_input_tokens");
+    const cacheWrite = count("cache_write_input_tokens");
     tokens ??= { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
-    tokens.input += Math.max(0, count("input_tokens") - cacheRead);
+    tokens.input += Math.max(0, count("input_tokens") - cacheRead - cacheWrite);
     tokens.cacheRead += cacheRead;
-    tokens.cacheWrite += count("cache_write_input_tokens");
+    tokens.cacheWrite += cacheWrite;
     tokens.output += count("output_tokens");
   }
   return tokens;

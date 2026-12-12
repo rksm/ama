@@ -134,6 +134,10 @@ deploy *hosts: install
 agy-cache-life *args: install
     bun scripts/agy-cache-life.ts {{ args }}
 
+# Compare local Codex prompt-cache hit rates with CODEX_CACHE_LIFE.
+codex-cache-life *args: install
+    bun scripts/codex-cache-life.ts {{ args }}
+
 # Build, then run the executable.
 serve *args: build
     dist/ama serve {{ args }}

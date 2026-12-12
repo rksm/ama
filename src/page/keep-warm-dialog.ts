@@ -1,4 +1,4 @@
-// The modal dialog for keeping a Claude Code agent's prompt cache warm until
+// The modal dialog for keeping an agent's prompt cache warm until
 // a chosen duration or clock time, or stopping an active keep-warm schedule
 // (BRIEF.org, "Keep cache warm"). Added to the document once, so no buffer
 // holds its markup; keyboard.ts handles C-g while it is open.
@@ -9,8 +9,9 @@ import {
   DEFAULT_KEEP_WARM_DURATION,
   formatKeepWarmLeft,
   isKeepingWarm,
-  KEEP_WARM_PRESETS,
   keepWarmEstimate,
+  keepWarmPresets,
+  maxKeepWarmMs,
   parseKeepWarmUntil,
 } from "../view/keep-warm.ts";
 import { snapshotPrice } from "../view/quota.ts";
@@ -25,17 +26,11 @@ const dialog = document.createElement("dialog");
 dialog.id = "keep-warm-dialog";
 dialog.className = "modal";
 dialog.setAttribute("aria-labelledby", "keep-warm-title");
-const presetButtons = KEEP_WARM_PRESETS.map(
-  (p) =>
-    `<button type="button" class="keep-warm-preset" data-preset="${p}">${p}</button>`,
-).join("");
 dialog.innerHTML = `
   <form method="dialog">
     <strong id="keep-warm-title">Keep cache warm</strong>
     <p id="keep-warm-status" class="muted"></p>
-    <div class="panel-row keep-warm-presets" aria-label="Quick durations">
-      ${presetButtons}
-    </div>
+    <div class="panel-row keep-warm-presets" aria-label="Quick durations"></div>
     <label>
       Keep warm for / until
       <input type="text" id="keep-warm-input" placeholder="e.g. 2h, 4h, 90m, 18:00" spellcheck="false" autocomplete="off" />
@@ -50,6 +45,7 @@ dialog.innerHTML = `
   </form>`;
 document.body.append(dialog);
 
+const presets = dialog.querySelector(".keep-warm-presets") as HTMLElement;
 const titleEl = dialog.querySelector("#keep-warm-title") as HTMLElement;
 const statusEl = dialog.querySelector("#keep-warm-status") as HTMLElement;
 const inputEl = dialog.querySelector("#keep-warm-input") as HTMLInputElement;
@@ -69,12 +65,12 @@ let active: ActiveTarget | null = null;
 function updateHint(): void {
   const target = active;
   if (!target) return;
-  const cache = target.agent.record.runner.cache;
+  const { harness, runner } = target.agent.record;
+  const { cache } = runner;
   const now = Date.now();
-  const parsed = parseKeepWarmUntil(inputEl.value, now);
+  const parsed = parseKeepWarmUntil(inputEl.value, now, harness);
   if ("error" in parsed) {
-    hintEl.textContent =
-      "Enter a duration (such as 2h, 4h, 90m) or clock time (such as 18:00), up to 24h.";
+    hintEl.textContent = `Enter a duration (such as 2h, 4h, 90m) or clock time (such as 18:00), up to ${formatKeepWarmLeft(maxKeepWarmMs(harness))}.`;
     return;
   }
   const untilLabel = byText(parsed.until, now);
@@ -82,9 +78,9 @@ function updateHint(): void {
     hintEl.textContent = `Until ${untilLabel}.`;
     return;
   }
-  const model = target.agent.model?.model ?? target.agent.record.runner.model;
+  const model = target.agent.model?.model ?? runner.model;
   const price = model ? snapshotPrice(model, store.prices) : null;
-  const est = keepWarmEstimate(cache, parsed.until, now, price);
+  const est = keepWarmEstimate(cache, parsed.until, now, price, harness);
   if (est.pings === 0) {
     hintEl.textContent = `Until ${untilLabel} — current cache already covers this (no refresh needed).`;
     return;
@@ -122,7 +118,7 @@ async function sendKeepWarm(
 }
 
 /**
- * Opens the Keep cache warm dialog for a Claude Code agent with a warm cache
+ * Opens the Keep cache warm dialog for an agent with a warm cache
  * (or an already-active keep-warm schedule).
  */
 export function openKeepWarmDialog(
@@ -137,13 +133,20 @@ export function openKeepWarmDialog(
   const { cache, keepWarm } = agent.record.runner;
   titleEl.textContent = `Keep cache warm — ${name}`;
 
+  presets.innerHTML = keepWarmPresets(agent.record.harness)
+    .map(
+      (p) =>
+        `<button type="button" class="keep-warm-preset" data-preset="${p}">${p}</button>`,
+    )
+    .join("");
   const parts: string[] = [];
   if (cache) {
     const k = `${Math.round(cache.prompt / 1000)}k`;
     const state = cacheState(cache, agent.record.status === "working", now);
     if (state.kind === "warm") {
+      const tilde = state.estimated ? "~" : "";
       parts.push(
-        `Cache (${k} tokens) is warm until ${cacheClock(state.until)} (${formatKeepWarmLeft(state.until - now)}).`,
+        `Cache (${k} tokens) is ${state.estimated ? "estimated " : ""}warm until ${tilde}${cacheClock(state.until)} (${tilde}${formatKeepWarmLeft(state.until - now)}).`,
       );
     } else if (state.kind === "share") {
       parts.push(`Cache (${k} tokens) is active while the agent works.`);
@@ -178,20 +181,12 @@ inputEl.addEventListener("input", () => {
   updateHint();
 });
 
-for (const btn of dialog.querySelectorAll<HTMLButtonElement>(
-  ".keep-warm-preset",
-)) {
-  btn.addEventListener("click", () => {
-    const target = active;
-    const preset = btn.dataset.preset ?? "";
-    if (!target || !preset) return;
-    const parsed = parseKeepWarmUntil(preset, Date.now());
-    if ("error" in parsed) return;
-    inputEl.blur();
-    dialog.close("set");
-    void sendKeepWarm(target, parsed.until);
-  });
-}
+presets.addEventListener("click", (e) => {
+  if (!(e.target instanceof HTMLButtonElement) || !e.target.dataset.preset)
+    return;
+  inputEl.value = e.target.dataset.preset;
+  inputEl.form?.requestSubmit();
+});
 
 dialog.querySelector("form")?.addEventListener("submit", (e) => {
   const target = active;
@@ -205,7 +200,11 @@ dialog.querySelector("form")?.addEventListener("submit", (e) => {
     void sendKeepWarm(target, null);
     return;
   }
-  const parsed = parseKeepWarmUntil(inputEl.value, Date.now());
+  const parsed = parseKeepWarmUntil(
+    inputEl.value,
+    Date.now(),
+    target.agent.record.harness,
+  );
   if ("error" in parsed) {
     e.preventDefault();
     errorEl.textContent = parsed.error;

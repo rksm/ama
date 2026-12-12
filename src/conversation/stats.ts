@@ -192,8 +192,10 @@ function spend(fold: TurnFold, turn: Turn, spent: Spent): void {
   if (spent.cost !== undefined && !again) {
     turn.cost = (turn.cost ?? 0) + spent.cost;
   }
-  turn.model = spent.model ?? fold.named?.model ?? turn.model;
-  turn.effort = spent.effort ?? fold.named?.effort ?? turn.effort;
+  turn.model =
+    spent.model ?? (again ? turn.model : (fold.named?.model ?? turn.model));
+  turn.effort =
+    spent.effort ?? (again ? turn.effort : (fold.named?.effort ?? turn.effort));
   fold.last = spent.id === undefined ? null : spent;
 }
 

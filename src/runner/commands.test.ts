@@ -25,6 +25,7 @@ import {
   RECORD,
   type RunnerInfo,
   readRecord,
+  writeRecord,
   writeWhole,
 } from "./record.ts";
 import {
@@ -619,6 +620,36 @@ test("artifact prints the whole page into a pipe, also a large one", async () =>
   const printed = await ama(["agent", "artifact", "a1", id]);
   expect(printed.code).toBe(0);
   expect(printed.stdout).toBe(page);
+});
+
+test("keep-warm parses the local harness's durations and --off", async () => {
+  const id = "warm";
+  await startAgent(id);
+  await ama(["agent", "prompt", id, "hi"]);
+  const record = await until(id, (r) => r.turns === 1);
+  const dir = agentDir(sessionPaths(record.session, env), id);
+  const warm = (arg: string) => ama(["agent", "keep-warm", id, arg]);
+
+  // The CLI reads the local record before sending a deadline to the fake runner.
+  await writeRecord(dir, { ...record, harness: "claude" });
+  const duration = 5 * 3_600_000;
+  const start = Date.now();
+  const enabled = await warm("5h");
+  expect(enabled.code).toBe(0);
+  const { until: deadline } = enabled.json().keepWarm;
+  expect(deadline).toBeGreaterThanOrEqual(start + duration);
+  expect(deadline).toBeLessThanOrEqual(Date.now() + duration);
+  expect((await warm("--off")).code).toBe(0);
+  expect((await readRecord(dir))?.keepWarm).toBeUndefined();
+
+  await writeRecord(dir, {
+    ...record,
+    harness: "codex",
+    model: "gpt-6.3-astra",
+  });
+  const tooLong = await warm("5h");
+  expect(tooLong.code).toBe(2);
+  expect(tooLong.stderr).toContain("on Codex can be set for at most 4 hours");
 });
 
 test("get, a wait that runs out, and read with a request", async () => {

@@ -12,7 +12,7 @@ import type { Entry, Item } from "./entries.ts";
 export type Calls = {
   /** The call that the next one compares with, with its ID (Spent.id), or none. */
   last: (Call & { id?: string }) | null;
-  /** The cache's life that a call of the conversation named last, in seconds. */
+  /** Current reported or estimated cache lifetime in seconds, or null if unknown. */
   life: number | null;
   /** The model of the calls that follow, where a line of its own names it (Codex). */
   model: string | null;
@@ -45,8 +45,10 @@ export const noCalls = (): Calls => ({
 export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
   const out: Entry[] = [];
   for (const item of items) {
-    if (item.kind === "model") calls.model = item.model;
-    else if (item.kind === "rewind") {
+    if (item.kind === "model") {
+      calls.model = item.model;
+      if (item.life !== undefined) calls.life = item.life;
+    } else if (item.kind === "rewind") {
       // After a rewind, as after a compaction, the next call compares with
       // nothing.
       // lessismore: a real miss on the first call after a rewind, or after a
@@ -69,7 +71,7 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
       if (Number.isNaN(time)) continue;
       const { last } = calls;
       if (spent.id !== undefined && spent.id === last?.id) continue;
-      calls.life = spent.life ?? calls.life;
+      if (spent.life !== undefined) calls.life = spent.life;
       const call = {
         time,
         prompt: spent.input + spent.cacheRead + spent.cacheWrite,

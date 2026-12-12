@@ -242,6 +242,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     await write({ type, text: prompt.text, images: prompt.images });
   };
 
+  const warm = options.args.indexOf("--warm-cache");
   return {
     prompt: (prompt) => send("prompt", prompt),
     steer: (prompt) => send("steer", prompt),
@@ -265,6 +266,14 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     // The answer names the question and how many came before it.
     side: async (question, history) =>
       `Side answer ${history.length + 1}: ${question}`,
+    ...(warm >= 0 && {
+      async warmCache() {
+        const usage = options.args[warm + 1];
+        if (!usage || usage === "null") return null;
+        const [prompt, read] = usage.split(":");
+        return { prompt: Number(prompt), read: Number(read) };
+      },
+    }),
     mcpStatus,
     mcpReconnect: async (name) => {
       const server = mcpServer(name);

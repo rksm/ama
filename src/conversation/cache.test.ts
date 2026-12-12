@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { antigravityLife, claudeLife, lostCost, miss } from "./cache.ts";
+import {
+  antigravityLife,
+  claudeLife,
+  codexLife,
+  lostCost,
+  miss,
+} from "./cache.ts";
 
 const call = (time: number, prompt: number, read: number, life = 300) => ({
   time: time * 1000,
@@ -75,6 +81,17 @@ test("antigravityLife returns empirical lifetimes by model family, stripping eff
   expect(antigravityLife("gemini-3.8-flash-low")).toBeNull();
   expect(antigravityLife(null)).toBeNull();
   expect(antigravityLife(undefined)).toBeNull();
+});
+
+test("codexLife knows measured models, including OpenAI and fast variants", () => {
+  expect(codexLife("gpt-6.3-astra")).toBe(7200);
+  expect(codexLife("openai/gpt-6.2-astra-fast")).toBe(7200);
+  expect(codexLife("gpt-6.1-sol")).toBe(3600);
+  expect(codexLife("gpt-5.6-sol")).toBe(1800);
+  expect(codexLife("gpt-6-luna")).toBe(1800);
+  expect(codexLife("gpt-7-astra")).toBeNull();
+  expect(codexLife(null)).toBeNull();
+  expect(codexLife(undefined)).toBeNull();
 });
 
 test("lostCost prices a lost token as a write, or as fresh input, over a read", () => {

@@ -9,6 +9,7 @@ import { codexItems } from "../conversation/codex-writer.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { AdapterEvent, AdapterOptions, History } from "./adapter.ts";
 import { codexMcpServer, rolloutHolds, startCodex } from "./codex.ts";
+import { notify, rpc } from "./fixtures/codex.ts";
 import { holderHere } from "./held.ts";
 
 const REPLAY = new URL("codex-replay.ts", import.meta.url).pathname;
@@ -138,7 +139,7 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
   // Codex's input tokens hold the cached ones.
   expect(events[7]).toEqual({
     type: "cache",
-    call: { prompt: 13660, read: 8192, life: null },
+    call: { prompt: 13660, read: 8192, life: 1800, estimated: true },
   });
 
   await adapter.stop();
@@ -199,13 +200,13 @@ test("a new thread from /clear reports its first call, though it bills less than
     ].join("\n"),
   );
   try {
-    const { adapter, events, until } = await replay(file);
+    const { adapter, events, until } = await replay(file, { model: "unknown" });
     await adapter.prompt({ text: "Reply with the word one.", images: [] });
     await until((e) => e.type === "turn-end");
     await adapter.clear();
     await adapter.prompt({ text: "Reply with the word one.", images: [] });
     await until((e) => e.type === "turn-end", 2);
-    expect(events.filter((e) => e.type === "cache")).toEqual([
+    expect(events.filter((e) => e.type === "cache")).toStrictEqual([
       { type: "cache", call: { prompt: 13660, read: 8192, life: null } },
       { type: "cache", call: { prompt: 5000, read: 0, life: null } },
     ]);
@@ -834,17 +835,29 @@ test("/compact compacts, and its turn is no turn of the agent", async () => {
   // and the compaction's last update bills nothing.
   await until((e) => e.type === "context", 5);
   expect(events.filter((e) => e.type === "cache")).toEqual([
-    { type: "cache", call: { prompt: 13695, read: 0, life: null } },
-    { type: "cache", call: { prompt: 13795, read: 0, life: null } },
-    { type: "cache", call: { prompt: 13896, read: 13568, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 13695, read: 0, life: 1800, estimated: true },
+    },
+    {
+      type: "cache",
+      call: { prompt: 13795, read: 0, life: 1800, estimated: true },
+    },
+    {
+      type: "cache",
+      call: { prompt: 13896, read: 13568, life: 1800, estimated: true },
+    },
   ]);
   await adapter.stop();
 });
 
 test("a steer goes into the running turn, and an interrupt ends it", async () => {
-  const { adapter, sent, until } = await replay("steer-interrupt");
+  const { adapter, events, sent, until } = await replay("steer-interrupt", {
+    model: "gpt-6.3-astra",
+  });
   await adapter.prompt({ text: "Run `sleep 6`.", images: [] });
   await until((e) => e.type === "call-start");
+  await adapter.set({ model: "gpt-6-luna" });
   await adapter.steer({ text: "Also add the word beta.", images: [] });
   const turn = sent().find((m) => m.method === "turn/start");
   expect(sent().at(-1)).toMatchObject({
@@ -855,12 +868,17 @@ test("a steer goes into the running turn, and an interrupt ends it", async () =>
     },
   });
   await until((e) => e.type === "turn-end");
+  // The running turn's calls cannot warm the next model's cache.
+  expect(events.some((e) => e.type === "cache")).toBe(false);
 
   await adapter.prompt({ text: "Run `sleep 30`.", images: [] });
   await until((e) => e.type === "call-start", 2);
   await adapter.interrupt();
   expect(sent().at(-1).method).toBe("turn/interrupt");
   await until((e) => e.type === "turn-end", 2);
+  expect(await until((e) => e.type === "cache")).toMatchObject({
+    call: { life: 1800, estimated: true },
+  });
   await adapter.stop();
 });
 
@@ -1211,8 +1229,146 @@ test("an attach to a thread that Codex has not written yet starts a new thread i
         configDir: "/codex-home",
       },
     },
+    { type: "settings", settings: { model: "gpt-6-luna" } },
   ]);
   await second.adapter.stop();
+});
+
+test("an active attach reports cache usage only if the next turn keeps the running model", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
+  const file = join(dir, "active.jsonl");
+  const running = "gpt-6.3-astra";
+  const thread = { id: THREAD, status: { type: "active" } };
+  const turn = { id: "busy", status: "inProgress" };
+  const last = { inputTokens: 120_000, cachedInputTokens: 119_000 };
+  try {
+    await writeFile(
+      file,
+      [
+        ...rpc("thread/resume", { thread, model: running }),
+        ...rpc("thread/turns/list", { data: [turn] }),
+        // The adapter probes MCP after it has restored the running turn.
+        ...rpc("mcpServerStatus/list", { data: [] }),
+        notify("thread/tokenUsage/updated", {
+          turnId: turn.id,
+          tokenUsage: { total: last, last },
+        }),
+        notify("turn/completed", { turn: { ...turn, status: "completed" } }),
+      ].join("\n"),
+    );
+    for (const model of [null, running, "gpt-6-luna"]) {
+      const { adapter, events, until } = await replay(file, {
+        from: from(false),
+        attach: { requests: [], working: true },
+        model,
+      });
+      await until((e) => e.type === "turn-end");
+      const settings: AdapterEvent = {
+        type: "settings",
+        settings: { model: running },
+      };
+      expect(events.filter((e) => e.type === "settings")).toEqual(
+        model === null ? [settings] : [],
+      );
+      const cache = events.find((e) => e.type === "cache");
+      if (model === "gpt-6-luna") expect(cache).toBeUndefined();
+      else
+        expect(cache?.call).toEqual({
+          prompt: 120_000,
+          read: 119_000,
+          life: 7200,
+          estimated: true,
+        });
+      await adapter.set({ model: null });
+      expect(events.at(-1)).toEqual(settings);
+      await adapter.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("warmCache samples the last finished turn with inherited settings and reports only complete usage", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
+  const file = join(dir, "warm.jsonl");
+  const thread = await readFile(
+    new URL("fixtures/codex/new-thread.jsonl", import.meta.url),
+    "utf8",
+  );
+  const list = (data: object[]) => rpc("thread/turns/list", { data });
+  const finished = list([{ id: "last", status: "completed" }]);
+  const invalid = [
+    { inputTokens: 120_000, cachedInputTokens: null },
+    { cachedInputTokens: 119_000 },
+    { inputTokens: 100.5, cachedInputTokens: 100 },
+    { inputTokens: 100, cachedInputTokens: -1 },
+    { inputTokens: 100, cachedInputTokens: 99.5 },
+    { inputTokens: 100, cachedInputTokens: 101 },
+  ];
+  await writeFile(
+    file,
+    [
+      thread.trim(),
+      ...list([]),
+      ...list([{ id: "busy", status: "inProgress" }]),
+      ...finished,
+      ...rpc("thread/sample", {
+        inputTokens: 120_000,
+        cachedInputTokens: 119_000,
+        outputTokens: 5,
+      }),
+      ...invalid.flatMap((usage) => [
+        ...finished,
+        ...rpc("thread/sample", usage),
+      ]),
+      finished[0],
+      notify("turn/started", { turn: { id: "new" } }),
+      finished[1],
+      ...rpc("mcpServerStatus/list", { data: [] }),
+      notify("turn/completed", { turn: { id: "new", status: "completed" } }),
+    ].join("\n"),
+  );
+  try {
+    const { adapter, sent, until } = await replay(file, {
+      model: "gpt-6.3-astra",
+      effort: "high",
+    });
+    await adapter.prompt({ text: "hi", images: [] });
+    await until((e) => e.type === "turn-end");
+    const prompt = "Refresh the cache";
+    if (!adapter.warmCache) throw new Error("missing Codex warmCache");
+    await expect(adapter.warmCache(prompt)).rejects.toThrow(
+      "Codex thread has no finished turn yet",
+    );
+    await expect(adapter.warmCache(prompt)).rejects.toThrow(
+      "Codex works on a turn",
+    );
+    expect(await adapter.warmCache(prompt)).toEqual({
+      prompt: 120_000,
+      read: 119_000,
+    });
+    for (const _ of invalid) expect(await adapter.warmCache(prompt)).toBeNull();
+    expect(
+      sent()
+        .slice(-2)
+        .map(({ method, params }) => ({ method, params })),
+    ).toStrictEqual([
+      { method: "thread/turns/list", params: { threadId: THREAD, limit: 1 } },
+      {
+        method: "thread/sample",
+        params: { threadId: THREAD, expectedTurnId: "last", prompt },
+      },
+    ]);
+    // A real turn started while the list of turns was in flight.
+    await expect(adapter.warmCache(prompt)).rejects.toThrow(
+      "Codex works on a turn",
+    );
+    await adapter.mcpStatus?.();
+    await until((e) => e.type === "turn-end", 2);
+    await adapter.stop();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a side question runs in an ephemeral fork, read-only, and leaves the thread's turn alone", async () => {

@@ -131,6 +131,103 @@ test("a branch's first call misses at the branch's start; a shrunk prompt is non
   ]);
 });
 
+test("Codex counts and model-less responses inherit the turn's cache lifetime", () => {
+  const context = (model: string) => ({
+    type: "turn_context",
+    payload: { model },
+  });
+  const tokens = { input_tokens: 10_000, total_tokens: 10_000 };
+  const count = (minute: number) => ({
+    timestamp: at(minute),
+    type: "event_msg",
+    payload: { type: "token_count", info: { last_token_usage: tokens } },
+  });
+  const lines = [
+    context("gpt-6.3-astra"),
+    count(0),
+    {
+      timestamp: at(10),
+      type: "token_usage_record",
+      payload: { usage: tokens },
+    },
+    context("gpt-7-astra"),
+    count(20),
+    count(30),
+  ];
+  const items = parseLines(
+    lines.map((line) => JSON.stringify(line)).join("\n"),
+    "codex",
+  );
+  const calls = noCalls();
+  // The call before the switch still had Astra's two-hour lifetime.
+  expect(missDividers(calls, 0, items)).toMatchObject([
+    { miss: { cause: "unexplained", life: 7200 } },
+    { miss: { cause: "unexplained", life: 7200 } },
+    { miss: { cause: "pause", life: null } },
+  ]);
+  expect(calls.life).toBeNull();
+  const fold = emptyFold();
+  foldTurns(fold, byLine(items), true);
+  expect(fold.turns[0]?.misses.map((miss) => miss.cause)).toEqual([
+    "unexplained",
+    "unexplained",
+    "pause",
+  ]);
+});
+
+test("a Codex response on an unmeasured model clears the previous estimate", () => {
+  const record = (minute: number, model: string) =>
+    JSON.stringify({
+      timestamp: at(minute),
+      type: "token_usage_record",
+      payload: { model, usage: { input_tokens: 10_000, total_tokens: 10_000 } },
+    });
+  const calls = noCalls();
+  const lines = [record(0, "gpt-6.3-astra"), record(10, "gpt-7-astra")];
+  expect(
+    missDividers(calls, 0, parseLines(lines.join("\n"), "codex")),
+  ).toMatchObject([{ miss: { cause: "unexplained", life: 7200 } }]);
+  expect(calls.life).toBeNull();
+  expect(missDividers(calls, 1, [usage(20, 10_000, 0)])).toMatchObject([
+    { miss: { cause: "pause", life: null } },
+  ]);
+});
+
+test("Codex keeps the response's cache life and prompt size when its count repeats", () => {
+  const tokens = {
+    input_tokens: 10_000,
+    cached_input_tokens: 2_000,
+    cache_write_input_tokens: 3_000,
+    output_tokens: 10,
+    total_tokens: 10_010,
+  };
+  const total = { total_tokens: 10_010 };
+  const record = {
+    timestamp: at(0),
+    type: "token_usage_record",
+    payload: { model: "gpt-6-astra", usage: tokens, thread_token_usage: total },
+  };
+  const count = {
+    timestamp: at(1),
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: { last_token_usage: tokens, total_token_usage: total },
+    },
+  };
+  const calls = noCalls();
+  const items = parseLines(
+    [record, count, count].map((l) => JSON.stringify(l)).join("\n"),
+    "codex",
+  );
+  expect(missDividers(calls, 0, items)).toEqual([]);
+  expect(calls.last).toMatchObject({ prompt: 10_000, life: 7200 });
+  // Past the default five minutes but within Astra's two hours.
+  expect(missDividers(calls, 1, [usage(10, 14_000, 8_000)])).toMatchObject([
+    { miss: { cause: "unexplained", gap: 600, life: 7200, lost: 2_000 } },
+  ]);
+});
+
 test("a Codex call that its rollout repeats counts once, and a context update counts nowhere", () => {
   let total = 0;
   const tokenCount = (minute: number, input: number, cached: number) => {

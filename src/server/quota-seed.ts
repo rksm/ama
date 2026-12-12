@@ -34,8 +34,9 @@ const BUCKET_MS = 5 * 60_000;
  * The seed's version. A history whose estimates came from an older one
  * drops them and seeds again, once. 2: reads the machines side by side,
  * with time enough for agent-1 and the Macs, where 1 read only storm.
+ * v3 deduplicates Codex calls and subtracts cache writes from fresh input.
  */
-export const SEED_VERSION = 2;
+export const SEED_VERSION = 3;
 
 /** A model call or a turn, for the pool that served it. */
 export interface Spend {

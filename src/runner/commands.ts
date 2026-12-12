@@ -204,9 +204,9 @@ export const USAGE = `Usage:
       FILE holds the earlier questions and answers of the same side chat as
       JSON: [{"question": Q, "response": A}, ...].
   ama agent keep-warm ID (DURATION|TIME | --off)
-      Keeps a Claude Code agent's warm prompt cache alive until DURATION
-      (such as 4h or 90m) or TIME (such as 18:00) by sending lightweight
-      side-question pings shortly before expiry. --off stops it.
+      Keeps the prompt cache warm for DURATION (such as 4h or 90m) or until
+      TIME (such as 18:00). Claude Code accepts up to 24h and Codex
+      (GPT-6 Astra) up to 4h. --off stops refreshes.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
@@ -674,7 +674,8 @@ const AGENT_COMMANDS: Record<string, Command> = {
       );
     }
     const text = rest.join(" ").trim();
-    const parsed = parseKeepWarmUntil(text, Date.now());
+    const harness = (await readRecord(agentDir(paths, id)))?.harness;
+    const parsed = parseKeepWarmUntil(text, Date.now(), harness);
     if ("error" in parsed) throw new UsageError(parsed.error);
     return printAnswer(
       await send(paths, id, { type: "keep-warm", until: parsed.until }),

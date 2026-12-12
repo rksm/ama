@@ -57,11 +57,48 @@ function count(u, key,   v) { v = after(u, "\\"" key "\\":"); return v == "" ? 0
 END { if (held != "") print held }`;
 
 /**
- * Codex's token counts, from `grep -H` lines of the form PATH:LINE, cut
- * down to the time and the last call's counts, still a line that Codex's
- * parser reads. The turn contexts, which name the model, stay whole.
+ * Keep the fields that Codex's parser needs from each grep -H line
+ * (PATH:LINE). Usage can hold nested cache details. Read to the matching
+ * brace, skipping escaped characters inside strings. POSIX awk for Macs.
  */
-const CODEX_COUNTS = String.raw`s/^([^:]*:)[{]"timestamp":"([^"]*)".*"last_token_usage":([{][^}]*[}]).*/\1{"timestamp":"\2","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":\3}}}/`;
+const CODEX_COUNTS = String.raw`
+function value(key,   start, i, c, depth, quoted) {
+  depth = quoted = 0
+  key = "\"" key "\":"
+  start = index($0, key)
+  if (!start) return "null"
+  start += length(key)
+  c = substr($0, start, 1)
+  if (c != "{" && c != "\"") return "null"
+  for (i = start; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (quoted && c == "\\") { i++; continue }
+    if (c == "\"") quoted = !quoted
+    if (quoted) continue
+    if (c == "{") depth++
+    if (c == "}") depth--
+    if (!depth) return substr($0, start, i - start + 1)
+  }
+  return "null"
+}
+function field(key) { return "\"" key "\":" value(key) }
+function total(key,   counts) {
+  counts = value(key)
+  if (!match(counts, /"total_tokens":[0-9]+/)) return ""
+  return ",\"" key "\":{" substr(counts, RSTART, RLENGTH) "}"
+}
+{
+  head = substr($0, 1, index($0, ":{")) "{" field("timestamp") ","
+  if (/"type":"turn_context"/) {
+    print head "\"type\":\"turn_context\",\"payload\":{" field("model") "}}"
+  } else if (/"type":"token_usage_record"/) {
+    response = field("model") "," field("response_id") "," field("usage")
+    print head "\"type\":\"token_usage_record\",\"payload\":{" response total("thread_token_usage") "}}"
+  } else {
+    info = field("last_token_usage") total("total_token_usage")
+    print head "\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{" info "}}}"
+  }
+}`;
 
 /** The line between the Claude Code calls and Codex's lines in the script's output. */
 const CODEX_MARK = "--- codex";
@@ -93,7 +130,7 @@ export async function readCalls(
   const since = `-mtime -${Math.ceil(days) + 1}`;
   const text = await runScript(
     `claude_lines() { [ ! -d "$1/projects" ] || find "$1/projects" -name '*.jsonl' ${since} -exec env LC_ALL=C grep -a -h -F ${shellQuote('"type":"assistant"')} {} +; }
-codex_lines() { [ ! -d "$1/sessions" ] || find "$1/sessions" -name 'rollout-*.jsonl' ${since} -exec env LC_ALL=C grep -a -H -F -e ${shellQuote('"type":"token_count"')} -e ${shellQuote('"type":"turn_context"')} {} + | LC_ALL=C sed -E ${shellQuote(CODEX_COUNTS)} | LC_ALL=C cut -b 1-${LINE_BYTES}; }
+codex_lines() { [ ! -d "$1/sessions" ] || find "$1/sessions" -name 'rollout-*.jsonl' ${since} -exec env LC_ALL=C grep -a -H -F -e ${shellQuote('"type":"token_usage_record"')} -e ${shellQuote('"type":"token_count"')} -e ${shellQuote('"type":"turn_context"')} {} + | LC_ALL=C awk ${shellQuote(CODEX_COUNTS)} | LC_ALL=C cut -b 1-${LINE_BYTES}; }
 { ${folders.claude.map((folder) => `claude_lines ${folder};`).join(" ")} } | LC_ALL=C awk ${shellQuote(CLAUDE_CALLS)}
 echo ${shellQuote(CODEX_MARK)}
 ${folders.codex.map((folder) => `codex_lines ${folder}`).join("\n")}
@@ -131,7 +168,7 @@ function claudeCalls(text: string): Call[] {
   return calls;
 }
 
-/** Codex's calls, from `grep -H` lines: a rollout's token counts, each with the model that its turn context named last. */
+/** A response and its repeated counts share a call ID within one rollout. */
 function codexCalls(text: string): Call[] {
   const byFile = new Map<string, string[]>();
   for (const line of text.split("\n")) {
@@ -145,16 +182,22 @@ function codexCalls(text: string): Call[] {
   const calls: Call[] = [];
   for (const lines of byFile.values()) {
     let model = "";
+    const seen = new Set<string>();
     for (const item of parseLines(lines.join("\n"), "codex")) {
       if (item.kind === "model") model = item.model;
-      if (item.kind !== "usage" || !item.spent || !model) continue;
+      if (item.kind !== "usage" || !item.spent) continue;
+      const callModel = item.spent.model ?? item.model ?? model;
       const at = Date.parse(item.time ?? "");
-      if (!(at > 0)) continue;
-      const { input, cacheRead, cacheWrite, output } = item.spent;
+      if (!callModel || !(at > 0)) continue;
+      const { id, input, cacheRead, cacheWrite, output } = item.spent;
+      if (id !== undefined) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+      }
       calls.push({
         harness: "codex",
         at,
-        model,
+        model: callModel,
         input,
         cacheRead,
         cacheWrite,
