@@ -12,11 +12,11 @@
 //   their session files, and their transcript parsers read them. Pi names
 //   the folder in each file's first line, Grok in its session folder's name.
 // - A runner's agent writes no history file either: neither Claude's SDK nor
-//   Codex's app-server does. So the script greps the prompt lines out of the
-//   transcripts of the machine's runner agents, in the config folder of each
-//   agent's profile, and the record names the folder. The search reads
-//   Antigravity's prompts only from the runner agents' transcripts, not
-//   from agy in a terminal.
+//   Codex's app-server does. So the script scans the prompt lines out of the
+//   transcripts of the machine's runner agents, batched per harness (with rg
+//   when available, else grep), in the config folder of each agent's profile,
+//   and the record names the folder. The search reads Antigravity's prompts
+//   only from the runner agents' transcripts, not from agy in a terminal.
 //
 // These files sit in the default config folders: the read ignores
 // CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR, and GROK_HOME of a
@@ -51,6 +51,11 @@ export interface PastPrompt {
 export interface RunnerConversation {
   conversation?: ConversationRef | null;
   cwd?: string;
+  /**
+   * Stable cache key for a closed runner whose transcript no longer changes.
+   * Absent for open runners, which are always read live.
+   */
+  cacheKey?: string;
 }
 
 /**
@@ -60,34 +65,79 @@ export interface RunnerConversation {
  */
 const RUNNER_PROMPTS: Record<
   string,
-  { lines: string[]; items: (line: unknown, previous: unknown) => Item[] }
+  {
+    harness: PastPrompt["harness"];
+    lines: string[];
+    items: (line: unknown, previous: unknown) => Item[];
+  }
 > = {
-  claude: { lines: ['"type":"user"'], items: claudeItems },
+  claude: {
+    harness: "claude",
+    lines: ['"type":"user"'],
+    items: claudeItems,
+  },
   codex: {
+    harness: "codex",
     lines: ['"type":"user_message"', '"type":"UserMessage"'],
     items: codexItems,
   },
-  pi: { lines: ['"role":"user"'], items: piItems },
-  antigravity: { lines: ['"type":"USER_INPUT"'], items: antigravityItems },
+  pi: { harness: "pi", lines: ['"role":"user"'], items: piItems },
+  antigravity: {
+    harness: "antigravity",
+    lines: ['"type":"USER_INPUT"'],
+    items: antigravityItems,
+  },
 };
 
+/** How many path globs each shell `for` loop expands at a time. */
+const PATH_CHUNK = 50;
+
 /**
- * The script lines that print the prompt lines of each runner's agent's
- * transcripts, each as "runner <index>:<line>". A Codex ID names all files
- * of the thread, so a rewound thread keeps its older prompts.
+ * The script lines that print the prompt lines of the runner agents'
+ * transcripts, batched per harness as "<path>:<line>". A Codex ID names all
+ * files of the thread, so a rewound thread keeps its older prompts.
  */
 function runnerScript(runners: RunnerConversation[]): string {
-  return runners
-    .flatMap(({ conversation: session }, i) => {
-      const prompts = session && RUNNER_PROMPTS[session.agent];
-      const paths = prompts ? transcriptPaths(session) : [];
-      if (!prompts || !paths.length) return [];
-      const patterns = prompts.lines.map((p) => `-e ${shellQuote(p)}`);
-      return [
-        `LC_ALL=C grep -a -h -F ${patterns.join(" ")} -- ${paths.join(" ")} 2>/dev/null | LC_ALL=C grep -a -v -F '"tool_use_id"' | LC_ALL=C cut -b 1-${LINE_BYTES} | sed 's/^/runner ${i}:/'`,
-      ];
-    })
-    .join("\n");
+  const byHarness = new Map<string, string[]>();
+  for (const { conversation: session } of runners) {
+    const prompts = session && RUNNER_PROMPTS[session.agent];
+    const paths = prompts ? transcriptPaths(session) : [];
+    if (!prompts || !paths.length) continue;
+    const list = byHarness.get(session.agent) ?? [];
+    list.push(...paths);
+    byHarness.set(session.agent, list);
+  }
+  if (byHarness.size === 0) return "";
+  const lines = ["has_rg=0", "command -v rg >/dev/null 2>&1 && has_rg=1"];
+  for (const [harness, rawPaths] of byHarness) {
+    const prompts = RUNNER_PROMPTS[harness];
+    if (!prompts) continue;
+    const paths = [...new Set(rawPaths)];
+    const loops: string[] = [];
+    for (let i = 0; i < paths.length; i += PATH_CHUNK) {
+      loops.push(
+        `for f in ${paths.slice(i, i + PATH_CHUNK).join(" ")}; do [ -f "$f" ] && printf '%s\\0' "$f"; done`,
+      );
+    }
+    const patterns = prompts.lines.map((p) => `-e ${shellQuote(p)}`).join(" ");
+    // `[ $# -gt 1 ]`: GNU xargs invokes sh with no file args on empty stdin.
+    const scan = shellQuote(
+      `[ $# -gt 1 ] || exit 0
+if [ "$1" = 1 ]; then
+  shift
+  rg --no-config --no-ignore --hidden --color=never --no-heading -N -a -H -F -j 4 ${patterns} -- "$@" 2>/dev/null
+else
+  shift
+  LC_ALL=C grep -a -H -F ${patterns} -- "$@" 2>/dev/null
+fi`,
+    );
+    const exclude =
+      harness === "claude" ? ` | LC_ALL=C grep -a -v -F '"tool_use_id"'` : "";
+    lines.push(
+      `{ ${loops.join("; ")}; } | xargs -0 sh -c ${scan} _ "$has_rg"${exclude} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+    );
+  }
+  return lines.join("\n");
 }
 
 // A session file of Pi or Grok can hold images in its user messages, so
@@ -98,33 +148,62 @@ grep -a -H -r -m 1 -o --include='rollout-*.jsonl' '"cwd":"[^"]*"' .codex/session
 grep -a -H -e '"type":"session"' -e '"role":"user"' .pi/agent/sessions/*/*.jsonl 2>/dev/null | LC_ALL=C cut -b 1-${LINE_BYTES}
 grep -a -H -F '"sessionUpdate":"user_message_chunk"' .grok/sessions/*/*/updates.jsonl 2>/dev/null | LC_ALL=C cut -b 1-${LINE_BYTES}`;
 
+/** "/p/app" holds "/p/app/sub", but not "/p/app2". */
+function inFolder(
+  cwd: string | null | undefined,
+  folder: string | null,
+): boolean {
+  return (
+    folder === null ||
+    cwd === folder ||
+    !!cwd?.startsWith(folder.endsWith("/") ? folder : `${folder}/`)
+  );
+}
+
 /**
  * The prompts sent in `folder` or below it, or with `folder` null in any
  * folder, newest first, also those of the machine's `runners`. A text sent
- * again lists once, at its newest time.
+ * again lists once, at its newest time. Closed runners with a `cacheKey` reuse
+ * and populate `cache` when provided.
  */
 export async function readPromptHistory(
   folder: string | null,
   ssh: Ssh,
   signal?: AbortSignal,
   runners: RunnerConversation[] = [],
+  cache?: Map<string, PastPrompt[]>,
 ): Promise<PastPrompt[]> {
+  const wanted = runners.filter((r) => inFolder(r.cwd, folder));
+  const cached: PastPrompt[] = [];
+  const misses: RunnerConversation[] = [];
+  for (const runner of wanted) {
+    const hit = runner.cacheKey ? cache?.get(runner.cacheKey) : undefined;
+    if (hit) cached.push(...hit);
+    else misses.push(runner);
+  }
+  const runnersPart = runnerScript(misses);
   const output = await runScript(
-    `${SCRIPT}\n${runnerScript(runners)}\ntrue`,
+    runnersPart ? `${SCRIPT}\n${runnersPart}\ntrue` : `${SCRIPT}\ntrue`,
     ssh,
     signal,
     "reading the prompt history",
   );
-  // "/p/app" holds "/p/app/sub", but not "/p/app2".
-  const inFolder = (p: PastPrompt) =>
-    folder === null ||
-    p.folder === folder ||
-    !!p.folder?.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  const collected =
+    output !== null && cache ? new Map<string, PastPrompt[]>() : undefined;
+  if (collected) {
+    for (const runner of misses) {
+      if (runner.cacheKey) collected.set(runner.cacheKey, []);
+    }
+  }
   const seen = new Set<string>();
-  return parseHistory(output ?? "", runners)
-    .filter(inFolder)
+  const prompts = [...parseHistory(output ?? "", misses, collected), ...cached]
+    .filter((p) => inFolder(p.folder, folder))
     .sort((a, b) => b.time - a.time)
     .filter((p) => !seen.has(p.text) && !!seen.add(p.text));
+  if (collected && cache) {
+    for (const [key, list] of collected) cache.set(key, list);
+  }
+  return prompts;
 }
 
 type ClaudeLine = {
@@ -143,14 +222,108 @@ const PASTE = /\[Pasted text #(\d+)(?: \+\d+ lines)?\]/g;
 /** A Codex rollout's file name starts with its time and its thread's ID. */
 const ROLLOUT = /\/rollout-[\dT-]{19}-([0-9a-f-]{36})/;
 
+/** An Antigravity transcript's path holds its session ID under brain/. */
+const ANTIGRAVITY =
+  /\/brain\/([^/]+)\/\.system_generated\/logs\/transcript_full\.jsonl$/;
+
+type RunnerEntry = {
+  runner: RunnerConversation;
+  harness: PastPrompt["harness"];
+  items: (line: unknown, previous: unknown) => Item[];
+  configPrefix: string | null;
+};
+
+/** Indexes runners so each absolute transcript path maps back to its runner(s). */
+function runnerMatcher(
+  runners: RunnerConversation[],
+): (path: string) => RunnerEntry[] {
+  const byPath = new Map<string, RunnerEntry[]>();
+  const claudeById = new Map<string, RunnerEntry[]>();
+  const codexById = new Map<string, RunnerEntry[]>();
+  const piById = new Map<string, RunnerEntry[]>();
+  const antigravityById = new Map<string, RunnerEntry[]>();
+  const push = (
+    map: Map<string, RunnerEntry[]>,
+    key: string,
+    entry: RunnerEntry,
+  ) => {
+    const list = map.get(key) ?? [];
+    list.push(entry);
+    map.set(key, list);
+  };
+  for (const runner of runners) {
+    const session = runner.conversation;
+    const prompts = session && RUNNER_PROMPTS[session.agent];
+    if (!session || !prompts) continue;
+    const dir = session.configDir;
+    const entry: RunnerEntry = {
+      runner,
+      harness: prompts.harness,
+      items: prompts.items,
+      configPrefix: dir?.startsWith("/")
+        ? dir.endsWith("/")
+          ? dir
+          : `${dir}/`
+        : null,
+    };
+    if (session.kind === "path") {
+      push(byPath, session.value, entry);
+    } else if (session.agent === "claude") {
+      push(claudeById, session.value, entry);
+    } else if (session.agent === "codex") {
+      push(codexById, session.value, entry);
+    } else if (session.agent === "pi") {
+      push(piById, session.value, entry);
+    } else if (session.agent === "antigravity") {
+      push(antigravityById, session.value, entry);
+    }
+  }
+  const keep = (path: string, list: RunnerEntry[] | undefined) =>
+    list?.filter(
+      (m) => m.configPrefix === null || path.startsWith(m.configPrefix),
+    ) ?? [];
+  return (path: string): RunnerEntry[] => {
+    const found: RunnerEntry[] = [...(byPath.get(path) ?? [])];
+    const agy = path.match(ANTIGRAVITY)?.[1];
+    if (agy) found.push(...keep(path, antigravityById.get(agy)));
+    const base = path.slice(path.lastIndexOf("/") + 1);
+    if (base.endsWith(".jsonl")) {
+      const stem = base.slice(0, -".jsonl".length);
+      found.push(...keep(path, claudeById.get(stem)));
+      const us = stem.lastIndexOf("_");
+      if (us >= 0) found.push(...keep(path, piById.get(stem.slice(us + 1))));
+      if (base.startsWith("rollout-") && codexById.size > 0) {
+        const tid = path.match(ROLLOUT)?.[1];
+        if (tid) {
+          found.push(...keep(path, codexById.get(tid)));
+        } else {
+          for (const [id, list] of codexById) {
+            if (stem.endsWith(`-${id}`) || stem.includes(`-${id}_`)) {
+              found.push(...keep(path, list));
+            }
+          }
+        }
+      }
+    }
+    return found;
+  };
+}
+
 function parseHistory(
   output: string,
   runners: RunnerConversation[],
+  collected?: Map<string, PastPrompt[]>,
 ): PastPrompt[] {
-  // The lines of each file, in the script's order.
+  // The lines of each file, in the script's order. Runner paths are absolute
+  // and their lines are JSON objects, so `:{` handles colons in folder names.
   const files = new Map<string, string[]>();
   for (const row of output.split("\n")) {
-    const colon = row.indexOf(":");
+    const colon = row.startsWith("/")
+      ? (() => {
+          const jsonAt = row.indexOf(":{");
+          return jsonAt >= 0 ? jsonAt : row.indexOf(":");
+        })()
+      : row.indexOf(":");
     if (colon < 0) continue;
     const path = row.slice(0, colon);
     const lines = files.get(path) ?? [];
@@ -167,11 +340,14 @@ function parseHistory(
   const pastes = new Map<string, string>();
   const threads = new Map<string, string>();
   for (const [path, lines] of files) {
+    if (path.startsWith("/")) continue;
     const paste = path.match(/^\.claude\/paste-cache\/(.+)\.txt$/)?.[1];
     if (paste) pastes.set(paste, lines.join("\n"));
     const thread = path.match(ROLLOUT)?.[1];
-    const cwd = json<{ cwd?: string }>(`{${lines[0]}}`)?.cwd;
-    if (thread && cwd) threads.set(thread, cwd);
+    if (thread) {
+      const cwd = json<{ cwd?: string }>(`{${lines[0]}}`)?.cwd;
+      if (cwd) threads.set(thread, cwd);
+    }
   }
 
   const prompts: PastPrompt[] = [];
@@ -180,15 +356,18 @@ function parseHistory(
     text: unknown,
     time: unknown,
     folder: string | null | undefined,
+    bucket?: PastPrompt[],
   ) => {
     if (typeof text !== "string" || !text.trim()) return;
     const ms = typeof time === "number" ? time : 0;
-    prompts.push({
+    const prompt: PastPrompt = {
       text: text.trim(),
       time: ms,
       harness,
       folder: folder ?? null,
-    });
+    };
+    prompts.push(prompt);
+    bucket?.push(prompt);
   };
   // The prompts of a transcript line, as its parser reads it.
   const promptsOf = (
@@ -196,15 +375,17 @@ function parseHistory(
     items: (line: unknown, previous: unknown) => Item[],
     line: unknown,
     folder: string | null,
+    bucket?: PastPrompt[],
   ) => {
     try {
       for (const item of withoutView(items(line, undefined)))
         if (item.kind === "prompt")
-          add(harness, item.text, Date.parse(item.time ?? ""), folder);
+          add(harness, item.text, Date.parse(item.time ?? ""), folder, bucket);
     } catch {
       // the parsers trust the field types, and this line's were wrong
     }
   };
+  const matchRunner = runnerMatcher(runners);
 
   for (const [path, lines] of files) {
     if (path === ".claude/history.jsonl") {
@@ -234,18 +415,6 @@ function parseHistory(
         if (l?.type === "session") folder = l.cwd ?? null;
         else promptsOf("pi", piItems, l, folder);
       }
-    } else if (path.startsWith("runner ")) {
-      const runner = runners[Number(path.slice("runner ".length))];
-      const harness = runner?.conversation?.agent ?? "";
-      const prompts = RUNNER_PROMPTS[harness];
-      if (!prompts) continue;
-      for (const line of lines)
-        promptsOf(
-          harness as PastPrompt["harness"],
-          prompts.items,
-          json(line),
-          runner?.cwd ?? null,
-        );
     } else if (path.startsWith(".grok/")) {
       const name = path.split("/")[2] ?? "";
       let folder: string | null = null;
@@ -254,6 +423,25 @@ function parseHistory(
       } catch {}
       for (const line of lines)
         promptsOf("grok", grokItems, json(line), folder);
+    } else if (path.startsWith("/")) {
+      const matched = matchRunner(path);
+      if (!matched.length) continue;
+      for (const line of lines) {
+        const parsed = json(line);
+        if (parsed === null) continue;
+        for (const entry of matched) {
+          const bucket = entry.runner.cacheKey
+            ? collected?.get(entry.runner.cacheKey)
+            : undefined;
+          promptsOf(
+            entry.harness,
+            entry.items,
+            parsed,
+            entry.runner.cwd ?? null,
+            bucket,
+          );
+        }
+      }
     }
   }
   return prompts;

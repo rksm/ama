@@ -832,3 +832,48 @@ test("staleDaysOverride overrides config.staleDays, survives config reloads, sav
   expect(store.state().staleDaysOverride).toBeNull();
   expect(store.saved().staleDaysOverride).toBeUndefined();
 });
+
+test("runnerAgents gives closed runners a cacheKey and leaves open runners uncached", () => {
+  const closed = new ClosedList([]);
+  const store = new Store([{ id: "local", label: "storm" }], undefined, closed);
+  const conv = (value: string) => ({
+    source: "ama:claude",
+    agent: "claude",
+    kind: "id" as const,
+    value,
+    configDir: "/home/r/.claude",
+  });
+  store.applySnapshot("local", {
+    workspaces: [],
+    agents: [
+      agentOf(record({ id: "open-1", cwd: "/p/a", conversation: conv("s1") })),
+      agentOf(
+        record({
+          id: "sub-1",
+          parent: "open-1",
+          cwd: "/p/a",
+          conversation: conv("s2"),
+        }),
+      ),
+    ],
+  });
+  store.recordClosedRunner(
+    "local",
+    agentOf(
+      record({
+        id: "closed-1",
+        cwd: "/p/a",
+        conversation: conv("s3"),
+        closed: { at: 2000, by: "exit", reason: "", turn: false, call: null },
+      }),
+    ),
+    "one",
+  );
+  const runners = store.runnerAgents("local");
+  expect(runners).toHaveLength(2);
+  expect(runners[0]?.cwd).toBe("/p/a");
+  expect(runners[0]?.cacheKey).toBeUndefined();
+  expect(runners[1]?.cacheKey).toContain("closed-1");
+  expect(runners[1]?.cacheKey).toContain("2000");
+  expect(runners[1]?.cacheKey).toContain("/home/r/.claude");
+});

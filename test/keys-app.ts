@@ -254,9 +254,15 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     ),
   ).toBeGreaterThan(savedBeforeRename);
 
-  // The app's `rename` event runs rename-tab just as C-x t r does.
+  // The app's `rename` event runs rename-tab just as C-x t r does. The
+  // field starts with the old name selected, so typing replaces it.
   await js(`for (const fn of window.__appListeners.rename ?? []) fn();`);
   await until(`document.getElementById("palette")?.open`);
+  expect(
+    await js<string>(
+      `(() => { const i = document.querySelector("#palette input"); return i.value.slice(i.selectionStart, i.selectionEnd); })()`,
+    ),
+  ).toBe("My Tab");
   await type("Menu Tab");
   await press("RET");
   expect(await js<string>("document.title")).toBe("Menu Tab");

@@ -128,6 +128,8 @@ interface ListOptions {
   start?: number;
   /** Runs on show-actions in a list without actions: the prompt search's switch between the agent's folder and all folders. */
   toggle?: () => void;
+  /** The text that the field starts with, selected, such as a rename's old name: typing replaces it, and an arrow key keeps it to edit. */
+  value?: string;
   /** Makes one or more entries from the typed text, such as "Create <name>". They go after the matching entries. */
   forTyped?: (typed: string) => PaletteEntry | PaletteEntry[] | undefined;
   /**
@@ -410,7 +412,7 @@ function open(next: List, start: number): void {
         next.anyBuffer ? undefined : next.signal,
       )
     : undefined;
-  if (!paletteDialog.open) input.value = was?.typed ?? "";
+  if (!paletteDialog.open) input.value = was?.typed ?? next.value ?? "";
   input.placeholder = next.placeholder;
   showMatching();
   if (!paletteDialog.open) {
@@ -432,6 +434,7 @@ function open(next: List, start: number): void {
           }
         : undefined;
     paletteDialog.showModal();
+    if (!was && next.value) input.select();
   }
   activate(was ? indexOf(was.active) : start);
 }

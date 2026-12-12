@@ -243,7 +243,7 @@ export function renameAgent(
   agent: AgentView,
 ): void {
   const now = agent.record.name ?? agent.record.id;
-  askName(`Rename the agent (now ${now})`, "Rename the agent to", (name) =>
+  askName(`Rename the agent (now ${now})`, "Rename the agent to", now, (name) =>
     send(
       notice,
       agentUrl(machine, agent.record.id, "rename"),
@@ -344,6 +344,7 @@ export function renameWorkspace(
   askName(
     `Rename the workspace (now ${workspace.label})`,
     "Rename the workspace to",
+    workspace.label,
     (name) =>
       send(
         notice,
@@ -389,9 +390,11 @@ export function moveWorkspace(
 function askName(
   placeholder: string,
   action: string,
+  now: string,
   done: (name: string) => void,
 ): void {
   openPalette([], placeholder, {
+    value: now,
     forTyped: (typed) => {
       const name = typed.trim();
       return name

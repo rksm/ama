@@ -2651,6 +2651,12 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
         `[getComputedStyle(${box})].map((s) => s.caretShape + " " + s.caretAnimation).join()`,
       ),
     ).toBe("block manual");
+    // So is the cursor of every other text field, such as the palette's.
+    expect(
+      await js<string>(
+        `getComputedStyle(document.querySelector("#palette input")).caretShape`,
+      ),
+    ).toBe("block");
     // Offsets: "one two\n" 0-7, "three four\n" 8-18, "five" 19-22.
     await js(
       `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify("one two\nthree four\nfive")})`,
@@ -3158,6 +3164,24 @@ test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go
   await Bun.sleep(200);
   await type(",");
   expect(await value()).toBe("one, tXwo, threeh,");
+  // The chords work in a modal dialog's field too, such as the palette's.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  const field = `document.querySelector("#palette input")`;
+  await js(
+    `document.execCommand("insertText", false, "one, two"); ${field}.setSelectionRange(0, 0)`,
+  );
+  await press("h ,");
+  await type(",");
+  expect(
+    await js<number[]>(
+      `[${field}].flatMap((f) => [f.selectionStart, f.selectionEnd])`,
+    ),
+  ).toEqual([4, 4]);
+  expect(await js<string>(`${field}.value`)).toBe("one, two");
+  await press("C-g");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

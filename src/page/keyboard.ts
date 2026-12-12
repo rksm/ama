@@ -483,7 +483,7 @@ function renameTab(): void {
   const placeholder = current
     ? `Name the tab (now ${current})`
     : "Name the tab";
-  openPalette([], placeholder, { forTyped: named });
+  openPalette([], placeholder, { value: current, forTyped: named });
 }
 
 /**
@@ -4745,6 +4745,9 @@ function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
 }
 
+/** The contexts of a modal dialog's text field, with modalTableOf's table. */
+const MODAL: Context[] = ["text", "everywhere"];
+
 /** Restricted table for modal dialogs: text editing, prefix args, cancel, and kill-ring-save. */
 function modalTableOf(table: Table): Table {
   const allowed = new Set<string>([
@@ -4813,10 +4816,7 @@ function editingKey(name: string): boolean {
     return false;
   }
   const prev = modalKeyState;
-  const found = lookup(modalTableOf(page.table), prev, name, [
-    "text",
-    "everywhere",
-  ]);
+  const found = lookup(modalTableOf(page.table), prev, name, MODAL);
   if (found.type !== "prefix") commandCount++;
   modalKeyState = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
   if (found.type === "prefix") {
@@ -4902,6 +4902,10 @@ document.addEventListener("keydown", (e) => {
   // which closes the dialog, except in the palette (see closePalette).
   const dialog = topModalDialog();
   if (dialog) {
+    // A key that finishes a prefix starts or ends no chord.
+    const page = active();
+    if (!page || hasPendingKeys(modalKeyState)) lastKey = undefined;
+    else if (textChord(e, name, page, modalTableOf(page.table), MODAL)) return;
     if (modalKey(dialog, name)) e.preventDefault();
     return;
   }
@@ -4910,24 +4914,10 @@ document.addEventListener("keydown", (e) => {
   if (listChord(e, name, page)) return;
   const where = contexts();
   const unfinished = hasPendingKeys(keyState);
-  // The second key of a chord takes back the first one's character and
-  // runs the chord's command. A held key that repeats starts no chord.
-  const last = lastKey;
-  lastKey = undefined;
+  if (unfinished) lastKey = undefined;
+  else if (textChord(e, name, page, page.table, where)) return;
   const text =
     field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-  if (text && !unfinished && !e.repeat) {
-    const command =
-      last?.field === field &&
-      e.timeStamp - last.time < CHORD_DELAY &&
-      chordCommand(page.table, last.name, name, where);
-    if (command && takeBack(last)) {
-      e.preventDefault();
-      run(page, command);
-      return;
-    }
-    lastKey = firstKey(name, field, e.timeStamp);
-  }
   // A button that TAB reached in an item selects that item, so the keys
   // act where the focus ring is. A text field in an item, as a note's edit
   // beside its block, keeps the selection and the note's own mark.
@@ -4991,6 +4981,37 @@ document.addEventListener("keydown", (e) => {
   }
   pressKey(page, name, where, () => e.preventDefault());
 });
+
+/**
+ * In a text field, also a modal dialog's, the second key of a chord takes
+ * back the first one's character and runs the chord's command of `table`.
+ * A held key that repeats starts no chord. Returns whether a chord ran.
+ */
+function textChord(
+  e: KeyboardEvent,
+  name: string,
+  page: Registered,
+  table: Table,
+  where: Context[],
+): boolean {
+  const field = document.activeElement;
+  const last = lastKey;
+  lastKey = undefined;
+  const text =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  if (!text || e.repeat) return false;
+  const command =
+    last?.field === field &&
+    e.timeStamp - last.time < CHORD_DELAY &&
+    chordCommand(table, last.name, name, where);
+  if (command && takeBack(last)) {
+    e.preventDefault();
+    run(page, command);
+    return true;
+  }
+  lastKey = firstKey(name, field, e.timeStamp);
+  return false;
+}
 
 /** Handles an unbound key (or MOVE_KEYS fallback after PASS). Returns whether the key was consumed. */
 function handleUnbound(
