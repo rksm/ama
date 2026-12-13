@@ -1736,6 +1736,11 @@ export const OVERVIEW = [
       { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
       { name: "show-cache", label: "Show cache", keys: ["t C"] },
       {
+        name: "keep-branches",
+        label: "Toggle keeping branches together",
+        keys: ["t B"],
+      },
+      {
         name: "cache-only",
         label: "Toggle warm-cache-only filter",
         keys: ["t k"],

@@ -892,6 +892,7 @@ keys:
     set-stale-age: [t S]
     compact: [t c]
     show-cache: [t C]
+    keep-branches: [t B]
     cache-only: [t k]
     sort-cache: [t K]
     waits-only: [t W]

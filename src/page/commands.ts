@@ -664,6 +664,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "sub-agents": { mx: "view-toggle-sub-agents", section: "View & Filters" },
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
   "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
+  "keep-branches": {
+    mx: "view-toggle-keep-branches",
+    section: "View & Filters",
+  },
   "cache-only": { mx: "view-toggle-cache-only", section: "View & Filters" },
   "waits-only": { mx: "view-toggle-waits-only", section: "View & Filters" },
   "sort-cache": { mx: "view-toggle-sort-by-cache", section: "View & Filters" },

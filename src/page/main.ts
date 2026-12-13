@@ -327,6 +327,11 @@ interface View extends Filters {
   compact: boolean;
   /** The prompt cache's pill on the rows of idle agents (cachePill), t C. */
   showCache: boolean;
+  /**
+   * A family's rows stay together as an outline (src/view/outline.ts). Off,
+   * each row stands at its own place in the sort and names its line, t B.
+   */
+  keepBranches: boolean;
 }
 
 const DEFAULTS: View = {
@@ -334,14 +339,15 @@ const DEFAULTS: View = {
   collapsed: [],
   compact: false,
   showCache: true,
+  keepBranches: true,
 };
 
 /**
  * What a window remembers of its overview (frame.ts, remember): its query,
- * with the search, its collapsed groups, and its Compact and Show cache
- * switches. With filters-per-tab, "/", as from a conversation page's "All
- * agents", shows the window's own view, not the one that another window
- * saved last. The layout in sessionStorage keeps it, so the view checks
+ * with the search, its collapsed groups, and its Compact, Show cache, and
+ * Keep branches switches. With filters-per-tab, "/", as from a conversation
+ * page's "All agents", shows the window's own view, not the one that another
+ * window saved last. The layout in sessionStorage keeps it, so the view checks
  * each field.
  */
 interface Memory {
@@ -349,6 +355,7 @@ interface Memory {
   collapsed?: unknown;
   compact?: unknown;
   showCache?: unknown;
+  keepBranches?: unknown;
 }
 
 /**
@@ -540,7 +547,7 @@ export function openOverview(
     if (savedFiltersPerTab()) {
       const kept = (memory ?? legacyMemory()) as Memory;
       if (!query && typeof kept.query === "string") query = kept.query;
-      const { collapsed, compact, showCache } = kept;
+      const { collapsed, compact, showCache, keepBranches } = kept;
       if (
         Array.isArray(collapsed) &&
         collapsed.every((key) => typeof key === "string")
@@ -548,6 +555,7 @@ export function openOverview(
         view.collapsed = collapsed;
       if (typeof compact === "boolean") view.compact = compact;
       if (typeof showCache === "boolean") view.showCache = showCache;
+      if (typeof keepBranches === "boolean") view.keepBranches = keepBranches;
     }
     const urlParams = new URLSearchParams(query);
     if (urlParams.size) {
@@ -589,6 +597,7 @@ export function openOverview(
         collapsed: [...view.collapsed],
         compact: view.compact,
         showCache: view.showCache,
+        keepBranches: view.keepBranches,
       } satisfies Memory);
     }
 
@@ -728,7 +737,7 @@ export function openOverview(
               `⑂ turn ${turns}${shared ? ` of <b>${esc(nameOf(owner))}</b>` : ""}`,
               title,
             )
-          : line(`⑂ ${path}`, title),
+          : line(`⑂ turn ${turns} of ${path}`, title),
       };
     }
 
@@ -1197,11 +1206,24 @@ export function openOverview(
      * A group's rows as an outline: a branch under the agent that it was
      * forked from, and a worker under the agent that started it
      * (src/view/outline.ts). The grouping by status sets a family's rows
-     * apart, so there each row names its line of parents instead.
+     * apart, and so does Keep branches off, so that each row stands at its
+     * place in the sort. There each row names its line of parents instead,
+     * and names its family's root for the family's bar (markFamily).
      */
     function groupRowsHtml(group: RowGroup, all: readonly Row[]): string {
-      if (view.group === "status")
-        return group.rows.map((row) => rowHtml(row, group.key)).join("");
+      if (flatRows())
+        return group.rows
+          .map((row) => {
+            const html = rowHtml(row, group.key);
+            const root = familyRoot(row);
+            return root
+              ? html.replace(
+                  '<tr class="agent',
+                  `<tr data-family="${esc(agentKey(root))}" class="agent`,
+                )
+              : html;
+          })
+          .join("");
       let html = "";
       const draw = (
         node: OutlineNode,
@@ -1230,6 +1252,13 @@ export function openOverview(
     function bodyHtml(groups: RowGroup[], all: readonly Row[]): string {
       placed = new Map();
       parentOf = parents(all);
+      familyRoots = new Map();
+      for (const row of all) {
+        const root = ancestors(row, parentOf).at(-1);
+        if (!root) continue;
+        familyRoots.set(agentKey(row), root);
+        familyRoots.set(agentKey(root), root);
+      }
       // Each source's newest merge, with the agent that it went into.
       mergedInto = new Map();
       for (const target of all)
@@ -1776,6 +1805,7 @@ export function openOverview(
         byId("rows").querySelector<HTMLElement>(selector)?.focus();
       }
       updateSelection();
+      markFamily(selectedItem()?.key);
       shownGroups = table.groups;
       listedRows = table.rows;
       updatePanel();
@@ -2114,12 +2144,21 @@ export function openOverview(
       ];
     }
 
+    /** The sorts, then Keep branches together. */
     function sortItems(): MenuItem[] {
-      return SORTS.map((sort) => ({
-        label: SORT_NAMES[sort][1],
-        checked: view.sort === sort,
-        run: () => setView({ sort }),
-      }));
+      return [
+        ...SORTS.map((sort) => ({
+          label: SORT_NAMES[sort][1],
+          checked: view.sort === sort,
+          run: () => setView({ sort }),
+        })),
+        {
+          label: "Keep branches together",
+          key: keyOf("keep-branches"),
+          checked: view.keepBranches,
+          run: () => setView({ keepBranches: !view.keepBranches }),
+        },
+      ];
     }
 
     function staleItems(): MenuItem[] {
@@ -3360,6 +3399,7 @@ export function openOverview(
 
     /** Hides the agent of kept again once another row is selected. */
     function onSelect(key: string | undefined): void {
+      markFamily(key);
       if (!kept || cameFrom) return;
       if (key === `agent ${kept.machine}/${kept.id}`) return;
       kept = undefined;
@@ -3531,12 +3571,37 @@ export function openOverview(
     let placed = new Map<string, Placed>();
     /** Each row's parent among the agents of the last render. */
     let parentOf = parents([]);
+    /** The root of each row's family of the last render, by the row's key, for the rows of a family with more than one agent. */
+    let familyRoots = new Map<string, Row>();
     /** Each merged source's newest merge and its target, by the source's row key. */
     let mergedInto = new Map<string, { target: Row; note: MergeNote }>();
     /** Each agent's closed branches of the last render, by the agent's row key. */
     let closedBranches = new Map<string, Row[]>();
     /** All listed agents of the last render, also those that the filters hide. */
     let listedRows: Row[] = [];
+
+    /** The rows stand flat, each at its place in the sort: in the grouping by status, and with Keep branches off. */
+    const flatRows = () => view.group === "status" || !view.keepBranches;
+
+    /** The root of the family of `row`, or undefined for an agent without branches or workers. */
+    const familyRoot = (row: Row) => familyRoots.get(agentKey(row));
+
+    /**
+     * While the rows stand flat, the selected row's family shows a bar on
+     * its rows (data-family, from groupRowsHtml).
+     */
+    function markFamily(key: string | undefined): void {
+      const rows = byId("rows");
+      const selected =
+        key === undefined
+          ? null
+          : rows.querySelector<HTMLElement>(
+              `tr[data-key="${CSS.escape(key)}"]`,
+            );
+      const family = selected?.dataset.family;
+      for (const tr of rows.querySelectorAll<HTMLElement>("tr[data-family]"))
+        tr.classList.toggle("kin", tr.dataset.family === family);
+    }
 
     /** The labels that a listed agent has, in the order of their names. */
     const labelsInUse = () => countLabels(listedRows).labels.map(([l]) => l);
@@ -3653,23 +3718,47 @@ export function openOverview(
 
     /**
      * M-N and M-P: selects the next or previous branch of the selected
-     * row's family, in the outline's order. Workers are no branches.
+     * row's family, in the outline's order, or, while the rows stand flat,
+     * in the order of the rows. Workers are no branches.
      */
     function stepBranch(by: 1 | -1) {
+      const key = selectedItem()?.key;
+      const row = selectedRow();
+      if (!row || key === undefined) return echo("No agent selected");
       const at = selectedPlace();
-      if (!at) return echo("No agent selected");
-      let root = at;
-      while (root.parent) root = root.parent;
-      const family = [...placed.values()].filter((other) => {
-        let top = other;
-        while (top.parent) top = top.parent;
-        return top === root && (other.node.kind !== "worker" || other === at);
-      });
+      let family: string[];
+      if (at) {
+        let root = at;
+        while (root.parent) root = root.parent;
+        family = [...placed.values()]
+          .filter((other) => {
+            let top = other;
+            while (top.parent) top = top.parent;
+            return (
+              top === root && (other.node.kind !== "worker" || other === at)
+            );
+          })
+          .map((other) => agentKey(other.node.row));
+      } else {
+        const root = familyRoot(row);
+        const rows = new Map(
+          shownGroups.flatMap((g) => g.rows).map((r) => [agentKey(r), r]),
+        );
+        family = shownItems().flatMap(({ key: shown }) => {
+          const other = rows.get(shown);
+          const branch =
+            other !== undefined &&
+            root !== undefined &&
+            familyRoot(other) === root &&
+            (kindOf(other) !== "worker" || other === row);
+          return branch ? [shown] : [];
+        });
+      }
       if (family.length < 2) return echo("This agent has no branches here");
-      const next = family[family.indexOf(at) + by];
-      if (!next)
-        return echo(by > 0 ? "The family's last branch" : "The family's root");
-      select(agentKey(next.node.row), true);
+      const next = family[family.indexOf(key) + by];
+      if (next) return select(next, true);
+      if (at) echo(by > 0 ? "The family's last branch" : "The family's root");
+      else echo(by > 0 ? "The family's last row" : "The family's first row");
     }
 
     /** C-x g: shows the selected agent's conversation, with the log of its branches on its left. */
@@ -4272,6 +4361,7 @@ export function openOverview(
       "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
       "show-cache": () => setView({ showCache: !view.showCache }),
+      "keep-branches": () => setView({ keepBranches: !view.keepBranches }),
       "cache-only": () => setView({ cacheOnly: !view.cacheOnly }),
       "waits-only": () => setView({ waitsOnly: !view.waitsOnly }),
       "sort-cache": () =>
@@ -4285,7 +4375,8 @@ export function openOverview(
         setView({
           group: view.group === "workspace" ? "none" : "workspace",
         }),
-      "sort-by": () => pickOption(sortItems(), "Sort by", signal),
+      "sort-by": () =>
+        pickOption(sortItems().slice(0, SORTS.length), "Sort by", signal),
       search: () => byId<HTMLInputElement>("q").select(),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -4531,6 +4622,7 @@ export function openOverview(
             ({
               "show-cache": view.showCache,
               compact: view.compact,
+              "keep-branches": view.keepBranches,
               "cache-only": view.cacheOnly,
               "waits-only": view.waitsOnly,
               "sort-cache": view.sort === "cache",
