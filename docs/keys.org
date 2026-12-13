@@ -167,6 +167,8 @@ On 2026-12-01 Robert added the Ama desktop app's tab and history keys (=BRIEF.or
 
 On 2026-12-06 Robert asked for a toggle of the overview's prompt-cache pill, "e.g. via a =t ...= keybinding and command". It took =t C=, since =t c= is Compact, and the M-x command ~view-toggle-cache~ ("Show cache"), which shows a check mark while it is on.
 
+On 2026-12-13 Robert asked for a toggle that keeps a family's branches together on the overview, or lets each row stand at its own place in the sort. It took =t B=, since =t b= is the Blocked filter, and the M-x command ~view-toggle-keep-branches~ ("Keep branches together"), which shows a check mark while it is on. The sort's menu has it as its last item; =t o= lists only the sorts, as =t g= lists only the groupings.
+
 On 2026-12-06 Robert added =C-M-,= (~goto-window-top-center-up~) and =C-M-.= (~goto-window-top-center-down~), matching his Emacs ~rk/goto-window-top-center-up~ and ~rk/goto-window-top-center-down~: they step the cursor up or down between the top, center, and bottom visible lines without scrolling, in every text field, in the cursor of conversation blocks, side chats, pin boxes, note cards, and the notes document (=src/page/point.ts=), and in the log viewer (=src/page/status-log.ts=). Neither key was bound elsewhere.
 
 On 2026-12-07 the routines pages got =l= (~show-log-book~, M-x ~routine-log-book~), which showed the log book's window beside the Ledger. Later that day the log book became a part of the Routines page (=ROUTINES.org=, D39), and =l= went: =s-f=, =s-b=, =s-n=, and =s-p= step between the parts, as on the notes and status pages, and =l= is free again there.

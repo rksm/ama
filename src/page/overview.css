@@ -346,6 +346,12 @@
     top: calc(50% + 7px);
     left: calc(var(--guide-pad) + 4.25px + var(--depth, 0) * var(--step));
   }
+  /* While the rows stand flat (Keep branches off, or the grouping by
+     status), the selected row's family shows a bar where the selection's
+     bar stands (markFamily in main.ts). */
+  #agents tr.agent.kin:not(.selected) > td:first-child {
+    box-shadow: inset 3px 0 var(--branch);
+  }
   /* The mark of a branch (⑂) or a worker (↳) before its name, and the line
      under its ID that names where it left its parent. */
   .tree-mark {
@@ -1059,8 +1065,12 @@
       content: none;
     }
     /* The row carries the selection's bar, not its first cell, which is the status's line. */
-    #agents tr.agent.selected td:first-child {
+    #agents tr.agent.selected td:first-child,
+    #agents tr.agent.kin:not(.compact) td:first-child {
       box-shadow: none;
+    }
+    #agents tr.agent.kin:not(.selected, .compact) {
+      box-shadow: inset 3px 0 var(--branch);
     }
     #agents td.pane {
       grid-area: name;

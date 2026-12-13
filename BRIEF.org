@@ -2073,7 +2073,7 @@ In the list:
 | =S-TAB= | on a group's header, fold all groups, or unfold all when all are folded. On an agent row, fold the rows under every agent of its group that has branches or workers, or unfold them all when all are folded. In a group without such an agent, nothing |
 | =←=, =→= | fold or unfold the selected group. On an agent row, =←= selects its parent in the outline, or else its group header, and =→= unfolds the rows under it, and then selects the first of them |
 | =^= | select the row that the branch or worker hangs under |
-| =M-N=, =M-P= | select the next or previous branch of the row's family, in the outline's order |
+| =M-N=, =M-P= | select the next or previous branch of the row's family, in the outline's order, or in the rows' order while they stand flat |
 | =C-x g= | show the agent's conversation, with the log of its branches on its left |
 | =C-RET= | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold |
 | =r= | refresh the agent's summary, or on a workspace header the workspace's |
@@ -2104,6 +2104,7 @@ In the list:
 | =t= then =a= | Show sub-agents on or off, for every page of the dashboard, as its chip does |
 | =t= then =c= | Compact on or off |
 | =t= then =C= | Show cache on or off: the prompt cache's pill on idle agents |
+| =t= then =B= | Keep branches together on or off: a family as an outline, or each row at its own place in the sort ([[*On the overview]]) |
 | =t= then =k= | the cache filter on or off: only the idle agents whose prompt cache holds |
 | =t= then =K= | sort by the cache, the soonest expiry first, or back to the newest activity |
 | =t= then =W= | the waits filter on or off: only the agents with a wait |
@@ -3221,7 +3222,8 @@ The overview shows a family as an outline (=src/view/outline.ts=, drawn by ~grou
 - The parent :: a branch nests under its record's parent, the agent whose conversation the fork copied. The record never changes, and the overview needs no transcript for it. The log can draw the branch from another line: a fork of B at a turn that B shares with its parent A leaves A's line there. Then the row says so, as "⑂ turn 2 of A" (~turnOwner~, from the records' turn counts). Else it says "⑂ turn 2", the parent's turn that the branch left after.
 - Workers :: a worker, an agent that another agent started, nests under that agent in the same way, with the mark ↳, before the agent's branches. Workers show only while "Show sub-agents" is on, as before.
 - The order :: a tree stands where its first listed row would stand in the view's sort, so with the newest first a family stands where its newest member does. Under one parent, the workers come first, oldest first, and then the branches by the turn that they left at.
-- The groups :: a row nests under its parent only within its group. A branch in another workspace than its parent, and every row in the grouping by status, which sets a family's rows apart, stands flat and names its line of parents, as "⑂ A › B".
+- The groups :: a row nests under its parent only within its group. A branch in another workspace than its parent, and every row in the grouping by status, which sets a family's rows apart, stands flat and names the turn that it left at and its line of parents, as "⑂ turn 2 of A › B".
+- Keep branches together :: a switch of the view, on by default, =t B=, and the last item of the sort's menu. Off, every row stands flat at its own place in the sort, as in the grouping by status, so that with the newest first the top row is the newest agent. An outline cannot do that: right after a fork, the branch is newer than the agent above it (Robert, 2026-12-13, from three mockups: newest branch first, the tree upside down, flat). While the rows stand flat, the selected row's family shows a bar in the color of branches on its rows, and =M-N= and =M-P= step through its branches in the rows' order. A window keeps the switch with its view, as it keeps Compact.
 - A hidden parent :: an ancestor that the filters hide stays as a slim, dim row that says "hidden by the filters", so the tree keeps its shape. It is its agent's row for the keys and the ⋯ menu. The footer and the groups' counts leave it out.
 - A closed parent :: a closed agent with an open branch or worker stays as a slim, dim row that says "Closed" and when it closed, with those rows under it, and under its own parent when it is a branch. Its line of closed parents stays with it. =RET= shows its closed conversation, and =C-x g= the log. It takes the commands that only read it, as a copy of its ID or its link, and no other: it has no ⋯ menu, and a command that acts on an agent says "This agent is closed". A flat row names a closed parent as "B (closed)".
 - Closed branches :: a closed branch without open rows under it has no row. Its parent's row counts it, as "+2 closed", and the count's title names the branches. The log shows them.

@@ -445,7 +445,7 @@ test("grouped by status, the rows stand flat, and a branch names its line of par
   expect((await rows()).every((line) => line.endsWith(" 0"))).toBe(true);
   expect(
     await js<string>(`${row(header)}.querySelector(".lineage").textContent`),
-  ).toBe("⑂ relay reconnect › reconnect B");
+  ).toBe("⑂ turn 2 of relay reconnect › reconnect B");
   expect(
     await js<string>(`${row("review")}.querySelector(".lineage").textContent`),
   ).toBe("↳ relay reconnect › reconnect B");
@@ -454,6 +454,43 @@ test("grouped by status, the rows stand flat, and a branch names its line of par
       `document.querySelectorAll(".buffer.overview .guides").length`,
     ),
   ).toBe(0);
+});
+
+test("with t B off, the rows stand flat in the sort's order, the selected row's family shows a bar, and M-N steps through its branches", async () => {
+  await overview();
+  await press("t");
+  await press("B");
+  await until(`${ROWS}.every((tr) => !tr.style.getPropertyValue("--depth"))`);
+  // The rows stand where the sort puts them, as the server's view has them.
+  const res = await fetch(new URL("api/agents", base));
+  const { groups } = (await res.json()) as AgentsJson;
+  const order = groups.flatMap((g) => g.agents).map((a) => a.agentId);
+  expect((await rows()).map((line) => line.split(" ")[0])).toEqual(order);
+  expect(
+    await js<string>(`${row(header)}.querySelector(".lineage").textContent`),
+  ).toBe("⑂ turn 2 of relay reconnect › reconnect B");
+  const kin = () =>
+    js<string[]>(
+      `${ROWS}.filter((tr) => tr.classList.contains("kin")).map((tr) => tr.dataset.key.split("/")[1])`,
+    );
+  // The family's branches in the rows' order; the worker is no branch.
+  const family = order.filter((id) => ["relay", b, header].includes(id));
+  await select(family[0] ?? "");
+  expect((await kin()).toSorted()).toEqual(
+    ["relay", b, header, "review"].toSorted(),
+  );
+  await press("M-N");
+  expect(await selected()).toEqual([`agent local/${family[1]}`]);
+  await press("M-N");
+  expect(await selected()).toEqual([`agent local/${family[2]}`]);
+  await press("M-N");
+  expect(await echo()).toBe("The family's last row");
+  await select("docs");
+  expect(await kin()).toEqual([]);
+  // t B again keeps the family together.
+  await press("t");
+  await press("B");
+  await until(`${ROWS}.some((tr) => tr.style.getPropertyValue("--depth"))`);
 });
 
 test("C-x g shows the selected agent's conversation with the log of its branches on its left", async () => {
