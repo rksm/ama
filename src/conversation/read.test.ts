@@ -6,6 +6,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  rename,
   rm,
   stat,
   symlink,
@@ -1639,7 +1640,7 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   const claude: Agent = {
     conversation: { agent: "claude", kind: "id", value: "c-tasks" },
   };
-  const tasks = await readTasks(claude, machine);
+  const tasks = (await readTasks(claude, machine))?.tasks;
   expect(tasks?.list.map((t) => [t.subject, t.status])).toEqual([
     ["Build the relay", "completed"],
     ["Profile the relay", "pending"],
@@ -1674,10 +1675,12 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
       "utf8",
     ),
   );
-  const agyTasks = await readTasks(
-    { conversation: { agent: "antigravity", kind: "id", value: agyId } },
-    machine,
-  );
+  const agyTasks = (
+    await readTasks(
+      { conversation: { agent: "antigravity", kind: "id", value: agyId } },
+      machine,
+    )
+  )?.tasks;
   expect(agyTasks?.list.map((t) => [t.subject, t.status])).toEqual([
     ["Write a.txt", "completed"],
     ["Write b.txt", "completed"],
@@ -1735,7 +1738,8 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
     value: agyBgId,
     configDir: agyData,
   };
-  const agyBg = await readTasks({ conversation: agyBgSession }, machine);
+  const agyBg = (await readTasks({ conversation: agyBgSession }, machine))
+    ?.tasks;
   expect(agyBg?.background.map((b) => [b.id, b.status, b.outcome])).toEqual([
     ["task-3", "completed", "completed (exit code 0)"],
     ["task-9", "failed", "failed with exit code 2"],
@@ -1777,6 +1781,100 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   expect(
     await readTaskOutput(task("task-3", join(home, "secret")), withTemp),
   ).toBeNull();
+});
+
+test("readTasks greps only the bytes after its last read, and the whole file after a replace or a shrink", async () => {
+  const fixture = (format: string) =>
+    readFileSync(
+      join(import.meta.dir, "fixtures", format, "tasks.jsonl"),
+      "utf8",
+    );
+  const claudeText = fixture("claude");
+  const folder = join(home, ".claude/projects/incremental");
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, "c-inc.jsonl");
+  const claude: Agent = {
+    conversation: { agent: "claude", kind: "id", value: "c-inc" },
+  };
+  // The agent still writes the 8th line, the result that starts a background shell.
+  const lines = claudeText.split(/(?<=\n)/);
+  const head = lines.slice(0, 7).join("");
+  const half = lines[7]?.slice(0, 100) ?? "";
+  await writeFile(path, head + half);
+  const first = await readTasks(claude, machine);
+  if (!first) throw new Error("no tasks");
+  expect(first.kept.end).toBe(Buffer.byteLength(head));
+  expect(first.tasks.background).toEqual([]);
+
+  // The rest comes. The read with the kept lines greps only the new bytes,
+  // the partial line in full among them, and folds as a read of the whole file.
+  await appendFile(path, claudeText.slice(head.length + half.length));
+  const whole = await readTasks(claude, machine);
+  if (!whole) throw new Error("no tasks");
+  expect(await readTasks(claude, machine, first.kept)).toEqual(whole);
+  const added = await readTasks(claude, machine, { ...first.kept, text: "" });
+  expect(added?.kept.text).toBe(whole.kept.text.slice(first.kept.text.length));
+  expect(added?.kept.text).toStartWith(lines[7] ?? "-");
+  expect(whole.tasks.background.map((b) => [b.id, b.status])).toEqual([
+    ["bjchmya29", "completed"],
+    ["bx5rh3rd2", "stopped"],
+    ["b4rn89jx9", "failed"],
+  ]);
+  // Without new bytes, nothing new comes.
+  expect(
+    await readTasks(claude, machine, { ...whole.kept, text: "" }),
+  ).toMatchObject({
+    kept: { file: whole.kept.file, end: whole.kept.end, text: "" },
+  });
+
+  // A shrunk file, and a file replaced by another one, read whole again.
+  await writeFile(path, head);
+  const shrunk = await readTasks(claude, machine, { ...whole.kept, text: "" });
+  expect(shrunk?.kept.text).toBe(first.kept.text);
+  await writeFile(`${path}.new`, claudeText);
+  await rename(`${path}.new`, path);
+  const replaced = await readTasks(claude, machine, {
+    ...(shrunk?.kept ?? first.kept),
+    text: "",
+  });
+  expect(replaced?.kept.text).toBe(whole.kept.text);
+  expect(replaced?.tasks).toEqual(whole.tasks);
+
+  // Antigravity's fold walks all kept lines, so a rewind to the first step
+  // in new bytes still drops the steps before it.
+  const agyLogs = join(
+    home,
+    ".gemini/antigravity-cli/brain/agy-incremental/.system_generated/logs",
+  );
+  await mkdir(agyLogs, { recursive: true });
+  const agyPath = join(agyLogs, "transcript_full.jsonl");
+  const agy: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: "agy-incremental",
+    },
+  };
+  const agyLines = fixture("antigravity").split(/(?<=\n)/);
+  await writeFile(agyPath, agyLines.slice(0, 5).join(""));
+  const agyFirst = await readTasks(agy, machine);
+  expect(agyFirst?.tasks.list.map((t) => t.status)).toEqual([
+    "in_progress",
+    "pending",
+    "pending",
+  ]);
+  await appendFile(agyPath, agyLines.slice(5).join(""));
+  const agyWhole = await readTasks(agy, machine);
+  expect(await readTasks(agy, machine, agyFirst?.kept)).toEqual(agyWhole);
+  expect(agyWhole?.tasks.list.map((t) => t.status)).toEqual([
+    "completed",
+    "completed",
+    "completed",
+  ]);
+  await appendFile(agyPath, agyLines[0] ?? "");
+  expect((await readTasks(agy, machine, agyWhole?.kept))?.tasks.list).toEqual(
+    [],
+  );
 });
 
 test("a prompt from Clippy's box comes without its view block, which the entry keeps", () => {
@@ -2360,7 +2458,7 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
       stepLine(0, "fresh").trimEnd(),
     ].join("\n")}\n`,
   );
-  expect((await readTasks(taskConv.agent, machine))?.list).toEqual([]);
+  expect((await readTasks(taskConv.agent, machine))?.tasks.list).toEqual([]);
 
   // 5. A >1 MiB line cut at LINE_BYTES still updates prevStep so the next line
   // on a rewound branch gets its leading rewind item at n=0 and prompt at n=1.

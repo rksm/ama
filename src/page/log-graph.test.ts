@@ -424,3 +424,48 @@ test("rowAddress names the page of the row's conversation at its block", () => {
   );
   expect(atEnd("b~side#side0")).toBe("/agents/storm/b");
 });
+
+test("a fired wait's prompt shows only where the graph needs it, at every level", () => {
+  const wake = (t: TurnJson): TurnJson => ({
+    ...t,
+    text: "Your wait k7m2x9, which you set at 10:05 with ama wait, fired: its check passed (exit 0).",
+  });
+  const [root, , b, c] = FAMILY.branches as [
+    BranchJson,
+    BranchJson,
+    BranchJson,
+    BranchJson,
+  ];
+  // The root's turn 2 is a wake that b leaves from, and its turn 3 one in
+  // the middle; b's turn 4, its newest, is a wake too.
+  const family: FamilyJson = {
+    ...FAMILY,
+    branches: [
+      {
+        ...root,
+        turns: [
+          turn(1, 100, 1000),
+          wake(turn(2, 300, 2000)),
+          wake(turn(3, 500, 3000)),
+          turn(4, 600, 3200),
+        ],
+        merges: [],
+      },
+      { ...b, turns: [turn(3, 900, 2500), wake(turn(4, 1100, 3500))] },
+      c,
+    ],
+  };
+  const graph = buildGraph(family, NONE, 2, new Set());
+  expect(keys(graph)).toEqual([
+    "root prompt 1",
+    "root prompt 2",
+    "b prompt 3",
+    "c start 3",
+    "root prompt 4",
+    "b prompt 4",
+  ]);
+  // Level 3 keeps the replies of the hidden wake's turn.
+  expect(keys(buildGraph(family, NONE, 3, new Set()))).toContain(
+    "root reply 3",
+  );
+});

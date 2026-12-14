@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { TaskLines } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { trackActivity } from "./activity.ts";
 import { record } from "./fixtures/record.ts";
@@ -168,14 +169,24 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   expect(reads).toHaveLength(4);
 });
 
-test("the tasks of a working Claude agent are read again while it works", async () => {
+test("the tasks of a working Claude agent are read again while it works, from the lines of the last read", async () => {
   const store = new Store([local]);
   const polls: string[] = [];
-  const tasks = async (a: RecordView): Promise<Tasks | null> => {
+  /** The end of the lines that each read of w1:p1 got from the read before. */
+  const given: (number | null)[] = [];
+  const tasks = async (
+    a: RecordView,
+    _ssh: Target["ssh"],
+    kept?: TaskLines,
+  ): Promise<{ tasks: Tasks; kept: TaskLines }> => {
     polls.push(a.id);
+    if (a.id === "w1:p1") given.push(kept?.end ?? null);
     return {
-      list: [{ id: "1", subject: "Build", active: null, status: "pending" }],
-      background: [],
+      tasks: {
+        list: [{ id: "1", subject: "Build", active: null, status: "pending" }],
+        background: [],
+      },
+      kept: { file: "f", end: given.length, text: "" },
     };
   };
   const read = async (): Promise<Transcript> => ({
@@ -200,31 +211,38 @@ test("the tasks of a working Claude agent are read again while it works", async 
     kind: "id" as const,
     value: "s1",
   };
-  store.applySnapshot("local", {
-    workspaces: [],
-    agents: [
-      agent("w1:p1", { status: "working", conversation: claude }),
-      agent("w1:p2", { status: "idle", conversation: claude }),
-      agent("w1:p3", {
-        harness: "codex",
-        status: "working",
-        conversation: { ...claude, agent: "codex", value: "t1" },
-      }),
-      agent("w1:p4", {
-        harness: "antigravity",
-        status: "working",
-        conversation: { ...claude, agent: "antigravity", value: "a1" },
-      }),
-    ],
-  });
+  const agents = (p1: Partial<RecordView>) => [
+    agent("w1:p1", { status: "working", conversation: claude, ...p1 }),
+    agent("w1:p2", { status: "idle", conversation: claude }),
+    agent("w1:p3", {
+      harness: "codex",
+      status: "working",
+      conversation: { ...claude, agent: "codex", value: "t1" },
+    }),
+    agent("w1:p4", {
+      harness: "antigravity",
+      status: "working",
+      conversation: { ...claude, agent: "antigravity", value: "a1" },
+    }),
+  ];
+  store.applySnapshot("local", { workspaces: [], agents: agents({}) });
   await Bun.sleep(35);
+  // The turn's end reads from the last lines too, which then go.
+  store.applyAgents("local", agents({ status: "idle", seq: 2 }));
+  await Bun.sleep(5);
+  store.applyAgents("local", agents({ status: "working", seq: 3 }));
+  await Bun.sleep(5);
   stop();
+  expect(given.at(-1)).toBeNull();
+  expect(given.slice(0, -1)).toEqual(
+    given.slice(0, -1).map((_, i) => (i === 0 ? null : i)),
+  );
   // Each agent once at its first sight; then only the working Claude and Antigravity agents.
   expect(polls.filter((p) => p !== "w1:p1" && p !== "w1:p4").sort()).toEqual([
     "w1:p2",
     "w1:p3",
   ]);
-  expect(polls.filter((p) => p === "w1:p1").length).toBeGreaterThan(2);
+  expect(given.length).toBeGreaterThan(4);
   expect(polls.filter((p) => p === "w1:p4").length).toBeGreaterThan(2);
   expect(store.agent("local", "w1:p1")?.tasks?.list[0]?.subject).toBe("Build");
   expect(store.agent("local", "w1:p4")?.tasks?.list[0]?.subject).toBe("Build");

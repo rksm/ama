@@ -11,7 +11,9 @@
 // background tasks (src/conversation/tasks.ts). The status stays "working"
 // through a whole turn, while the agent works through its tasks, so the
 // tracker also reads the tasks of each working agent whose format has them
-// every TASKS_POLL_MS.
+// every TASKS_POLL_MS. While an agent works, the tracker keeps the task lines
+// of its last read, so that the next read greps only the transcript's new
+// bytes (readTasks); it drops them once the agent stops working or leaves.
 //
 // An agent's seq counts the starts and ends of its turns and the changes of
 // its requests. Another conversation, as after a switch, is another
@@ -23,7 +25,7 @@
 
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
-import { readTasks } from "../conversation/read.ts";
+import { readTasks, type TaskLines } from "../conversation/read.ts";
 import { TASK_AGENTS, type Tasks } from "../conversation/tasks.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { Target } from "./machine.ts";
@@ -32,7 +34,10 @@ import { type Store, summaryKey } from "./state.ts";
 
 // A local read takes about 25 ms; a remote one costs an SSH round trip.
 const READS_AT_ONCE = 4;
-/** A grep of the whole transcript takes about 20 ms for one of 50 MB. */
+/**
+ * A poll greps only the bytes since the last read. The first read of a turn
+ * greps the whole transcript, about 20 ms for one of 50 MB.
+ */
 const TASKS_POLL_MS = 10_000;
 
 /**
@@ -58,7 +63,8 @@ export function trackActivity(
   tasks: (
     agent: RecordView,
     ssh: Target["ssh"],
-  ) => Promise<Tasks | null> = readTasks,
+    kept?: TaskLines,
+  ) => Promise<{ tasks: Tasks; kept: TaskLines } | null> = readTasks,
   model: (
     agent: RecordView,
     ssh: Target["ssh"],
@@ -74,6 +80,8 @@ export function trackActivity(
   let reading = 0;
   /** The agents whose task poll waits or runs, so a slow read does not pile up polls. */
   const polling = new Set<string>();
+  /** The task lines of each working agent's last read. */
+  const taskLines = new Map<string, TaskLines>();
 
   async function update({
     target,
@@ -90,7 +98,15 @@ export function trackActivity(
       if (time !== null) store.addActivity(target.id, agent, time);
       store.setModel(target.id, agent, setting);
     }
-    store.setTasks(target.id, agent, await tasks(agent, target.ssh));
+    // A read takes the agent's lines, so after a failed one the next read
+    // starts over.
+    const pane = `${target.id} ${agent.id}`;
+    const kept = taskLines.get(pane);
+    taskLines.delete(pane);
+    const found = await tasks(agent, target.ssh, kept);
+    if (found && store.agent(target.id, agent.id)?.record.status === "working")
+      taskLines.set(pane, found.kept);
+    store.setTasks(target.id, agent, found?.tasks ?? null);
   }
 
   function finish(job: Job): void {
@@ -127,7 +143,10 @@ export function trackActivity(
     if (change.type !== "agents") return;
     const target = targets.find((t) => t.id === change.target);
     if (!target) return;
-    for (const pane of change.remove) seen.delete(`${target.id} ${pane}`);
+    for (const pane of change.remove) {
+      seen.delete(`${target.id} ${pane}`);
+      taskLines.delete(`${target.id} ${pane}`);
+    }
     for (const { record } of change.upsert) {
       const pane = `${target.id} ${record.id}`;
       const session = summaryKey(target.id, record);
