@@ -1396,6 +1396,22 @@ a.work:focus-visible {
   align-items: center;
   gap: 6px;
 }
+.agent-panel .queue li[hidden] {
+  display: none;
+}
+/* Shows or folds the queued prompts past the first few. */
+.agent-panel .queue-more {
+  margin: 2px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-panel .queue-more:hover {
+  color: var(--text);
+}
 .agent-panel .queued-text {
   flex: 1;
   min-width: 0;
