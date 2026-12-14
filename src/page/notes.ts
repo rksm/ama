@@ -1540,7 +1540,6 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         ]),
       ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
       "insert-snippet": () => void edit.text()?.insertSnippet(),
-      "insert-date": () => edit.text()?.insertDate(),
       "insert-note-links": () => edit.text()?.insertNoteLinks(),
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),

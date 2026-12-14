@@ -3582,6 +3582,16 @@ const editing: Record<
     const point = end + 1 + at.start - start;
     at.field.setSelectionRange(point, point);
   }),
+  "insert-date": onCursor(({ field }, arg) => {
+    if (field.readOnly || field.disabled) return echo("The text is read-only");
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    let text = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    if (hasPrefixArg(arg))
+      text += ` ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    markInsertion(field);
+    document.execCommand("insertText", false, text);
+  }),
   "move-text-up": moveText(-1),
   "move-text-down": moveText(1),
   // The selected text is the region, as the page has no mark. A selection
