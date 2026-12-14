@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** The claude test's codeword question after the switch back from Codex
+
+- File :: =test/live-harnesses.ts=, line 669, in ~just live-harnesses~ (run by ~update-harnesses~).
+- Seen :: [2026-12-14 Mon], in ~update-harnesses~ at 83580179 (claude-code 2.1.346; the llm-agents bump moved no harness that the checks use), at a load of about 4 to 5, and in one of three runs of the claude test alone right after. Back on Claude (~haiku~ at effort ~low~), the model answered =pong= in place of =quillmere=. =pong= is the answer to the turn just before, which asked Codex for the first reply. The other two runs alone passed. This is the same kind of slip as the pi codeword failure of [2026-12-09 Wed]: the cheap model names the most recent word.
+
 ** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
 
 - File :: =test/keys-machines.ts=, line 414: =timed out waiting for the meta agent's conversation page= after 25 s.
