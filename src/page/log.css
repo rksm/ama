@@ -250,6 +250,10 @@
   .log-row.k-rewound .text {
     text-decoration: line-through;
   }
+  /* A fired wait's prompt (ama wait): the waits' cyan, as on the conversation page. */
+  .log-row .text.wake {
+    color: var(--wait);
+  }
   .log-row.k-side .text,
   .log-row .text.none {
     font-style: italic;

@@ -40,6 +40,7 @@
 import type { Change } from "../server/state.ts";
 import type { FamilyJson } from "../view/branches.ts";
 import { isUnread, STATUS, type Status, statusOf } from "../view/view.ts";
+import { readFiredPrompt } from "../view/waits.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
   type BranchAt,
@@ -454,6 +455,11 @@ export function logPart(
       // A merge as a prompt shows its message after the merge.
       if (row.merge)
         return `<span class="merged">⑂ merged from <b>${esc(row.merge.name)}</b> <span class="way">(${esc(row.merge.way)})</span></span>${row.text ? ` <span class="text">${esc(row.text)}</span>` : ""}`;
+      // A fired wait's prompt, where it holds lanes together, as the
+      // conversation page folds it.
+      const wake = row.kind === "prompt" ? readFiredPrompt(row.text) : null;
+      if (wake)
+        return `<span class="text wake">⏲ wait fired: ${esc(wake.why)}</span>`;
       return `<span class="text">${esc(row.text)}</span>`;
     }
 

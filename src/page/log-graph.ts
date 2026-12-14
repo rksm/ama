@@ -5,7 +5,9 @@
 // A lane is a branch: the root, a branch with an agent, a part that a
 // rewind dropped, or a side chat of the tab. Its rows are its own turns'
 // prompts and the merges into it, at level 3 its replies too, and at level
-// 1 only the rows where lanes start, part, meet, and end. The rows of all
+// 1 only the rows where lanes start, part, meet, and end. A fired wait's
+// prompt (ama wait) shows only there at every level, since agents fire
+// many waits, which would bury the other prompts. The rows of all
 // lanes go oldest first, by time: a lane's rows keep their order, and a
 // lane's first row comes after the row that it left from. A side chat has
 // no time, since the tab keeps none, so its rows come last.
@@ -27,6 +29,7 @@ import type {
   MergeJson,
   TurnJson,
 } from "../view/branches.ts";
+import { readFiredPrompt } from "../view/waits.ts";
 
 export type Level = 1 | 2 | 3;
 
@@ -362,16 +365,20 @@ export function buildGraph(
       if (source) row.merge.name = source.name;
       source?.merges.push(row);
     }
-  // Level 1 keeps the rows where lanes start, part, meet, and end.
-  if (level === 1) {
-    const keep = new Set<Row | null>(shown.map((l) => l.from));
-    for (const l of shown) {
-      keep.add(l.rows[0] ?? null);
-      keep.add(l.rows.at(-1) ?? null);
-    }
-    for (const l of shown)
-      l.rows = l.rows.filter((row) => keep.has(row) || row.kind === "merge");
+  // Level 1 keeps the rows where lanes start, part, meet, and end, and so
+  // does every level for a fired wait's prompt.
+  const keep = new Set<Row | null>(shown.map((l) => l.from));
+  for (const l of shown) {
+    keep.add(l.rows[0] ?? null);
+    keep.add(l.rows.at(-1) ?? null);
   }
+  const wake = (row: Row) =>
+    row.kind === "prompt" && readFiredPrompt(row.text) !== null;
+  for (const l of shown)
+    l.rows = l.rows.filter(
+      (row) =>
+        keep.has(row) || row.kind === "merge" || (level > 1 && !wake(row)),
+    );
 
   // The rows oldest first. A lane's next row is ready once the row that the
   // lane left from is placed. Among the ready ones, the oldest goes first; a
