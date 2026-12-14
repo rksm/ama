@@ -3588,7 +3588,7 @@ const editing: Record<
     const pad = (n: number) => String(n).padStart(2, "0");
     let text = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     if (hasPrefixArg(arg))
-      text += ` ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      text += ` ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     markInsertion(field);
     document.execCommand("insertText", false, text);
   }),

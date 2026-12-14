@@ -385,7 +385,7 @@ test("insert-date inserts the date in any text field, such as the search field, 
     }, "s-L d a t e to insert the date");
     await press("C-u s-L d a t e");
     expect(await search()).toMatch(
-      new RegExp(`^${date}${date} \\d\\d:\\d\\d$`),
+      new RegExp(`^${date}${date} \\d\\d:\\d\\d:\\d\\d$`),
     );
     await press("ESC");
     await press("ESC");

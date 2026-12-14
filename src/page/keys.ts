@@ -1317,7 +1317,7 @@ export const EDITING = {
     },
     {
       name: "insert-date",
-      label: "Insert today's date, YYYY-MM-DD (C-u: and the time, HH:MM)",
+      label: "Insert today's date, YYYY-MM-DD (C-u: and the time, HH:MM:SS)",
       keys: [],
     },
     {
