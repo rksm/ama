@@ -110,7 +110,14 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { byText, type Wait, waitLine, waitTitle } from "../view/waits.ts";
+import {
+  byText,
+  readFiredPrompt,
+  type Wait,
+  waitLine,
+  waitText,
+  waitTitle,
+} from "../view/waits.ts";
 import {
   agentMarkdownLink,
   blockLink,
@@ -3281,6 +3288,23 @@ export function openConversation(
     }
 
     /**
+     * The prompt of a wait that fired (ama wait), folded into a chip: why
+     * it fired and the first line of the agent's text. Agents fire many
+     * waits with long texts, which would bury the turns' work.
+     */
+    function wakeDetails(text: string): HTMLElement[] {
+      const wake = readFiredPrompt(text);
+      if (!wake) return [];
+      const node = el("details", "view wake");
+      const summary = el("summary", "", `⏲ fired: ${wake.why}`);
+      const purpose = waitText({ prompt: wake.text });
+      if (purpose) summary.append(el("span", "purpose", ` · ${purpose}`));
+      summary.title = `The wait ${wake.id} that the agent set with ama wait fired, and ama sent it this prompt`;
+      node.append(summary, el("pre", "", text));
+      return [node];
+    }
+
+    /**
      * A page that the agent showed with ama show, in a frame that the
      * server's policy sandboxes (src/server/artifacts.ts). The frame's script
      * posts its page's height (see the message listener below).
@@ -3315,7 +3339,8 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          const node = el("article", "prompt");
+          const wake = wakeDetails(entry.text);
+          const node = el("article", wake.length ? "prompt wake" : "prompt");
           node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
@@ -3327,7 +3352,7 @@ export function openConversation(
             : [];
           node.append(
             head(
-              "you",
+              wake.length ? "wait" : "you",
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.
@@ -3335,7 +3360,9 @@ export function openConversation(
             ),
             ...branchStartDetails(entry.branchStart),
             ...viewDetails(entry.view),
-            html("markdown", markdown.prompt(entry.text, machine)),
+            ...(wake.length
+              ? wake
+              : [html("markdown", markdown.prompt(entry.text, machine))]),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),

@@ -40,6 +40,7 @@ import {
   byText,
   DEFAULT_EVERY,
   everyText,
+  firedPrompt,
   parseBy,
   parseDuration,
   type Wait,
@@ -771,11 +772,6 @@ async function whyFire(
 function lateText(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   return minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
-}
-
-/** The prompt of a wait that fired: why, when the agent set it, and its text. */
-export function firedPrompt(wait: Wait, why: string): string {
-  return `Your wait ${wait.id}, which you set at ${byText(wait.setAt, wait.fired?.at ?? Date.now())} with ama wait, fired: ${why}\n\nYour text then:\n\n${wait.prompt}`;
 }
 
 /**
