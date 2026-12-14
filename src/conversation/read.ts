@@ -1099,20 +1099,31 @@ export async function promptsWith(
 }
 
 /**
- * Claude Code's or Antigravity's task list and background tasks (tasks.ts).
- * One grep on the agent's machine finds the lines of the whole transcript
- * that name them, since a task can start long before its last update. For
- * Claude it leaves out records of API requests and of its queue, which
- * repeat the conversation. Null for other agents and without a transcript.
+ * What a task read keeps for the next read of the same agent: its transcript
+ * file as `ls -i` names it (inode and path), the byte after the last complete
+ * line that it read, and the task lines up to that byte.
  */
-// lessismore: each read greps the whole transcript, up to about 0.7 MB of
-// lines for the largest ones. Revisit when the polls of remote agents get
-// slow: keep the fold per agent and grep only the bytes after the last read.
+export type TaskLines = { file: string; end: number; text: string };
+
+/**
+ * Claude Code's or Antigravity's task list and background tasks (tasks.ts).
+ * A grep on the agent's machine finds the lines of the transcript that name
+ * them, and the fold reads all such lines since the transcript's start, since
+ * a task can start long before its last update. For Claude it leaves out
+ * records of API requests and of its queue, which repeat the conversation.
+ * Null for other agents and without a transcript.
+ *
+ * With the lines `kept` from the last read of the same agent, the grep reads
+ * only the bytes after them, unless the transcript is another file now, or
+ * no longer has a line start there, as after a shrink: then it reads the
+ * whole file again. Each read stops after the last complete line, so that
+ * the next one starts at a line.
+ */
 export async function readTasks(
   agent: Agent,
   ssh: Ssh,
-  signal?: AbortSignal,
-): Promise<Tasks | null> {
+  kept?: TaskLines,
+): Promise<{ tasks: Tasks; kept: TaskLines } | null> {
   const file = transcript(agent);
   const format = agent.conversation?.agent;
   if (!file || !format || !TASK_AGENTS.includes(format)) return null;
@@ -1122,13 +1133,41 @@ export async function readTasks(
     format === "claude"
       ? ` | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"'`
       : "";
-  const text = await runScript(
+  const last =
+    kept && isOffset(kept.end)
+      ? `[ "$id" = ${shellQuote(kept.file)} ] && ${startsLine(kept.end)} && from=${kept.end}`
+      : "";
+  // The inode tells a replaced file from a grown one.
+  const output = await runScript(
     `${file.find}
-LC_ALL=C grep -a -F ${patterns} -- "$f"${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+id=$(ls -i "$f")
+size=$(wc -c < "$f")
+bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }
+from=0
+${last}
+end=$size
+# Stop before a line that the agent still writes.
+[ "$end" -eq "$from" ] || [ -z "$(bytes $((end - 1)) 1)" ] ||
+  end=$((end - $(bytes "$from" $((end - from)) | tail -n 1 | wc -c)))
+printf '%s\\n%s %s\\n' "$id" "$from" "$end"
+bytes "$from" $((end - from)) | LC_ALL=C grep -a -F ${patterns}${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
     ssh,
-    signal,
   );
-  return text === null ? null : foldTasks(parseLines(text, format));
+  if (output === null) return null;
+  const idEnd = output.indexOf("\n");
+  const rangeEnd = output.indexOf("\n", idEnd + 1);
+  const [from = -1, end = -1] = output
+    .slice(idEnd + 1, rangeEnd)
+    .split(" ")
+    .map(Number);
+  if (rangeEnd === -1 || !isOffset(from) || !isOffset(end))
+    throw new Error("reading the tasks gave no byte range");
+  const text =
+    (from > 0 ? (kept?.text ?? "") : "") + output.slice(rangeEnd + 1);
+  return {
+    tasks: foldTasks(parseLines(text, format)),
+    kept: { file: output.slice(0, idEnd), end, text },
+  };
 }
 
 /** How much of a background task's output the page gets: its end. */
