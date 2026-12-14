@@ -210,6 +210,8 @@ const EDITING =
 const WAIT_MS = 12_000;
 /** How long the words of the other conversations stay before the next focus loads them again. */
 const OTHERS_MS = 60_000;
+/** How many queued prompts the panel lists before its "more…" button; a long queue would fill the panel. */
+const QUEUE_SHOWN = 3;
 
 /**
  * The localStorage key of an agent's unsent prompt. Both pages keep their
@@ -1495,6 +1497,7 @@ export function createAgentPanel(options: {
         <button type="button" class="steer-queue" title="Send all queued prompts into the running turn as steering messages (C-c s)">Steer all</button>
       </div>
       <ul class="queue" aria-label="Queued prompts" hidden></ul>
+      <button type="button" class="queue-more" hidden></button>
       <p class="staged muted" hidden></p>
     </form>
     <p class="result" role="status"></p>
@@ -1514,6 +1517,7 @@ export function createAgentPanel(options: {
   const queueCount = part("span.queue-count");
   const steerQueueButton = part<HTMLButtonElement>("button.steer-queue");
   const queueList = part("ul.queue");
+  const queueMore = part<HTMLButtonElement>("button.queue-more");
   const result = part("p.result");
   const sentNotice = part("p.sent-notice");
   let sentNoticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1594,6 +1598,8 @@ export function createAgentPanel(options: {
   let steering = false;
   /** The prompts that the runner's agent queued, as the last update named them. */
   let queue: QueuedPrompt[] = [];
+  /** Whether the queue list shows all its prompts, not only the first QUEUE_SHOWN. */
+  let queueOpen = false;
   /** The record's write that `queue` comes from, or 0 before the first update. */
   let queueRev = 0;
   let height = options.height;
@@ -2284,6 +2290,24 @@ export function createAgentPanel(options: {
 
   steerQueueButton.addEventListener("click", () => void steerQueued());
 
+  /** Folds the queue list to its first QUEUE_SHOWN prompts unless Robert opened it, with the button that toggles it. */
+  function foldQueue(): void {
+    const items = [...queueList.children] as HTMLElement[];
+    items.forEach((item, i) => {
+      item.hidden = !queueOpen && i >= QUEUE_SHOWN;
+    });
+    queueMore.hidden = items.length <= QUEUE_SHOWN;
+    queueMore.textContent = queueOpen
+      ? "less"
+      : `more… (${items.length - QUEUE_SHOWN})`;
+    queueMore.setAttribute("aria-expanded", String(queueOpen));
+  }
+
+  queueMore.addEventListener("click", () => {
+    queueOpen = !queueOpen;
+    foldQueue();
+  });
+
   /** Shows the runner's queue below the box, each prompt with its take-out button. */
   function showQueue(next: QueuedPrompt[]): void {
     const same = (a: QueuedPrompt, b: QueuedPrompt | undefined) =>
@@ -2313,6 +2337,7 @@ export function createAgentPanel(options: {
         return item;
       }),
     );
+    foldQueue();
     showQueueActions();
   }
 
@@ -2835,6 +2860,7 @@ export function createAgentPanel(options: {
       promptSearch = null;
       asked = null;
       queueRev = 0;
+      queueOpen = false;
       showQueue([]);
       refocus = null;
       questionForm.clear();

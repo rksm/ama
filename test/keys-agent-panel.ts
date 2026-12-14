@@ -465,3 +465,41 @@ test("the steer-all bar shows while working with non-held queued prompts and pos
     await js<boolean>(`document.querySelector(".queue-actions").hidden`),
   ).toBe(true);
 });
+
+test("a long queue lists its first three prompts, and more… and less show and fold the rest", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  await js("window.make()");
+  const update = (count: number, rev: number) =>
+    js(`window.panels[0].update("working", null, "fake", {
+      queue: Array.from({ length: ${count} }, (_, i) => ({ id: "q" + i, text: "prompt " + i, images: [], held: false })),
+      rev: ${rev},
+    })`);
+  const shown = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".queue li")].filter((li) => li.offsetParent).map((li) => li.firstChild.textContent)`,
+    );
+  const more = () =>
+    js<{ hidden: boolean; text: string }>(
+      `(() => { const b = document.querySelector(".queue-more"); return { hidden: b.hidden, text: b.textContent }; })()`,
+    );
+  await update(3, 1);
+  expect(await shown()).toHaveLength(3);
+  expect((await more()).hidden).toBe(true);
+  await update(5, 2);
+  expect(await shown()).toEqual([
+    "Queued: prompt 0",
+    "Queued: prompt 1",
+    "Queued: prompt 2",
+  ]);
+  expect(await more()).toEqual({ hidden: false, text: "more… (2)" });
+  await js(`document.querySelector(".queue-more").click()`);
+  expect(await shown()).toHaveLength(5);
+  expect((await more()).text).toBe("less");
+  // A new prompt keeps the list open.
+  await update(6, 3);
+  expect(await shown()).toHaveLength(6);
+  await js(`document.querySelector(".queue-more").click()`);
+  expect(await shown()).toHaveLength(3);
+  expect((await more()).text).toBe("more… (3)");
+});
