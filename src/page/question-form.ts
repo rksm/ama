@@ -5,7 +5,9 @@
 //
 // The form keeps its layout while Robert picks: all questions sit in one
 // grid cell, and only the current one shows, so the form is as tall as the
-// tallest question.
+// tallest question. The "Other" field is a textarea whose text wraps and
+// whose height grows with it (style.css), so a long answer stays in view; a
+// secret's field stays a password input.
 //
 // Its own keys, like the palette's: 1 to 9 pick an option, and the number
 // after the last option goes to the "Other" field. Up and Down move between
@@ -50,6 +52,9 @@ import * as markdown from "./markdown.ts";
 import { type Field, fieldsOf, fillFields } from "./reload.ts";
 
 type Asked = PendingQuestion | RequestView;
+
+/** The "Other" field: a textarea, or a password input for a secret. */
+type OtherField = HTMLTextAreaElement | HTMLInputElement;
 
 const AGENT_NAMES: Record<Asked["agent"], string> = {
   claude: "Claude",
@@ -135,7 +140,7 @@ export function createQuestionForm(options: {
     const picks = picked
       .filter((input) => input.value !== "other")
       .map((input) => Number(input.value));
-    const other = page.querySelector<HTMLInputElement>("input.other-text");
+    const other = page.querySelector<OtherField>(".other-text");
     const text = picked.some((input) => input.value === "other")
       ? (other?.value.trim() ?? "")
       : "";
@@ -187,12 +192,12 @@ export function createQuestionForm(options: {
    * The current question's rows, as the elements that take the focus: each
    * option's pick, and the "Other" field.
    */
-  function rows(): HTMLInputElement[] {
+  function rows(): HTMLElement[] {
     const options = pages()[current]?.querySelectorAll(".option") ?? [];
     return [...options].flatMap(
       (option) =>
-        option.querySelector<HTMLInputElement>("input.other-text") ??
-        option.querySelector<HTMLInputElement>("input.pick") ??
+        option.querySelector<HTMLElement>(".other-text") ??
+        option.querySelector<HTMLElement>("input.pick") ??
         [],
     );
   }
@@ -204,13 +209,13 @@ export function createQuestionForm(options: {
    */
   function moveRow(step: number): void {
     const all = rows();
-    const at = all.indexOf(document.activeElement as HTMLInputElement);
+    const at = all.indexOf(document.activeElement as HTMLElement);
     const row = all[Math.min(Math.max(at + step, 0), all.length - 1)];
     if (row) focusRow(row);
   }
 
   /** Puts the focus on a row, and in a single-select question picks it. */
-  function focusRow(row: HTMLInputElement): void {
+  function focusRow(row: HTMLElement): void {
     row.focus();
     const pick = row
       .closest(".option")
@@ -231,8 +236,8 @@ export function createQuestionForm(options: {
 
   // Typing in the "Other" field picks it. Picking it goes to the field.
   node.addEventListener("input", (e) => {
-    const target = e.target as HTMLInputElement;
-    if (!filling && target.matches("input.other-text") && target.value.trim()) {
+    const target = e.target as OtherField;
+    if (!filling && target.matches(".other-text") && target.value.trim()) {
       const pick = target
         .closest(".option")
         ?.querySelector<HTMLInputElement>("input.pick");
@@ -250,7 +255,7 @@ export function createQuestionForm(options: {
     ) {
       target
         .closest(".option")
-        ?.querySelector<HTMLInputElement>("input.other-text")
+        ?.querySelector<OtherField>(".other-text")
         ?.focus();
     }
     markAnswered();
@@ -262,7 +267,7 @@ export function createQuestionForm(options: {
   // buttons too, which would move on their own.
   node.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-    const inText = (e.target as Element).matches("input.other-text");
+    const inText = (e.target as Element).matches(".other-text");
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       moveRow(e.key === "ArrowDown" ? 1 : -1);
     } else if (!inText && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -358,11 +363,14 @@ export function createQuestionForm(options: {
                 ? ["Other answer", "Other: type an answer"]
                 : ["Answer", "Type an answer"]);
           const mode = q.field?.type === "number" ? ' inputmode="decimal"' : "";
+          const attributes = `class="other-text"${mode} autocomplete="off" aria-label="${label}" placeholder="${hint}"`;
           cards.push(
             option(
               "other",
               q.options.length + 1,
-              `<input class="other-text" type="${q.secret ? "password" : "text"}"${mode} autocomplete="off" aria-label="${label}" placeholder="${hint}" />`,
+              q.secret
+                ? `<input type="password" ${attributes} />`
+                : `<textarea rows="1" ${attributes}></textarea>`,
             ),
           );
         }
