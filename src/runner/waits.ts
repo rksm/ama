@@ -40,6 +40,7 @@ import {
   byText,
   DEFAULT_EVERY,
   everyText,
+  firedPrompt,
   parseBy,
   parseDuration,
   type Wait,
@@ -185,6 +186,10 @@ export const USAGE = `Usage:
       every DURATION (2m by default, 1s at least), for 60 s at most. Exit 0
       fires the wait, with the end of CMD's output. Exit 1 means not yet.
       Any other exit, or a timeout, fires the wait at once with the error.
+      A check costs no turn, however often it runs, but each fire costs the
+      agent one: make CMD pass only when there is work to do, such as when
+      CI failed or finished, not whenever its state changed. --by is the
+      latest time to look anyway, not a pace.
       Without --check, the wait is a reminder that fires at --by.
       A run of a routine, an agent under a guard, and a Codex agent in a
       mode with a sandbox cannot set a wait, since its check runs outside
@@ -767,11 +772,6 @@ async function whyFire(
 function lateText(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   return minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
-}
-
-/** The prompt of a wait that fired: why, when the agent set it, and its text. */
-export function firedPrompt(wait: Wait, why: string): string {
-  return `Your wait ${wait.id}, which you set at ${byText(wait.setAt, wait.fired?.at ?? Date.now())} with ama wait, fired: ${why}\n\nYour text then:\n\n${wait.prompt}`;
 }
 
 /**

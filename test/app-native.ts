@@ -1,6 +1,7 @@
 // Native checks of Ama in a private headless GNOME Wayland session with IBus
 // (ported from the Tauri trial's native.ts): typing and chords, C-x C-f, M-x,
-// C-SPC/C-w/C-y/C-z, C-y pasting another program's text and image, hidden tabs
+// C-SPC/C-w/C-y/C-z, C-y pasting another program's text and image, w m d
+// copying selected text as a Markdown file that another program reads, hidden tabs
 // staying unread until selected, focus and splits across tab switches and
 // reloads, rename-tab and window title, shared drafts across tabs, C-PgDn /
 // C-PgUp / C-TAB / C-S-TAB, M-← / M-→ history navigation, and close-tab /
@@ -11,7 +12,9 @@
 // app with `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
@@ -23,6 +26,7 @@ import {
   framePages,
   type Gnome,
   startGnome,
+  tool,
   untilIs,
   writeFakeAma,
 } from "./gnome-session.ts";
@@ -180,7 +184,8 @@ test("launching with multiple CLI URLs loads all tabs and focuses only the selec
       url("a1"),
       url("a2"),
     ]),
-    { AMA_BIN: fakeAma },
+    // TMPDIR keeps the files of w m d in the check's folder.
+    { AMA_BIN: fakeAma, TMPDIR: session.dir },
   );
   await until("two pages", () => pages().length === 2, 30_000);
   // The last CLI URL (a2) is selected and focused; earlier a1 stays hidden and unfocused.
@@ -350,6 +355,50 @@ test("C-V (Ctrl+Shift+V) pastes another program's text under emacs-selection, wh
     "text from outside",
   );
   await clearBox(a1);
+});
+
+test("w m d puts the selected text on the clipboard as a Markdown file, which another program reads as a file", async () => {
+  if (!gnome) throw new Error("gnome not started");
+  const a1 = pageAt(conversation("a1"));
+  const text = "# Plan notes\n\n| a | b |\n|---|---|\n| 1 | 2 |";
+  await gnome.press("ESC");
+  await inPage(
+    a1,
+    `(() => {
+      const pre = document.createElement("pre");
+      pre.id = "md-copy";
+      pre.textContent = ${JSON.stringify(text)};
+      document.body.append(pre);
+      getSelection().selectAllChildren(pre);
+    })()`,
+  );
+  await gnome.press("w m d");
+  await untilIs(
+    "the echo",
+    () => inPage<string>(a1, `document.querySelector("#echo").textContent`),
+    `Copied Plan notes.md, ${text.length} characters, as a file`,
+  );
+  // Another program reads the clipboard, as Slack's paste does.
+  const types = join(session.dir, "pasted-types.txt");
+  const uris = join(session.dir, "pasted-uris.txt");
+  await gnome.spawn([
+    "sh",
+    "-c",
+    '"$0" --list-types >"$1.part" && mv "$1.part" "$1"; "$0" --no-newline --type text/uri-list >"$2.part" && mv "$2.part" "$2"',
+    await tool("wl-clipboard", "wl-paste"),
+    types,
+    uris,
+  ]);
+  await until("the other program's paste", () => Bun.file(uris).exists());
+  expect((await readFile(types, "utf8")).split("\n")).toContain(
+    "text/uri-list",
+  );
+  const file = fileURLToPath((await readFile(uris, "utf8")).trim());
+  expect(basename(file)).toBe("Plan notes.md");
+  expect(await readFile(file, "utf8")).toBe(text);
+  await inPage(a1, `document.getElementById("md-copy").remove()`);
+  await gnome.press("RET");
+  await until("focus back in the box", () => boxFocused(a1));
 });
 
 test("a hidden tab leaves new activity unread; selecting it gives it focus and marks it read", async () => {

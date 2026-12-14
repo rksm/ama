@@ -1121,6 +1121,7 @@ a.work:focus-visible {
 }
 /* The prompt form and the question form of agent-panel.ts, in the overview's panel and on the conversation page. */
 .agent-panel input,
+.agent-panel textarea.other-text,
 #start-dialog input,
 #start-dialog select,
 #fork-dialog input {
@@ -1774,6 +1775,19 @@ a.work:focus-visible {
   width: 100%;
   box-sizing: border-box;
   margin: -3px 0;
+}
+/* The "Other" textarea wraps its text and grows with it, up to ten lines,
+   then scrolls. A browser without field-sizing gives it three lines. */
+.agent-panel textarea.other-text {
+  display: block;
+  resize: none;
+  field-sizing: content;
+  max-height: calc(10lh + 6px);
+}
+@supports not (field-sizing: content) {
+  .agent-panel textarea.other-text {
+    height: calc(3lh + 6px);
+  }
 }
 .question-form .question-foot {
   justify-content: flex-end;

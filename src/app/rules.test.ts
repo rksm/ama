@@ -8,6 +8,7 @@ import {
   isSavedStorage,
   isSha256Hex,
   isTrustedBackendUrl,
+  markdownFileName,
   matchOfflineKey,
   parseAppCode,
   parseCliUrls,
@@ -308,5 +309,21 @@ describe("CLI, settings, validation, and SSE parsing", () => {
       { event: "code", data: '{"hash":"abc"}' },
       { event: "eval", data: "token-1\nline2" },
     ]);
+  });
+});
+
+describe("names of copied files", () => {
+  test("markdownFileName takes the first heading, else the first line, as a plain name", () => {
+    expect(markdownFileName("Intro text\n\n## Slack: tables & *paste*\n")).toBe(
+      "Slack tables paste.md",
+    );
+    expect(
+      markdownFileName("\n- See [the plan](https://x.y/plan) / notes.\n"),
+    ).toBe("See the plan notes.md");
+    expect(markdownFileName(`# ${"word ".repeat(20)}`)).toBe(
+      `${"word ".repeat(12).trim()}.md`,
+    );
+    expect(markdownFileName("../.hidden")).toBe("hidden.md");
+    expect(markdownFileName("```\n")).toBe("text.md");
   });
 });

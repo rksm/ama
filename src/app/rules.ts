@@ -1,5 +1,6 @@
 // Pure rules shared by the app's bootstrap and logic: URL checks, sender
-// checks, permissions, offline-tab keys, CLI arguments, and SSE parsing.
+// checks, permissions, offline-tab keys, CLI arguments, SSE parsing, and the
+// names of copied files.
 // Kept free of Electron imports so `bun test` runs them directly.
 
 import {
@@ -160,6 +161,24 @@ export function visitOf(raw: string): string | null {
   if (!url?.searchParams.has(VISIT_PARAM)) return null;
   url.searchParams.delete(VISIT_PARAM);
   return url.href;
+}
+
+/**
+ * The name of the file that `copy-markdown-file` writes, which Slack shows as
+ * the file's title: the text's first Markdown heading, or else its first line,
+ * with only letters, digits, spaces, and `_.-`, cut to at most 60 characters
+ * at a space, and "text" when nothing is left.
+ */
+export function markdownFileName(text: string): string {
+  const lines = text.split("\n").filter((line) => line.trim());
+  const line = lines.find((l) => /^#{1,6}\s/.test(l)) ?? lines[0] ?? "";
+  const words = line
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[^\p{L}\p{N}_.-]+/gu, " ")
+    .replace(/^[\s.-]+|[\s.]+$/g, "");
+  const name =
+    words.length > 60 ? words.slice(0, 60).replace(/\s+\S*$/, "") : words;
+  return `${name || "text"}.md`;
 }
 
 /** Extracts HTTP(S) URLs from Electron's process.argv (skipping flags and app path). */

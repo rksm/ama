@@ -3,8 +3,14 @@
 // `host` as plain data and every listener/handler ends when `signal` aborts.
 
 import { randomUUID } from "node:crypto";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   app,
+  ClipboardItem,
+  clipboard,
   type Event,
   type Input,
   type InputEvent,
@@ -47,6 +53,7 @@ import {
   isDashboardUrl,
   isExternalWebUrl,
   isSavedStorage,
+  markdownFileName,
   matchOfflineKey,
   resolveDashboardAddress,
   visitOf,
@@ -1283,9 +1290,38 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         visits.delete(senderTabId);
         return waiting;
       }
+      case "copy-markdown-file": {
+        if (typeof payload.text !== "string") {
+          throw new Error("copy-markdown-file requires text");
+        }
+        return copyMarkdownFile(payload.text);
+      }
       default:
         throw new Error(`unknown bridge command: ${String(command)}`);
     }
+  }
+
+  /**
+   * Writes `text` into a new temporary folder as a Markdown file, and puts
+   * the file on the clipboard as a file manager's copy does: as text/uri-list
+   * on Linux and as a file URL on macOS. Chromium hands such a paste to a page
+   * as a file, so Slack attaches it. Answers the file's name. The system's
+   * cleanup of its temporary folder removes the file later (on NixOS
+   * systemd-tmpfiles, after 10 days).
+   */
+  async function copyMarkdownFile(text: string): Promise<string> {
+    const name = markdownFileName(text);
+    const path = join(await mkdtemp(join(tmpdir(), "ama-copy-")), name);
+    await writeFile(path, text);
+    const url = pathToFileURL(path).href;
+    await clipboard.write([
+      new ClipboardItem(
+        process.platform === "darwin"
+          ? { 'electron application/osclipboard;format="public.file-url"': url }
+          : { "text/uri-list": `${url}\r\n` },
+      ),
+    ]);
+    return name;
   }
 
   async function handleStripAction(

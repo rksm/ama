@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  firedPrompt,
   parseBy,
   parseDuration,
+  readFiredPrompt,
   shortByText,
   type Wait,
   waitLine,
@@ -67,4 +69,26 @@ test("a short deadline: the time today, the weekday in the next six days, else t
   expect(shortByText(at(8, 18), NOW)).toBe("18:00");
   expect(shortByText(at(10, 8), NOW)).toBe("Thu 08:00");
   expect(shortByText(at(21, 8), NOW)).toBe("21 Dec");
+});
+
+test("the page reads a fired wait's prompt back, also one whose check quotes another", () => {
+  const wait: Wait = {
+    id: "k7m2x9",
+    agent: "a1",
+    setAt: NOW,
+    by: NOW + 3_600_000,
+    check: "gh pr checks 12",
+    every: 120_000,
+    prompt: "CI of PR 12 finished.\nRead it and go on.",
+    fired: { at: NOW + 60_000, why: "" },
+    error: null,
+  };
+  const quoted = firedPrompt({ ...wait, id: "other2" }, "its deadline came.");
+  const why = `its check passed (exit 0).\nThe end of its output:\n\n${quoted}`;
+  expect(readFiredPrompt(firedPrompt(wait, why))).toEqual({
+    id: "k7m2x9",
+    why: "its check passed (exit 0).",
+    text: wait.prompt,
+  });
+  expect(readFiredPrompt("Your wait is over, says Robert.")).toBeNull();
 });

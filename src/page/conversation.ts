@@ -110,7 +110,14 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { byText, type Wait, waitLine, waitTitle } from "../view/waits.ts";
+import {
+  byText,
+  readFiredPrompt,
+  type Wait,
+  waitLine,
+  waitText,
+  waitTitle,
+} from "../view/waits.ts";
 import {
   agentMarkdownLink,
   blockLink,
@@ -131,6 +138,7 @@ import {
   type TextEditor,
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
+import { appBridge } from "./app-bridge.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
   type ArtifactBlock,
@@ -3280,6 +3288,23 @@ export function openConversation(
     }
 
     /**
+     * The prompt of a wait that fired (ama wait), folded into a chip: why
+     * it fired and the first line of the agent's text. Agents fire many
+     * waits with long texts, which would bury the turns' work.
+     */
+    function wakeDetails(text: string): HTMLElement[] {
+      const wake = readFiredPrompt(text);
+      if (!wake) return [];
+      const node = el("details", "view wake");
+      const summary = el("summary", "", `⏲ fired: ${wake.why}`);
+      const purpose = waitText({ prompt: wake.text });
+      if (purpose) summary.append(el("span", "purpose", ` · ${purpose}`));
+      summary.title = `The wait ${wake.id} that the agent set with ama wait fired, and ama sent it this prompt`;
+      node.append(summary, el("pre", "", text));
+      return [node];
+    }
+
+    /**
      * A page that the agent showed with ama show, in a frame that the
      * server's policy sandboxes (src/server/artifacts.ts). The frame's script
      * posts its page's height (see the message listener below).
@@ -3314,7 +3339,8 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          const node = el("article", "prompt");
+          const wake = wakeDetails(entry.text);
+          const node = el("article", wake.length ? "prompt wake" : "prompt");
           node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
@@ -3326,7 +3352,7 @@ export function openConversation(
             : [];
           node.append(
             head(
-              "you",
+              wake.length ? "wait" : "you",
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.
@@ -3334,7 +3360,9 @@ export function openConversation(
             ),
             ...branchStartDetails(entry.branchStart),
             ...viewDetails(entry.view),
-            html("markdown", markdown.prompt(entry.text, machine)),
+            ...(wake.length
+              ? wake
+              : [html("markdown", markdown.prompt(entry.text, machine))]),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -5643,6 +5671,35 @@ export function openConversation(
       if (text !== null) await copyLong(text, "quote");
     }
 
+    /**
+     * w m d: the text that Robert selected, in a prompt or a reply its
+     * Markdown, or else the selected block's whole text as w w copies it, as a
+     * Markdown file on the clipboard, which a paste in Slack attaches. Only
+     * Ama can put a file on the clipboard; a browser's page can put text only.
+     */
+    async function copyMarkdownFile(): Promise<void> {
+      const bridge = appBridge();
+      if (!bridge)
+        return echo("Only the Ama app can copy a file. w w copies the text");
+      const selection = document.getSelection();
+      const selected =
+        selection?.rangeCount && !selection.isCollapsed
+          ? String(selection)
+          : "";
+      const text = selected
+        ? (markdown.selectedMarkdown(selection) ?? selected)
+        : await selectedText();
+      if (text === null) return;
+      try {
+        const name = await bridge.call("copy-markdown-file", { text });
+        echo(
+          `Copied ${name}, ${text.length.toLocaleString("en-US")} characters, as a file`,
+        );
+      } catch (err) {
+        notice(`Could not copy the file: ${errorMessage(err)}`);
+      }
+    }
+
     /** Puts the quote after this agent's draft, and leaves the focus and the selection where they are. */
     async function quoteIntoPrompt(): Promise<void> {
       if (readOnly || gone)
@@ -7040,6 +7097,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
+      "copy-markdown-file": () => void copyMarkdownFile(),
       "copy-block-link": () => void copyBlockLink(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.

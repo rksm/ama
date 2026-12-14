@@ -297,14 +297,14 @@ test("two panels of one agent share the answers in the question form and answer 
   await js(`${pick(0, 1)}.click()`);
   await until(`${pick(1, 1)}.checked`);
   // Typing in the other panel's "Other" field keeps the focus there.
-  await js(`${panel(1)}.querySelector("input.other-text").focus()`);
+  await js(`${panel(1)}.querySelector(".other-text").focus()`);
   await type("Three");
   await until(
-    `${panel(0)}.querySelector("input.other-text").value === "Three" && ${pick(0, 2)}.checked`,
+    `${panel(0)}.querySelector(".other-text").value === "Three" && ${pick(0, 2)}.checked`,
   );
   expect(
     await js<boolean>(
-      `document.activeElement === ${panel(1)}.querySelector("input.other-text")`,
+      `document.activeElement === ${panel(1)}.querySelector(".other-text")`,
     ),
   ).toBe(true);
   // A panel that opens later shows them too.
@@ -332,7 +332,7 @@ test(`a panel that opens later shows the pick of an option while the "Other" fie
   await until("typeof window.make === 'function'");
   await ask(await js<number>("window.make()"));
   // Typing in "Other" picks it, and the pick of "Two" leaves the text.
-  await js(`${panel(0)}.querySelector("input.other-text").focus()`);
+  await js(`${panel(0)}.querySelector(".other-text").focus()`);
   await type("foo");
   await until(`${pick(0, 2)}.checked`);
   await js(`${pick(0, 1)}.click()`);

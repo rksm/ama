@@ -1814,25 +1814,29 @@ test("M-w copies selected text from an interactive prompt, and C-y/M-y/C-w work 
   await untilClipboard(optText);
 
   // 3. In the question form's Other input, C-y yanks the option label, M-y cycles to the question text, and C-w kills it.
-  await js(`document.querySelector("${form} input.other-text").focus()`);
+  await js(`document.querySelector("${form} .other-text").focus()`);
   await press("C-y");
   await until(
-    `document.querySelector("${form} input.other-text").value === ${JSON.stringify(optText)}`,
+    `document.querySelector("${form} .other-text").value === ${JSON.stringify(optText)}`,
   );
   await press("M-y");
   await until(
-    `document.querySelector("${form} input.other-text").value === ${JSON.stringify(qText)}`,
+    `document.querySelector("${form} .other-text").value === ${JSON.stringify(qText)}`,
   );
   await press("C-x h C-w");
   expect(
-    await js<string>(
-      `document.querySelector("${form} input.other-text").value`,
-    ),
+    await js<string>(`document.querySelector("${form} .other-text").value`),
   ).toBe("");
 
-  // Answer the question so the agent returns to idle.
-  await js(`document.querySelector("${form} input.pick").focus()`);
-  await press("1 RET");
+  // 4. A long answer wraps, and the field grows with it; RET still answers.
+  const other = `document.querySelector("${form} .other-text")`;
+  const oneLine = await js<number>(`${other}.offsetHeight`);
+  await type("a long answer that runs on ".repeat(12));
+  await until(`${other}.offsetHeight > ${oneLine * 2}`);
+  expect(
+    await js<boolean>(`${other}.scrollWidth <= ${other}.clientWidth`),
+  ).toBe(true);
+  await press("RET");
   await until(`document.querySelector("${form}").hidden`);
 });
 

@@ -155,7 +155,7 @@ export function shortByText(by: number, now: number): string {
 }
 
 /** The first line of a wait's text, cut at a word. */
-export function waitText(wait: Wait): string {
+export function waitText(wait: Pick<Wait, "prompt">): string {
   const first = wait.prompt.trim().split("\n")[0] ?? "";
   return first.length <= SHOWN
     ? first
@@ -180,4 +180,30 @@ export function waitTitle(wait: Wait, now: number): string {
     `Set ${byText(wait.setAt, now)}. Its ID: ${wait.id}.`,
     ...(wait.error ? [`Its last prompt failed: ${wait.error}`] : []),
   ].join("\n");
+}
+
+const TEXT_THEN = "\n\nYour text then:\n\n";
+
+/** The prompt of a wait that fired, which the tick sends: why, when the agent set it, and its text. */
+export function firedPrompt(wait: Wait, why: string): string {
+  return `Your wait ${wait.id}, which you set at ${byText(wait.setAt, wait.fired?.at ?? Date.now())} with ama wait, fired: ${why}${TEXT_THEN}${wait.prompt}`;
+}
+
+const FIRED =
+  /^Your wait ([a-z0-9]+), which you set at [^\n]+? with ama wait, fired: ([^\n]*)/;
+
+/**
+ * A fired wait's prompt (firedPrompt) as the wait's ID, the first line of
+ * why it fired, and the agent's text, for the conversation page's fold.
+ * Null for any other prompt.
+ */
+export function readFiredPrompt(
+  text: string,
+): { id: string; why: string; text: string } | null {
+  const [, id, why] = FIRED.exec(text) ?? [];
+  if (id === undefined || why === undefined) return null;
+  // The check's output comes first and may quote another such prompt, as
+  // a check that reads a worker's turns does, so the last one holds the text.
+  const at = text.lastIndexOf(TEXT_THEN);
+  return { id, why, text: at === -1 ? "" : text.slice(at + TEXT_THEN.length) };
 }

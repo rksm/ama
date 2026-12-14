@@ -2004,6 +2004,14 @@
     font: 12px / 18px var(--mono);
     cursor: pointer;
   }
+  /* A fired wait's prompt (wakeDetails): the waits' cyan, and the
+     agent's text after it dim. */
+  #entries .prompt > details.wake > summary {
+    color: var(--wait);
+  }
+  #entries .prompt > details.wake .purpose {
+    color: var(--dim);
+  }
   #entries .prompt > details.view > pre {
     margin: 6px 0 2px;
     padding: 8px 10px;
