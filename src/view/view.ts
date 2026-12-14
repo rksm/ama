@@ -69,7 +69,7 @@ export const MANUAL_STATUSES: readonly (ManualStatus | "silenced")[] = [
  */
 export const PRESETS = {
   all: ALL_STATUSES.filter((s) => s !== "silenced"),
-  open: ["blocked", "working", "needs_you", "in_progress", "unsummarized"],
+  open: ["blocked", "working", "in_progress"],
   done: ["done"],
   you: ["blocked", "needs_you"],
   turn: ["blocked", "needs_you", "done"],

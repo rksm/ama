@@ -1966,7 +1966,7 @@ The pages are buffers of one document per browser tab, the frame, as in Emacs. E
 
 The overview at =/= lists the open agents of every machine. Plain shells and other programs do not appear, and neither does an agent that Robert starts in a terminal (see [[*Out of scope]]). It has these parts:
 
-- The show presets: All, Not done, Your turn, Done, and Needs attention, which holds Blocked and Needs you. "Your turn" holds Blocked, Needs you, and Done: the agents that stopped for Robert, to answer them, or to review and close them.
+- The show presets: All, Not done, which holds Blocked, Working, and In progress, Your turn, Done, and Needs attention, which holds Blocked and Needs you. "Your turn" holds Blocked, Needs you, and Done: the agents that stopped for Robert, to answer them, or to review and close them.
 - The status counts.
 - Group by workspace, status, machine, or none.
 - Sort by newest or oldest activity, oldest or newest agent (age), status, workspace, workspace order, or workspace activity.
