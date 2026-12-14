@@ -6,10 +6,16 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** The claude test's codeword question after the switch back from Codex
+
+- File :: =test/live-harnesses.ts=, line 669, in ~just live-harnesses~ (run by ~update-harnesses~).
+- Seen :: [2026-12-14 Mon], in ~update-harnesses~ at 83580179 (claude-code 2.1.346; the llm-agents bump moved no harness that the checks use), at a load of about 4 to 5, and in one of three runs of the claude test alone right after. Back on Claude (~haiku~ at effort ~low~), the model answered =pong= in place of =quillmere=. =pong= is the answer to the turn just before, which asked Codex for the first reply. The other two runs alone passed. This is the same kind of slip as the pi codeword failure of [2026-12-09 Wed]: the cheap model names the most recent word.
+
 ** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
 
 - File :: =test/keys-machines.ts=, line 414: =timed out waiting for the meta agent's conversation page= after 25 s.
 - Seen :: [2026-12-11 Fri], once at about 20:40, in a full ~just keys~ run right after ~just test~, on =live= at 3e0c98ab, at a load of about 2.3. 744 of 745 browser checks passed. The check passed alone right after, at a load of 2.8. The commits under test add a line-wrap toggle to the text editors, not the start of a meta agent.
+- Seen again :: [2026-12-14 Mon], at about 06:30, on =live= at a5b20d79 (insert-date), in a full ~just keys~ run by itself (744 of 747 passed; the two =keys-clippy.ts= checks below failed in the same run) and again in a rerun of =keys-clippy.ts= with =keys-machines.ts=, at a load of about 8 from other agents' work. It passed in the two runs after that, alone and with its file.
 
 ** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
 
@@ -20,6 +26,18 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
 - Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+- Seen again :: [2026-12-14 Mon], the two =keys-clippy.ts= checks, at about 06:30, in the same full ~just keys~ run by itself as the meta agent check above, on =live= at a5b20d79. Both passed in a rerun of the file right after.
+- Seen again :: [2026-12-14 Mon], the =keys-routines.ts= check, once at about 06:05, in ~just checks~ of ~update-harnesses~ on =live= at a5b20d79 (insert-date in every text field), while a meta agent ran its own ~just keys~ beside it, at a load of about 9.5. The file passed alone right after, with =keys-keep-warm.ts=, 43 of 43.
+
+** "W and HTTP refuse Pi and non-Astra Codex, and W warns without a warm cache"
+
+- File :: =test/keys-keep-warm.ts=: =timed out waiting for= the echo area's "Keep cache warm is only supported for Claude Code and Codex (GPT-6 Astra) agents".
+- Seen :: [2026-12-14 Mon], once at about 06:05, in the same ~just checks~ run as the =keys-routines.ts= failure above (load about 9.5, a second ~just keys~ beside it). 745 of 747 browser checks passed. The file passed alone right after. The commits under test change insert-date, not keep-warm.
+
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
+
+- File :: =test/keys-buffers.ts=, line 153 (~showing~): =timed out waiting for= the window's buffer after the reload.
+- Seen :: [2026-12-14 Mon], once at about 06:20, in the next ~just checks~ of ~update-harnesses~ on =live= at a5b20d79, with every check side by side, at a load of about 6.6. 746 of 747 browser checks passed. The file passed alone right after, 14 of 14. The commits under test change insert-date, not the buffers. Three ~just checks~ runs in a row that morning each lost one or two different browser checks this way.
 
 ** "within its minute, the tick checks each second and fires a wait on its second"
 

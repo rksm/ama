@@ -825,16 +825,6 @@ export const NEW_SNIPPET = {
 } as const;
 
 /**
- * Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD. The
- * panel of the overview and of the conversation page bind it.
- */
-export const INSERT_DATE = {
-  name: "insert-date",
-  label: "Insert today's date (YYYY-MM-DD)",
-  keys: [],
-} as const;
-
-/**
  * Inserts a note's link, picked in the palette of all notes, at the cursor
  * of any text editor: an id: link in org source, and a note link in
  * Markdown (note-commands.ts).
@@ -1112,7 +1102,6 @@ export const WRITING = {
     ...COPILOT,
     INSERT_SNIPPET,
     NEW_SNIPPET,
-    INSERT_DATE,
     INSERT_NOTE_LINKS,
     ...INDENT,
   ],
@@ -1325,6 +1314,11 @@ export const EDITING = {
       name: "duplicate-line",
       label: "Duplicate line or selection",
       keys: ["s-D"],
+    },
+    {
+      name: "insert-date",
+      label: "Insert today's date, YYYY-MM-DD (C-u: and the time, HH:MM:SS)",
+      keys: [],
     },
     {
       name: "move-text-up",
@@ -3452,7 +3446,6 @@ export const ROUTINE_EDITOR = [
       COMPLETE_WORD,
       ...COPILOT,
       INSERT_SNIPPET,
-      INSERT_DATE,
       INSERT_NOTE_LINKS,
       ...INDENT,
     ],
@@ -3692,7 +3685,6 @@ export const NOTES = [
       COMPLETE_WORD,
       ...COPILOT,
       INSERT_SNIPPET,
-      INSERT_DATE,
       INSERT_NOTE_LINKS,
       ...INDENT,
     ],

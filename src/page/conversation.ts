@@ -7342,7 +7342,6 @@ export function openConversation(
       ) as typeof agentPanel.copilot),
       "insert-snippet": () => void writingText().insertSnippet(),
       "new-snippet": () => writingText().newSnippet(),
-      "insert-date": () => writingText().insertDate(),
       "insert-note-links": () => writingText().insertNoteLinks(),
       indent: () => writingText().shiftLines("in"),
       outdent: () => writingText().shiftLines("out"),

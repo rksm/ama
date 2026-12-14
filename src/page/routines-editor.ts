@@ -2199,7 +2199,6 @@ function editorView(
       COPILOT.map(({ name }) => [name, () => text.copilotCommands[name]()]),
     ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
     "insert-snippet": () => void text.insertSnippet(),
-    "insert-date": () => text.insertDate(),
     "insert-note-links": () => text.insertNoteLinks(),
     indent: () => text.shiftLines("in"),
     outdent: () => text.shiftLines("out"),

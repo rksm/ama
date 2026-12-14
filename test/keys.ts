@@ -366,6 +366,34 @@ test("C-RET opens the panel, M-n moves it to the next agent, and ESC closes it",
   expect(await isOpen("panel")).toBe(false);
 });
 
+test("insert-date inserts the date in any text field, such as the search field, and with C-u also the time", async () => {
+  // It has no default keys: Robert's config.yaml gives it these.
+  const file = CONFIG_FILE;
+  await Bun.write(
+    file,
+    `${AGENT_COMMANDS}keys:\n  general:\n    insert-date: [s-L d a t e]\n`,
+  );
+  const search = () => js<string>(`document.getElementById("q").value`);
+  const date = String.raw`\d{4}-\d\d-\d\d`;
+  try {
+    // Until the server has the new keys, the sequence types "ate".
+    await press("/");
+    await waitFor(async () => {
+      await js(`document.getElementById("q").value = ""`);
+      await press("s-L d a t e");
+      return new RegExp(`^${date}$`).test(await search());
+    }, "s-L d a t e to insert the date");
+    await press("C-u s-L d a t e");
+    expect(await search()).toMatch(
+      new RegExp(`^${date}${date} \\d\\d:\\d\\d:\\d\\d$`),
+    );
+    await press("ESC");
+    await press("ESC");
+  } finally {
+    await Bun.write(file, AGENT_COMMANDS);
+  }
+});
+
 test("/ goes to the search field and selects its text, n types there, RET leaves it, ESC empties it, and ESC leaves it", async () => {
   const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");

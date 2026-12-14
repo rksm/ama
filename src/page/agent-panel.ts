@@ -769,8 +769,6 @@ export interface AgentPanel {
    * $EDITOR on its machine.
    */
   newSnippet(): void;
-  /** Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD, in place of selected text. */
-  insertDate(): void;
   /** Inserts note links, picked in the palette, at the cursor of the prompt box. */
   insertNoteLinks(): void;
   /**
@@ -868,8 +866,6 @@ export interface TextEditor {
   insertSnippet(): Promise<void>;
   /** Asks for a name, and has the server make a snippet file with the box's text and open it in $EDITOR. */
   newSnippet(): void;
-  /** Inserts today's date at the cursor, as YYYY-MM-DD, in place of selected text. */
-  insertDate(): void;
   /** Lists the notes in the palette, and inserts the note links of the picked or marked ones at the cursor. */
   insertNoteLinks(): void;
   /** Moves the lines of the cursor or the selection in or out (indent.ts). PASS outside the box. */
@@ -1349,18 +1345,6 @@ export function createTextEditor(options: {
           };
         },
       });
-    },
-    insertDate() {
-      const refusal = options.refusal();
-      if (refusal) return echo(refusal, true);
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-      // insertText keeps the undo history and sends the input event that
-      // OverType redraws on.
-      box.focus();
-      markInsertion(box);
-      document.execCommand("insertText", false, date);
     },
     shiftLines(direction) {
       if (document.activeElement !== box || box.readOnly) return PASS;
@@ -3135,7 +3119,6 @@ export function createAgentPanel(options: {
       return undefined;
     },
     insertSnippet: () => void text.insertSnippet(),
-    insertDate: () => text.insertDate(),
     insertNoteLinks: () => text.insertNoteLinks(),
     shiftLines: text.shiftLines,
     newSnippet: text.newSnippet,
