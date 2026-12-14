@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay"
+
+- File :: =test/keys-conversation.ts=, line 2943, in ~just keys~.
+- Seen :: [2026-12-14 Mon], once, in a full run of ~just keys~ at =live= 468bf2a9 (746 of 748 passed, the other failure the known "N without selected text…" of =keys-cards.ts=), at a load of about 6 to 7 while other agents worked: after =RET=, typing, and the second =S-<up>=, the view had scrolled 26 px from the bottom where the check wants 120. The first =S-<up>= had scrolled its 60 px. The check passed alone right after.
+
 ** The claude test's codeword question after the switch back from Codex
 
 - File :: =test/live-harnesses.ts=, line 669, in ~just live-harnesses~ (run by ~update-harnesses~).
