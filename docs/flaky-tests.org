@@ -15,6 +15,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-machines.ts=, line 414: =timed out waiting for the meta agent's conversation page= after 25 s.
 - Seen :: [2026-12-11 Fri], once at about 20:40, in a full ~just keys~ run right after ~just test~, on =live= at 3e0c98ab, at a load of about 2.3. 744 of 745 browser checks passed. The check passed alone right after, at a load of 2.8. The commits under test add a line-wrap toggle to the text editors, not the start of a meta agent.
+- Seen again :: [2026-12-14 Mon], at about 06:30, on =live= at a5b20d79 (insert-date), in a full ~just keys~ run by itself (744 of 747 passed; the two =keys-clippy.ts= checks below failed in the same run) and again in a rerun of =keys-clippy.ts= with =keys-machines.ts=, at a load of about 8 from other agents' work. It passed in the two runs after that, alone and with its file.
 
 ** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
 
@@ -25,6 +26,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
 - Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+- Seen again :: [2026-12-14 Mon], the two =keys-clippy.ts= checks, at about 06:30, in the same full ~just keys~ run by itself as the meta agent check above, on =live= at a5b20d79. Both passed in a rerun of the file right after.
 - Seen again :: [2026-12-14 Mon], the =keys-routines.ts= check, once at about 06:05, in ~just checks~ of ~update-harnesses~ on =live= at a5b20d79 (insert-date in every text field), while a meta agent ran its own ~just keys~ beside it, at a load of about 9.5. The file passed alone right after, with =keys-keep-warm.ts=, 43 of 43.
 
 ** "W and HTTP refuse Pi and non-Astra Codex, and W warns without a warm cache"
