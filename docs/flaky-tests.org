@@ -32,6 +32,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-keep-warm.ts=: =timed out waiting for= the echo area's "Keep cache warm is only supported for Claude Code and Codex (GPT-6 Astra) agents".
 - Seen :: [2026-12-14 Mon], once at about 06:05, in the same ~just checks~ run as the =keys-routines.ts= failure above (load about 9.5, a second ~just keys~ beside it). 745 of 747 browser checks passed. The file passed alone right after. The commits under test change insert-date, not keep-warm.
 
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
+
+- File :: =test/keys-buffers.ts=, line 153 (~showing~): =timed out waiting for= the window's buffer after the reload.
+- Seen :: [2026-12-14 Mon], once at about 06:20, in the next ~just checks~ of ~update-harnesses~ on =live= at a5b20d79, with every check side by side, at a load of about 6.6. 746 of 747 browser checks passed. The file passed alone right after, 14 of 14. The commits under test change insert-date, not the buffers. Three ~just checks~ runs in a row that morning each lost one or two different browser checks this way.
+
 ** "within its minute, the tick checks each second and fires a wait on its second"
 
 - File :: =src/runner/waits.test.ts=, in ~just test~.
