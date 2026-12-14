@@ -2434,6 +2434,11 @@ export const CONVERSATION = [
         label: "Copy linked quote of block or selection",
         keys: ["w <"],
       },
+      {
+        name: "copy-markdown-file",
+        label: "Copy block or selection as a Markdown file (Ama)",
+        keys: ["w m d"],
+      },
       { name: "copy-block-link", label: "Copy block's link", keys: ["w l"] },
       { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {

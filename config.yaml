@@ -934,6 +934,7 @@ keys:
     copy-block-part: [w b]
     quote-into-prompt: [w >]
     copy-quote: [w <]
+    copy-markdown-file: [w m d]
     copy-block-link: [w l]
     view-block: ["C-c '"]
     show-runner-log: []

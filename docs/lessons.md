@@ -74,6 +74,7 @@ Hard-won pitfalls across Bun, transcripts, harnesses, browsers/DOM, the frame, m
 - Electron's `setPermissionCheckHandler` receives `requestingOrigin` with a trailing `/` (such as `http://127.0.0.1:4781/`). Parse it with `URL.parse` and compare `.origin` (`isAllowedPermission` in `src/app/rules.ts`).
 - Nested `Electron Helper*.app` bundles in upstream `Electron.app` omit `CFBundleExecutable`, so `rcodesign` skips sealing them. `nix/app.nix` copies `CFBundleName` into `CFBundleExecutable` on each helper before signing.
 - A new or restored Electron `WebContentsView` shows white until its page paints its first frame. Set `view.setBackgroundColor(...)` to the page's `--bg` color on creation and on theme changes (`src/app/logic.ts`).
+- Electron 45 removed `clipboard.writeBuffer` and `readBuffer`, and its `clipboard` methods are asynchronous. Write another format with `clipboard.write([new ClipboardItem({ "text/uri-list": "file:///…\r\n" })])`, or a raw system format as `electron application/osclipboard;format="…"` (`copyMarkdownFile` in `src/app/logic.ts`). While the main process blocks, such as in `execFileSync("xclip", …)`, no other program can read the clipboard that the app owns.
 
 ## Routines
 

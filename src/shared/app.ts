@@ -29,6 +29,11 @@ export interface AppCommands {
   marks: TabMarks;
   /** Answers the addresses that wait for the tab's active window (the event `visit`), and forgets them. */
   visits: Record<string, never>;
+  /**
+   * Writes `text` into a Markdown file and puts the file on the clipboard, so
+   * that a paste in another app attaches it. Answers the file's name.
+   */
+  "copy-markdown-file": { text: string };
 }
 
 export type AppCommand = keyof AppCommands;
@@ -37,6 +42,7 @@ export type AppCommand = keyof AppCommands;
 export interface AppAnswers {
   tabs: TabInfo[];
   visits: string[];
+  "copy-markdown-file": string;
 }
 
 /** One tab, as the command `tabs` answers it. */

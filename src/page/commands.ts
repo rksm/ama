@@ -545,6 +545,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "copy-block": { mx: "copy-block", section: "Copy" },
   "copy-block-part": { mx: "copy-block-part", section: "Copy" },
   "copy-quote": { mx: "copy-quote", section: "Copy" },
+  "copy-markdown-file": { mx: "copy-markdown-file", section: "Copy" },
   "copy-block-link": { mx: "copy-block-link", section: "Copy" },
   "quote-into-prompt": { mx: "prompt-quote-block", section: "Prompt" },
   "copy-resume": { mx: "copy-resume-command", section: "Copy" },
