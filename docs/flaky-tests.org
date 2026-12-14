@@ -25,6 +25,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
 - Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+- Seen again :: [2026-12-14 Mon], the =keys-routines.ts= check, once at about 06:05, in ~just checks~ of ~update-harnesses~ on =live= at a5b20d79 (insert-date in every text field), while a meta agent ran its own ~just keys~ beside it, at a load of about 9.5. The file passed alone right after, with =keys-keep-warm.ts=, 43 of 43.
+
+** "W and HTTP refuse Pi and non-Astra Codex, and W warns without a warm cache"
+
+- File :: =test/keys-keep-warm.ts=: =timed out waiting for= the echo area's "Keep cache warm is only supported for Claude Code and Codex (GPT-6 Astra) agents".
+- Seen :: [2026-12-14 Mon], once at about 06:05, in the same ~just checks~ run as the =keys-routines.ts= failure above (load about 9.5, a second ~just keys~ beside it). 745 of 747 browser checks passed. The file passed alone right after. The commits under test change insert-date, not keep-warm.
 
 ** "within its minute, the tick checks each second and fires a wait on its second"
 
