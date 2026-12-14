@@ -362,8 +362,14 @@
   .tree-mark:is(.worker, .orphan) {
     color: var(--dim);
   }
+  /* The line of a branch's or a worker's parents keeps the agent's column
+     narrow: it breaks before a "›", between its parts, and wraps a part
+     only when it is longer than a line (lineageHtml in main.ts). */
   #agents .lineage {
-    white-space: nowrap;
+    max-width: 36ch;
+  }
+  #agents .lineage .part {
+    display: inline-block;
   }
   .lineage b {
     color: var(--branch);

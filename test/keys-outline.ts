@@ -469,6 +469,23 @@ test("with t B off, the rows stand flat in the sort's order, the selected row's 
   expect(
     await js<string>(`${row(header)}.querySelector(".lineage").textContent`),
   ).toBe("⑂ turn 2 of relay reconnect › reconnect B");
+  // In the table, the line is longer than its 36ch, so it breaks before
+  // the "›" and keeps the agent's column narrow.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    const tops = await js<number[]>(
+      `[...${row(header)}.querySelectorAll(".lineage .part")].map((p) => p.getBoundingClientRect().top)`,
+    );
+    expect(tops).toHaveLength(2);
+    expect(tops[1]).toBeGreaterThan(tops[0] ?? 0);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
   const kin = () =>
     js<string[]>(
       `${ROWS}.filter((tr) => tr.classList.contains("kin")).map((tr) => tr.dataset.key.split("/")[1])`,

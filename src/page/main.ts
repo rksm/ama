@@ -700,20 +700,24 @@ export function openOverview(
       const nested = at !== undefined && at.parent !== null;
       const line = (html: string, title: string) =>
         `<span class="meta lineage" title="${esc(title)}">${html}</span>`;
-      const path = chain
-        .toReversed()
-        .map(
-          (r) =>
-            `<b>${esc(nameOf(r))}</b>${r.agent.record.runner.closed ? " (closed)" : ""}`,
-        )
-        .join(" › ");
+      // The line of parents, the root first, after `lead`. A long line
+      // breaks before a "›", and each part keeps to one line where it fits
+      // (overview.css), so the line does not widen the agent's column.
+      const path = (lead: string) =>
+        chain
+          .toReversed()
+          .map(
+            (r, i) =>
+              `<span class="part">${i ? "›" : lead} <b>${esc(nameOf(r))}</b>${r.agent.record.runner.closed ? " (closed)" : ""}</span>`,
+          )
+          .join(" ");
       if (kind === "worker") {
         const title = parent
           ? `A worker that ${nameOf(parent)} started`
           : "A worker of an agent that is not open";
         return {
           mark: `<span class="tree-mark worker" title="${esc(title)}">↳</span>`,
-          lineage: parent && !nested ? line(`↳ ${path}`, title) : "",
+          lineage: parent && !nested ? line(path("↳"), title) : "",
         };
       }
       const turns = row.agent.record.runner.branch?.turns ?? 0;
@@ -737,7 +741,7 @@ export function openOverview(
               `⑂ turn ${turns}${shared ? ` of <b>${esc(nameOf(owner))}</b>` : ""}`,
               title,
             )
-          : line(`⑂ turn ${turns} of ${path}`, title),
+          : line(path(`⑂ turn ${turns} of`), title),
       };
     }
 
