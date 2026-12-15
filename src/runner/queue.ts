@@ -45,15 +45,29 @@ function plain(prompt: QueuedPrompt): boolean {
  * and its age once that is a minute or more. A bare `ama:ID` link resolves
  * against the conversation's machine, which is the sender's. A command
  * stays as it is, since the harness runs it only at the prompt's start.
+ * When the prompt holds more than one message, a line before the agents'
+ * messages says how many waited, so that the agent knows that it got the
+ * backlog, and where Robert's text ends. Robert's text stays first, which
+ * the page's "sent" marks rely on (src/page/sent.ts).
  */
 export function batchText(prompts: QueuedPrompt[], now: number): string {
-  return prompts
-    .map(({ from, text }) => {
-      if (!from || isCommand(text)) return text;
-      const time = new Date(from.at).toTimeString().slice(0, 5);
-      const minutes = Math.floor((now - from.at) / 60_000);
-      const age = minutes >= 1 ? ` (${minutes} min ago)` : "";
-      return `From [${from.agent}](ama:${from.agent}), sent ${time}${age}:\n${text}`;
-    })
-    .join("\n\n");
+  const texts = prompts.map(({ from, text }) => {
+    if (!from || isCommand(text)) return text;
+    const time = new Date(from.at).toTimeString().slice(0, 5);
+    const minutes = Math.floor((now - from.at) / 60_000);
+    const age = minutes >= 1 ? ` (${minutes} min ago)` : "";
+    return `From [${from.agent}](ama:${from.agent}), sent ${time}${age}:\n${text}`;
+  });
+  const first = prompts.findIndex((p) => p.from);
+  if (prompts.length > 1 && first !== -1) {
+    const agents = prompts.length - first;
+    texts.splice(
+      first,
+      0,
+      agents === 1
+        ? "1 message from another agent waited in your queue:"
+        : `${agents} messages from other agents waited in your queue:`,
+    );
+  }
+  return texts.join("\n\n");
 }
