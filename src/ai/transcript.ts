@@ -60,10 +60,7 @@ export async function readTranscript(
 ): Promise<Transcript> {
   const items = await summaryItems(agent, ssh, signal);
   if (!items) return NO_TRANSCRIPT;
-  const ranges = rewindRanges(items.recent);
-  const tailItems = items.recent.filter(
-    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
-  );
+  const tailItems = active(items.recent);
   const recent = tailItems.flatMap(message);
   const first = items.first && message(items.first)[0];
   // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
@@ -77,6 +74,39 @@ export async function readTranscript(
     firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
     context: await contextUse(tailItems, agent, ssh, signal),
   };
+}
+
+/**
+ * The time of the newest real message, as readTranscript's lastActivity,
+ * for the activity tracker (src/server/activity.ts), which needs nothing
+ * else. It reads the last NEAR_BYTES first: the whole tail sent up to 2 MB
+ * over SSH, at each start and end of a turn. Only a stretch of tool output
+ * longer than that needs the whole tail.
+ */
+export async function readLastActivity(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const near = await summaryItems(agent, ssh, signal, {
+    tail: NEAR_BYTES,
+    head: false,
+  });
+  if (!near) return null;
+  const time = latestTime(active(near.recent).flatMap(message));
+  if (time !== null) return time;
+  const all = await summaryItems(agent, ssh, signal, { head: false });
+  return all && latestTime(active(all.recent).flatMap(message));
+}
+
+const NEAR_BYTES = 256_000;
+
+/** The tail's items that no rewind in it dropped. */
+function active<T extends Item & { at: number }>(items: T[]): T[] {
+  const ranges = rewindRanges(items);
+  return items.filter(
+    (i) => !ranges.some((r) => r.after < i.at && i.at < r.at),
+  );
 }
 
 /**
