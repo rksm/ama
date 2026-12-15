@@ -134,6 +134,11 @@ deploy *hosts: install
 agy-cache-life *args: install
     bun scripts/agy-cache-life.ts {{ args }}
 
+# How an agent took its messages, from its Claude Code transcript: turns per
+# message, their cache reads, drains, and senders (src/runner/queue.ts).
+queue-stats *args: install
+    bun scripts/queue-stats.ts {{ args }}
+
 # Compare local Codex prompt-cache hit rates with CODEX_CACHE_LIFE.
 codex-cache-life *args: install
     bun scripts/codex-cache-life.ts {{ args }}
