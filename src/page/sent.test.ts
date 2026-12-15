@@ -34,6 +34,17 @@ test("a prompt with the same text takes a sent prompt away", () => {
   expect(unrecorded([sent("fix it")], [prompt("fix it")])).toEqual([]);
 });
 
+test("a batch of queued prompts takes the sent prompts at its start away", () => {
+  // The runner sends the page's prompts first, then the agents' messages.
+  const batch = prompt(
+    "fix it\n\nand the docs\n\nFrom [cc-flow](ama:cc-flow), sent 08:14:\ndone",
+  );
+  expect(
+    unrecorded([sent("older"), sent("fix it"), sent("and the docs")], [batch]),
+  ).toEqual([sent("older")]);
+  expect(unrecorded([sent("the docs")], [batch])).toEqual([sent("the docs")]);
+});
+
 test("a shell command after ! takes its sent prompt away", () => {
   const entries = claudeItems(
     {

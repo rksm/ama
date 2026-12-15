@@ -190,7 +190,9 @@ export const USAGE = `Usage:
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue until the
       agent's current turn ends, so a busy agent does not see it for a while.
-      With --steer, it goes into the running turn at once: use --steer for an
+      Then the prompts that wait go to the agent as one. Sent by an agent,
+      the prompt comes under a line with the agent's ID and the time. With
+      --steer, it goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.
   ama agent steer-queue ID
@@ -633,14 +635,25 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (id === undefined) throw new UsageError("give the agent's ID");
     const text = words.length > 0 ? words.join(" ") : await Bun.stdin.text();
     await warnOfAnothersWorker(session, paths, id, env);
-    return printAnswer(
-      await send(paths, id, {
-        type: "prompt",
-        text,
-        mode: values.steer ? "steer" : "queue",
-        images: (values.image ?? []).map((file) => resolve(file)),
-      }),
-    );
+    const request = {
+      type: "prompt",
+      text,
+      mode: values.steer ? "steer" : "queue",
+      images: (values.image ?? []).map((file) => resolve(file)),
+    };
+    // An agent signs its message, so the receiver sees who sent it (queue.ts).
+    // lessismore: a prompt sent with --machine runs as ama on the other
+    // machine over SSH, without AMA_AGENT, so it goes unsigned. Revisit when
+    // agents message each other across machines.
+    const from = env.AMA_AGENT;
+    if (!from) return printAnswer(await send(paths, id, request));
+    const answer = await send(paths, id, { ...request, from });
+    // A runner's logic from before senders takes no "from".
+    const older =
+      !answer.ok &&
+      answer.error === "unknown_request" &&
+      / from$/.test(String(answer.message));
+    return printAnswer(older ? await send(paths, id, request) : answer);
   },
 
   async side(args, env) {

@@ -92,12 +92,14 @@ import { type Exit, type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
   type Env,
+  isName,
   sessionPaths,
   sessionsDir,
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
 import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
+import { batchText, isCommand, nextBatch } from "./queue.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1013,72 +1015,83 @@ export async function startRunner(
   }
 
   /**
-   * The prompt of the queue to send now, when the agent is idle and nothing
-   * waits on Robert. A request that the next prompt ends waits on nothing.
-   * A prompt from before this runner stays.
+   * The prompts of the queue to send now as one (queue.ts), when the agent
+   * is idle and nothing waits on Robert. A request that the next prompt ends
+   * waits on nothing. A prompt from before this runner stays.
    */
-  function nextPrompt(): QueuedPrompt | undefined {
+  function nextPrompts(): QueuedPrompt[] {
     if (!adapter || closing || reloading || record.activity !== "idle") {
-      return undefined;
+      return [];
     }
-    if (record.requests.some((r) => !r.endsWithPrompt)) return undefined;
-    return record.queue.find((prompt) => !prompt.held);
+    if (record.requests.some((r) => !r.endsWithPrompt)) return [];
+    return nextBatch(record.queue);
   }
 
   /**
-   * Sends the next prompt of the queue. A prompt that the harness does not
-   * take stays in the queue as held, so that the page offers it again, and
-   * the next one goes.
+   * Sends the next prompts of the queue. Prompts that the harness does not
+   * take stay in the queue as held, so that the page offers them again, and
+   * the next ones go.
    */
   function pump(): void {
     void inOrder(async () => {
-      for (let next = nextPrompt(); next; next = nextPrompt()) {
-        if (next.merge) {
-          await mergeHistory(next, next.merge).catch((err) =>
-            note(`the merge ${next.merge?.id} failed: ${errorMessage(err)}`),
+      for (let next = nextPrompts(); next.length; next = nextPrompts()) {
+        const [first] = next;
+        if (first?.merge) {
+          await mergeHistory(first, first.merge).catch((err) =>
+            note(`the merge ${first.merge?.id} failed: ${errorMessage(err)}`),
           );
           continue;
         }
         const failure = await send(next, "prompt");
         if (failure === null) continue;
-        next.held = true;
-        note(`the prompt ${next.id} was not sent: ${failure}`);
+        for (const prompt of next) prompt.held = true;
+        const ids = next.map((p) => p.id).join(", ");
+        note(
+          next.length > 1
+            ? `the prompts ${ids} were not sent: ${failure}`
+            : `the prompt ${ids} was not sent: ${failure}`,
+        );
         await saveAndLog();
       }
     });
   }
 
   /**
-   * Hands a queued prompt to the harness, and then takes it out of the
-   * queue. Returns why the harness did not take it, or null. A harness that
-   * died closes the agent through its exit, which keeps the prompt queued.
+   * Hands queued prompts to the harness as one, and then takes them out of
+   * the queue. Returns why the harness did not take them, or null. A harness
+   * that died closes the agent through its exit, which keeps them queued.
    */
   async function send(
-    prompt: QueuedPrompt,
+    prompts: QueuedPrompt[],
     how: "prompt" | "steer",
   ): Promise<string | null> {
     const harness = adapter;
     if (!harness) return null;
+    const text = batchText(prompts, Date.now());
+    const ids = prompts.map((p) => p.id).join(", ");
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
-    const start = how === "prompt" ? await branchStart(prompt.text) : null;
+    const start = how === "prompt" ? await branchStart(text) : null;
     try {
       await harness[how]({
-        text: start ? `${start}\n\n${prompt.text}` : prompt.text,
-        images: prompt.images,
+        text: start ? `${start}\n\n${text}` : text,
+        images: prompts.flatMap((p) => p.images),
       });
     } catch (err) {
-      log(`cannot send the prompt ${prompt.id}: ${errorMessage(err)}`);
+      log(`cannot send the prompt ${ids}: ${errorMessage(err)}`);
       if (closing) return null;
       // The harness lives and refused the prompt, so no turn runs for it.
       if (how === "prompt") setActivity("idle");
       return errorMessage(err);
     }
-    record.queue = record.queue.filter((p) => p !== prompt);
+    if (prompts.length > 1) log(`sent the prompts ${ids} as one`);
+    record.queue = record.queue.filter((p) => !prompts.includes(p));
     if (start && record.branch) record.branch.told = true;
     // A merge as a prompt went in.
-    const merged = readMergeMarker(prompt.text);
-    if (merged) await noteMerge(merged.marker.source);
+    for (const prompt of prompts) {
+      const merged = readMergeMarker(prompt.text);
+      if (merged) await noteMerge(merged.marker.source);
+    }
     await saveAndLog();
     return null;
   }
@@ -1094,7 +1107,7 @@ export async function startRunner(
    */
   async function branchStart(text: string): Promise<string | null> {
     const branch = record.branch;
-    if (branch?.told !== false || /^\s*[/$]/.test(text)) return null;
+    if (branch?.told !== false || isCommand(text)) return null;
     const parent = await readRecord(agentDir(paths, branch.parent)).catch(
       () => null,
     );
@@ -1625,25 +1638,29 @@ export async function startRunner(
    */
   async function enqueue(
     r: Request,
-    text: string,
-    images: string[],
+    content: Pick<QueuedPrompt, "text" | "images" | "from">,
     mode: "queue" | "steer",
     fields: Record<string, unknown> = {},
   ): Promise<Answer | Refusal> {
-    const prompt = { id: r.id as string, text, images, held: false };
+    const prompt: QueuedPrompt = {
+      id: r.id as string,
+      ...content,
+      held: false,
+    };
     record.queue.push(prompt);
     const answer = await accept(r, ok(fields));
     // From this write on, the record's queue holds the prompt.
     const rev = record.rev;
     // A prompt that goes to the harness now gets the harness's refusal
     // as its answer. A later one becomes held, with a note.
+    const next = nextPrompts();
     const how =
       mode === "steer" && record.activity === "working"
         ? "steer"
-        : nextPrompt() === prompt
+        : next.includes(prompt)
           ? "prompt"
           : null;
-    const failure = how && (await send(prompt, how));
+    const failure = how && (await send(how === "steer" ? [prompt] : next, how));
     if (failure) {
       record.queue = record.queue.filter((p) => p !== prompt);
       return accept(
@@ -1838,23 +1855,31 @@ export async function startRunner(
       },
     },
     prompt: {
-      fields: ["text", "mode", "images"],
+      fields: ["text", "mode", "images", "from"],
       run: async (r) => {
         const mode = r.mode ?? "queue";
         const images = r.images ?? [];
         if (
           typeof r.text !== "string" ||
           (mode !== "queue" && mode !== "steer") ||
-          !isTextList(images)
+          !isTextList(images) ||
+          (r.from !== undefined &&
+            (typeof r.from !== "string" || !isName(r.from)))
         ) {
           return refuse(
             "bad_request",
-            "a prompt takes a text, the mode queue or steer, and image files",
+            "a prompt takes a text, the mode queue or steer, image files, and the ID of the agent that sends it",
           );
         }
         const bad = await badImage(images);
         if (bad) return refuse("bad_request", bad);
-        return enqueue(r, r.text, images, mode);
+        const from =
+          typeof r.from === "string" ? { agent: r.from, at: Date.now() } : null;
+        return enqueue(
+          r,
+          { text: r.text, images, ...(from && { from }) },
+          mode,
+        );
       },
     },
     dequeue: {
@@ -1895,11 +1920,11 @@ export async function startRunner(
           const how =
             record.activity === "working"
               ? "steer"
-              : nextPrompt() === prompt
+              : nextPrompts()[0] === prompt
                 ? "prompt"
                 : null;
           if (!how) break;
-          const failure = await send(prompt, how);
+          const failure = await send([prompt], how);
           if (closing || detached) break;
           if (failure === null) {
             sent.push(prompt);
@@ -2416,8 +2441,10 @@ export async function startRunner(
         const prompt = (body: string) =>
           enqueue(
             r,
-            `${mergeMarkerText({ id, way, source: named, upto: read.upto })}\n\n${body}`,
-            [],
+            {
+              text: `${mergeMarkerText({ id, way, source: named, upto: read.upto })}\n\n${body}`,
+              images: [],
+            },
             "queue",
             { merge: id, as: "prompt" },
           );
@@ -2457,7 +2484,7 @@ export async function startRunner(
           0,
           queued,
         );
-        if (nextPrompt() !== queued) {
+        if (nextPrompts()[0] !== queued) {
           return accept(r, ok({ merge: id, as, queued: true }));
         }
         await save();
