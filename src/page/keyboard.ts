@@ -613,8 +613,14 @@ export function openLinks(
   }[] = [
     ...links.flatMap(agentEntries),
     ...webLinks(links).map((l) => ({
-      // A bare address is its own label.
-      label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
+      // A bare address is its own label, and a link into the dashboard, such
+      // as a page that an agent showed, names itself by its label alone.
+      label:
+        l.label === l.url
+          ? l.url
+          : URL.parse(l.url)?.origin === location.origin
+            ? l.label
+            : `${l.label}: ${l.url}`,
       text: l.url,
       open: () => openLink(l.url),
       browse: () =>

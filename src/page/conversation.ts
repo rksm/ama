@@ -63,7 +63,11 @@ import type {
   ManualStatus,
   State,
 } from "../server/state.ts";
-import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
+import {
+  artifactsIn,
+  artifactUrl,
+  type FrameMessage,
+} from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
 import {
@@ -6944,13 +6948,27 @@ export function openConversation(
 
     /**
      * The links that o offers: the summary's, then those of the loaded prompts
-     * and replies, newest first, each address once. A subagent has no summary.
+     * and replies and the pages that the agent showed with ama show, newest
+     * first, each address once. A subagent has no summary.
      */
     function conversationLinks(): Link[] {
       const summary =
         closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
-      const said = messageTexts()
-        .flatMap((text) => markdown.links(text))
+      const said = [...entries.values()]
+        .sort((a, b) => a.at - b.at || a.n - b.n)
+        .flatMap((e) =>
+          e.kind === "prompt" || e.kind === "reply"
+            ? markdown.links(e.text)
+            : e.kind === "result"
+              ? artifactsIn(e.output).map((artifact) => ({
+                  label: `Page: ${artifact.title}`,
+                  url: new URL(
+                    artifactUrl(fileMachine(), artifact),
+                    location.href,
+                  ).href,
+                }))
+              : [],
+        )
         .reverse();
       const byUrl = new Map<string, Link>();
       for (const link of [...summary, ...said]) {

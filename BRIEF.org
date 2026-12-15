@@ -2353,7 +2353,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =M-RET= | with the cursor on an agent link, show the agent in the other window, or in a new one beside, and focus it |
 | =q= | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =s= | open the list of the agent's subagents, with the focus on its first row |
-| =o= | open a link or a file: the summary's first, then those of the loaded prompts and replies, newest first, the links before the files, and last the working directory. With several, pick one in the palette |
+| =o= | open a link or a file: the summary's first, then those of the loaded prompts and replies and the pages that the agent showed ([[*Artifacts]]), newest first, the links before the files, and last the working directory. With several, pick one in the palette |
 | =M-x nav-open-skill= | pick one of the agent's skills or commands in the palette and open its file in the editor (see [[*Skill files]]) |
 | =m=, =C-c m= | switch the agent's model and effort in the palette, or move it to another profile (=C-c m= also in the prompt box) |
 | =g= | refresh the summary: ask for a new one, also without new activity, as the gutter's "summary 13:18" does. A closed agent and a subagent have none |
@@ -3015,6 +3015,7 @@ The agent's side (=src/runner/artifacts.ts=):
 The conversation page:
 - The marker stays in the transcript, in the output of the command's tool call. A result whose output holds a marker line makes an artifact block below its call (=src/shared/artifacts.ts=, =src/page/blocks.ts=). The block ends a run of tool calls, as a reply does, and shows also while the tool calls hide. An output that other items repeat, as a Codex script's, counts once.
 - The block names the agent's harness and the time in the gutter, and shows the title and Open above the frame. Open shows the page in a tab of its own.
+- =o= lists each loaded artifact among the links, in the conversation's order, as =Page: <title>=: a link into the dashboard shows its label without its address. Open shows the page in a tab of its own, as the block's Open does, and Copy copies its address. Robert asked for it on 2026-12-15.
 - The frame takes the column's width and its page's height, up to 80% of its window's height, and then scrolls inside. A script that the server adds to the page posts its height, and an ESC that the page did not take. That ESC gives the keys back to the conversation, with the artifact's block selected. A click outside the frame does that too.
 - A page without colors of its own shows on a white page. A picture, and a page with =<meta name="color-scheme" content="light dark">=, show on the dashboard's background, and such a page follows its theme through ~prefers-color-scheme~.
 - The marker names the agent whose folder holds the page. So a fork, an edited copy, and a subagent show the artifacts of the conversation that they continue. A page shows as long as that folder is there: while the agent is open, and after it closed, until a Forget.
