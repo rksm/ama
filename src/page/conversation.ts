@@ -72,6 +72,7 @@ import {
   closedApiPath,
   cutOffText,
 } from "../view/closed.ts";
+import { setsCompactWindow } from "../view/compact-window.ts";
 import {
   canKeepWarm,
   formatKeepWarmLeft,
@@ -189,6 +190,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { compactWindowAgent } from "./compact-window-dialog.ts";
 import { askConfirm } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import {
@@ -358,7 +360,8 @@ const MARKUP = `
       <button type="button" class="segment mcp-issues" id="mcp" data-command="manage-mcp" title="Manage the agent's MCP servers" hidden>MCP<span class="mcp-detail"></span></button>
       <!-- The agent's notes (cards.ts): a click shows them beside their blocks, or hides them. -->
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
-      <span class="segment" id="context" hidden></span>
+      <!-- A click sets a Claude agent's auto-compact window (compact-window-dialog.ts). -->
+      <button type="button" class="segment" id="context" data-command="compact-window" hidden></button>
       <button type="button" class="segment" id="cache" data-command="keep-warm" hidden></button>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
@@ -2291,7 +2294,7 @@ export function openConversation(
         ...(agent ? [el("span", "drop", "▾")] : []),
       );
 
-      const context = byId("context");
+      const context = byId<HTMLButtonElement>("context");
       const use = agent
         ? agent.context
         : closedEntry
@@ -2303,8 +2306,11 @@ export function openConversation(
         const counts = use.window
           ? `${k(use.tokens)} of ${k(use.window)}`
           : `${k(use.tokens)} tokens`;
+        const settable =
+          !!agent && !readOnly && setsCompactWindow(agent.record.harness);
+        context.disabled = !settable;
         // The title holds what a narrow line hides (fitBar).
-        context.title = `Context: ${counts}. ${contextTitle(use)}`;
+        context.title = `Context: ${counts}. ${contextTitle(use)}${settable ? " Click to set the auto-compact window." : ""}`;
         // Narrower than the frame, the gauge says it alone, so the line fits.
         const parts: (Node | string)[] = [
           el("span", "context-label wide", "context"),
@@ -7315,6 +7321,10 @@ export function openConversation(
       "keep-warm": () =>
         withLiveAgent("keeps its cache warm", (a) =>
           keepWarmAgent(lastingNotice, signal, machine, a),
+        ),
+      "compact-window": () =>
+        withLiveAgent("sets the compact window of", (a) =>
+          compactWindowAgent(lastingNotice, signal, machine, a),
         ),
       "branch-menu": () => branchMenu(openBranchMenu),
       "reset-branch": () => branchMenu(resetBranch),

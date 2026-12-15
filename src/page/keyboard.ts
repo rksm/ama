@@ -37,6 +37,7 @@ import {
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
 import { buildMxEntries, pageTableName } from "./commands.ts";
+import { compactWindowDialogKey } from "./compact-window-dialog.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type Caret,
@@ -4795,6 +4796,7 @@ function modalKey(dialog: Element, name: string): boolean {
         ? helpKey(name)
         : staleDialogKey(name) ||
           keepWarmDialogKey(name) ||
+          compactWindowDialogKey(name) ||
           // The confirm dialog asks on every page, so its keys hold on every page.
           confirmDialogKey(name) ||
           (active()?.page.dialogKey?.(name) ?? false);
