@@ -532,7 +532,7 @@ test("the short forms reach the runner", async () => {
   await ama(["agent", "prompt", id], "one");
   await ama(["agent", "prompt", id], "two");
   const steered = (await ama(["agent", "steer-queue", id])).json();
-  expect(steered.prompts.map((p: { text: string }) => p.text)).toEqual([
+  expect(steered.prompts.map((p: { preview: string }) => p.preview)).toEqual([
     "one",
     "two",
   ]);

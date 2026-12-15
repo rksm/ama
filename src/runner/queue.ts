@@ -95,11 +95,11 @@ export function noticeText(prompts: QueuedPrompt[], agent: string): string {
   const senders = [...counts]
     .map(([name, n]) => (n > 1 ? `${name} (${n})` : name))
     .join(", ");
-  const count =
+  const [count, them, later] =
     prompts.length === 1
-      ? "a message waits"
-      : `${prompts.length} messages wait`;
-  return `ama: ${count} in your queue, from ${senders}. Finish your current step first, then decide whether to read them now with \`ama agent steer-queue ${agent}\`. Otherwise they come as one prompt when your turn ends.`;
+      ? ["a message waits", "it", "it comes"]
+      : [`${prompts.length} messages wait`, "them", "they come as one prompt"];
+  return `ama: ${count} in your queue, from ${senders}. Finish your current step first, then decide whether to read ${them} now with \`ama agent steer-queue ${agent}\`. Otherwise ${later} when your turn ends.`;
 }
 
 /**

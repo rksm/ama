@@ -73,4 +73,7 @@ test("mid-turn, agents' plain messages go as a steer or a notice", () => {
   expect(noticeText(waiting, "lead-x")).toBe(
     "ama: 3 messages wait in your queue, from cc-flow (2), flow-port. Finish your current step first, then decide whether to read them now with `ama agent steer-queue lead-x`. Otherwise they come as one prompt when your turn ends.",
   );
+  expect(noticeText(waiting.slice(0, 1), "lead-x")).toBe(
+    "ama: a message waits in your queue, from cc-flow. Finish your current step first, then decide whether to read it now with `ama agent steer-queue lead-x`. Otherwise it comes when your turn ends.",
+  );
 });

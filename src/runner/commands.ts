@@ -109,6 +109,7 @@ import {
   isProfile,
   type Profile,
   type QueuedMerge,
+  type QueuedPrompt,
   readRecord,
   readWorkspaces,
   shareable,
@@ -204,7 +205,8 @@ export const USAGE = `Usage:
       correction, and no --steer for a routine update.
   ama agent steer-queue ID
       Steers the prompts that wait in the queue, except the held ones, into
-      the agent's running turn, in order, and prints them.
+      the agent's running turn, in order, and prints each one's ID, sender,
+      and first line.
   ama agent side ID [--history FILE] [QUESTION...]
       Asks the agent a side question, QUESTION or stdin without it, and
       prints the answer. The harness answers from a copy of the
@@ -821,9 +823,22 @@ const AGENT_COMMANDS: Record<string, Command> = {
   async "steer-queue"(args, env) {
     const { values, positionals } = parse(args, {});
     const { paths } = sessionOf(values, env);
-    return printAnswer(
-      await send(paths, oneId(positionals), { type: "steer-queue" }),
-    );
+    const answer = await send(paths, oneId(positionals), {
+      type: "steer-queue",
+    });
+    // The texts went into the agent's turn, so the answer shows only each
+    // one's first line: an agent that fetches its own queue after a notice
+    // would get each text twice.
+    if (Array.isArray(answer.prompts)) {
+      answer.prompts = (answer.prompts as QueuedPrompt[]).map(
+        ({ id, from, text }) => {
+          const line = text.trimStart().split("\n")[0] ?? "";
+          const preview = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+          return { id, ...(from && { from }), preview };
+        },
+      );
+    }
+    return printAnswer(answer);
   },
 
   async harness(args, env) {
