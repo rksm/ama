@@ -788,6 +788,7 @@ keys:
     open-space: [S-SPC]
     delete-char: [C-d]
     transpose-chars: [C-t]
+    transpose-words: [M-t]
     kill-line: [C-k]
     kill-word: [M-d]
     backward-kill-word: [M-Backspace]

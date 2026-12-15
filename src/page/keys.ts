@@ -1309,6 +1309,11 @@ export const EDITING = {
       label: "Transpose characters around cursor",
       keys: ["C-t"],
     },
+    {
+      name: "transpose-words",
+      label: "Transpose words around cursor",
+      keys: ["M-t"],
+    },
     { name: "kill-line", label: "Kill to end of line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to end of word", keys: ["M-d"] },
     {

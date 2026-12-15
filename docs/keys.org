@@ -210,3 +210,5 @@ On 2026-12-10 the routines' question box gave way to the routine editor, a buffe
 On 2026-12-11 Robert added "keep cache warm" (~keep-warm~, M-x ~agent-keep-warm~) on =W= and =C-c W=, on both the overview and the conversation page (list and panel, where only =C-c W= runs in a text field, matching =F= / =C-c f= for ~new-branch~). =W= ("warm") and =C-c W= were both unbound on both pages. On a harness other than Claude Code it warns that keep-warm is not supported.
 
 On 2026-12-15 the conversation page got ~compact-window~ (M-x ~agent-compact-window~), which sets a Claude agent's auto-compact window (=BRIEF.org=, "The compact window"), in the list and in the panel. It has no default key, as a new command of a page gets none; a click on the mode line's context segment runs it too.
+
+On 2026-12-15 text fields got =M-t= (~transpose-words~), matching Emacs's ~transpose-words~ (including positive, negative, and =0= prefix arguments). =M-t= was unbound everywhere, and both browsers pass it to the page.
