@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** The runner's and the CLI's unit tests at a load of 20 to 36
+
+- Files :: =src/runner/runner.test.ts= and =src/runner/commands.test.ts=, in the gate of ~ama live apply~, which runs them side by side with the other tests next to the changed files.
+- Seen :: [2026-12-15 Tue], at about 09:50 to 10:00 UTC, at fefbd181 (the runner sends the waiting prompts as one), while a swarm's benchmarks loaded storm to 20 to 36. Three gate runs failed: first "the short forms reach the runner" alone (it ran past its 5 s limit, and the ~stop~ that it sent after the limit answered without ~prompts~), then three tests, then over ten, each past the 5 s limit or in a hook after such a test. Each failed test passed alone right after. With ~bun test --timeout 30000~, 128 of the 129 tests passed at a load of 36; the other, "keep-warm refreshes a warm cache via side questions…", counts pings on a 1 s cache life and passed alone in 5.06 s.
+
 ** "S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay"
 
 - File :: =test/keys-conversation.ts=, line 2943, in ~just keys~.
