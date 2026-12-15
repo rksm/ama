@@ -661,6 +661,43 @@ test("machineRoutines tidies with the long timeout and sends the tidy's change o
   ]);
 });
 
+test("machineRoutines passes the hash of its last list, keeps that list while the machine says it is the same, and lists all from an older machine", async () => {
+  const calls: string[][] = [];
+  let older = false;
+  let routines = [{ name: "a" }];
+  const client = {
+    run: async (args: string[]) => {
+      calls.push(args);
+      if (older && args.includes("--if-changed"))
+        throw new CommandFailed("ama: Unknown option '--if-changed'", "", 2);
+      const lines = routines.map((r) => JSON.stringify(r));
+      if (!args.includes("--if-changed")) return lines.join("\n");
+      const hash = routines.map((r) => r.name).join("");
+      return args.at(-1) === hash
+        ? JSON.stringify({ same: hash })
+        : [...lines, JSON.stringify({ hash })].join("\n");
+    },
+  } as unknown as MachineClient;
+  const backend = machineRoutines(new Map([["agent-1", client]]));
+  const [, remote] = targets as [Target, Target];
+  const names = async () =>
+    (await backend.list(remote)).routines.map((r) => r.name);
+  expect(await names()).toEqual(["a"]);
+  expect(await names()).toEqual(["a"]);
+  routines = [{ name: "a" }, { name: "b" }];
+  expect(await names()).toEqual(["a", "b"]);
+  older = true;
+  expect(await names()).toEqual(["a", "b"]);
+  const list = ["routine", "list", "--json", "--removed"];
+  expect(calls).toEqual([
+    [...list, "--if-changed", "none"],
+    [...list, "--if-changed", "a"],
+    [...list, "--if-changed", "a"],
+    [...list, "--if-changed", "ab"],
+    list,
+  ]);
+});
+
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
   const calls: string[][] = [];
   const stdins: string[] = [];

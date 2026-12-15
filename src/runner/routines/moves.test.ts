@@ -511,6 +511,20 @@ test("a removal deletes the folder in one commit, keeps the record aside, and fr
       removed: { name: "mail", machine: m.session, at: removed.at, commit },
     },
   ]);
+  // With the hash of the dashboard's last list, an unchanged list is one line.
+  const changed = ["list", "--json", "--removed", "--if-changed"];
+  out.length = 0;
+  expect(await routineCommand([...changed, "none"], m.env)).toBe(0);
+  const { hash } = JSON.parse(out.at(-1) ?? "");
+  expect(out.slice(0, -1).map((l) => JSON.parse(l))).toEqual([
+    {
+      removed: { name: "mail", machine: m.session, at: removed.at, commit },
+    },
+  ]);
+  out.length = 0;
+  expect(await routineCommand([...changed, hash], m.env)).toBe(0);
+  expect(out).toEqual([JSON.stringify({ same: hash })]);
+  out.length = 0;
 
   // A new routine of the name starts with an empty record.
   await createRoutine(m.repo, "mail", m.env);
