@@ -92,14 +92,13 @@ import { type Exit, type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
   type Env,
-  isName,
   sessionPaths,
   sessionsDir,
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
 import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
-import { batchText, isCommand, nextBatch } from "./queue.ts";
+import { batchText, isCommand, nextBatch, readSender } from "./queue.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1864,7 +1863,7 @@ export async function startRunner(
           (mode !== "queue" && mode !== "steer") ||
           !isTextList(images) ||
           (r.from !== undefined &&
-            (typeof r.from !== "string" || !isName(r.from)))
+            (typeof r.from !== "string" || !readSender(r.from)))
         ) {
           return refuse(
             "bad_request",
@@ -1873,8 +1872,8 @@ export async function startRunner(
         }
         const bad = await badImage(images);
         if (bad) return refuse("bad_request", bad);
-        const from =
-          typeof r.from === "string" ? { agent: r.from, at: Date.now() } : null;
+        const sender = typeof r.from === "string" && readSender(r.from);
+        const from = sender ? { ...sender, at: Date.now() } : null;
         return enqueue(
           r,
           { text: r.text, images, ...(from && { from }) },

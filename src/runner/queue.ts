@@ -6,7 +6,21 @@
 // it is.
 
 import { readMergeMarker } from "../conversation/marker.ts";
+import { isName } from "./paths.ts";
 import type { QueuedPrompt } from "./record.ts";
+
+/**
+ * The sender that a prompt request names in its "from": an agent's ID, or
+ * "HOST:ID" for an agent on another machine, or null when it names none.
+ */
+export function readSender(
+  from: string,
+): { agent: string; machine?: string } | null {
+  const [, machine, agent] =
+    /^(?:([A-Za-z0-9][A-Za-z0-9.-]{0,63}):)?([^:]+)$/.exec(from) ?? [];
+  if (agent === undefined || !isName(agent)) return null;
+  return machine ? { agent, machine } : { agent };
+}
 
 /** A command for the harness, such as Claude's /compact or Codex's $skill. */
 export function isCommand(text: string): boolean {
@@ -43,7 +57,10 @@ function plain(prompt: QueuedPrompt): boolean {
  * The text that the harness gets for the prompts, with blank lines between
  * them: an agent's message under a line with its sender, the time it came,
  * and its age once that is a minute or more. A bare `ama:ID` link resolves
- * against the conversation's machine, which is the sender's. A command
+ * against the conversation's machine, which is the sender's, and a sender on
+ * another machine links as `ama:HOST:ID`: the dashboard names a machine by
+ * its host name, and finds the agent on another machine when it does not
+ * (actions.ts's locateAgent). A command
  * stays as it is, since the harness runs it only at the prompt's start.
  * When the prompt holds more than one message, a line before the agents'
  * messages says how many waited, so that the agent knows that it got the
@@ -56,7 +73,8 @@ export function batchText(prompts: QueuedPrompt[], now: number): string {
     const time = new Date(from.at).toTimeString().slice(0, 5);
     const minutes = Math.floor((now - from.at) / 60_000);
     const age = minutes >= 1 ? ` (${minutes} min ago)` : "";
-    return `From [${from.agent}](ama:${from.agent}), sent ${time}${age}:\n${text}`;
+    const name = from.machine ? `${from.machine}:${from.agent}` : from.agent;
+    return `From [${name}](ama:${name}), sent ${time}${age}:\n${text}`;
   });
   const first = prompts.findIndex((p) => p.from);
   if (prompts.length > 1 && first !== -1) {

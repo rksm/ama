@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   type ParseArgsConfig,
@@ -190,9 +190,10 @@ export const USAGE = `Usage:
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue until the
       agent's current turn ends, so a busy agent does not see it for a while.
-      Then the prompts that wait go to the agent as one. Sent by an agent of
-      this machine, the prompt comes under a line with the agent's ID and the
-      time; sent with --machine, it comes without one. With --steer, it goes into the running turn at once: use --steer for an
+      Then the prompts that wait go to the agent as one. Sent by an agent,
+      the prompt comes under a line with the agent's ID and the time, and
+      with --machine also this machine's host name: ama passes them as
+      --from HOST:ID to the other machine. With --steer, it goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.
   ama agent steer-queue ID
@@ -401,7 +402,17 @@ export async function machineCommand(
   try {
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null) {
-      return await onMachine(machine, [`${group}`, `${name}`, ...given], env);
+      // Over SSH, the other machine's ama has no AMA_AGENT, so an agent's
+      // message names its sender and this machine (prompt's --from).
+      const from =
+        group === "agent" && name === "prompt" && env.AMA_AGENT
+          ? ["--from", `${hostname()}:${env.AMA_AGENT}`]
+          : [];
+      return await onMachine(
+        machine,
+        [`${group}`, `${name}`, ...from, ...given],
+        env,
+      );
     }
     const command =
       name !== undefined && Object.hasOwn(commands, name)
@@ -629,6 +640,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { values, positionals } = parse(args, {
       steer: { type: "boolean" },
       image: { type: "string", multiple: true },
+      from: { type: "string" },
     });
     const { session, paths } = sessionOf(values, env);
     const [id, ...words] = positionals;
@@ -642,10 +654,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       images: (values.image ?? []).map((file) => resolve(file)),
     };
     // An agent signs its message, so the receiver sees who sent it (queue.ts).
-    // lessismore: a prompt sent with --machine runs as ama on the other
-    // machine over SSH, without AMA_AGENT, so it goes unsigned. Revisit when
-    // agents message each other across machines.
-    const from = env.AMA_AGENT;
+    const from = values.from ?? env.AMA_AGENT;
     if (!from) return printAnswer(await send(paths, id, request));
     const answer = await send(paths, id, { ...request, from });
     // A runner's logic from before senders takes no "from".

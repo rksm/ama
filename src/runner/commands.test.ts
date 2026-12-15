@@ -14,7 +14,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
@@ -746,6 +746,19 @@ exec $LOGIN_SHELL -c "$*"`,
     },
   );
   expect(get.json().record.id).toBe("a1");
+
+  // An agent's message names its sender and this machine there, where ssh
+  // brings no AMA_AGENT.
+  await ama(["agent", "prompt", "a1", "--machine", "m1", "hi"], "", {
+    ...here,
+    LOGIN_SHELL: "/bin/sh",
+    AMA_AGENT: "lead-x",
+  });
+  await until("a1", (r) => r.turns === 1 && r.activity === "idle");
+  const sender = `${hostname()}:lead-x`;
+  expect((await ama(["agent", "log", "a1"])).stdout).toContain(
+    `got: From [${sender}](ama:${sender}), sent `,
+  );
 
   // Every word arrives as it was, in sh, in zsh, macOS's login shell, and in
   // fish, Robert's. Without their config, which can set another PATH.

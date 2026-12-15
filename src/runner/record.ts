@@ -329,11 +329,12 @@ export interface QueuedPrompt {
    */
   held: boolean;
   /**
-   * The agent of this machine that sent the prompt with `ama agent prompt`,
-   * and when it came. The harness gets the prompt under a line that names
-   * both (queue.ts). A prompt from the page or from Robert's shell has none.
+   * The agent that sent the prompt with `ama agent prompt`, its machine's
+   * host name when it sent from another machine, and when the prompt came.
+   * The harness gets the prompt under a line that names them (queue.ts). A
+   * prompt from the page or from Robert's shell has none.
    */
-  from?: { agent: string; at: number };
+  from?: { agent: string; machine?: string; at: number };
   /**
    * A merge of turns as history that waits for the turn's end, ahead of the
    * prompts (BRIEF.org, "Merges"). Its text says what it brings. A new
