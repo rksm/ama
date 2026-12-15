@@ -34,7 +34,7 @@ beforeAll(async () => {
   const workspace = await session.workspace("w1", "compacting");
   for (const [id, harness] of [
     ["claude", "claude"],
-    ["codex", "codex"],
+    ["agy", "antigravity"],
   ] as const) {
     await session.agent(id, workspace, { name: `${id} agent` });
     await session.prompt(id, "hi");
@@ -93,7 +93,7 @@ test("a click on a Claude agent's context segment sets its window with /autocomp
   await until("document.querySelector('#compact-window-dialog')?.open");
   expect(await text("#compact-window-title")).toContain("claude agent");
   expect(await text("#compact-window-status")).toContain(
-    "Claude compacts near 1000k tokens; the context holds 120k.",
+    "It compacts near 1000k tokens; the context holds 120k.",
   );
   expect(
     await js<string>("document.querySelector('#compact-window-input').value"),
@@ -105,7 +105,7 @@ test("a click on a Claude agent's context segment sets its window with /autocomp
     "document.querySelector('#compact-window-error')?.hidden === false",
   );
   expect(await text("#compact-window-error")).toBe(
-    "Claude takes a window of at least 100k tokens",
+    "the window takes at least 100k tokens",
   );
   expect(
     await js<boolean>("document.querySelector('#compact-window-dialog').open"),
@@ -125,7 +125,7 @@ test("a click on a Claude agent's context segment sets its window with /autocomp
 });
 
 test("another harness's context segment takes no click", async () => {
-  await load(`${base}agents/local/codex`);
+  await load(`${base}agents/local/agy`);
   await until("document.querySelector('#context')?.hidden === false");
   expect(await js<boolean>("document.querySelector('#context').disabled")).toBe(
     true,

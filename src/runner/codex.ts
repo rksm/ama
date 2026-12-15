@@ -17,6 +17,7 @@ import {
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
 import { SIDE_BOUNDARY, sideText } from "../shared/side.ts";
+import { autocompactWindow } from "../view/compact-window.ts";
 import {
   type Adapter,
   type AdapterOptions,
@@ -157,6 +158,16 @@ export async function startCodex(
   let compaction: string | null = null;
   /** The model and effort of the next turn. */
   let { model, effort } = options;
+  /** The agent's auto-compact window, or null for Codex's own (limit). */
+  let compactWindow = options.compactWindow ?? null;
+  /**
+   * The config of a thread's start, resume, or fork: Codex compacts once
+   * the context holds the agent's window (BRIEF.org, "The compact window").
+   */
+  const limit = () =>
+    compactWindow === null
+      ? {}
+      : { config: { model_auto_compact_token_limit: compactWindow } };
   /**
    * The mode to go back to when Robert takes a plan.
    * lessismore: a reload loses it, and "Yes" then goes on with the thread's
@@ -868,6 +879,7 @@ export async function startCodex(
       cwd,
       model: model ?? undefined,
       developerInstructions: instructions,
+      ...limit(),
     });
   /** Goes on in the thread that Codex opened. */
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
@@ -912,6 +924,7 @@ export async function startCodex(
             model: model ?? undefined,
             excludeTurns: true,
             developerInstructions: instructions,
+            ...limit(),
           })
         : from
           ? request(from.fork ? "thread/fork" : "thread/resume", {
@@ -922,6 +935,7 @@ export async function startCodex(
               model: model ?? undefined,
               excludeTurns: true,
               developerInstructions: instructions,
+              ...limit(),
             })
           : start()
     ).catch(async (err: Error) => {
@@ -1010,7 +1024,39 @@ export async function startCodex(
     return items;
   }
 
+  /**
+   * Gives the thread a new auto-compact window. Codex takes a thread's
+   * config only at its start or resume, and a resume of a loaded thread
+   * changes nothing while it has a subscriber, so the adapter unsubscribes
+   * first (checked with Codex 0.177.3). The runner sends the command only
+   * between turns, as every command. No turn runs for it.
+   */
+  async function setCompactWindow(window: number | null): Promise<void> {
+    compactWindow = window;
+    await request("thread/unsubscribe", { threadId });
+    const opened = await request("thread/resume", {
+      threadId,
+      cwd,
+      model: model ?? undefined,
+      excludeTurns: true,
+      developerInstructions: instructions,
+      ...limit(),
+    }).catch((err: Error) => {
+      // A thread without a turn has no rollout to resume, and nothing to
+      // lose, so a new thread takes its place.
+      if (!err.message.includes("no rollout found")) throw err;
+      return start();
+    });
+    const old = threadId;
+    take(opened);
+    if (threadId !== old) nameThread();
+    onEvent({ type: "settings", settings: { compactWindow: window } });
+    onEvent({ type: "activity", activity: "idle" });
+  }
+
   async function startTurn(prompt: Prompt): Promise<void> {
+    const window = autocompactWindow(prompt.text);
+    if (window !== undefined) return setCompactWindow(window);
     turnModel = (model ?? own.model) || null;
     const command = CODEX_COMMANDS.get(prompt.text.trim());
     if (command) {

@@ -93,10 +93,8 @@ Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope")
 
 Carried over from the compact window of 2026-12-15 (see =BRIEF.org=, "The compact window"):
 
-- [ ] *Keep the window across a start:* a resume, a restart, a harness switch, or a reboot starts Claude on its default window. Queue ~/autocompact~ again at such a start, from a window that the record keeps, if a turn more per resumed agent is worth it.
-- [ ] *Codex:* researched on 2026-12-15 (Codex 0.177.3), not built. ~turn/start~ takes no config, but ~thread/resume~ takes ~config: { model_auto_compact_token_limit: N }~, and on the same app-server it applies only after ~thread/unsubscribe~: a limit of 2000 then compacted the next turn, while a resume without the config, or with it but still subscribed, did not. So the adapter could set the window on an idle agent by unsubscribe and resume, and pass it at each thread start and resume, which keeps it across a start. Open: what the resume does to the thread's background commands and MCP servers.
-- [ ] *Pi:* researched on 2026-12-15 (Pi 1.10.0), not built. Pi compacts when the context passes the model's window minus ~compaction.reserveTokens~, read from its settings files at start (~/reload~ rereads them). Its example extension =trigger-compact.ts= compacts at a threshold of its own on ~turn_end~ through ~ctx.getContextUsage()~ and ~ctx.compact()~. ama's own Pi extension could do the same with a command that sets the agent's window and keeps it in the session (~appendEntry~), so it holds across a resume. It can only lower the point of compaction, since Pi still compacts near the model's window. Pi agents take a new extension at their next start.
-- [ ] *Antigravity:* agy 1.5.30 offers only ~model~, ~thought_level~, and ~mode~ as ACP config options, and no setting of its compaction.
+- [ ] *Keep Claude's window across a start:* a resume, a restart, a harness switch, or a reboot starts Claude on its default window (Codex and Pi keep theirs in the record). Queue ~/autocompact~ again at such a start, from a window that the record keeps, if a turn more per resumed agent is worth it.
+- [ ] *Antigravity:* agy 1.5.30 offers only ~model~, ~thought_level~, and ~mode~ as ACP config options, and no setting of its compaction. Check again with a newer agy.
 
 * MCP servers
 

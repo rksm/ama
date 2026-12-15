@@ -70,6 +70,13 @@ export interface AgentRecord {
   handled: HandledRequest[];
   context: { tokens: number; window: number } | null;
   /**
+   * The auto-compact window that ama set for a Codex or Pi agent, in tokens
+   * (BRIEF.org, "The compact window"), which its adapter applies at each
+   * start. Absent or null for the harness's own window. A Claude agent's
+   * context names its window itself, and Claude takes no window at its start.
+   */
+  compactWindow?: number | null;
+  /**
    * The agent's last model call, for the prompt cache's state (BRIEF.org,
    * "The record"). A branch starts with its parent's last call, when the
    * fork kept all of the parent's turns. Absent before the first call, after
@@ -664,6 +671,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
   context: orNull(hasFields({ tokens: isNumber, window: isNumber })),
+  compactWindow: (v) => isAbsent(v) || v === null || isCount(v),
   cache: (v) =>
     isAbsent(v) ||
     hasFields({

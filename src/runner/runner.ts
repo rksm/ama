@@ -1422,6 +1422,7 @@ export async function startRunner(
       model: as.model,
       effort: as.effort,
       permissionMode: as.permissionMode,
+      compactWindow: record.compactWindow ?? null,
       guard: record.guard,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.

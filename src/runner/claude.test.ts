@@ -436,6 +436,18 @@ test("a conversation to continue keeps its ID", async () => {
   });
 });
 
+test("a start drops a compact window from a stint of another harness, since Claude starts on its own", async () => {
+  const { events } = await start(await lines([[1, 7]]), null, undefined, {
+    compactWindow: 300_000,
+  });
+  expect(events).toContainEqual({
+    type: "settings",
+    settings: { compactWindow: null },
+  });
+  // Nor does Claude get the window at its start, which would block /autocompact.
+  expect((await args()).join(" ")).not.toContain("autoCompactWindow");
+});
+
 test("the prompt cache's lifetime is the profile's own, when it names one", async () => {
   const specs: HarnessSpec[] = [];
   const link = holderHere().link();

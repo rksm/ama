@@ -1,5 +1,5 @@
-// The modal dialog that sets a Claude agent's auto-compact window (BRIEF.org,
-// "The compact window"). It queues Claude's /autocompact as a prompt, so a
+// The modal dialog that sets an agent's auto-compact window (BRIEF.org,
+// "The compact window"). It queues /autocompact as a prompt, so a
 // working agent gets it when its turn ends. A click on the context segment
 // of the conversation page opens it. Added to the document once, so no
 // buffer holds its markup; keyboard.ts handles C-g while it is open.
@@ -31,7 +31,7 @@ dialog.innerHTML = `
       Compact as the context nears
       <input type="text" id="compact-window-input" placeholder="e.g. 300k, 500000, auto" spellcheck="false" autocomplete="off" />
     </label>
-    <p class="muted">At least 100k tokens, or auto for the window that Claude tunes for the model. It holds until Claude starts again, as at a resume or a restart, and leaves Claude's settings file as it is.</p>
+    <p id="compact-window-note" class="muted"></p>
     <p id="compact-window-error" class="error" hidden></p>
     <div class="panel-row">
       <button type="submit" value="set">Set</button>
@@ -46,6 +46,7 @@ const inputEl = dialog.querySelector(
   "#compact-window-input",
 ) as HTMLInputElement;
 const errorEl = dialog.querySelector("#compact-window-error") as HTMLElement;
+const noteEl = dialog.querySelector("#compact-window-note") as HTMLElement;
 
 interface Target {
   machine: string;
@@ -59,7 +60,7 @@ let active: Target | null = null;
 const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
 
 /**
- * Opens the dialog for a running Claude agent. For another agent it says
+ * Opens the dialog for a running Claude Code, Codex, or Pi agent. For another agent it says
  * in the echo area why not.
  */
 export function compactWindowAgent(
@@ -70,7 +71,11 @@ export function compactWindowAgent(
 ): void {
   const { harness, runner } = agent.record;
   if (!setsCompactWindow(harness)) {
-    echo("Only a Claude Code agent's compact window can be set", false, signal);
+    echo(
+      "Only a Claude Code, Codex, or Pi agent's compact window can be set",
+      false,
+      signal,
+    );
     return;
   }
   if (runner.closed) {
@@ -83,13 +88,17 @@ export function compactWindowAgent(
   const parts: string[] = [];
   if (use?.window) {
     parts.push(
-      `Claude compacts near ${k(use.window)} tokens; the context holds ${k(use.tokens)}.`,
+      `It compacts near ${k(use.window)} tokens; the context holds ${k(use.tokens)}.`,
     );
   }
   if (agent.record.status === "working") {
     parts.push("The agent works, so the window changes when its turn ends.");
   }
   statusEl.textContent = parts.join(" ");
+  noteEl.textContent =
+    harness === "claude"
+      ? "At least 100k tokens, or auto for the window that Claude tunes for the model. It holds until Claude starts again, as at a resume or a restart."
+      : "At least 100k tokens, or auto for the harness's own window. The agent keeps it across a resume or a restart.";
   inputEl.value = use?.window ? k(use.window) : "";
   errorEl.textContent = "";
   errorEl.hidden = true;

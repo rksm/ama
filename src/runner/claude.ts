@@ -818,6 +818,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     onEvent({ type: "conversation", conversation: conversation(current) });
     onEvent({ type: "activity", activity: "idle" });
   }
+  // Claude starts on its own window, and a window that it got at its start
+  // would block a later /autocompact (BRIEF.org, "The compact window"), so
+  // the record drops one that a Codex or Pi stint set.
+  if (options.compactWindow) {
+    onEvent({ type: "settings", settings: { compactWindow: null } });
+  }
   probeMcp();
 
   async function mcpStatus(): Promise<LiveMcpServer[]> {

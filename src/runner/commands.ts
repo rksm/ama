@@ -219,13 +219,13 @@ export const USAGE = `Usage:
       TIME (such as 18:00). Claude Code accepts up to 24h and Codex
       (GPT-6 Astra) up to 4h. --off stops refreshes.
   ama agent compact-window ID (TOKENS|auto)
-      Sets the auto-compact window of a Claude agent: Claude compacts the
-      conversation as its context nears TOKENS (at least 100k, such as
-      300000, 300k, or 1m), or the model's window if that is smaller. auto
-      takes the window that Claude tunes for the model. It queues Claude's
-      /autocompact, so a busy agent gets it when its turn ends, and the
-      user's settings.json stays as it was. The window lasts until Claude
-      starts again, as at a resume or a restart.
+      Sets the auto-compact window of a Claude Code, Codex, or Pi agent: the
+      harness compacts the conversation as its context nears TOKENS (at
+      least 100k, such as 300000, 300k, or 1m), or the model's window if
+      that is smaller. auto takes the harness's own window. It queues
+      /autocompact TOKENS, so a busy agent gets it when its turn ends. Claude
+      keeps the window until it starts again, as at a resume or a restart,
+      and its user's settings.json stays as it was; Codex and Pi keep it.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
