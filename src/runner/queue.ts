@@ -66,7 +66,7 @@ function plain(prompt: QueuedPrompt): boolean {
  * lessismore: one constant, while Robert tries both on the congestion
  * swarm (2026-12-15). Revisit when the trial picks one: remove the other.
  */
-export const MID_TURN: "steer" | "notice" = "notice";
+export const MID_TURN: "steer" | "notice" = "steer";
 export const MID_TURN_MS = 30_000;
 
 /** The waiting messages that go by MID_TURN: plain ones that an agent sent. */
