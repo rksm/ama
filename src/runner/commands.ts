@@ -190,9 +190,9 @@ export const USAGE = `Usage:
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue until the
       agent's current turn ends, so a busy agent does not see it for a while.
-      Then the prompts that wait go to the agent as one. Sent by an agent,
-      the prompt comes under a line with the agent's ID and the time. With
-      --steer, it goes into the running turn at once: use --steer for an
+      Then the prompts that wait go to the agent as one. Sent by an agent of
+      this machine, the prompt comes under a line with the agent's ID and the
+      time; sent with --machine, it comes without one. With --steer, it goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.
   ama agent steer-queue ID
