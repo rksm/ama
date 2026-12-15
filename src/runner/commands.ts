@@ -193,11 +193,13 @@ export const USAGE = `Usage:
       the runner's logic, it starts over with how the reply is.
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue until the
-      agent's current turn ends, so a busy agent does not see it for a while.
-      Then the prompts that wait go to the agent as one. Sent by an agent,
-      the prompt comes under a line with the agent's ID and the time, and
-      with --machine also this machine's host name: ama passes them as
-      --from HOST:ID to the other machine. With --steer, it goes into the running turn at once: use --steer for an
+      agent's current turn ends. Then the prompts that wait go to the agent
+      as one. Sent by an agent, the prompt comes under a line with the
+      agent's ID and the time, and with --machine also this machine's host
+      name: ama passes them as --from HOST:ID to the other machine. About
+      30 seconds after an agent's prompt came, a busy agent gets a notice
+      of it, or the prompt itself, in its running turn. With --steer, it
+      goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.
   ama agent steer-queue ID

@@ -98,7 +98,17 @@ import {
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
 import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
-import { batchText, isCommand, nextBatch, readSender } from "./queue.ts";
+import {
+  batchText,
+  isCommand,
+  MID_TURN,
+  MID_TURN_MS,
+  midTurnMessages,
+  nextBatch,
+  noticeText,
+  readSender,
+  steerText,
+} from "./queue.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1063,10 +1073,10 @@ export async function startRunner(
   async function send(
     prompts: QueuedPrompt[],
     how: "prompt" | "steer",
+    text = batchText(prompts, Date.now()),
   ): Promise<string | null> {
     const harness = adapter;
     if (!harness) return null;
-    const text = batchText(prompts, Date.now());
     const ids = prompts.map((p) => p.id).join(", ");
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
@@ -1093,6 +1103,51 @@ export async function startRunner(
     }
     await saveAndLog();
     return null;
+  }
+
+  /** The timer of deliverSoon, and the waiting messages that a notice named. */
+  let midTurnTimer: ReturnType<typeof setTimeout> | null = null;
+  const noticed = new Set<string>();
+
+  /**
+   * Delivers agents' messages that wait while the turn runs, MID_TURN_MS
+   * after the first of a burst came, as queue.ts's MID_TURN says: into the
+   * turn, or as a notice. Robert's prompts and a sender's --steer go as
+   * before.
+   */
+  function deliverSoon(): void {
+    if (midTurnTimer || record.harness === "antigravity") return;
+    midTurnTimer = setTimeout(() => {
+      midTurnTimer = null;
+      void inOrder(deliverMidTurn);
+    }, MID_TURN_MS);
+    midTurnTimer.unref?.();
+  }
+
+  async function deliverMidTurn(): Promise<void> {
+    const harness = adapter;
+    // A turn that ended sends them as one (pump), and one that waits on
+    // Robert gets nothing in between.
+    if (!harness || closing || reloading || record.activity !== "working")
+      return;
+    if (record.requests.length > 0) return;
+    const waiting = midTurnMessages(record.queue);
+    if (MID_TURN === "steer") {
+      if (waiting.length > 0)
+        await send(waiting, "steer", steerText(waiting, Date.now()));
+      return;
+    }
+    for (const id of noticed) {
+      if (!waiting.some((p) => p.id === id)) noticed.delete(id);
+    }
+    if (waiting.every((p) => noticed.has(p.id))) return;
+    try {
+      await harness.steer({ text: noticeText(waiting, record.id), images: [] });
+      for (const p of waiting) noticed.add(p.id);
+      log(`noticed ${waiting.length} waiting messages`);
+    } catch (err) {
+      log(`cannot send a notice: ${errorMessage(err)}`);
+    }
   }
 
   /**
@@ -1668,6 +1723,7 @@ export async function startRunner(
       );
     }
     pump();
+    if (!how && prompt.from) deliverSoon();
     // A prompt that waits in the queue says so, so that the page shows
     // it as sent only once a newer record's queue no longer holds it.
     return how

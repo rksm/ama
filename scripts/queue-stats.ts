@@ -1,9 +1,10 @@
 // Measures how an agent took its messages, from its Claude Code transcript:
 // how many turns took a message, how many of them did nearly nothing else,
 // what those turns read from the prompt cache, how long the queue drained one
-// turn after another, and how many messages named their sender. Compare a
-// time span before the runner sent the queue as one (src/runner/queue.ts)
-// with one after. Read-only.
+// turn after another, how many messages named their sender, and how many
+// came while a turn ran (queue.ts's MID_TURN): as notices that the agent
+// answered with steer-queue, or as steers. Compare a time span before a
+// change of the queue (src/runner/queue.ts) with one after. Read-only.
 //
 // Usage:
 //   just queue-stats TRANSCRIPT.jsonl [--since ISO-TIME] [--until ISO-TIME]
@@ -32,9 +33,12 @@ type Turn = {
   steered: string[];
   tools: number;
   cacheRead: number;
+  /** The agent's calls of steer-queue. */
+  fetches: number;
 };
 
-const SENDER = /^From \[[a-z0-9-]+\]\(ama:[a-z0-9-]+\), sent \d\d:\d\d/gm;
+const SENDER = /^From \[[a-z0-9:.-]+\]\(ama:[a-z0-9:.-]+\), sent \d\d:\d\d/gm;
+const NOTICE = /^ama: (a message waits|\d+ messages wait) in your queue/;
 const AGE = /^From \[[^\]]+\]\([^)]+\), sent \d\d:\d\d \((\d+) min ago\):/gm;
 
 const turns: Turn[] = [];
@@ -63,6 +67,7 @@ for (const line of readFileSync(path, "utf8").split("\n")) {
       steered: [],
       tools: 0,
       cacheRead: 0,
+      fetches: 0,
     });
     continue;
   }
@@ -75,6 +80,7 @@ for (const line of readFileSync(path, "utf8").split("\n")) {
       steered: [],
       tools: 0,
       cacheRead: 0,
+      fetches: 0,
     });
   }
   const turn = turns.at(-1) as Turn;
@@ -88,8 +94,12 @@ for (const line of readFileSync(path, "utf8").split("\n")) {
   }
   if (entry.type !== "assistant") continue;
   turn.end = at;
-  turn.tools += (content ?? []).filter(
+  const tools = (content ?? []).filter(
     (block: { type: string }) => block.type === "tool_use",
+  );
+  turn.tools += tools.length;
+  turn.fetches += tools.filter((block: { input?: { command?: unknown } }) =>
+    String(block.input?.command ?? "").includes("steer-queue"),
   ).length;
   // A model call writes one line per block, each with the call's usage.
   const id = entry.message?.id;
@@ -111,9 +121,11 @@ const prompts = turns.filter(
     !t.prompt.startsWith("<task-notification>"),
 );
 const light = prompts.filter((t) => t.tools <= 1);
+const steered = turns.flatMap((t) => t.steered);
+const notices = steered.filter((m) => NOTICE.test(m));
 const messages = [
   ...prompts.map((t) => t.prompt),
-  ...turns.flatMap((t) => t.steered),
+  ...steered.filter((m) => !NOTICE.test(m)),
 ];
 const senders = messages.map((m) => m.match(SENDER)?.length ?? 0);
 const ages = messages.flatMap((m) =>
@@ -143,10 +155,16 @@ console.log(
 );
 console.log(`steered messages             ${messages.length - prompts.length}`);
 console.log(
+  `notices, steer-queue calls   ${notices.length}, ${sum(turns.map((t) => t.fetches))}`,
+);
+console.log(
   `turns with at most one tool  ${light.length} (${share(light.length, prompts.length)})`,
 );
 console.log(
   `their cache reads            ${(sum(light.map((t) => t.cacheRead)) / 1e6).toFixed(1)}M of ${(read / 1e6).toFixed(1)}M (${share(sum(light.map((t) => t.cacheRead)), read)})`,
+);
+console.log(
+  `cache reads per hour         ${hours ? `${(read / 1e6 / hours).toFixed(1)}M` : "-"}`,
 );
 console.log(
   `longest drain                ${longest.turns} turns in ${longest.minutes.toFixed(0)} min`,

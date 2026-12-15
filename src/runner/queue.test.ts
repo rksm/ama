@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { batchText, readSender } from "./queue.ts";
+import {
+  batchText,
+  midTurnMessages,
+  noticeText,
+  readSender,
+  steerText,
+} from "./queue.ts";
 import type { QueuedPrompt } from "./record.ts";
 
 const at = new Date(2026, 11, 15, 11, 48).getTime();
@@ -48,5 +54,23 @@ test("a sender on another machine links with its host name", () => {
   }
   expect(batchText([prompt("done", "cc-flow", "agent-1")], at)).toBe(
     "From [agent-1:cc-flow](ama:agent-1:cc-flow), sent 11:48:\ndone",
+  );
+});
+
+test("mid-turn, agents' plain messages go as a steer or a notice", () => {
+  const queue = [
+    prompt("check the relay"),
+    prompt("done", "cc-flow"),
+    prompt("/compact", "cc-flow"),
+    prompt("ok", "flow-port"),
+    prompt("more", "cc-flow"),
+  ];
+  const waiting = midTurnMessages(queue);
+  expect(waiting.map((p) => p.text)).toEqual(["done", "ok", "more"]);
+  expect(steerText(waiting.slice(0, 1), at)).toBe(
+    "A message from another agent came while you worked. Finish your current step first, then decide whether and how to respond:\n\nFrom [cc-flow](ama:cc-flow), sent 11:48:\ndone",
+  );
+  expect(noticeText(waiting, "lead-x")).toBe(
+    "ama: 3 messages wait in your queue, from cc-flow (2), flow-port. Finish your current step first, then decide whether to read them now with `ama agent steer-queue lead-x`. Otherwise they come as one prompt when your turn ends.",
   );
 });
