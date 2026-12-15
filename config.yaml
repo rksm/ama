@@ -953,6 +953,7 @@ keys:
     rewind: [r]
     mark-unread: [C-M-u]
     mark-unread-stay: []
+    compact-window: []
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]
