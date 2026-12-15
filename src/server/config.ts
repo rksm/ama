@@ -238,6 +238,12 @@ export interface Config {
   /** Whether the dashboard resumes the agents that a reboot closed, once per boot. */
   resumeAfterRestart: boolean;
   /**
+   * For how many seconds an idle agent's runner holds other agents'
+   * messages before they start a turn, so that a burst starts one turn; 0
+   * holds none (src/runner/runner.ts's holdLeft).
+   */
+  messageHold: number;
+  /**
    * The app's own git repo, in which a meta agent gets a worktree, or null
    * for no meta agents (see src/server/meta.ts).
    */
@@ -399,6 +405,7 @@ export const DEFAULT_CONFIG: Config = {
   profiles: DEFAULT_PROFILES,
   staleDays: 7,
   resumeAfterRestart: false,
+  messageHold: 30,
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   notesDir: null,
@@ -533,6 +540,12 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           `stale-days must be a number of days above 0, such as 7 or 0.5, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "message-hold") {
+      if (typeof value === "number" && value >= 0) config.messageHold = value;
+      else
+        problems.push(
+          `message-hold must be a number of seconds, 0 or more, such as 30, not ${JSON.stringify(value)}`,
         );
     } else if (key === "resume-after-restart") {
       if (typeof value === "boolean") config.resumeAfterRestart = value;

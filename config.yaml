@@ -374,6 +374,13 @@ machines: []
 # overview's "Hide stale" hides. Fractions work too, such as 0.5 for 12 hours.
 stale-days: 7
 
+# For how many seconds an idle agent's runner holds a message from another
+# agent before it starts a turn, so that a burst of messages starts one turn
+# instead of one each. Your own prompt, or a sender's --steer, ends the hold
+# and takes the waiting messages along. 0 holds none. Each machine's runners
+# read their machine's file.
+message-hold: 30
+
 # Whether the dashboard resumes the agents that a reboot closed, by itself
 # and once per boot. Without it, the palette's "Resume all that the restart
 # closed" does that.

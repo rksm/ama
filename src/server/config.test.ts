@@ -720,6 +720,14 @@ test("resume-after-restart is off by default", () => {
   );
 });
 
+test("message-hold takes seconds, 0 or more, 30 by default", () => {
+  expect(DEFAULT_CONFIG.messageHold).toBe(30);
+  expect(parseConfig("message-hold: 0\n").messageHold).toBe(0);
+  expect(() => parseConfig("message-hold: -1\n")).toThrow(
+    "message-hold must be a number of seconds, 0 or more, such as 30, not -1",
+  );
+});
+
 test("stale-days takes a number of days above 0, 7 by default", () => {
   expect(DEFAULT_CONFIG.staleDays).toBe(7);
   expect(parseConfig("stale-days: 0.5\n").staleDays).toBe(0.5);

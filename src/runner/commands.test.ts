@@ -748,7 +748,10 @@ exec $LOGIN_SHELL -c "$*"`,
   expect(get.json().record.id).toBe("a1");
 
   // An agent's message names its sender and this machine there, where ssh
-  // brings no AMA_AGENT.
+  // brings no AMA_AGENT. The runner, which reads the env that it started
+  // with, holds no message for this check.
+  await writeFile(config, "message-hold: 0\n", { flag: "a" });
+  env.AMA_CONFIG = config;
   await ama(["agent", "prompt", "a1", "--machine", "m1", "hi"], "", {
     ...here,
     LOGIN_SHELL: "/bin/sh",

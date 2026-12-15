@@ -197,7 +197,9 @@ export const USAGE = `Usage:
       agent's current turn ends. Then the prompts that wait go to the agent
       as one. Sent by an agent, the prompt comes under a line with the
       agent's ID and the time, and with --machine also this machine's host
-      name: ama passes them as --from HOST:ID to the other machine. About
+      name: ama passes them as --from HOST:ID to the other machine. To an
+      idle agent, an agent's prompt waits config.yaml's message-hold (30 s
+      by default) for others to join it, unless it has --steer. About
       30 seconds after an agent's prompt came, a busy agent gets a notice
       of it, or the prompt itself, in its running turn. With --steer, it
       goes into the running turn at once: use --steer for an

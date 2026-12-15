@@ -51,6 +51,7 @@ import {
 } from "../conversation/received.ts";
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
+import { DEFAULT_CONFIG, readConfig } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractMcpIssues,
@@ -92,6 +93,7 @@ import {
 import { type Exit, type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
+  configFile,
   type Env,
   sessionPaths,
   sessionsDir,
@@ -1026,14 +1028,58 @@ export async function startRunner(
   /**
    * The prompts of the queue to send now as one (queue.ts), when the agent
    * is idle and nothing waits on Robert. A request that the next prompt ends
-   * waits on nothing. A prompt from before this runner stays.
+   * waits on nothing. A prompt from before this runner stays. With `hold`,
+   * agents' messages wait out their hold (holdLeft); a --steer sends them
+   * at once.
    */
-  function nextPrompts(): QueuedPrompt[] {
+  function nextPrompts(hold = true): QueuedPrompt[] {
     if (!adapter || closing || reloading || record.activity !== "idle") {
       return [];
     }
     if (record.requests.some((r) => !r.endsWithPrompt)) return [];
+    if (hold && holdLeft() > 0) return [];
     return nextBatch(record.queue);
+  }
+
+  /**
+   * How many ms the queue's agents' messages still wait before they start a
+   * turn: config.yaml's message-hold after the first of them came, so that
+   * a burst of messages starts one turn, not one each. A prompt of Robert's,
+   * or of ama's, such as a fired wait, ends the hold, and the messages go
+   * along with it.
+   */
+  function holdLeft(): number {
+    let first = Infinity;
+    for (const prompt of record.queue) {
+      if (prompt.held) continue;
+      if (!prompt.from) return 0;
+      first = Math.min(first, prompt.from.at);
+    }
+    if (first === Infinity) return 0;
+    return first + messageHoldMs() - Date.now();
+  }
+
+  /** config.yaml's message-hold in ms, read each time, so a change counts at once. */
+  function messageHoldMs(): number {
+    try {
+      return readConfig(configFile(env)).messageHold * 1000;
+    } catch (err) {
+      log(`cannot read config.yaml: ${errorMessage(err)}`);
+      return DEFAULT_CONFIG.messageHold * 1000;
+    }
+  }
+
+  /** The timer that pumps when the hold of agents' messages ends. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  function pumpAfterHold(): void {
+    if (holdTimer || nextPrompts(false).length === 0) return;
+    const left = holdLeft();
+    if (left <= 0) return;
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      pump();
+    }, left);
+    holdTimer.unref?.();
   }
 
   /**
@@ -1062,6 +1108,7 @@ export async function startRunner(
         );
         await saveAndLog();
       }
+      pumpAfterHold();
     });
   }
 
@@ -1708,8 +1755,9 @@ export async function startRunner(
     // From this write on, the record's queue holds the prompt.
     const rev = record.rev;
     // A prompt that goes to the harness now gets the harness's refusal
-    // as its answer. A later one becomes held, with a note.
-    const next = nextPrompts();
+    // as its answer. A later one becomes held, with a note. A steer to an
+    // idle agent ends the hold of agents' messages.
+    const next = nextPrompts(mode !== "steer");
     const how =
       mode === "steer" && record.activity === "working"
         ? "steer"

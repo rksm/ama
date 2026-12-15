@@ -100,6 +100,8 @@ async function newAgent(
     PATH: await fakeTools(root, tools),
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
+    // Not Robert's: configFile reads the process's home, not HOME.
+    AMA_CONFIG: join(root, "config.yaml"),
     HOME: root,
   };
   const paths = sessionPaths(session, env);
@@ -896,6 +898,33 @@ test("the queue's plain prompts go as one, Robert's first and each agent's messa
   expect(at.every((i) => i !== -1)).toBe(true);
   expect(at).toEqual(at.toSorted((a, b) => a - b));
 });
+
+test("an idle agent holds agents' messages for config.yaml's message-hold, and Robert's prompt or a steer ends the hold", async () => {
+  const config = join(root, "config.yaml");
+  await writeFile(config, "message-hold: 3\n");
+  const { agent } = await idleAgent();
+  // Both wait, and then start one turn together.
+  const one = await call(agent, { type: "prompt", text: "one", from: "a" });
+  expect(one.queued).toBeDefined();
+  await call(agent, { type: "prompt", text: "two", from: "b" });
+  await until(agent, (r) => r.turns === 1 && r.activity === "idle");
+  expect(await readFile(join(agent.dir, LOG), "utf8")).toContain(
+    "2 messages from other agents waited in your queue:",
+  );
+  // Robert's prompt, and a sender's --steer, go at once and take the
+  // waiting message along.
+  await writeFile(config, "message-hold: 600\n");
+  await call(agent, { type: "prompt", text: "three", from: "a" });
+  await call(agent, { type: "prompt", text: "mine" });
+  await until(agent, (r) => r.turns === 2 && r.activity === "idle");
+  await call(agent, { type: "prompt", text: "four", from: "a" });
+  await call(agent, { type: "prompt", text: "five", from: "b", mode: "steer" });
+  const done = await until(
+    agent,
+    (r) => r.turns === 3 && r.activity === "idle",
+  );
+  expect(done.queue).toEqual([]);
+}, 30_000);
 
 test("dequeue takes a prompt out of the queue", async () => {
   const { agent } = await idleAgent();
