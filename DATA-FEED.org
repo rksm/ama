@@ -1,0 +1,196 @@
+#+TITLE: Data feed: how the machines feed the dashboards
+#+DATE: [2026-12-15 Tue]
+
+This file designs, from the ground up, how data flows from the machines where agents run to the dashboards. Robert asked for it on 2026-12-15. The meta agent ~ama~ wrote it after two rounds with a Codex worker (gpt-6.3-astra, xhigh), who then reviewed it. It is a proposal. Nobody has built any of it, and =BRIEF.org= stays the spec until Robert decides.
+
+* The idea
+
+*Each machine reads its own files, and sends each dashboard only what that dashboard needs to bring its view up to date.*
+
+Today the dashboard reads another machine's files itself. It sends shell scripts over SSH, gets raw transcript bytes back, and parses them. The design moves that boundary. The machine runs the readers and answers questions about its own agents. ~ama agent search~ and ~ama agent read~ already work this way.
+
+* The problem
+
+Robert's airy laptop runs a dashboard that follows storm over SSH. On 2026-12-15 it pulled about 705 MB from storm in the 98 minutes after it woke. At that wake, its server restarted to take a new live commit, and the first 100 s cost 173 MB. Each cost below grows with the size of the transcripts or the number of agents. None grows with what changed:
+
+| What                                  | When                                 | Cost, compressed SSH unless noted                    |
+|---------------------------------------+--------------------------------------+------------------------------------------------------|
+| The last activity read                | each agent at a server start         | most of 173 MB in 100 s, storm's 109 open agents     |
+| The same read                         | each start and end of a turn         | 1 to 2 MB for a busy Claude agent                    |
+| The task grep of the whole transcript | each turn start and server start     | 0.4 to 0.9 MB raw per busy Claude agent              |
+| ~ama agent closed~ without ~--since~  | each connect, also without a restart | 4.0 MB raw, about 0.5 MB compressed                  |
+| ~ama agent watch~, whole records      | each change of a record              | 932 kB per minute raw with 10 agents working         |
+| ~ama routine list~                    | each minute while a page is open     | 354 kB raw, about 80 kB compressed, mostly unchanged |
+
+The causes are three:
+
+1. The dashboard pulls raw transcript bytes to compute small facts, such as the time of the newest message.
+2. Each connect starts from nothing, since the dashboard cannot say what it already has.
+3. An update sends a whole value, such as a whole record, when one field changed.
+
+Patches on 2026-12-14 and 2026-12-15 cut several of these costs. They added SSH compression, an incremental task poll, and a short activity read (raw 422 MB to 30 MB at a wake). The routine list lost its event texts and answers "same" when nothing changed. The patches stay until the steps below replace them. The design removes the causes instead.
+
+* The parts
+
+- *Runner* :: owns the harness, the record, and the unfinished reply, as today. A dashboard that connects, leaves, or updates changes nothing for it.
+- *Machine* :: runs the readers: the parsers, the chain and rewind handling, the task fold, the excerpt, the model reader, and the stats fold. They read local files and take no SSH prefix. It also runs one feed per connected dashboard, as a mode of ~ama~ that lives as long as its SSH channel. The feed is neither a daemon nor a log for replay.
+- *Dashboard* :: keeps a copy of each table that it follows, and combines the machines' answers with what only it knows: summaries, labels, silences, pins, prices, and settings. It shares reads and followers between pages.
+- *Page* :: renders the view and asks the dashboard for detail when it needs it, as today.
+- *Machine commands* :: ~ama agent read~, ~wait~, ~search~, and the others call the same readers directly, so they work with every dashboard stopped. The dashboard's HTTP CLI (~ama agents~ and the like) still asks the dashboard.
+
+A dashboard reads a machine in three ways. All three use today's shared, compressed SSH connection:
+
+1. *Follow a table:* current rows, then their changes (the feed).
+2. *Read once:* one question, one answer, such as an excerpt or a page of older entries (a query).
+3. *Follow a conversation:* new entries from a cursor, while a page shows it.
+
+Transcript text crosses the network only for a consumer that needs text, such as a conversation page or a summary.
+
+* Tables
+
+Open agents, closed agents, workspaces, and routine indicators are tables. One piece of code follows all of them, so a connect, a sleep, and a restart work the same for each. A table is a set of rows, each with a key and a value that the machine owns. An agent's waits ride on its row.
+
+The rules:
+
+1. The rows fall into 256 groups by the first byte of a hash of the key.
+2. At a connect, the dashboard sends the digest of each group that it holds, and none for an empty group. A digest covers the group's sorted keys and a fixed serialization of their machine-owned fields. It never covers what the dashboard adds, such as summaries, labels, or the times that it saw.
+3. The machine sends a whole replacement for each group that differs, an empty one too. The end of this first answer sets the baseline.
+4. While connected, the machine sends new rows, changed fields, and removed rows. A changed field replaces its whole value, and a cleared field says so.
+
+So after a sleep, a dashboard gets only the groups that changed. One current row replaces any number of changes made while it slept, and nothing needs a replay.
+
+What the rules rely on:
+
+- SSH delivers the stream in order, and a reconnect always starts with rule 2. So an update needs no version or hash of its own. An update for an unknown row, or a line that does not read, ends the connection, and the next connect repairs the copy.
+- The feed sends its first answer and the changes after it without a gap.
+- A failed scan never looks like an empty table. The dashboard applies a replacement only once the whole answer arrived.
+- A close and a resume move a row between the open and the closed table in one step, also when the feed merges pending changes.
+- Each connection has its own lifetime, so a late answer of an old connection cannot change the copy of a new one.
+- The record's ~rev~ and ~seq~ keep their meanings: the prompt panel uses ~rev~, and silences, summaries, and turn changes use ~seq~.
+
+An open agent's row is a chosen set of the record's fields, not the whole record. It leaves out ~handled~, the profile's environment and arguments, and the older notes. It holds the newest note, the requests, and the ID and ~held~ flag of each queued prompt: the overview's count, steering, and a pending harness switch need the flag. The prompt panel asks for the queued texts of the agent that it shows, by ID, and drops a late answer for a prompt that left the queue. The row also holds the facts that the machine derives from the transcript (next section).
+
+A closed agent's row is its compact final record. The dashboard keeps that table in =closed.json= with its own summaries and labels, so a restart reconciles the closed table too. For the open table, a restart takes a fresh first answer, about 30 to 70 kB: the open rows are small, and keeping them only in memory adds no file of live state.
+
+* Facts derived on the machine
+
+The feed derives these facts for each open agent from its transcript, with today's parsing rules: the time of the newest real message, the model and effort when the record lacks them, and the task list and background tasks of a Claude or Antigravity agent. The record's own model, effort, requests, and context still win. As today, the feed skips these reads for hidden sub-agents. It sends an agent's record fields first and never holds them back for a read, and it drops a read whose agent moved to another conversation meanwhile.
+
+When the feed reads:
+
+- At first sight, at a change of the agent's conversation, and at once on a ~seq~ change.
+- Every 10 s while the agent works, and only when the transcript changed.
+- Once more after a turn ends, for a late write of the transcript.
+- At most one read per agent at a time. A change during a read causes one more look.
+- A monitor's expiry counts against the clock, so the feed computes it again also when the file did not grow.
+
+The incremental task reader of the 10 s poll moves to the machine and keeps its lines in memory, across turns too, within a memory bound. The feeds share no cache on disk at first. Take whole-file task greps of about 20 ms each, 10 working agents, and two dashboards: that is about 40 ms of grep time per second on storm, an estimate and not a measured CPU load. Measure it before adding a cache.
+
+The dashboard keeps its own fallback: when the transcript gives no time, the time that it saw the state change.
+
+* Conversations and the cursor
+
+The machine parses and clips the conversation page's entries: ~chainPage~, ~chainLine~, and ~chainFollow~ move to the machine's side. The wire carries entries, never raw transcript lines, predecessor searches, or the bytes of an image that the page did not ask for. Pages keep today's offsets, overlap, rewind walk, cache-miss dividers, image limits, and deferred large entries.
+
+A follow starts with a page, or resumes from a cursor. Then it sends batches of new entries, each with the next cursor. A cursor names the byte after the last complete line that the reader read. It also names the source: the conversation, its chain of stints and files, their identities, and a small fingerprint of the bytes before that byte. The machine checks the cursor against the current sources:
+
+- A growing last file keeps the cursor valid. So does a Codex chain that grew, but only while it keeps the old prefix and its offsets.
+- A changed prefix, a shrink, a replaced file, or a byte that starts no line makes it invalid. Then the machine sends a fresh newest page, and the older pages come on demand.
+- A rewind in the new bytes is data that the reader handles as today.
+
+The runner's streamed reply stays as it is, beside the follow, and the transcript still replaces it. The dashboard passes the cursor to the page through SSE, so a follow survives a restart of the server. It shares one follower and one reply stream among the pages that show the same agent, and brings a page that joins later up to date from that page's own cursor. It keeps parsed pages in memory only. So no dashboard becomes a second archive of the conversations.
+
+* Queries
+
+Each of these runs on the machine and returns its small answer:
+
+| Consumer                          | What crosses the network                                                                                 |
+|-----------------------------------+----------------------------------------------------------------------------------------------------------|
+| Summaries and recommended replies | the excerpt (about 12,000 characters), the first prompt, the activity time, the context                  |
+| Word completion                   | each conversation's distinct words and symbols, newest first, only when changed                          |
+| Branches                          | the family's small structure of turns, short texts, and merges, to which the dashboard adds the statuses |
+| Stats                             | new or changed turn rows since the scan that the dashboard names, with the unfinished last turn replaced |
+| Quota seed                        | token sums by model and 5-minute interval                                                                |
+| Recently closed                   | whether the transcripts of the shown entries still exist, in one batch                                   |
+| Search                            | the matches, as today                                                                                    |
+| ~ama agent read~ and ~wait~       | as today: the replies, and the record at the end of a wait                                               |
+
+Today word completion reads the newest page of every eligible conversation on every machine, and the family read fetches every page of every member. Both drop to their answers.
+
+For stats, the dashboard keeps its fold and rows in =stats.json= as today, and sends the scan's version and position with each query, so the machine needs no cache of its own. Without them, the machine reads that transcript again locally.
+
+Codex and the reply harness still run only under today's rules (=AGENTS.md=). The machine's readers run no model.
+
+* Versions and live sync
+
+The feed has its own protocol version and list of capabilities, apart from the runner's ~proto~. A newer dashboard uses what a machine offers, and falls back to the old reads for an older machine. A newer machine keeps the public ~ama agent watch~, ~list~, and ~closed~ for an older dashboard. Only the dashboard's old paths go, once every machine speaks the feed. Live sync must work even when a feed cannot start, since the take that it brings may be the fix. Today live sync starts from the watch's snapshot, so that link must go. After a take that changed the machine's code, the dashboard reopens the feed, since a long-running command keeps its old code.
+
+* Estimated traffic
+
+The Codex worker modeled these with made-up data of the measured shape: 109 open agents, 2,700 closed ones, and the 85 record changes of a busy minute, as JSON lines through zlib. They are estimates of storm's data to airy, without conversation pages that Robert opens:
+
+| Case                                      | Measured before the patches | The design, compressed           |
+|-------------------------------------------+-----------------------------+----------------------------------|
+| Wake with a dashboard restart             | 173 MB in all               | 30 to 70 kB, plus changed groups |
+| Wake without a restart, 10 agents changed | 0.5 MB closed, then reads   | 4 to 10 kB, plus changed groups  |
+| A turn's start and end                    | 2 to 4 MB                   | 0.3 to 1 kB                      |
+| An idle minute                            | about 80 kB (routines)      | nothing                          |
+| A busy minute, 10 agents working          | 120 to 300 kB (watch alone) | 8 to 15 kB                       |
+| First connect without a closed copy       | 0.5 MB at every connect     | 0.4 to 0.8 MB once               |
+
+With the design, a longer transcript no longer makes a turn or a wake cost more on the network.
+
+* What changes in BRIEF.org
+
+| Decision                                                 | The design                                 |
+|----------------------------------------------------------+--------------------------------------------|
+| One runner per agent, the only writer of its record      | keeps                                      |
+| Agents outlive every dashboard and SSH connection        | keeps                                      |
+| No daemon per machine                                    | keeps                                      |
+| No log of events for replay                              | keeps                                      |
+| SSH only, with no network port on the tailnet            | keeps                                      |
+| Transcripts are the conversation's source of truth       | keeps                                      |
+| Only the unfinished reply comes from the runner's events | keeps                                      |
+| The dashboard's parsers read transcripts over SSH        | reverses: the machine runs the parsers     |
+| The dashboard tracks the facts derived from transcripts  | reverses: the feed derives them            |
+| A fresh snapshot of all records at each connect          | revises: tables reconcile by group digests |
+| The watch prints the whole record at each change         | revises: changed fields of a chosen set    |
+
+* Steps
+
+Each step goes live on its own through an apply, leaves the app working, and keeps the old path for a machine that lacks the new commands.
+
+1. *Count:* the dashboard counts calls, time, and bytes per machine and operation, both the payload and the bytes on the wire. It counts the machine client's commands and the transcript scripts and follows of ~runScript~, and ~ama status~ shows the counts. Each later step then shows its effect.
+2. *The closed table:* the table code, with the closed list as its first table and =closed.json= as the dashboard's copy. Removes the 0.5 MB at each connect.
+3. *Open agents and workspaces:* the feed, on the same code, with a chosen set of fields and changed-field updates. Removes the whole records and the separate ~ama agent list~ for workspaces.
+4. *Derived facts:* the feed derives the last activity, the model, and the tasks. Removes ~trackActivity~ and every remote transcript read of the overview, with the patches of 2026-12-15 that it replaces.
+5. *Queries:* the excerpt, word completion, branches, stats, the quota seed, the prompt history, and the transcript reads behind an edit and a rewind move to their machines, one at a time.
+6. *Conversations:* the machine parses and clips pages, cursors carry their checks, and pages share followers. Removes the remote ~tail~ and page windows.
+7. *Routines:* indicators become a table of the feed, and the ledger, history, and forms come on demand. Removes the minute's list read.
+8. *Cleanup:* once every machine speaks the feed, the dashboard's old paths and the SSH prefix of the readers go, and =docs/layout.md= states that the readers take no SSH prefix. The public machine commands stay.
+
+Each step's tests compare the new answers with the old ones on the fake harness and the transcript fixtures, with a sleeping dashboard, two dashboards, a changed chain, a late last line, a forgotten agent, an expired monitor, an older machine, and a cut-off first answer.
+
+* Rejected
+
+- *A daemon per machine with a journal of events:* it would parse once for both dashboards, but needs its own install, reload, crash recovery, and retention, and must catch what changed while it was down. The records and transcripts are already the truth, and two feeds are cheap enough until a measurement says otherwise.
+- *A central dashboard that the others read:* storm would become part of every other dashboard's availability, and personal state and access would move. Independent dashboards serve the laptops.
+- *Derived facts in =agent.json=:* the runner does not own every write of the transcript, cannot fix a closed record after a parser change, and should not wait for a parse to answer a prompt.
+- *Copying the files to the dashboards:* it moves data that most consumers drop, makes another copy of private conversations, and leaves every dashboard to parse every format.
+- *A general RPC layer over one pipe:* SSH already gives channels, process lifetimes, and cancel. A shared follow channel comes only if the remaining channel count asks for it.
+- *A shared reader cache on disk, and parsed pages on the dashboard's disk:* not until a measurement asks for them. Each needs invalidation, and the second keeps a copy of private text.
+- *Hashes or versions on each update:* the ordered stream and the reconcile at each connect make them redundant.
+
+* Risks
+
+- *Cursors:* a byte count is not enough. A fingerprint catches the common truncate-and-regrow. An edit in place earlier in a file stays a known limit. When in doubt, the machine reads again locally.
+- *Incremental folds:* an append can change an earlier result, through a rewind, a late tool result, or a new rollout. A fold stays incremental only where it gives what a fresh read gives.
+- *Load on the machine:* a cold start reads 109 transcripts locally. Bound the reads at once, and put records, questions, and visible conversations before history.
+- *A slow dashboard:* the feed merges pending changes of the same row, always against the last state that it sent, and ends a connection that falls too far behind. A follow resumes from its cursor.
+- *A new wire format:* keep it small, versioned on its own, and apart from the runner's protocol.
+
+* Open questions for Robert
+
+1. Does the design go ahead, with its two reversals of =BRIEF.org=: the machine runs the parsers, and the feed derives the facts?
+2. Later, and not needed for the traffic: should a dashboard keep conversations on disk to read while their machine is offline?
+3. Also later: should a hidden page keep receiving entries, or catch up when it shows again?
