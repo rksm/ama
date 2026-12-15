@@ -1403,7 +1403,7 @@ The dashboard server, the ~ama~ on each machine, and each runner can differ in v
 ** Security of the runners
 
 - Only Robert can read the session folder and the socket folder.
-- No new network port. The dashboard reaches another machine over SSH with ~BatchMode~, as today.
+- No new network port. The dashboard reaches another machine over SSH with ~BatchMode~, as today, through one shared connection per machine with compression (~sshPrefix~ in =src/server/machine.ts=), which shrinks its JSON and transcript lines about fivefold on a slow uplink.
 - The dashboard server binds to =127.0.0.1= and checks each request: [[*Server and configuration]], [[*HTTP API]], and [[*Tailscale]].
 - The watch and the API never carry a profile's environment values, and no process's arguments do, on any machine. A command that needs them gets them through its environment here, and on stdin over SSH.
 - A prompt runs code as Robert on the agent's machine, as today.
