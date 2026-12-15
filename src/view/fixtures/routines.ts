@@ -17,6 +17,7 @@ import {
   type RoutineForm,
   type RoutineRecord,
   type RoutineRun,
+  type RoutineRunView,
   type RoutineSettings,
   type RoutineView,
   recentEvents,
@@ -382,7 +383,7 @@ function cost(
   now: number,
   s: RoutineSettings | null,
   r: RoutineRecord | null,
-  runs: RoutineRun[],
+  runs: RoutineRunView[],
 ): RoutineCost {
   const shown = runs.reduce((a, x) => a + (x.dollars ?? 0), 0);
   const run = runs.length ? (shown * (r?.runs ?? 0)) / runs.length : 0;

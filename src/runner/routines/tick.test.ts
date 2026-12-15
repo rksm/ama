@@ -174,12 +174,16 @@ echo 'the site answered slowly' >&2`,
   expect(checks[0]?.stderr).toBe("the site answered slowly");
   expect(told.length).toBe(1);
   // The view lists the event that the gate decided on, without its line,
-  // and leaves those that wait to the record; show --event prints a line.
+  // and leaves those that wait to the record, without theirs too; show
+  // --event prints a line.
   const view = await routineView(m, "bike-watch", Date.now());
   expect(view.events.map((e) => [e.id, e.fate])).toEqual([
     ["b", { kind: "dropped", reason: "over 900 €" }],
   ]);
   expect(view.events[0]).not.toHaveProperty("line");
+  expect(view.record?.waiting.map((e) => e.id)).toEqual(["a", "c", "d"]);
+  for (const e of view.record?.waiting ?? [])
+    expect(e).not.toHaveProperty("line");
   const log = spyOn(console, "log").mockImplementation(() => {});
   try {
     for (const id of ["b", "d"])

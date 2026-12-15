@@ -7562,6 +7562,9 @@ export function openConversation(
         shownAgent().machine,
         agentMessage?.agent?.record.runner.routine,
         agentMessage?.agent?.question ?? null,
+        () => {
+          if (!signal.aborted) renderRun();
+        },
       );
       for (const [id, html] of [
         ["run-woke", blocks.woke],

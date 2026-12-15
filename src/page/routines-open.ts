@@ -56,7 +56,7 @@ import {
   missingLimits,
   NO_WORKSPACE,
   newRoutineAddress,
-  type RoutineRun,
+  type RoutineRunView,
   type RoutineView,
   routineAddress,
   routineKey,
@@ -547,7 +547,7 @@ export function openRoutine(
     /** The open run: what it asks, as the page's largest text, or that it is at work, and the way to its agent. */
     function openRunBlock(
       view: RoutineView,
-      run: RoutineRun,
+      run: RoutineRunView,
       now: number,
     ): string {
       const asks = run.verdict === "needs-you";
@@ -886,7 +886,7 @@ export function openRoutine(
     }
 
     /** A run's row: its time, its verdict, its line and cost, and the way to its agent. */
-    function runRow(run: RoutineRun, now: number): string {
+    function runRow(run: RoutineRunView, now: number): string {
       const tone =
         run.verdict === "failed" || run.verdict === "unknown"
           ? " bad"
@@ -1280,7 +1280,10 @@ export function openRoutine(
     }
 
     /** The run `n` among the newest runs, or undefined. */
-    function openRunOf(view: RoutineView, n: number): RoutineRun | undefined {
+    function openRunOf(
+      view: RoutineView,
+      n: number,
+    ): RoutineRunView | undefined {
       return view.runs.find((r) => r.n === n);
     }
 

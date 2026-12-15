@@ -15,7 +15,7 @@ import {
   type LogEntry,
   type QuietDay,
   quietDays,
-  type RoutineRun,
+  type RoutineRunView,
   type RoutineSettings,
   type RoutineView,
   routineKey,
@@ -272,7 +272,7 @@ export interface Funnel {
   /** Events that the triage dropped, by label. */
   triaged: Record<string, number>;
   passed: number;
-  runs: RoutineRun[];
+  runs: RoutineRunView[];
 }
 
 /** The funnel of the checks and runs of the last 7 days. */
@@ -679,7 +679,7 @@ export function runOf(
   json: RoutinesJson,
   machine: string,
   link: { name: string; run: number } | undefined,
-): { view: RoutineView; run: RoutineRun } | undefined {
+): { view: RoutineView; run: RoutineRunView } | undefined {
   if (!link) return undefined;
   const agent = `${link.name}-r${link.run}`;
   for (const view of json.routines) {
