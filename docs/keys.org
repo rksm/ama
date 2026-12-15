@@ -211,6 +211,6 @@ On 2026-12-11 Robert added "keep cache warm" (~keep-warm~, M-x ~agent-keep-warm~
 
 On 2026-12-15 the conversation page got ~compact-window~ (M-x ~agent-compact-window~), which sets a Claude agent's auto-compact window (=BRIEF.org=, "The compact window"), in the list and in the panel. It has no default key, as a new command of a page gets none; a click on the mode line's context segment runs it too.
 
-On 2026-12-15 Robert asked that the conversation page show other agents' messages under their senders, not as his prompts, and that he can collapse them with a command and a key, open by default. The toggle ~collapse-agent-messages~ (M-x ~conversation-toggle-agent-messages~, "Collapse agent messages" in the name's menu) took =t m=, free on the page, next to =t c=, =t t=, and =t T=, which show or hide other kinds of blocks.
+On 2026-12-15 Robert asked that the conversation page show other agents' messages under their senders, not as his prompts, and that he can collapse them with a command and a key, open by default. The toggle ~collapse-agent-messages~ (M-x ~conversation-toggle-agent-messages~, "Collapse agent messages" in the name's menu) took =t m=, free on the page, next to =t c=, =t t=, and =t T=, which show or hide other kinds of blocks. After he saw it live, he made collapsed the default.
 
 On 2026-12-15 text fields got =M-t= (~transpose-words~), matching Emacs's ~transpose-words~ (including positive, negative, and =0= prefix arguments). =M-t= was unbound everywhere, and both browsers pass it to the page.

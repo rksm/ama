@@ -1,7 +1,7 @@
 // Browser check of agents' messages on the conversation page (BRIEF.org,
 // "The conversation page"): a prompt's messages of other agents show each
-// under its sender, not as Robert's text, a notice shows as ama's, and t m
-// collapses the messages to one line each and opens them again. Run it with
+// under its sender, not as Robert's text, a notice shows as ama's, and the
+// messages start collapsed to one line each, which t m opens and collapses. Run it with
 // `just keys ./test/keys-agent-messages.ts`. With AMA_SHOTS=DIR, it saves a
 // screenshot of each state into DIR.
 
@@ -134,7 +134,12 @@ const all = (selector: string, what = "innerText") =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.${what})`,
   );
 
-test("agents' messages show under their senders, and t m collapses them", async () => {
+const collapsed = () =>
+  js<boolean>(
+    `document.querySelector(".conversation").classList.contains("collapse-messages")`,
+  );
+
+test("agents' messages show under their senders, collapsed until t m opens them", async () => {
   if (!dashboard) throw new Error("no dashboard");
   await load(new URL("agents/local/chat", dashboard.url).href);
   await until(`document.querySelectorAll("#entries .prompt").length === 4`);
@@ -144,6 +149,24 @@ test("agents' messages show under their senders, and t m collapses them", async 
     "ama",
     "agent",
   ]);
+  // Collapsed at load: each message is its sender's line and its first line.
+  expect(await collapsed()).toBe(true);
+  expect(await all("#entries .message-head")).toEqual([
+    expect.stringMatching(/^cc-flow · sent .* The route step is committed/),
+    expect.stringMatching(/flow-port · sent .* Route confirmed/),
+    expect.stringMatching(/^cc-score · sent .* Freed 8 GiB/),
+  ]);
+  expect(
+    await js<boolean>(
+      `[...document.querySelectorAll("#entries .message > :not(.message-head)")].every((e) => e.offsetParent === null)`,
+    ),
+  ).toBe(true);
+  await shot("agent-messages-collapsed");
+
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  await press("t m");
+  await waitFor(async () => !(await collapsed()), "the messages open");
   const heads = await all("#entries .message-head");
   expect(heads).toHaveLength(3);
   expect(heads[0]).toMatch(/^cc-flow · sent \d\d:\d\d, waited 4 min$/);
@@ -157,30 +180,6 @@ test("agents' messages show under their senders, and t m collapses them", async 
   expect(batch).not.toContain("From [");
   expect(batch).not.toContain("waited in your queue");
   await shot("agent-messages-open");
-
-  await until(`document.activeElement?.matches("#dock textarea")`);
-  await press("ESC");
   await press("t m");
-  await waitFor(
-    () =>
-      js<boolean>(
-        `document.querySelector(".conversation").classList.contains("collapse-messages")`,
-      ),
-    "the collapse",
-  );
-  expect(await all("#entries .message-head")).toEqual([
-    expect.stringMatching(/^cc-flow · sent .* The route step is committed/),
-    expect.stringMatching(/flow-port · sent .* Route confirmed/),
-    expect.stringMatching(/^cc-score · sent .* Freed 8 GiB/),
-  ]);
-  expect(
-    await js<boolean>(
-      `[...document.querySelectorAll("#entries .message > :not(.message-head)")].every((e) => e.offsetParent === null)`,
-    ),
-  ).toBe(true);
-  await shot("agent-messages-collapsed");
-  await press("t m");
-  await until(
-    `!document.querySelector(".conversation").classList.contains("collapse-messages")`,
-  );
+  await waitFor(collapsed, "the messages collapsed again");
 });

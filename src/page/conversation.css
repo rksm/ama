@@ -1099,7 +1099,8 @@
   }
   /* Agents' messages in a prompt (messagesNode): each under a line with its
      sender, a dashed rule before each, and their text as light as a reply's.
-     With t m, the line holds the message's first line, and the rest hides. */
+     Collapsed (by default, t m opens them), the line holds the message's
+     first line, and the rest hides. */
   .prompt .message {
     font-weight: 400;
   }

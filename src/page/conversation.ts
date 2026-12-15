@@ -1216,8 +1216,8 @@ export function openConversation(
     update();
   }
 
-  /** Whether agents' messages in prompts show only their sender's line and first line (messagesNode): t m and the name's menu switch it, and each load starts with them open. */
-  let collapseMessages = false;
+  /** Whether agents' messages in prompts show only their sender's line and first line (messagesNode): t m and the name's menu switch it, and each load starts with them collapsed. */
+  let collapseMessages = true;
   function toggleMessages(): void {
     collapseMessages = !collapseMessages;
     update();
