@@ -48,6 +48,10 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import {
+  autocompactCommand,
+  setsCompactWindow,
+} from "../view/compact-window.ts";
 import { parseKeepWarmUntil } from "../view/keep-warm.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import type { ForkCut } from "./adapter.ts";
@@ -210,6 +214,14 @@ export const USAGE = `Usage:
       Keeps the prompt cache warm for DURATION (such as 4h or 90m) or until
       TIME (such as 18:00). Claude Code accepts up to 24h and Codex
       (GPT-6 Astra) up to 4h. --off stops refreshes.
+  ama agent compact-window ID (TOKENS|auto)
+      Sets the auto-compact window of a Claude agent: Claude compacts the
+      conversation as its context nears TOKENS (at least 100k, such as
+      300000, 300k, or 1m), or the model's window if that is smaller. auto
+      takes the window that Claude tunes for the model. It queues Claude's
+      /autocompact, so a busy agent gets it when its turn ends, and the
+      user's settings.json stays as it was. The window lasts until Claude
+      starts again, as at a resume or a restart.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
@@ -701,6 +713,29 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if ("error" in parsed) throw new UsageError(parsed.error);
     return printAnswer(
       await send(paths, id, { type: "keep-warm", until: parsed.until }),
+    );
+  },
+
+  async "compact-window"(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [id, window, ...rest] = positionals;
+    if (id === undefined || window === undefined || rest.length > 0) {
+      throw new UsageError("give the agent's ID and the window");
+    }
+    const parsed = autocompactCommand(window);
+    if ("error" in parsed) throw new UsageError(parsed.error);
+    const harness = (await recordOf(paths, id)).harness;
+    if (!setsCompactWindow(harness)) {
+      throw new UsageError(`ama sets no compact window of a ${harness} agent`);
+    }
+    return printAnswer(
+      await send(paths, id, {
+        type: "prompt",
+        text: parsed.command,
+        mode: "queue",
+        images: [],
+      }),
     );
   },
 

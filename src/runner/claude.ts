@@ -4,6 +4,7 @@
 // adapter" and "Claude Code and the Agent SDK", hold the spec and facts.
 
 import { EventEmitter } from "node:events";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   cp,
   mkdir,
@@ -144,6 +145,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     }),
   };
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
+  /** Puts the settings file back after an /autocompact (keptFile). */
+  let restoreSettings: (() => void) | null = null;
   // A new conversation, a fork, and a history get their ID from here, so
   // that the record names it before the first prompt.
   let current =
@@ -719,6 +722,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // went nowhere.
           owed = 0;
           calls.clear();
+          if (restoreSettings) {
+            restoreSettings();
+            restoreSettings = null;
+          }
           // The SDK's limits of a routine's run (F5) end a turn as any end,
           // so only this note tells why. The budget counts from Claude's
           // start, so each later turn ends at once without a model call.
@@ -1169,7 +1176,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   }
 
   return {
-    prompt: (prompt) => live.send(prompt),
+    prompt: (prompt) => {
+      if (/^\s*\/autocompact\b/.test(prompt.text)) {
+        restoreSettings ??= keptFile(join(configDir, "settings.json"), log);
+      }
+      return live.send(prompt);
+    },
     // "next" reaches the model in the running turn, after its tool calls (E3).
     steer: (prompt) => live.send(prompt, "next"),
     interrupt: async () => {
@@ -1301,6 +1313,47 @@ interface SideQuery {
     question: string,
     options: { history: SideExchange[] },
   ): Promise<{ response: string | null; synthetic: boolean } | null>;
+}
+
+/**
+ * Keeps the file as it is now, and returns what puts it back: the same
+ * text, or no file. Claude's /autocompact is the one way to change a
+ * running Claude's auto-compact window, and it also saves the window as the
+ * model's default in the user's settings.json, which every later Claude
+ * takes. The window is the agent's alone, so the adapter puts the file back
+ * when the command's turn ends (BRIEF.org, "The compact window"). The
+ * write goes through a symlink, as Claude's own does.
+ * lessismore: an edit of the file by anyone else in that turn, which takes
+ * well under a second, is lost, and a reload of the runner's logic in that
+ * turn leaves the saved window. Revisit when either shows up.
+ */
+export function keptFile(file: string, log: (text: string) => void) {
+  // The text, or null for no file. Another error throws, so that the
+  // adapter never takes a file that it could not read for a missing one.
+  const read = () => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  };
+  let before: string | null;
+  try {
+    before = read();
+  } catch (err) {
+    log(`cannot keep ${file}: ${errorMessage(err)}`);
+    return () => {};
+  }
+  return () => {
+    try {
+      if (read() === before) return;
+      if (before === null) rmSync(file);
+      else writeFileSync(file, before);
+    } catch (err) {
+      log(`cannot put back ${file}: ${errorMessage(err)}`);
+    }
+  };
 }
 
 /**

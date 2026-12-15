@@ -89,6 +89,13 @@ Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope")
 - [ ] *Earlier stints in summaries (H5.5):* read earlier stints for a Codex stint's summary and last activity.
 - [ ] *View the imported part (H5.6):* open what the next model got behind a switch divider, read-only. For Codex, this needs a reader of a rollout's ~response_item~ messages.
 
+* The compact window
+
+Carried over from the compact window of 2026-12-15 (see =BRIEF.org=, "The compact window"):
+
+- [ ] *Keep the window across a start:* a resume, a restart, a harness switch, or a reboot starts Claude on its default window. Queue ~/autocompact~ again at such a start, from a window that the record keeps, if a turn more per resumed agent is worth it.
+- [ ] *Codex and Pi:* Codex reads ~model_auto_compact_token_limit~ at a thread's start, so a change likely needs a resume with ~-c~; Pi keeps ~compaction.reserveTokens~ in its settings file. Check whether either changes while it runs.
+
 * MCP servers
 
 Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
