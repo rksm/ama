@@ -66,8 +66,18 @@ for (const line of readFileSync(path, "utf8").split("\n")) {
     });
     continue;
   }
-  const turn = turns.at(-1);
-  if (!turn) continue;
+  // A turn that runs at --since counts from there, with an empty prompt.
+  if (turns.length === 0) {
+    turns.push({
+      start: at,
+      end: at,
+      prompt: "",
+      steered: [],
+      tools: 0,
+      cacheRead: 0,
+    });
+  }
+  const turn = turns.at(-1) as Turn;
   if (entry.attachment?.type === "queued_command") {
     const steered = entry.attachment.prompt;
     turn.steered.push(
@@ -96,6 +106,7 @@ const share = (part: number, all: number) =>
 // bring no message.
 const prompts = turns.filter(
   (t) =>
+    t.prompt !== "" &&
     !t.prompt.startsWith("This session is being continued") &&
     !t.prompt.startsWith("<task-notification>"),
 );
