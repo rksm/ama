@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  batchText,
-  midTurnMessages,
-  noticeText,
-  readSender,
-  steerText,
-} from "./queue.ts";
+import { noticeText, readAgentMessages } from "../view/agent-messages.ts";
+import { batchText, midTurnMessages, readSender, steerText } from "./queue.ts";
 import type { QueuedPrompt } from "./record.ts";
 
 const at = new Date(2026, 11, 15, 11, 48).getTime();
@@ -70,10 +65,51 @@ test("mid-turn, agents' plain messages go as a steer or a notice", () => {
   expect(steerText(waiting.slice(0, 1), at)).toBe(
     "A message from another agent came while you worked. Finish your current step first, then decide whether and how to respond:\n\nFrom [cc-flow](ama:cc-flow), sent 11:48:\ndone",
   );
-  expect(noticeText(waiting, "lead-x")).toBe(
+  const senders = waiting.flatMap((p) => (p.from ? [p.from] : []));
+  expect(noticeText(senders, "lead-x")).toBe(
     "ama: 3 messages wait in your queue, from cc-flow (2), flow-port. Finish your current step first, then decide whether to read them now with `ama agent steer-queue lead-x`. Otherwise they come as one prompt when your turn ends.",
   );
-  expect(noticeText(waiting.slice(0, 1), "lead-x")).toBe(
+  expect(noticeText(senders.slice(0, 1), "lead-x")).toBe(
     "ama: a message waits in your queue, from cc-flow. Finish your current step first, then decide whether to read it now with `ama agent steer-queue lead-x`. Otherwise it comes when your turn ends.",
   );
+});
+
+test("the page reads back what the runner wrote", () => {
+  const now = at + 4 * 60_000;
+  const batch = batchText(
+    [
+      prompt("check the relay\n\nand the gate"),
+      prompt("done\n\n- 73 tests", "cc-flow"),
+      prompt("ok", "flow-port", "agent-1"),
+    ],
+    now,
+  );
+  const read = readAgentMessages(batch);
+  expect(read?.mine).toBe("check the relay\n\nand the gate");
+  expect(batch.startsWith(read?.mine ?? "-")).toBe(true);
+  expect(read?.messages).toEqual([
+    {
+      from: "cc-flow",
+      sent: "11:48",
+      waited: 4,
+      text: "done\n\n- 73 tests",
+      line: 7,
+    },
+    {
+      from: "agent-1:flow-port",
+      sent: "11:48",
+      waited: 4,
+      text: "ok",
+      line: 12,
+    },
+  ]);
+  expect(batch.split("\n")[7]).toBe("done");
+  expect(batch.split("\n")[12]).toBe("ok");
+  const steered = readAgentMessages(steerText([prompt("hi", "cc-flow")], at));
+  expect(steered).toEqual({
+    mine: "",
+    messages: [
+      { from: "cc-flow", sent: "11:48", waited: 0, text: "hi", line: 3 },
+    ],
+  });
 });

@@ -58,6 +58,7 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
+import { noticeText } from "../view/agent-messages.ts";
 import {
   CODEX_KEEP_WARM_PROMPT,
   canKeepWarm,
@@ -105,7 +106,6 @@ import {
   MID_TURN_MS,
   midTurnMessages,
   nextBatch,
-  noticeText,
   readSender,
   steerText,
 } from "./queue.ts";
@@ -1142,7 +1142,8 @@ export async function startRunner(
     }
     if (waiting.every((p) => noticed.has(p.id))) return;
     try {
-      await harness.steer({ text: noticeText(waiting, record.id), images: [] });
+      const senders = waiting.flatMap((p) => (p.from ? [p.from] : []));
+      await harness.steer({ text: noticeText(senders, record.id), images: [] });
       for (const p of waiting) noticed.add(p.id);
       log(`noticed ${waiting.length} waiting messages`);
     } catch (err) {

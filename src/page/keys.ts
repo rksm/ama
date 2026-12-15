@@ -2497,6 +2497,11 @@ export const CONVERSATION = [
         label: "Toggle thinking blocks",
         keys: ["t T"],
       },
+      {
+        name: "collapse-agent-messages",
+        label: "Collapse or open agents' messages in prompts",
+        keys: ["t m"],
+      },
       SUB_AGENTS,
     ],
   },

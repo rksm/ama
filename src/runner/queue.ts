@@ -6,6 +6,7 @@
 // it is.
 
 import { readMergeMarker } from "../conversation/marker.ts";
+import { cameLine, fromLine, waitedLine } from "../view/agent-messages.ts";
 import { isName } from "./paths.ts";
 import type { QueuedPrompt } from "./record.ts";
 
@@ -75,31 +76,10 @@ export function midTurnMessages(queue: QueuedPrompt[]): QueuedPrompt[] {
 
 /** The text of a steer of waiting agents' messages (MID_TURN "steer"). */
 export function steerText(prompts: QueuedPrompt[], now: number): string {
-  const count =
-    prompts.length === 1
-      ? "A message from another agent"
-      : `${prompts.length} messages from other agents`;
   return [
-    `${count} came while you worked. Finish your current step first, then decide whether and how to respond:`,
+    cameLine(prompts.length),
     ...prompts.map((p) => messageText(p, now)),
   ].join("\n\n");
-}
-
-/** The text of a notice of waiting agents' messages (MID_TURN "notice"). */
-export function noticeText(prompts: QueuedPrompt[], agent: string): string {
-  const counts = new Map<string, number>();
-  for (const { from } of prompts) {
-    const name = from ? senderName(from) : "";
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const senders = [...counts]
-    .map(([name, n]) => (n > 1 ? `${name} (${n})` : name))
-    .join(", ");
-  const [count, them, later] =
-    prompts.length === 1
-      ? ["a message waits", "it", "it comes"]
-      : [`${prompts.length} messages wait`, "them", "they come as one prompt"];
-  return `ama: ${count} in your queue, from ${senders}. Finish your current step first, then decide whether to read ${them} now with \`ama agent steer-queue ${agent}\`. Otherwise ${later} when your turn ends.`;
 }
 
 /**
@@ -115,36 +95,17 @@ export function batchText(prompts: QueuedPrompt[], now: number): string {
   const texts = prompts.map((p) => messageText(p, now));
   const first = prompts.findIndex((p) => p.from);
   if (prompts.length > 1 && first !== -1) {
-    const agents = prompts.length - first;
-    texts.splice(
-      first,
-      0,
-      agents === 1
-        ? "1 message from another agent waited in your queue:"
-        : `${agents} messages from other agents waited in your queue:`,
-    );
+    texts.splice(first, 0, waitedLine(prompts.length - first));
   }
   return texts.join("\n\n");
 }
 
 /**
- * A prompt's text, and for an agent's message a line before it with its
- * sender, the time it came, and its age. A bare `ama:ID` link resolves
- * against the conversation's machine, which is the sender's, and a sender on
- * another machine links as `ama:HOST:ID`: the dashboard names a machine by
- * its host name, and finds the agent on another machine when it does not
- * (actions.ts's locateAgent). A command stays as it is, since the harness
- * runs it only at the prompt's start.
+ * A prompt's text, and for an agent's message its sender's line before it
+ * (fromLine). A command stays as it is, since the harness runs it only at
+ * the prompt's start.
  */
 function messageText({ from, text }: QueuedPrompt, now: number): string {
   if (!from || isCommand(text)) return text;
-  const time = new Date(from.at).toTimeString().slice(0, 5);
-  const minutes = Math.floor((now - from.at) / 60_000);
-  const age = minutes >= 1 ? ` (${minutes} min ago)` : "";
-  const name = senderName(from);
-  return `From [${name}](ama:${name}), sent ${time}${age}:\n${text}`;
-}
-
-function senderName(from: { agent: string; machine?: string }): string {
-  return from.machine ? `${from.machine}:${from.agent}` : from.agent;
+  return `${fromLine(from, now)}\n${text}`;
 }

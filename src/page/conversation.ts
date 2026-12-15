@@ -66,6 +66,11 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
+import {
+  isNotice,
+  type ReadMessage,
+  readAgentMessages,
+} from "../view/agent-messages.ts";
 import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
@@ -1208,6 +1213,13 @@ export function openConversation(
   let showThinking = !address.searchParams.has("box") && savedShowThinking();
   function toggleThinking(): void {
     showThinking = !showThinking;
+    update();
+  }
+
+  /** Whether agents' messages in prompts show only their sender's line and first line (messagesNode): t m and the name's menu switch it, and each load starts with them open. */
+  let collapseMessages = false;
+  function toggleMessages(): void {
+    collapseMessages = !collapseMessages;
     update();
   }
 
@@ -2539,6 +2551,11 @@ export function openConversation(
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
+            toggle(
+              "collapse-agent-messages",
+              "Collapse agent messages",
+              collapseMessages,
+            ),
             {
               ...command(
                 "toggle-fold-all",
@@ -2961,6 +2978,8 @@ export function openConversation(
 
     function renderEntries(): void {
       holdEditorFocus();
+      // A class, since a render keeps the nodes of entries that did not change.
+      root.classList.toggle("collapse-messages", collapseMessages);
       // A prompt shows the button for its image line, so that line's own
       // large block would be a second one.
       const imageLines = new Set(
@@ -3311,6 +3330,43 @@ export function openConversation(
     }
 
     /**
+     * A prompt with agents' messages (readAgentMessages): its own text, then
+     * each message under a line with its sender, when it came, and how long
+     * it waited, in place of the "From" line that the agent got. All of it is
+     * one .markdown, so that the cursor, notes, and the editor find the
+     * prompt's text as in any prompt: each message renders after as many
+     * empty lines as come before it in the prompt, so its blocks' data-line
+     * is the prompt's, and the sender's line has no source (mapMarkdown).
+     * With t m, a message shows only that line and its first line.
+     */
+    function messagesNode(mine: string, messages: ReadMessage[]): HTMLElement {
+      const node = html("markdown", mine && markdown.prompt(mine, machine));
+      for (const message of messages) {
+        const part = el("section", "message");
+        const top = el("div", "message-head");
+        top.dataset.noSource = "";
+        const sender = html(
+          "",
+          markdown.prompt(`[${message.from}](ama:${message.from})`, machine),
+        ).querySelector("a");
+        const waited = message.waited ? `, waited ${message.waited} min` : "";
+        const first = message.text.trimStart().split("\n")[0] ?? "";
+        top.append(
+          sender ?? message.from,
+          el("span", "", ` · sent ${message.sent}${waited}`),
+          el("span", "preview", ` ${first}`),
+        );
+        const body = html(
+          "",
+          markdown.prompt("\n".repeat(message.line) + message.text, machine),
+        );
+        part.append(top, ...body.childNodes);
+        node.append(part);
+      }
+      return node;
+    }
+
+    /**
      * A page that the agent showed with ama show, in a frame that the
      * server's policy sandboxes (src/server/artifacts.ts). The frame's script
      * posts its page's height (see the message listener below).
@@ -3346,7 +3402,18 @@ export function openConversation(
       switch (entry.kind) {
         case "prompt": {
           const wake = wakeDetails(entry.text);
-          const node = el("article", wake.length ? "prompt wake" : "prompt");
+          const notice = !wake.length && isNotice(entry.text);
+          const read = wake.length ? null : readAgentMessages(entry.text);
+          const node = el(
+            "article",
+            wake.length
+              ? "prompt wake"
+              : notice
+                ? "prompt notice"
+                : read
+                  ? "prompt agents"
+                  : "prompt",
+          );
           node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
@@ -3358,7 +3425,15 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length ? "wait" : "you",
+              wake.length
+                ? "wait"
+                : notice
+                  ? "ama"
+                  : read && !read.mine
+                    ? read.messages.length === 1
+                      ? "agent"
+                      : "agents"
+                    : "you",
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.
@@ -3368,7 +3443,11 @@ export function openConversation(
             ...viewDetails(entry.view),
             ...(wake.length
               ? wake
-              : [html("markdown", markdown.prompt(entry.text, machine))]),
+              : [
+                  read
+                    ? messagesNode(read.mine, read.messages)
+                    : html("markdown", markdown.prompt(entry.text, machine)),
+                ]),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -7165,6 +7244,7 @@ export function openConversation(
       "show-context": toggleContext,
       "show-tools": toggleTools,
       "show-thinking": toggleThinking,
+      "collapse-agent-messages": toggleMessages,
       "refresh-summary": () => void refreshSummary(),
       "fetch-quota": () => void fetchQuota(),
       "quota-window": () => {

@@ -1097,6 +1097,47 @@
   .prompt > .block-editor {
     font-weight: 500;
   }
+  /* Agents' messages in a prompt (messagesNode): each under a line with its
+     sender, a dashed rule before each, and their text as light as a reply's.
+     With t m, the line holds the message's first line, and the rest hides. */
+  .prompt .message {
+    font-weight: 400;
+  }
+  .prompt .markdown > * + .message {
+    border-top: 1px dashed var(--rule);
+    padding-top: 8px;
+    margin-top: 12px;
+  }
+  .prompt .message-head {
+    color: var(--dim);
+    font-size: 14px;
+    margin-bottom: 4px;
+  }
+  .prompt .message-head a {
+    font-weight: 600;
+  }
+  .prompt .message-head .preview {
+    display: none;
+  }
+  :scope.collapse-messages .prompt .message > :not(.message-head) {
+    display: none;
+  }
+  :scope.collapse-messages .prompt .message-head {
+    margin-bottom: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :scope.collapse-messages .prompt .message-head .preview {
+    display: inline;
+    color: var(--text);
+  }
+  /* A notice of waiting messages (noticeText) is ama's, not Robert's. */
+  .prompt.notice > .markdown {
+    color: var(--dim);
+    font-weight: 400;
+    font-size: 14px;
+  }
   /* Blocks sit half a line apart. */
   .markdown p,
   .markdown ul,

@@ -292,6 +292,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "conversation-toggle-thinking",
     section: "Conversation",
   },
+  "collapse-agent-messages": {
+    mx: "conversation-toggle-agent-messages",
+    section: "Conversation",
+  },
 
   // Workspaces
   "new-workspace": { mx: "workspace-new", section: "Workspaces" },
