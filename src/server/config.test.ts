@@ -728,6 +728,14 @@ test("message-hold takes seconds, 0 or more, 30 by default", () => {
   );
 });
 
+test("mid-turn takes steer or notice, steer by default", () => {
+  expect(DEFAULT_CONFIG.midTurn).toBe("steer");
+  expect(parseConfig("mid-turn: notice\n").midTurn).toBe("notice");
+  expect(() => parseConfig("mid-turn: off\n")).toThrow(
+    'mid-turn must be steer or notice, not "off"',
+  );
+});
+
 test("stale-days takes a number of days above 0, 7 by default", () => {
   expect(DEFAULT_CONFIG.staleDays).toBe(7);
   expect(parseConfig("stale-days: 0.5\n").staleDays).toBe(0.5);

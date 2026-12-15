@@ -55,26 +55,19 @@ function plain(prompt: QueuedPrompt): boolean {
 }
 
 /**
- * How an agent's message reaches an agent whose turn runs, about
- * MID_TURN_MS after it came, so that a burst goes together (runner.ts's
- * deliverSoon). "steer" sends the waiting messages into the turn, under a
- * line that says to finish the current step first. "notice" sends only a
- * short notice that names their senders, and the agent fetches them with
- * steer-queue when it decides to. Either way, what still waits goes as one
- * prompt at the turn's end. An agent of Antigravity gets neither, since a
- * steer there ends its running answer.
- * lessismore: one constant, while Robert tries both on the congestion
- * swarm (2026-12-15). Revisit when the trial picks one: remove the other.
+ * How long an agent's message waits in the queue of an agent whose turn
+ * runs before it reaches the agent, so that a burst goes together
+ * (runner.ts's deliverSoon). config.yaml's mid-turn says how: the messages
+ * themselves, or a notice that names their senders.
  */
-export const MID_TURN: "steer" | "notice" = "steer";
 export const MID_TURN_MS = 30_000;
 
-/** The waiting messages that go by MID_TURN: plain ones that an agent sent. */
+/** The waiting messages that go into a running turn: plain ones that an agent sent. */
 export function midTurnMessages(queue: QueuedPrompt[]): QueuedPrompt[] {
   return queue.filter((p) => !p.held && p.from && plain(p));
 }
 
-/** The text of a steer of waiting agents' messages (MID_TURN "steer"). */
+/** The text of a steer of waiting agents' messages (mid-turn "steer"). */
 export function steerText(prompts: QueuedPrompt[], now: number): string {
   return [
     cameLine(prompts.length),

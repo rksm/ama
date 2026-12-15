@@ -244,6 +244,12 @@ export interface Config {
    */
   messageHold: number;
   /**
+   * How another agent's message that waits reaches an agent whose turn
+   * runs (src/runner/runner.ts's deliverMidTurn): "steer" sends the
+   * messages into the turn, "notice" a line that names their senders.
+   */
+  midTurn: "steer" | "notice";
+  /**
    * The app's own git repo, in which a meta agent gets a worktree, or null
    * for no meta agents (see src/server/meta.ts).
    */
@@ -406,6 +412,7 @@ export const DEFAULT_CONFIG: Config = {
   staleDays: 7,
   resumeAfterRestart: false,
   messageHold: 30,
+  midTurn: "steer",
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   notesDir: null,
@@ -546,6 +553,12 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           `message-hold must be a number of seconds, 0 or more, such as 30, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "mid-turn") {
+      if (value === "steer" || value === "notice") config.midTurn = value;
+      else
+        problems.push(
+          `mid-turn must be steer or notice, not ${JSON.stringify(value)}`,
         );
     } else if (key === "resume-after-restart") {
       if (typeof value === "boolean") config.resumeAfterRestart = value;

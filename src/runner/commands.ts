@@ -200,8 +200,9 @@ export const USAGE = `Usage:
       name: ama passes them as --from HOST:ID to the other machine. To an
       idle agent, an agent's prompt waits config.yaml's message-hold (30 s
       by default) for others to join it, unless it has --steer. About
-      30 seconds after an agent's prompt came, a busy agent gets a notice
-      of it, or the prompt itself, in its running turn. With --steer, it
+      30 seconds after an agent's prompt came, a busy agent gets the
+      prompt itself, or a notice of it (config.yaml's mid-turn), in its
+      running turn. With --steer, it
       goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.

@@ -381,6 +381,15 @@ stale-days: 7
 # read their machine's file.
 message-hold: 30
 
+# How a message from another agent reaches an agent whose turn runs, about
+# 30 seconds after it came: "steer" sends the waiting messages into the turn,
+# under a line that says to finish the current step first; "notice" sends one
+# line that names their senders, and the agent fetches them with
+# `ama agent steer-queue` when it decides to. Either way, what still waits
+# goes as one prompt at the turn's end. Each machine's runners read their
+# machine's file.
+mid-turn: steer
+
 # Whether the dashboard resumes the agents that a reboot closed, by itself
 # and once per boot. Without it, the palette's "Resume all that the restart
 # closed" does that.

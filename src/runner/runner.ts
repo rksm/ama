@@ -51,7 +51,7 @@ import {
 } from "../conversation/received.ts";
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
-import { DEFAULT_CONFIG, readConfig } from "../server/config.ts";
+import { type Config, DEFAULT_CONFIG, readConfig } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractMcpIssues,
@@ -104,7 +104,6 @@ import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
 import {
   batchText,
   isCommand,
-  MID_TURN,
   MID_TURN_MS,
   midTurnMessages,
   nextBatch,
@@ -1056,16 +1055,16 @@ export async function startRunner(
       first = Math.min(first, prompt.from.at);
     }
     if (first === Infinity) return 0;
-    return first + messageHoldMs() - Date.now();
+    return first + machineConfig().messageHold * 1000 - Date.now();
   }
 
-  /** config.yaml's message-hold in ms, read each time, so a change counts at once. */
-  function messageHoldMs(): number {
+  /** This machine's config.yaml, read each time, so a change counts at once. */
+  function machineConfig(): Config {
     try {
-      return readConfig(configFile(env)).messageHold * 1000;
+      return readConfig(configFile(env));
     } catch (err) {
       log(`cannot read config.yaml: ${errorMessage(err)}`);
-      return DEFAULT_CONFIG.messageHold * 1000;
+      return DEFAULT_CONFIG;
     }
   }
 
@@ -1158,9 +1157,10 @@ export async function startRunner(
 
   /**
    * Delivers agents' messages that wait while the turn runs, MID_TURN_MS
-   * after the first of a burst came, as queue.ts's MID_TURN says: into the
-   * turn, or as a notice. Robert's prompts and a sender's --steer go as
-   * before.
+   * after the first of a burst came, as config.yaml's mid-turn says: into
+   * the turn, or as a notice. Robert's prompts and a sender's --steer go as
+   * before. An agent of Antigravity gets neither, since a steer there ends
+   * its running answer.
    */
   function deliverSoon(): void {
     if (midTurnTimer || record.harness === "antigravity") return;
@@ -1179,7 +1179,7 @@ export async function startRunner(
       return;
     if (record.requests.length > 0) return;
     const waiting = midTurnMessages(record.queue);
-    if (MID_TURN === "steer") {
+    if (machineConfig().midTurn === "steer") {
       if (waiting.length > 0)
         await send(waiting, "steer", steerText(waiting, Date.now()));
       return;
