@@ -54,6 +54,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/live-harnesses.ts=, in ~just live-harnesses~ (run by ~update-harnesses~): the claude test, at its switch onto Codex, and the codex test.
 - Seen :: [2026-12-11 Fri], in each of four runs of ~update-harnesses~, and in one of four runs of a test alone, in ~update-harnesses~ at c6833c95 (claude-code 2.1.341, pi 1.9.0, Agent SDK 0.3.341; Codex unchanged), at a load below 2. Each time a Codex turn left the agent =working= when its wait ended: the codeword question after the switch (line 622, 120 s), the first prompt (line 551, 120 s), the branch (line 397, in ~checkBranch~), the fork's ping in the codex merge test (line 724), and the permission request (line 578, no request yet when the wait ended). Each test passed when run alone right after, the claude one twice and the codex one once. That day ~codex exec -m gpt-6-luna~ at effort ~low~ took 4 s for a one-word reply most times, but 32 s and 43 s now and then: the OpenAI API was slow at times. One call printed =ERROR: Reconnecting... 1/5=: the stream broke, and Codex retried it. OpenAI's status page showed the incident "Elevated errors with Codex and ChatGPT conversations" that morning.
 
+** "Add trigger (via keeper) leaves the runs, limits, and More to the keeper, …", between 7 and 10 in the morning
+
+- File :: =test/keys-routine-editor.ts=, in ~just keys~.
+- Seen :: [2026-12-15 Tue], in each of two runs of the file at about 07:30, on =live= at 5c046c31, at a load of 53 to 69. Line 554 expects "1 check a day" for the schedule "Mon to Fri at 7am; Sat and Sun at 10am" and gets "2 checks a day". The count comes from ~perDay~ in =src/page/schedule-rules.ts=: the most due times in one of the 7 spans of 24 hours after now. The spans start at the time of day of the check, so when it runs between 07:00 and 10:00, the span from Sunday to Monday holds Sunday 10:00 and Monday 07:00. So this is the clock, not the load, and the check fails each morning from 07:00 to 10:00. The commits under test changed SSH options and the routine list, not the editor or the schedule rules.
+
 ** "the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again"
 
 - File :: =src/runner/routines/messages.test.ts=, in ~just test~.
