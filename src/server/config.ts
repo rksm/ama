@@ -1746,6 +1746,16 @@ function parseKeys(value: unknown, problems: string[]): Config["keys"] {
       ),
       ...parseCommands(section, sections[section], names, problems),
     };
+    // Older configs gave Silence an extra h. Let that shortcut follow
+    // timed hiding unless the user explicitly configured the new command.
+    const silence = bound["status-silenced"];
+    if (
+      section === "overview" &&
+      !bound["hide-agent"] &&
+      silence?.includes("h")
+    ) {
+      bound["status-silenced"] = silence.filter((key) => key !== "h");
+    }
     for (const problem of keyProblems(withKeys(table, bound)))
       problems.push(`keys.${section}: ${problem}`);
     keys[section] = bound;

@@ -1,9 +1,7 @@
 // The dashboard's copy of one machine's tables from its feed
-// (src/runner/feed.ts). It turns the feed's lines into the events that the
-// watch gives (machine.ts), plus each agent's facts, so that records.ts
-// follows a machine in the same way through either. The copy outlives a
-// connection: its digests let the next connection send only the groups
-// that changed meanwhile.
+// (src/runner/feed.ts). It turns the feed's lines into the machine client's
+// events (machine.ts). The copy outlives a connection: its digests let the
+// next connection send only the groups that changed meanwhile.
 
 import {
   FEED,
@@ -16,6 +14,7 @@ import {
 import type { Workspace } from "../runner/record.ts";
 import { isObject } from "../runner/record.ts";
 import { parseMetricSample } from "../runner/sys-metrics.ts";
+import type { AgentMeta } from "../view/meta.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import type { MachineEvent } from "./machine.ts";
@@ -27,6 +26,7 @@ export function feedCopy() {
     unreadable: new Map(),
     facts: new Map(),
     routines: new Map(),
+    meta: new Map(),
   };
   /** The groups of this connection that wait for their table's ready line. */
   let staged = new Map<Table, Map<string, Record<string, unknown>>>();
@@ -70,6 +70,14 @@ export function feedCopy() {
             type: "routine",
             key,
             row: (value as RoutineFeedRow | undefined) ?? null,
+          },
+        ];
+      case "meta":
+        return [
+          {
+            type: "meta",
+            id: key,
+            meta: (value as AgentMeta | undefined) ?? null,
           },
         ];
     }
@@ -138,6 +146,10 @@ export function feedCopy() {
                 id,
                 reason: (row as { reason: string }).reason,
               })),
+              meta: Object.fromEntries(tables.meta) as Record<
+                string,
+                AgentMeta
+              >,
             });
           }
           if (line.tables.includes("facts")) {
@@ -178,9 +190,18 @@ export function feedCopy() {
           return events(line.table, line.key, undefined);
         case "closed":
           tables.agents.delete(line.record.id);
-          return [{ type: "agent", agent: line.record }];
+          tables.meta.delete(line.record.id);
+          return [
+            {
+              type: "agent",
+              agent: line.record,
+              meta: line.meta,
+            },
+          ];
         case "gone":
           return [{ type: "agent-gone", id: line.id }];
+        case "routines-error":
+          return [{ type: "routines-error", error: line.error }];
         case "metrics":
           return [{ type: "metrics", sample: line.sample }];
       }
@@ -202,6 +223,11 @@ export function parseFeedLine(text: string): FeedLine | null {
   const line: unknown = JSON.parse(text);
   if (!isObject(line) || typeof line.type !== "string") return null;
   if (!FEED_TYPES.includes(line.type)) return null;
+  if (line.type === "routines-error") {
+    return typeof line.error === "string"
+      ? { type: "routines-error", error: line.error }
+      : null;
+  }
   if (line.type === "metrics") {
     const sample = parseMetricSample(line.sample);
     return sample ? { type: "metrics", sample } : null;
@@ -224,5 +250,6 @@ const FEED_TYPES = [
   "remove",
   "closed",
   "gone",
+  "routines-error",
   "metrics",
 ];

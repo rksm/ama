@@ -288,7 +288,7 @@ test("ama agent feed sends routines only when have requests them, and reconciles
   ).toEqual([]);
 });
 
-test("a routines look failure logs to stderr and never ends the agents or facts feed", async () => {
+test("a routines look failure emits routines-error, logs to stderr, and never ends the agents or facts feed", async () => {
   const { session, env } = makeEnv();
   // Drop AMA_ROUTINES_DIR: repoDir refuses an ama-test session without it.
   const { AMA_ROUTINES_DIR: _, ...noRoutinesDir } = env;
@@ -347,6 +347,12 @@ test("a routines look failure logs to stderr and never ends the agents or facts 
   expect(
     out.some((l) => l.type === "ready" && l.tables.includes("routines")),
   ).toBe(false);
+  expect(
+    out.some(
+      (l) =>
+        l.type === "routines-error" && l.error.includes("AMA_ROUTINES_DIR"),
+    ),
+  ).toBe(true);
   expect(stderr).toContain("ama agent feed: the routines:");
 });
 

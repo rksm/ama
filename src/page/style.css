@@ -71,6 +71,11 @@
   --ansi-15: light-dark(#a3adb9, #ffffff);
   /* The bar of the selected item (see keyboard.ts). */
   --selected-bar: var(--focus);
+  /* Marked rows on the overview (multi-select): warm amber tint and accent bar,
+     distinct from the slate cursor selection (--sel / --selected-bar). */
+  --mark: var(--needs);
+  --mark-wash: color-mix(in srgb, var(--mark) 12%, transparent);
+  --mark-selected-wash: color-mix(in srgb, var(--mark) 18%, var(--sel));
   /* The two families. Iosevka sets the chrome, everything code-like, and
      every text field and editor, and Ama Sans (IBM Plex Sans, renamed:
      fonts/README.org) prose, names, and headings. */
@@ -877,6 +882,25 @@ tr.selected td {
 }
 tr.selected td:first-child {
   box-shadow: inset 3px 0 var(--selected-bar);
+}
+/* Marked rows on the overview (multi-select): distinct amber tint + bar,
+   stacked cleanly with cursor selection when a marked row is also selected. */
+tr.marked td {
+  background-image: linear-gradient(var(--mark-wash), var(--mark-wash));
+}
+tr.marked td:first-child {
+  box-shadow: inset 3px 0 var(--mark);
+}
+tr.marked.selected td {
+  background-image: linear-gradient(
+    var(--mark-selected-wash),
+    var(--mark-selected-wash)
+  );
+}
+tr.marked.selected td:first-child {
+  box-shadow:
+    inset 3px 0 var(--selected-bar),
+    inset 6px 0 var(--mark);
 }
 /* While the keys go to the agent panel or a text field, the bar turns gray,
    like the cursor of an inactive Emacs window. */
@@ -2139,11 +2163,13 @@ a.work:focus-visible {
 #palette-list li[aria-checked="true"]::before {
   visibility: visible;
 }
-/* A label that the filter by label excludes. The minus is as wide as the check mark. */
-#palette-list li[data-excluded]::before {
+/* A label that the filter excludes, or that only some marked agents have. The minus is as wide as the check mark. */
+#palette-list li[data-excluded]::before,
+#palette-list li[data-partial]::before {
   content: "−";
   display: inline-block;
   width: 1ch;
+  visibility: visible;
 }
 /* An entry that Robert marked (C-SPC): a bar at its start and bold text. */
 #palette-list li[data-marked] {

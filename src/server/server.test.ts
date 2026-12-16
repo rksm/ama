@@ -23,6 +23,7 @@ import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { testMcpBackend } from "./fixtures/mcp.ts";
+import { metadataCommands } from "./fixtures/metadata.ts";
 import { record } from "./fixtures/record.ts";
 import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -87,7 +88,8 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
       agent("w2:p1", { status: "blocked", name: "reviewer" }),
     ],
   });
-  store.setStatus("d8f90e", "offline", "ssh: no route", Date.now() + 60_000);
+  store.setStatus("local", "online");
+  store.setStatus("d8f90e", "offline", "ssh: no route", Date.now() + 60000);
   const gate = new Gate();
   const client: RefreshClient = {
     readTranscript: async () => ({
@@ -110,11 +112,6 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
       return `line of ${workspace}`;
     },
   };
-  const refresher = new Refresher(store, [local, remote], {
-    client,
-    concurrency: 4,
-    save: () => {},
-  });
   const saves = { count: 0 };
   /** The requests that the agent routes sent to the runners. */
   const sent: unknown[] = [];
@@ -123,9 +120,7 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
       sent.push(request);
       return { ok: true };
     },
-    async run() {
-      return "";
-    },
+    run: metadataCommands(),
     stream: () => ({ stop() {} }),
     stop() {},
   };
@@ -133,6 +128,11 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
     ["local", machine],
     ["d8f90e", machine],
   ]);
+  const refresher = new Refresher(store, [local, remote], {
+    client,
+    concurrency: 4,
+    machines,
+  });
   // The MCP routes' config files, in a home folder of the test's own.
   const home = mkdtempSync(join(tmpdir(), "ama-server-mcp-"));
   const mcp = new McpManager(
@@ -197,7 +197,7 @@ test("GET /api/agents returns the page's view", async () => {
     "storm · beta",
   ]);
   expect(view.machines.map((m) => [m.label, m.status])).toEqual([
-    ["storm", "connecting"],
+    ["storm", "online"],
     ["agent-1", "offline"],
   ]);
 });
@@ -548,11 +548,11 @@ test("POST /api/settings changes switches and staleDaysOverride and validates in
   }
 });
 
-test("POST status sets a status by hand, also over Herdr's, and saves it", async () => {
+test("POST status sets a status by hand, also over Herdr's, without saving dashboard settings", async () => {
   const { get, post, saves } = setup();
   const res = await post("/api/agents/storm/w1:p1/status", { status: "done" });
   expect(res.status).toBe(200);
-  expect(saves.count).toBe(1);
+  expect(saves.count).toBe(0);
   const view = (await (await get("/api/agents")).json()) as AgentsJson;
   const row = view.groups
     .flatMap((g) => g.agents)
@@ -573,7 +573,7 @@ test("POST status sets a status by hand, also over Herdr's, and saves it", async
       status,
     ]);
   }
-  expect(saves.count).toBe(1);
+  expect(saves.count).toBe(0);
 });
 
 test("POST a workspace's status silences all its agents, only status=silenced lists them, and POST unsilence ends every silence", async () => {
@@ -582,7 +582,7 @@ test("POST a workspace's status silences all its agents, only status=silenced li
     status: "silenced",
   });
   expect(res.status).toBe(200);
-  expect(saves.count).toBe(1);
+  expect(saves.count).toBe(0);
   const ids = async (query: string) =>
     ((await (await get(`/api/agents?${query}`)).json()) as AgentsJson).groups
       .flatMap((g) => g.agents)
@@ -597,11 +597,11 @@ test("POST a workspace's status silences all its agents, only status=silenced li
 
   const unsilence = await post("/api/unsilence", {});
   expect(await unsilence.json()).toEqual({ unsilenced: 1 });
-  expect(saves.count).toBe(2);
+  expect(saves.count).toBe(0);
   expect(await ids("")).toEqual(["storm:w1:p1 working", "storm:w2:p1 blocked"]);
 });
 
-test("POST pins pins, renames, and unpins a block of an agent, and its view and the saved file hold them", async () => {
+test("POST pins pins, renames, and unpins a block of an agent, and its view shows them", async () => {
   const { store, get, post, saves } = setup();
   store.applyAgents("local", [agent("w1:p1"), agent("w1:p2")]);
   const pinsOf = (pane: string) =>
@@ -619,13 +619,9 @@ test("POST pins pins, renames, and unpins a block of an agent, and its view and 
   });
   expect(pinsOf("w1:p1")).toEqual([{ block, name: "What needs doing now" }]);
   expect(pinsOf("w1:p2")).toEqual([]);
-  expect(store.saved().pins).toEqual({
-    "local w1:p1": [{ block, name: "What needs doing now" }],
-  });
   await post("/api/agents/storm/w1:p1/pins", { action: "unpin", block });
   expect(pinsOf("w1:p1")).toEqual([]);
-  expect(store.saved().pins).toEqual({});
-  expect(saves.count).toBe(3);
+  expect(saves.count).toBe(0);
   // GET /api/pins lists every agent's pins, the newest block first.
   const older = `100.0.${(1_000).toString(36)}`;
   const newer = `200.0.${(2_000).toString(36)}`;
@@ -671,7 +667,7 @@ test("POST labels adds and removes labels of an agent and a workspace, and the f
   expect(await added.json()).toEqual({ labels: ["herdr", "urgent"] });
   await post("/api/agents/storm/w1:p2/labels", { add: ["urgent"] });
   await post("/api/workspaces/storm/w1/labels", { add: ["topic"] });
-  expect(saves.count).toBe(3);
+  expect(saves.count).toBe(0);
   expect(await labels()).toEqual({
     "storm:w1:p1": "herdr topic urgent",
     "storm:w1:p2": "topic urgent",
@@ -708,9 +704,6 @@ test("POST labels adds and removes labels of an agent and a workspace, and the f
       status,
     ]);
   }
-  expect(store.saved().labels).toEqual({
-    "local w1:p1": ["herdr"],
-  });
 });
 
 test("POST labels/rename and labels/remove change a label everywhere", async () => {
@@ -721,16 +714,13 @@ test("POST labels/rename and labels/remove change a label everywhere", async () 
     from: "today",
     to: "urgent",
   });
-  expect(await renamed.json()).toEqual({ changed: 2 });
-  expect(store.saved().labels).toEqual({
-    "local w1:p1": ["herdr", "urgent"],
-    "local workspace w2": ["urgent"],
-  });
+  expect(await renamed.json()).toEqual({ changed: 2, skipped: ["agent-1"] });
+  expect(store.agent("local", "w1:p1")?.labels).toEqual(["herdr", "urgent"]);
+  expect(store.state().targets[0]?.workspaces[1]?.labels).toEqual(["urgent"]);
   const removed = await post("/api/labels/remove", { label: "urgent" });
-  expect(await removed.json()).toEqual({ changed: 2 });
-  expect(store.saved().labels).toEqual({
-    "local w1:p1": ["herdr"],
-  });
+  expect(await removed.json()).toEqual({ changed: 2, skipped: ["agent-1"] });
+  expect(store.agent("local", "w1:p1")?.labels).toEqual(["herdr"]);
+  expect(store.state().targets[0]?.workspaces[1]?.labels).toEqual([]);
   for (const [path, body, status] of [
     ["/api/labels/rename", { from: "herdr" }, 400],
     ["/api/labels/rename", { from: "herdr", to: "No" }, 400],
@@ -933,4 +923,124 @@ test("GET /api/search without a stand-in asks the machines that are not offline"
     ["storm", "error"],
     ["agent-1", "offline"],
   ]);
+});
+
+test("metadata routes persist through the machine client and rename reports offline machines", async () => {
+  const store = new Store([local, remote]);
+  store.setStatus("local", "online");
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
+    agents: [agent("w1:p1", { workspaceId: "w1" })],
+  });
+  store.setStatus("d8f90e", "offline", "ssh: down");
+
+  const calls: { args: string[]; stdin: string }[] = [];
+  const machine: MachineClient = {
+    async call() {
+      return { ok: true };
+    },
+    async run(args, stdin = "") {
+      const text = typeof stdin === "string" ? stdin : "";
+      calls.push({ args, stdin: text });
+      if (args[0] === "agent" && args[1] === "meta" && args[2] === "set") {
+        const body = JSON.parse(text);
+        if (body.action === "labels") {
+          return JSON.stringify({ labels: body.add ?? [] });
+        }
+        if (body.action === "pins") {
+          return JSON.stringify({
+            pins: [{ block: body.change.block, name: null }],
+          });
+        }
+        if (body.action === "manualStatus") {
+          return JSON.stringify({ manualStatus: body.status });
+        }
+      }
+      if (
+        args[0] === "agent" &&
+        args[1] === "meta" &&
+        args[2] === "rename-label"
+      ) {
+        return JSON.stringify({ changed: 3 });
+      }
+      return "{}";
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const machines = new Map([
+    ["local", machine],
+    ["d8f90e", machine],
+  ]);
+  const refresher = new Refresher(store, [local, remote], {
+    client: {
+      readTranscript: async () => ({
+        lastActivity: null,
+        excerpt: "",
+        firstPrompt: null,
+        context: null,
+      }),
+      summarizeAgent: async () => {
+        throw new Error("unused");
+      },
+      summarizeWorkspace: async () => {
+        throw new Error("unused");
+      },
+    },
+    concurrency: 1,
+    machines,
+  });
+  const server = serve({
+    port: 0,
+    tailnet,
+    store,
+    refresher,
+    targets: [local, remote],
+    machines,
+    cleaner: new Cleaner(store),
+    switcher: new Switcher(store, new Map()),
+    conversations: {} as ConversationReader,
+    closed: new ClosedList([]),
+    save: () => {},
+  });
+  stop = () => {
+    refresher.stop();
+    server.stop(true);
+  };
+  const base = `http://127.0.0.1:${server.port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify(body),
+    });
+
+  const labeled = await post("/api/agents/storm/w1:p1/labels", {
+    add: ["urgent"],
+  });
+  expect(await labeled.json()).toEqual({ labels: ["urgent"] });
+  expect(store.agent("local", "w1:p1")?.labels).toEqual(["urgent"]);
+
+  const pinned = await post("/api/agents/storm/w1:p1/pins", {
+    action: "pin",
+    block: "10.0.abc1",
+  });
+  expect(await pinned.json()).toEqual({
+    pins: [{ block: "10.0.abc1", name: null }],
+  });
+
+  const statusRes = await post("/api/agents/storm/w1:p1/status", {
+    status: "done",
+  });
+  expect(await statusRes.json()).toEqual({ status: "done" });
+
+  // Rename fans out to online storm and skips offline agent-1
+  const renamed = await post("/api/labels/rename", {
+    from: "urgent",
+    to: "p0",
+  });
+  expect(await renamed.json()).toEqual({ changed: 3, skipped: ["agent-1"] });
+  expect(
+    calls.some((c) => c.args.join(" ") === "agent meta rename-label"),
+  ).toBe(true);
 });

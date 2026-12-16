@@ -31,6 +31,7 @@ import {
   cursorText,
   parseClosedQuery,
 } from "../view/closed.ts";
+import { type AgentMeta, normalizeAgentMeta } from "../view/meta.ts";
 import {
   closedAddress,
   findMachine,
@@ -48,12 +49,7 @@ import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
-import {
-  type ManualStatus,
-  type Store,
-  type StoredSummary,
-  summaryKey,
-} from "./state.ts";
+import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
 /** An agent that closed, with what the store knew about it then. */
 export interface ClosedEntry {
@@ -84,6 +80,8 @@ export interface ClosedEntry {
    * which makes their group differ once on connect.
    */
   tag?: string;
+  /** Machine-side metadata (`agents/<id>/meta.json`) when cached. */
+  meta?: AgentMeta;
 }
 
 /** The stable key of a closed entry within ClosedList and cursors. */
@@ -166,6 +164,38 @@ export class ClosedList {
         saved = true;
         notified = true;
       }
+      if (entry.meta !== undefined) {
+        if (!Bun.deepEquals(existing.meta, entry.meta)) {
+          existing.meta = entry.meta;
+          saved = true;
+          notified = true;
+        }
+        if (!Bun.deepEquals(existing.labels, entry.labels)) {
+          existing.labels = entry.labels;
+          saved = true;
+          notified = true;
+        }
+        if (!Bun.deepEquals(existing.summary, entry.summary)) {
+          existing.summary = entry.summary;
+          saved = true;
+          notified = true;
+        }
+        if (existing.manualStatus !== entry.manualStatus) {
+          existing.manualStatus = entry.manualStatus;
+          saved = true;
+          notified = true;
+        }
+        if (existing.outdated !== entry.outdated) {
+          existing.outdated = entry.outdated;
+          saved = true;
+          notified = true;
+        }
+        if (existing.workspaceLabel !== entry.workspaceLabel) {
+          existing.workspaceLabel = entry.workspaceLabel;
+          saved = true;
+          notified = true;
+        }
+      }
       if (saved) this.save();
       if (notified) this.notify();
       return;
@@ -236,11 +266,81 @@ export class ClosedList {
   }
 
   /**
+   * Recomputes dynamic labels on closed entries of `target` that carry
+   * machine-side metadata (e.g. after a workspace label or config.yaml rule change).
+   */
+  refreshLabels(
+    target: string,
+    compute: (entry: ClosedEntry) => string[],
+  ): void {
+    let changed = false;
+    for (const entry of this.entries) {
+      if (entry.target !== target || entry.meta === undefined) continue;
+      const next = compute(entry);
+      if (Bun.deepEquals(entry.labels, next)) continue;
+      entry.labels = next;
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      this.notify();
+    }
+  }
+
+  /** Updates machine-side metadata (and derived fields) on one closed entry. */
+  updateMeta(
+    target: string,
+    agentId: string,
+    meta: AgentMeta,
+    derived: {
+      labels: string[];
+      summary: StoredSummary | null;
+      manualStatus: ManualStatus | null;
+      outdated: boolean;
+    },
+  ): boolean {
+    const entry = this.find(target, agentId);
+    if (!entry) return false;
+    let changed = false;
+    if (!Bun.deepEquals(entry.meta, meta)) {
+      entry.meta = meta;
+      changed = true;
+    }
+    if (!Bun.deepEquals(entry.labels, derived.labels)) {
+      entry.labels = derived.labels;
+      changed = true;
+    }
+    if (!Bun.deepEquals(entry.summary, derived.summary)) {
+      entry.summary = derived.summary;
+      changed = true;
+    }
+    if (entry.manualStatus !== derived.manualStatus) {
+      entry.manualStatus = derived.manualStatus;
+      changed = true;
+    }
+    if (entry.outdated !== derived.outdated) {
+      entry.outdated = derived.outdated;
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      this.notify();
+    }
+    return true;
+  }
+
+  /**
    * Gives the label `from` the name `to` in every entry, or with `to` null
    * takes it off. Returns how many entries had it.
    */
-  renameLabel(from: string, to: string | null): number {
-    const having = this.entries.filter((e) => e.labels.includes(from));
+  renameLabel(
+    from: string,
+    to: string | null,
+    skipTargets?: ReadonlySet<string>,
+  ): number {
+    const having = this.entries.filter(
+      (e) => !skipTargets?.has(e.target) && e.labels.includes(from),
+    );
     for (const entry of having) {
       const kept = entry.labels.filter((l) => l !== from);
       entry.labels = [...new Set(to ? [...kept, to] : kept)].sort();
@@ -331,13 +431,21 @@ export function closedFile(stateDir: string): string {
 export function loadClosed(file: string): Promise<ClosedEntry[]> {
   return loadJson<ClosedEntry[]>(file, [], (data) => {
     if (!Array.isArray(data)) throw new Error("not a list");
-    // As in summaries.json, a status set by hand that is missing, as in
+    // A status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => {
-      const { id: _legacy, tag, ...rest } = e as ClosedEntry & { id?: unknown };
+      const {
+        id: _legacy,
+        tag,
+        meta,
+        ...rest
+      } = e as ClosedEntry & {
+        id?: unknown;
+      };
       return {
         ...rest,
         ...(typeof tag === "string" && { tag }),
+        ...(meta !== undefined && { meta: normalizeAgentMeta(meta) }),
         manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
         labels: Array.isArray(e.labels)
           ? e.labels.filter((l) => labelError(l) === null)
@@ -429,7 +537,6 @@ export async function resumeClosed(
   store: Store,
   targets: Target[],
   machines: Map<string, MachineClient>,
-  save: () => void,
 ): Promise<Response> {
   const entry = closed.findByName(path.machine, path.pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
@@ -491,11 +598,9 @@ export async function resumeClosed(
   return reopenRunner(
     "resume",
     entry.record,
-    entry.summary !== null && !entry.outdated,
     target,
     machine,
     store,
-    save,
     cwd !== old ? cwd : undefined,
     allowEnvrc,
   );
@@ -535,10 +640,20 @@ export async function refreshClosed(
       target,
       req.signal,
     );
+    const machine = machines.get(entry.target);
+    if (!machine) return errorResponse(404, "no such machine");
+    const meta = JSON.parse(
+      await machine.run(
+        ["agent", "meta", "set", entry.record.id],
+        JSON.stringify({ action: "summary", summary }),
+      ),
+    ) as AgentMeta;
     if (
       !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
-    )
+    ) {
       return errorResponse(404, "no such closed agent");
+    }
+    store.applyAgentMeta(entry.target, entry.record.id, meta);
   } catch (err) {
     return errorResponse(
       err instanceof SummariesOff ? 409 : 502,
@@ -556,11 +671,11 @@ export async function refreshClosed(
 }
 
 /**
- * The IDs of the entries whose transcript is gone. One script per machine
- * looks for the transcript of each of its entries, as the conversation page
- * finds it. The entries of a machine that is not in `targets`, whose script
- * fails, or that does not answer before `signal` aborts, count as kept, so
- * they keep their actions.
+ * The IDs of the entries whose transcript is gone. One query per remote
+ * machine (or one local check for this machine) looks for the transcript of
+ * each of its entries, as the conversation page finds it. The entries of a
+ * machine that is not in `targets`, whose query fails, or that does not answer
+ * before `signal` aborts, count as kept, so they keep their actions.
  */
 export async function deletedTranscripts(
   entries: ClosedEntry[],
@@ -587,12 +702,12 @@ export async function deletedTranscripts(
           target.ssh,
           "closed-transcripts",
           { checks },
-          () => missingTranscripts(checks, target.ssh, signal),
+          () => missingTranscripts(checks, null, signal),
           signal,
         );
         for (const key of missing) deleted.add(key);
       } catch {
-        // The machine did not answer.
+        // The machine did not answer, or its ama lacks the query.
       }
     }),
   );
@@ -778,7 +893,7 @@ async function entriesJson(
       name: record.name ?? null,
       cwd: record.cwd ?? null,
       labels: e.labels,
-      pins: store.pinsOf(summaryKey(e.target, record)),
+      pins: e.meta?.pins ?? [],
       session: sessionJson(record.conversation),
       work: summary?.summary.work ?? null,
       status: e.manualStatus ?? summary?.summary.status ?? null,

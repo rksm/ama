@@ -669,6 +669,15 @@ export interface AgentPanel {
     agent: { machine: string; pane: string } | null,
     selection?: FieldSelection,
   ): void;
+  /**
+   * Switches the panel into broadcast mode for multiple marked agents, or
+   * exits broadcast mode when passed null or an empty list. Calling again
+   * while already in broadcast mode updates the targets without losing the
+   * current draft.
+   */
+  openBroadcast(
+    targets: { machine: string; pane: string; name?: string }[] | null,
+  ): void;
   /** The prompt box's cursor and selection, or undefined when the box is empty. */
   selection(): FieldSelection | undefined;
   /**
@@ -1578,6 +1587,10 @@ export function createAgentPanel(options: {
     status: AgentStatus | null;
     program: string | undefined;
   } | null = null;
+  /** When broadcasting from the overview, the marked agents that receive the prompt. */
+  let broadcast: { machine: string; pane: string; name?: string }[] | null =
+    null;
+  const BROADCAST_KEY = "ama:broadcast";
   /** The question that the blocked agent waits on. */
   let asked: PendingQuestion | RequestView | null = null;
   /** The call ID of the question whose form hid while it had the focus. */
@@ -1624,7 +1637,12 @@ export function createAgentPanel(options: {
   const configuredMaxHeight = () =>
     (options.root.clientHeight * height.max) / 100;
 
-  const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
+  const agentKey = () =>
+    agent
+      ? `${agent.machine}/${agent.pane}`
+      : broadcast?.length
+        ? BROADCAST_KEY
+        : "";
 
   /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
@@ -1646,7 +1664,8 @@ export function createAgentPanel(options: {
     padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
-      if (agent && !fromOtherPanel) storeDraft(agentKey(), value);
+      if ((agent || broadcast) && !fromOtherPanel)
+        storeDraft(agentKey(), value);
       // Only a Send of the unchanged box tries the lost send again.
       if (agent && retries.get(agentKey())?.typed !== value)
         retries.delete(agentKey());
@@ -1676,12 +1695,14 @@ export function createAgentPanel(options: {
   });
   const { editor, box: promptBox } = text;
 
-  /** Says in the prompt box whether it asks the open side chat. */
+  /** Says in the prompt box whether it asks the open side chat or broadcasts. */
   function showSideMode(): void {
     const side = agent !== null && sideOpen(agentKey());
-    const placeholder = side
-      ? "Side question about the conversation, not kept in it. C-c b sets it aside."
-      : (options.placeholder ?? PLACEHOLDER);
+    const placeholder = broadcast?.length
+      ? `Prompt for ${broadcast.length} marked ${broadcast.length === 1 ? "agent" : "agents"}.`
+      : side
+        ? "Side question about the conversation, not kept in it. C-c b sets it aside."
+        : (options.placeholder ?? PLACEHOLDER);
     promptBox.placeholder = placeholder;
     const shown = node.querySelector(".overtype-placeholder");
     if (shown) shown.textContent = placeholder;
@@ -1690,11 +1711,15 @@ export function createAgentPanel(options: {
   }
 
   /**
-   * Shows the prompt form while the agent lives, and while it is blocked
-   * only for the open side chat, which the box then asks. A box that hides
-   * with the focus gives it to the question form.
+   * Shows the prompt form while the agent lives, while broadcasting, and while
+   * it is blocked only for the open side chat, which the box then asks. A box
+   * that hides with the focus gives it to the question form.
    */
   function showPromptForm(): void {
+    if (broadcast?.length) {
+      promptForm.hidden = false;
+      return;
+    }
     const status = agent?.status ?? null;
     const side = sideBox !== null && agent !== null && sideOpen(agentKey());
     promptForm.hidden = status === null || (status === "blocked" && !side);
@@ -1718,7 +1743,7 @@ export function createAgentPanel(options: {
   channel.addEventListener("message", ({ data }: MessageEvent<Change>) => {
     if (data.from === self) return;
     if (data.part === "immediate-send") return showImmediateSend();
-    if (!agent || data.key !== agentKey()) return;
+    if ((!agent && !broadcast) || data.key !== agentKey()) return;
     if (data.part === "draft") followDraft();
     else if (data.part === "staged") showStaged();
     else if (data.part === "attachments") void updateAttachments(data.key);
@@ -1776,7 +1801,11 @@ export function createAgentPanel(options: {
       e.stopPropagation();
   });
   const sendTitle = () =>
-    immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";
+    broadcast?.length
+      ? `Send to ${broadcast.length} marked ${broadcast.length === 1 ? "agent" : "agents"} (${immediateSend() ? "RET" : "C-c C-c"})`
+      : immediateSend()
+        ? "Send (RET)"
+        : "Send (RET starts a new line)";
   /**
    * The Send button is filled while RET presses it, and only an outline
    * while immediate-send is off (style.css). Its title says what RET does,
@@ -2648,7 +2677,7 @@ export function createAgentPanel(options: {
   }
 
   function showStaged(): void {
-    const count = agent ? loadStaged(agentKey()).length : 0;
+    const count = agent || broadcast ? loadStaged(agentKey()).length : 0;
     stagedNote.hidden = count === 0;
     stagedNote.textContent = `${count} staged`;
   }
@@ -2700,6 +2729,78 @@ export function createAgentPanel(options: {
     const mode = steering ? "steer" : "queue";
     const key = agentKey();
     if (editing.has(key)) return echo(EDITING, true);
+    if (broadcast?.length) {
+      if (sending.has(key)) return;
+      const typed = promptBox.value;
+      if (!typed.trim()) return;
+      const targets = [...broadcast];
+      sending.add(key);
+      sendingChanged(key);
+      let prompt: Prompt;
+      try {
+        await reading.get(key);
+        const stored = placeholderNumbers(typed).length
+          ? await changeAttachments(key, (list) => list)
+          : [];
+        prompt = placeAttachments(typed, new Map(stored.map((a) => [a.n, a])));
+      } catch (err) {
+        sending.delete(key);
+        sendingChanged(key);
+        result.textContent = `Could not read the files: ${err}`;
+        return;
+      }
+      const at = Date.now();
+      const bodyText =
+        (/^\s*[/$]/.test(prompt.text) ? "" : (options.prefix?.() ?? "")) +
+        prompt.text;
+      const results = await Promise.all(
+        targets.map(async (target) => {
+          try {
+            await postJson(agentUrl(target.machine, target.pane, "prompt"), {
+              ...prompt,
+              text: bodyText,
+              id: crypto.randomUUID(),
+              at,
+              mode,
+            });
+            return undefined;
+          } catch (err) {
+            return `${target.name ?? target.pane}: ${errorMessage(err)}`;
+          }
+        }),
+      );
+      sending.delete(key);
+      sendingChanged(key);
+      const failed = results.filter((err): err is string => err !== undefined);
+      const ok = targets.length - failed.length;
+      if (ok > 0) {
+        if (loadDraft(key) === typed) storeDraft(key, "");
+        if (agentKey() === key) {
+          if (promptBox.value === typed) editor.setValue("");
+          markSent(true);
+        }
+        if (!loadDraft(key)) popStaged(key);
+        void updateAttachments(key, (list) => {
+          const texts = [loadDraft(key), ...loadStaged(key)];
+          const named = new Set(texts.flatMap(placeholderNumbers));
+          const kept = list.filter((image) => named.has(image.n));
+          return kept.length === list.length ? list : kept;
+        });
+        const verb = mode === "steer" ? "Steered" : "Sent prompt to";
+        const noun = ok === 1 ? "agent" : "agents";
+        const msg = `${verb} ${ok} marked ${noun}${failed.length ? ` (${failed.length} failed)` : ""}`;
+        echo(msg);
+        showSent(msg, true);
+      }
+      if (failed.length) {
+        const errText = `Prompt failed: ${failed.join("; ")}`;
+        result.textContent = errText;
+        options.notice(errText);
+      } else {
+        result.textContent = "";
+      }
+      return;
+    }
     if (
       !agent ||
       sending.has(key) ||
@@ -2833,6 +2934,7 @@ export function createAgentPanel(options: {
     // queuedSent, so another panel of the agent lets them go, and a stop, a
     // rewind, or a take-out there still brings back their images.
     agent = null;
+    broadcast = null;
     promptSearch?.abort();
     text.destroy();
     channel.close();
@@ -2846,11 +2948,12 @@ export function createAgentPanel(options: {
   return {
     node,
     open(next, selection) {
-      if (agent) {
+      if (agent || broadcast) {
         const current = readSelection();
         if (current) selections.set(agentKey(), current);
         else selections.delete(agentKey());
       }
+      broadcast = null;
       agent = next && {
         ...next,
         status: null,
@@ -2889,6 +2992,65 @@ export function createAgentPanel(options: {
       result.textContent = "";
       showSent("");
       markSent(false);
+      showSideMode();
+      showImmediateSend();
+      showStop();
+    },
+    openBroadcast(targets) {
+      const next = targets?.length ? [...targets] : null;
+      if (!next) {
+        if (!broadcast) return;
+        const current = readSelection();
+        if (current) selections.set(BROADCAST_KEY, current);
+        else selections.delete(BROADCAST_KEY);
+        broadcast = null;
+        showPromptForm();
+        return;
+      }
+      const already = broadcast !== null;
+      if (agent) {
+        const current = readSelection();
+        if (current) selections.set(agentKey(), current);
+        else selections.delete(agentKey());
+      }
+      agent = null;
+      broadcast = next;
+      if (!already) {
+        promptSearch?.abort();
+        promptSearch = null;
+        asked = null;
+        queueRev = 0;
+        queueOpen = false;
+        showQueue([]);
+        refocus = null;
+        questionForm.clear();
+        questionForm.node.hidden = true;
+        const draft = loadDraft(BROADCAST_KEY);
+        editor.setValue(draft);
+        const saved = selections.get(BROADCAST_KEY);
+        if (saved && draft) {
+          const start = Math.min(saved.start, draft.length);
+          const end = Math.min(saved.end, draft.length);
+          promptBox.setSelectionRange(start, end, saved.direction);
+        } else {
+          promptBox.setSelectionRange(draft.length, draft.length);
+        }
+        attachments = [];
+        given = 0;
+        showAttachments(promptBox.value);
+        void updateAttachments(BROADCAST_KEY);
+        showStaged();
+        sideBox?.show(null);
+        pageEntries = [];
+        pageLoad.abort();
+        text.reset();
+        showEditing();
+        result.textContent = "";
+        showSent("");
+        markSent(false);
+      }
+      showSideMode();
+      showImmediateSend();
       showStop();
     },
     selection: readSelection,
@@ -3122,7 +3284,7 @@ export function createAgentPanel(options: {
         });
     },
     quote(quoted) {
-      if (!agent) return;
+      if (!agent && !broadcast) return;
       const key = agentKey();
       putText(key, quoted);
       if (editing.has(key)) echo(EDITING, true);

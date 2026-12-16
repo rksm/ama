@@ -7,8 +7,9 @@ import type {
 import type { Transcript } from "../ai/transcript.ts";
 import { DEFAULT_FILTERS } from "../view/view.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
+import { metadataCommands } from "./fixtures/metadata.ts";
 import { record } from "./fixtures/record.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import {
   type RefreshClient,
@@ -127,6 +128,18 @@ class FakeAi implements RefreshClient {
   }
 }
 
+function summaryMachines() {
+  const machine: MachineClient = {
+    run: metadataCommands(),
+    async call() {
+      throw new Error("unexpected call");
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  return new Map([["local", machine]]);
+}
+
 function setup(agents: RecordView[], concurrency = 6) {
   const store = new Store([local]);
   store.applySnapshot("local", {
@@ -137,13 +150,14 @@ function setup(agents: RecordView[], concurrency = 6) {
     agents,
   });
   const ai = new FakeAi();
-  let saves = 0;
+
+  const machines = summaryMachines();
   const refresher = new Refresher(store, [local], {
     client: ai,
     concurrency,
-    save: () => saves++,
+    machines,
   });
-  return { store, ai, refresher, saves: () => saves };
+  return { store, ai, refresher, machines };
 }
 
 /** Lets the refresher's promises run, then lets the Codex calls finish, until nothing runs. */
@@ -155,7 +169,7 @@ async function settle(ai: FakeAi) {
 }
 
 test("a refresh stores each summary with the fields BRIEF.org asks for", async () => {
-  const { store, ai, refresher, saves } = setup([agent("w1:p1")]);
+  const { store, ai, refresher } = setup([agent("w1:p1")]);
   refresher.refresh({
     scope: "agent",
     machine: "local",
@@ -174,10 +188,6 @@ test("a refresh stores each summary with the fields BRIEF.org asks for", async (
   expect(view?.summary?.runMs).toBeGreaterThanOrEqual(0);
   expect(view?.progress).toBeNull();
   expect(view?.outdated).toBe(false);
-  expect(
-    store.saved().summaries[summaryKey("local", agent("w1:p1"))],
-  ).toBeDefined();
-  expect(saves()).toBeGreaterThan(0);
 });
 
 test("a summary gets the agent's background tasks and its workers that still run, also hidden ones", async () => {
@@ -465,7 +475,10 @@ test("the workspace line gets a status set by hand instead of the AI's", async (
     force: false,
   });
   await settle(ai);
-  store.setManualStatus(summaryKey("local", agent("w1:p1")), "needs_you");
+  store.applyAgentMeta("local", "w1:p1", {
+    manualStatus: "needs_you",
+    summary: store.agent("local", "w1:p1")?.summary ?? undefined,
+  });
   // The summary is current, so it stays, and so does the status set by hand.
   refresher.refresh({
     scope: "workspace",
@@ -591,9 +604,6 @@ test("an agent that left before its turn is skipped", async () => {
   store.applyAgents("local", [agent("w1:p1")]);
   await settle(ai);
   expect(ai.calls).not.toContain("summarize w1:p2");
-  expect(
-    store.saved().summaries[summaryKey("local", agent("w1:p2"))],
-  ).toBeUndefined();
 });
 
 test("hidden sub-agents take no part in a refresh", async () => {
@@ -699,7 +709,7 @@ test("a new session in the pane during the read stores nothing for the old one",
   });
   await settle(ai);
   expect(ai.calls).not.toContain("summarize w1:p1");
-  expect(Object.keys(store.saved().summaries)).toEqual([]);
+  expect(store.agent("local", "w1:p1")?.summary).toBeNull();
 });
 
 test("a summary that lands while the line runs leads to a new line", async () => {
@@ -801,11 +811,20 @@ test("a stopped refresher ends the waits", async () => {
 });
 
 test("a summary picks from the labels in use, without the excluded ones and those taken off the agent", async () => {
-  const { store, ai, refresher } = setup([
+  const { store, ai, refresher, machines } = setup([
     agent("w1:p1"),
     agent("w2:p1", { workspaceId: "w2" }),
   ]);
   const key = summaryKey("local", agent("w1:p1"));
+  const labels = async (add: string[], remove: string[]) => {
+    const machine = machines.get("local");
+    if (!machine) throw new Error("missing machine");
+    const meta = await machine.run(
+      ["agent", "meta", "set", "w1:p1"],
+      JSON.stringify({ action: "labels", add, remove }),
+    );
+    store.applyAgentMeta("local", "w1:p1", JSON.parse(meta));
+  };
   const refresh = async () => {
     refresher.refresh({
       scope: "agent",
@@ -819,8 +838,14 @@ test("a summary picks from the labels in use, without the excluded ones and thos
   // No agent has a label, so there is nothing to pick from.
   expect(await refresh()).toEqual([]);
 
-  store.changeLabels(summaryKey("local", agent("w2:p1")), ["herdr"], []);
-  store.changeLabels(lineKey("local", "w2"), ["urgent", "today"], []);
+  store.applyAgentMeta("local", "w2:p1", { labels: ["herdr"] });
+  store.applyWorkspaceMeta("local", {
+    id: "w2",
+    name: "second",
+    folder: "/work",
+    order: 1,
+    labels: ["urgent", "today"],
+  });
   store.setConfig(
     {
       ...DEFAULT_CONFIG,
@@ -836,15 +861,15 @@ test("a summary picks from the labels in use, without the excluded ones and thos
     summary: { ...summary("w"), labels: ["herdr"] },
   });
   expect(store.agent("local", "w1:p1")?.aiLabels).toEqual(["herdr"]);
-  store.changeLabels(key, [], ["herdr"]);
+  await labels([], ["herdr"]);
   expect(store.agent("local", "w1:p1")?.aiLabels).toEqual([]);
   expect(await refresh()).toEqual(["urgent"]);
 
   // A label that Robert set and took off again is no choice either.
-  store.changeLabels(key, ["urgent"], []);
-  store.changeLabels(key, [], ["urgent"]);
+  await labels(["urgent"], []);
+  await labels([], ["urgent"]);
   expect(await refresh()).toEqual([]);
-  store.changeLabels(key, ["urgent"], []);
+  await labels(["urgent"], []);
   expect(await refresh()).toEqual(["urgent"]);
 
   store.setConfig(
@@ -859,7 +884,13 @@ test("a summary keeps only the labels that are still a choice when it ends", asy
     agent("w1:p1"),
     agent("w2:p1", { workspaceId: "w2" }),
   ]);
-  store.changeLabels(lineKey("local", "w2"), ["herdr", "old"], []);
+  store.applyWorkspaceMeta("local", {
+    id: "w2",
+    name: "second",
+    folder: "/work",
+    order: 1,
+    labels: ["herdr", "old"],
+  });
   ai.labels = ["herdr", "old"];
   refresher.refresh({
     scope: "agent",
@@ -885,7 +916,7 @@ test("records summary start, finish, and failure into its optional log buffer", 
     {
       client: ai,
       concurrency: 1,
-      save: () => {},
+      machines: summaryMachines(),
       log,
     },
   );
@@ -905,4 +936,98 @@ test("records summary start, finish, and failure into its optional log buffer", 
   expect(texts.some((t) => t.includes("Summarized agent local:w1:p1"))).toBe(
     true,
   );
+});
+
+test("refresher coordinates via machine leases and skips Codex when busy or current", async () => {
+  const { store, ai } = setup([agent("w1:p1")]);
+  let claimAnswer: unknown = {
+    ok: false,
+    reason: "busy",
+    owner: "other-dash",
+    expiresAt: Date.now() + 60_000,
+  };
+  const calls: { args: string[]; stdin: string }[] = [];
+  const machine = {
+    async call() {
+      return { ok: true };
+    },
+    async run(args: string[], stdin: string | Uint8Array = "") {
+      const text = typeof stdin === "string" ? stdin : "";
+      calls.push({ args, stdin: text });
+      if (args[2] === "claim") return JSON.stringify(claimAnswer);
+      if (args[2] === "set") {
+        const body = JSON.parse(text);
+        return JSON.stringify({ summary: body.summary });
+      }
+      if (args[2] === "line") {
+        const body = JSON.parse(text);
+        return JSON.stringify({
+          id: "w1",
+          name: "one",
+          folder: "/tmp",
+          order: 0,
+          line: body.line,
+        });
+      }
+      return JSON.stringify({ ok: true });
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const refresher = new Refresher(
+    store,
+    [{ id: "local", label: "storm", ssh: null }],
+    {
+      client: ai,
+      concurrency: 1,
+      machines: new Map([["local", machine]]),
+      owner: "dash-a",
+    },
+  );
+
+  // Non-forced refresh skips Codex when another dashboard holds the lease
+  await refresher.refresh({
+    scope: "all",
+    force: false,
+  }).done;
+  expect(ai.inputs).toHaveLength(0);
+  expect(calls.some((c) => c.args.join(" ") === "agent meta claim")).toBe(true);
+
+  // Manual force refresh bypasses the lease and persists via `agent meta set`
+  calls.length = 0;
+  const forced = refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: true,
+  }).done;
+  await settle(ai);
+  await forced;
+  expect(ai.inputs).toHaveLength(1);
+  expect(calls.some((c) => c.args.join(" ") === "agent meta claim")).toBe(
+    false,
+  );
+  expect(calls.some((c) => c.args.join(" ") === "agent meta set w1:p1")).toBe(
+    true,
+  );
+  expect(store.agent("local", "w1:p1")?.summary?.summary.work).toBe(
+    "work of w1:p1",
+  );
+
+  // Non-forced refresh when claim returns ok writes summary with owner to release lease
+  claimAnswer = { ok: true };
+  calls.length = 0;
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
+    agents: [{ ...agent("w1:p1"), seq: 2 }],
+  });
+  const next = refresher.refresh({ scope: "all", force: false }).done;
+  await settle(ai);
+  await next;
+  expect(ai.inputs).toHaveLength(2);
+  const setCall = calls.find(
+    (c) => c.args.join(" ") === "agent meta set w1:p1",
+  );
+  expect(setCall && JSON.parse(setCall.stdin).owner).toBe("dash-a");
+  refresher.stop();
 });

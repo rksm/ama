@@ -189,7 +189,6 @@ test("the feed gives a snapshot and then each change", async () => {
     type: "snapshot",
     proto: PROTO,
     problem: null,
-    facts: true,
     agents: [{ id: "a1", activity: "idle" }],
     workspaces: [{ id: "w1", name: "tests" }],
   });
@@ -283,11 +282,14 @@ test("a call that SSH could not bring to the machine throws Unreachable, and one
   await expect(failed).rejects.not.toBeInstanceOf(Unreachable);
 });
 
-test("a machine that cannot run the watch shows why, and the client tries again", async () => {
+test("a machine that cannot run the feed shows why, and the client tries again", async () => {
   const target = await machine('echo "ama: no such command" >&2; exit 2');
   const { events, until } = follow(target);
   const at = await until((e) => e.type === "offline");
-  expect(events[at]).toMatchObject({ reason: "ama: no such command" });
+  expect(events[at]).toMatchObject({
+    reason: "ama: no such command",
+    beforeSnapshot: true,
+  });
   await until((e) => e.type === "offline", at + 1);
 
   // The machine gets its ama, and the next try connects.
@@ -295,52 +297,116 @@ test("a machine that cannot run the watch shows why, and the client tries again"
   await until((e) => e.type === "snapshot");
 });
 
-test("a feed that ends without its snapshot gives way to the watch for one connection", async () => {
-  const snapshot = JSON.stringify({
-    type: "snapshot",
-    proto: PROTO,
-    session: "s",
-    agents: [],
-    workspaces: [],
-  });
+test("a feed that ends before its snapshot never falls back to watch, sets beforeSnapshot unless exit 255 or local", async () => {
   const hello = JSON.stringify({
     type: "hello",
     proto: PROTO,
     feed: 1,
     session: "s",
   });
-  // An ama without the feed, and a feed that fails after its hello. The
-  // watch ends after its snapshot, so the client connects again.
-  for (const feed of [
+  // An ama without the feed, a feed that fails after its hello, and bad JSON
+  // before ready: all stay offline with beforeSnapshot and never call watch.
+  for (const body of [
     'echo "ama: no command agent feed" >&2; exit 2',
     `echo '${hello}'; exit 1`,
+    'echo "not-json"',
   ]) {
     const calls = join(bin, "calls");
     await writeFile(calls, "");
-    const target = await machine(`echo "$2" >> ${calls}
-case "$2" in
-  feed) ${feed} ;;
-  watch) echo '${snapshot}'; exit 1 ;;
-esac`);
+    const target = await machine(`echo "$2" >> ${calls}\n${body}`);
     const { events, until, client } = follow(target);
-    const at = await until((e) => e.type === "snapshot");
-    expect(events[at]).toMatchObject({ facts: false, problem: null });
-    await until((e) => e.type === "snapshot", at + 1);
+    const first = await until((e) => e.type === "offline");
+    expect(events[first]).toMatchObject({ beforeSnapshot: true });
+    await until((e) => e.type === "offline", first + 1);
     client.stop();
-    const seen = (await Bun.file(calls).text()).split("\n").slice(0, 4);
-    expect(seen).toEqual(["feed", "watch", "feed", "watch"]);
+    const seen = (await Bun.file(calls).text()).trim().split("\n");
+    expect(seen.every((cmd) => cmd === "feed")).toBe(true);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
   }
+
+  // SSH exit 255 (unreachable) sets no beforeSnapshot.
+  const unreachable = await machine(
+    'echo "ssh: connect timed out" >&2; exit 255',
+  );
+  const u = follow(unreachable);
+  const uAt = await u.until((e) => e.type === "offline");
+  expect(u.events[uAt]).toMatchObject({ reason: "ssh: connect timed out" });
+  expect(
+    (u.events[uAt] as Extract<MachineEvent, { type: "offline" }>)
+      .beforeSnapshot,
+  ).toBeUndefined();
+  u.client.stop();
+
+  // Local machine (ssh: null) sets no beforeSnapshot even if feed fails to start.
+  const localBad: Target = {
+    id: "local",
+    label: "local",
+    session: "bad/session",
+    ssh: null,
+  };
+  const loc = follow(localBad);
+  const locAt = await loc.until((e) => e.type === "offline");
+  expect(
+    (loc.events[locAt] as Extract<MachineEvent, { type: "offline" }>)
+      .beforeSnapshot,
+  ).toBeUndefined();
+  loc.client.stop();
+});
+
+test("a feed that ends after its snapshot reconnects after backoff without beforeSnapshot, and stop cancels a pending retry", async () => {
+  const hello = JSON.stringify({
+    type: "hello",
+    proto: PROTO,
+    feed: 1,
+    session: "s",
+  });
+  const ready = JSON.stringify({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable"],
+  });
+  const calls = join(bin, "calls");
+  await writeFile(calls, "");
+  const target = await machine(
+    `echo "$2" >> ${calls}\nread have\necho '${hello}'\necho '${ready}'\nexit 1`,
+  );
+  const { events, until, client } = follow(target);
+  const s1 = await until((e) => e.type === "snapshot");
+  const off = await until((e) => e.type === "offline", s1 + 1);
+  expect(
+    (events[off] as Extract<MachineEvent, { type: "offline" }>).beforeSnapshot,
+  ).toBeUndefined();
+  await until((e) => e.type === "snapshot", off + 1);
+  client.stop();
+
+  // Stopping during a pending backoff wait runs no further feed attempts.
+  await writeFile(calls, "");
+  const failing = await machine(`echo "$2" >> ${calls}\nexit 1`);
+  const slowEvents: MachineEvent[] = [];
+  const slowClient = connectMachine(failing, (e) => slowEvents.push(e), {
+    retryMs: 60_000,
+  });
+  clients.push(slowClient);
+  for (let i = 0; i < 100 && slowEvents.length === 0; i++) await Bun.sleep(20);
+  expect(slowEvents[0]?.type).toBe("offline");
+  slowClient.stop();
+  await Bun.sleep(100);
+  expect((await Bun.file(calls).text()).trim().split("\n")).toEqual(["feed"]);
 });
 
 test("a machine whose ama is too old shows that it needs a deploy", async () => {
-  const old = JSON.stringify({
-    type: "snapshot",
+  const hello = JSON.stringify({
+    type: "hello",
     proto: PROTO - 1,
+    feed: 1,
     session: "s",
-    agents: [],
-    workspaces: [],
   });
-  const target = await machine(`echo '${old}'; cat >/dev/null`);
+  const ready = JSON.stringify({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable"],
+  });
+  const target = await machine(
+    `read have; echo '${hello}'; echo '${ready}'; cat >/dev/null`,
+  );
   const { events, until } = follow(target);
   const at = await until((e) => e.type === "snapshot");
   expect(events[at]).toMatchObject({
@@ -389,22 +455,22 @@ test("a resume after a boot that fails for one agent still names those that it r
   });
 });
 
-test("records watch connect, stderr lines, and disconnect in its optional log buffer", async () => {
+test("records feed connect, stderr lines, and disconnect in its optional log buffer", async () => {
   const log = new LogBuffer(50);
   const target = await machine('echo "ssh warning line" >&2; exit 1');
   const client = connectMachine(target, () => {}, { retryMs: 60_000, log });
   clients.push(client);
   for (let i = 0; i < 100; i++) {
-    if (log.slice().entries.some((e) => e.text.includes("Watch disconnected")))
+    if (log.slice().entries.some((e) => e.text.includes("Feed disconnected")))
       break;
     await Bun.sleep(20);
   }
   const entries = log.slice().entries;
-  expect(entries.some((e) => e.text.includes("Connecting watch"))).toBe(true);
+  expect(entries.some((e) => e.text.includes("Connecting feed"))).toBe(true);
   expect(
     entries.some(
       (e) => e.level === "warn" && e.text.includes("ssh warning line"),
     ),
   ).toBe(true);
-  expect(entries.some((e) => e.text.includes("Watch disconnected"))).toBe(true);
+  expect(entries.some((e) => e.text.includes("Feed disconnected"))).toBe(true);
 });

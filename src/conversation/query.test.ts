@@ -8,48 +8,90 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { onMachine } from "./query.ts";
+import { askMachine, onMachine } from "./query.ts";
+import { NoAnswer } from "./read.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ama-query-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** An SSH prefix whose machine runs `ama` as the script `body`, which gets the query's words and input. */
+/**
+ * An SSH prefix whose machine runs `ama` as the script `body`, which gets the
+ * query's words and input. Uses a tiny wrapper script whose last argument is
+ * `name`, matching sshPrefix's layout where `ssh.at(-1)` names the machine.
+ */
 function machine(name: string, body: string): string[] {
   const bin = join(dir, name);
   mkdirSync(bin);
   writeFileSync(join(bin, "ama"), `#!/bin/sh\n${body}\n`);
   chmodSync(join(bin, "ama"), 0o755);
-  return ["env", `PATH=${bin}:${process.env.PATH}`];
+  const ssh = join(bin, "fake-ssh");
+  // Drop the fake host argument (last of prefix) and exec the remote command.
+  writeFileSync(
+    ssh,
+    `#!/bin/sh\nshift\nPATH=${JSON.stringify(`${bin}:${process.env.PATH}`)} exec "$@"\n`,
+  );
+  chmodSync(ssh, 0o755);
+  return [ssh, name];
 }
 
-const local = async (): Promise<unknown> => "read here";
+const neverLocal = async (): Promise<unknown> => {
+  throw new Error("local reader must not run for a remote machine");
+};
 
 test("a machine answers the query, and gets the words and the input", async () => {
   const ssh = machine(
     "answers",
     `printf '{"answer":{"args":"%s","input":%s}}' "$*" "$(cat)"`,
   );
-  expect(await onMachine(ssh, "turns", { a: "x\ny" }, local)).toEqual({
+  expect(await onMachine(ssh, "turns", { a: "x\ny" }, neverLocal)).toEqual({
     args: "agent query turns",
     input: { a: "x\ny" },
   });
+  // A caller that knows the machine is another asks it directly.
+  expect(await askMachine<unknown>(ssh, "turns", { a: 1 })).toEqual({
+    args: "agent query turns",
+    input: { a: 1 },
+  });
 });
 
-test("this machine and a machine whose ama knows no such query read with the old reader", async () => {
-  expect(await onMachine(null, "turns", {}, local)).toBe("read here");
-  const older = machine(
-    "older",
-    "echo 'ama: no command agent query' >&2; exit 2",
+test("this machine reads locally, and a remote machine without the query errors", async () => {
+  expect(await onMachine(null, "turns", {}, async () => "read here")).toBe(
+    "read here",
   );
-  expect(await onMachine(older, "turns", {}, local)).toBe("read here");
+  const older = machine("agent-3", "echo 'ama: no query words' >&2; exit 2");
+  await expect(onMachine(older, "words", {}, neverLocal)).rejects.toThrow(
+    "agent-3's ama has no query words; the next live sync brings it",
+  );
   // No ama at all: the shell ends with 127.
-  const none = ["env", `PATH=${join(dir, "empty")}:/bin:/usr/bin`];
-  expect(await onMachine(none, "turns", {}, local)).toBe("read here");
+  const noAma = join(dir, "no-ama-ssh");
+  writeFileSync(
+    noAma,
+    `#!/bin/sh\nshift\nPATH=${JSON.stringify(`${join(dir, "empty")}:/bin:/usr/bin`)} exec "$@"\n`,
+  );
+  chmodSync(noAma, 0o755);
+  await expect(
+    onMachine([noAma, "agent-4"], "words", {}, neverLocal),
+  ).rejects.toThrow(
+    "agent-4's ama has no query words; the next live sync brings it",
+  );
 });
 
-test("a query that fails is an error, not a read of old", async () => {
+test("a query failure, unreachable machine, or bad JSON rejects without reading locally", async () => {
   const fails = machine("fails", "echo 'ama agent query: broken' >&2; exit 1");
-  await expect(onMachine(fails, "turns", {}, local)).rejects.toThrow(
+  await expect(onMachine(fails, "turns", {}, neverLocal)).rejects.toThrow(
     "query turns failed (3): ama agent query: broken",
+  );
+
+  // SSH exit 255 stays a NoAnswer.
+  const down = join(dir, "down-ssh");
+  writeFileSync(down, "#!/bin/sh\necho 'ssh: unreachable' >&2; exit 255\n");
+  chmodSync(down, 0o755);
+  await expect(
+    onMachine([down, "agent-5"], "turns", {}, neverLocal),
+  ).rejects.toThrow(NoAnswer);
+
+  const badJson = machine("agent-6", "printf 'not json'");
+  await expect(onMachine(badJson, "words", {}, neverLocal)).rejects.toThrow(
+    "agent-6 answered query words with bad JSON",
   );
 });

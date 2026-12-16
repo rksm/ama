@@ -219,19 +219,21 @@ beforeAll(async () => {
   );
   const record = agent()?.record;
   if (!record) throw new Error("no agent");
-  store.changeLabels(summaryKey("local", record), LABELS, []);
+  store.applyAgentMeta("local", record.id, { labels: LABELS });
   await waitFor(() => !!listed(waits), "the second agent");
   const second = listed(waits)?.record;
   if (!second) throw new Error("no second agent");
-  store.setSummary(summaryKey("local", second), {
-    summary: { work: WORK, status: "needs_you", next: NEXT, links: [] },
-    ranAt: Date.now(),
-    lastActivity: null,
-    stateChangeSeq: 0,
-    effort: "low",
-    runMs: 1000,
+  store.applyAgentMeta("local", second.id, {
+    labels: ["urgent"],
+    summary: {
+      summary: { work: WORK, status: "needs_you", next: NEXT, links: [] },
+      ranAt: Date.now(),
+      lastActivity: null,
+      stateChangeSeq: 0,
+      effort: "low",
+      runMs: 1000,
+    },
   });
-  store.changeLabels(summaryKey("local", second), ["urgent"], []);
   store.setError(summaryKey("local", second), LONG_ERROR);
   await session.reportAgent(pane, "fake", "blocked");
   const post = (path: string, body: object) =>

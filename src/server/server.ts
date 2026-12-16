@@ -6,7 +6,6 @@ import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import {
-  chainPage,
   machineFollow,
   machineLine,
   machinePage,
@@ -19,10 +18,12 @@ import { runningCode } from "../live/code.ts";
 import { NOTES_FILE, notesJson } from "../notes/machine.ts";
 import framePage from "../page/frame.html";
 import { dashboardStateDir, type Env } from "../runner/paths.ts";
+import type { Workspace } from "../runner/record.ts";
 import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
+import { type AgentMeta, isTime } from "../view/meta.ts";
 import {
   type PinEntryJson,
   type PinsJson,
@@ -38,8 +39,8 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
+import { parseDuration } from "../view/waits.ts";
 import { agentAddress, locateAgent } from "./actions.ts";
-import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
@@ -156,8 +157,6 @@ import {
 import { startRoute } from "./start.ts";
 import {
   type Change,
-  lineKey,
-  type ManualStatus,
   type Settings,
   type State,
   Store,
@@ -361,14 +360,11 @@ async function startDashboardWithLogs(
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
     staleDaysOverride: saved.staleDaysOverride ?? null,
   });
-  /** The machines whose feed derives the facts that the tracker reads otherwise. */
-  const fed = new Set<string>();
-  // Listens before the first snapshot, so it sees every agent arrive.
-  const stopTracking = trackActivity(store, targets, fed);
+  const machines = new Map<string, MachineClient>();
   const refresher = new Refresher(store, targets, {
     client: realClient,
     concurrency,
-    save,
+    machines,
     log: statusLogs.subsystems.auto,
   });
   // Listens before the first snapshot too, so it knows each agent's status.
@@ -399,13 +395,10 @@ async function startDashboardWithLogs(
       store,
       closed,
       { retryMs: 1_000, log: statusLogs.watch(target.id) },
-      fed,
       onRoutineFeed(target),
       onMetricsFeed(target),
     );
-  const machines = new Map(
-    targets.map((target) => [target.id, follow(target)]),
-  );
+  for (const target of targets) machines.set(target.id, follow(target));
   /**
    * Follows a change of config.yaml's machines without a restart: a machine
    * that went or changed its SSH target or session stops, and a new or
@@ -439,7 +432,7 @@ async function startDashboardWithLogs(
       `ama: follows ${targets.map((t) => t.label).join(", ")} after a change of config.yaml`,
     );
   }
-  const cleaner = new Cleaner(store, options.cleanup, machines, save);
+  const cleaner = new Cleaner(store, options.cleanup, machines);
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
   const mcp = new McpManager(
@@ -657,6 +650,8 @@ async function startDashboardWithLogs(
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
+  const expiry = setInterval(() => store.expireSilences(), 1000);
+
   // The server's live object (BRIEF.org, "Evaluation"): ama live eval hands
   // it to the module that it evaluates (src/live/eval.ts).
   return {
@@ -680,6 +675,7 @@ async function startDashboardWithLogs(
     },
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
+      clearInterval(expiry);
       status.stop();
       restoreConsole();
       removeCopilotLog();
@@ -694,7 +690,6 @@ async function startDashboardWithLogs(
       cleaner.stop();
       switcher.stop();
       mcp.stop();
-      stopTracking();
       stopConfig();
       stopSnippets();
       org.stop();
@@ -819,17 +814,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
-  // Word completion asks a machine's words in one query (words.ts). Its
-  // read here, and for a machine whose ama has no such query, reads up to 8
-  // newest pages at once over SSH, without a page query each, which would
-  // start 8 ama processes on that machine.
   // lessismore: the server keeps each family member's turns until it
   // restarts, also of agents that went. Revisit when its memory grows.
   const familyTurns: FamilyTurns = new Map();
-  const words = otherWords(store, targets, closed, {
-    ...conversations,
-    newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
-  });
+  const words = otherWords(store, targets, closed, conversations);
   const machines = options.machines ?? new Map();
   /** The route of an agent's action, which its runner takes (requests.ts). */
   const runner = (
@@ -846,7 +834,6 @@ export function serve(options: ServeOptions): Server<undefined> {
       machines,
       cleaner,
       switcher,
-      save,
       conversations,
       closed,
       list,
@@ -857,7 +844,7 @@ export function serve(options: ServeOptions): Server<undefined> {
   const start = (
     req: Request & { params: { machine: string; workspace?: string } },
     server: Server<undefined>,
-  ) => startRoute(req, server, req.params, store, targets, machines, save);
+  ) => startRoute(req, server, req.params, store, targets, machines);
   const clippy =
     options.clippyFolder !== undefined
       ? clippyRoutes({
@@ -1088,19 +1075,19 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        setManualStatus(req, req.params, store, targets, save),
+        setManualStatus(req, req.params, store, targets, machines),
       "/api/workspaces/:machine/:workspace/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        setManualStatus(req, req.params, store, targets, save),
+        setManualStatus(req, req.params, store, targets, machines),
       "/api/agents/:machine/:pane/labels": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        changeLabels(req, req.params, store, targets, save),
+        changeLabels(req, req.params, store, targets, machines),
       "/api/agents/:machine/:pane/pins": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        changePins(req, req.params, store, targets, save),
+        changePins(req, req.params, store, targets, machines),
       "/api/pins": (req, server) =>
         checkHost(req, server.port, tailnet) ?? listPins(store, closed),
       "/api/workspaces/:machine/:workspace/rename": (req, server) =>
@@ -1114,11 +1101,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/workspaces/:machine/:workspace/labels": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        changeLabels(req, req.params, store, targets, save),
+        changeLabels(req, req.params, store, targets, machines),
       "/api/labels/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        renameLabel(req, req.params.action, store, closed, save),
+        renameLabel(req, req.params.action, store, closed, machines),
       "/api/org/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1168,7 +1155,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/unsilence": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        unsilenceAll(store, save),
+        unsilenceAll(store, machines),
       "/api/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1328,16 +1315,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed/:machine/:pane/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        resumeClosed(
-          req,
-          server,
-          req.params,
-          closed,
-          store,
-          targets,
-          machines,
-          save,
-        ),
+        resumeClosed(req, server, req.params, closed, store, targets, machines),
       "/api/closed/:machine/:pane/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1509,9 +1487,31 @@ async function updateSettings(
 }
 
 /** Ends every silence, and answers how many agents it unsilenced. The SSE stream tells every page. */
-function unsilenceAll(store: Store, save: () => void): Response {
-  const unsilenced = store.unsilenceAll();
-  save();
+async function unsilenceAll(
+  store: Store,
+  machines: Map<string, MachineClient>,
+): Promise<Response> {
+  let unsilenced = 0;
+  const views = store.state().targets;
+  for (const target of views) {
+    const machine = machines.get(target.id);
+    if (!machine) continue;
+    if (target.status !== "online") continue;
+    const silencedNow = new Set(
+      target.agents.filter((a) => a.silenced).map((a) => a.record.id),
+    );
+    try {
+      const res = JSON.parse(
+        await machine.run(["agent", "meta", "unsilence-all"]),
+      ) as { cleared: string[] };
+      for (const id of res.cleared) {
+        if (silencedNow.has(id)) unsilenced++;
+        store.clearSilence(target.id, id);
+      }
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
   return Response.json({ unsilenced });
 }
 
@@ -1519,7 +1519,7 @@ function unsilenceAll(store: Store, save: () => void): Response {
  * Sets the status of the agent <machine>/<pane>, or of every agent of the
  * workspace <machine>/<workspace>, by hand: `{status}`, one of
  * MANUAL_STATUSES. A status that the AI gives holds until the agent's next
- * summary, Silenced until the agent does something. The SSE stream tells
+ * summary. Silenced defaults to ending on activity. The SSE stream tells
  * every page.
  */
 async function setManualStatus(
@@ -1527,9 +1527,22 @@ async function setManualStatus(
   path: { machine: string; pane?: string; workspace?: string },
   store: Store,
   targets: Target[],
-  save: () => void,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
-  const status = (await req.json().catch(() => undefined))?.status;
+  const { status, hideFor } = (await req.json().catch(() => null)) ?? {};
+  const now = Date.now();
+  let until: number | "forever" | undefined;
+  if (hideFor !== undefined) {
+    if (status !== "silenced")
+      return errorResponse(400, "hideFor requires silenced");
+    if (hideFor === "forever") until = "forever";
+    else {
+      const ms = typeof hideFor === "string" && parseDuration(hideFor);
+      if (!ms || !isTime(now + ms))
+        return errorResponse(400, "Invalid hide duration");
+      until = now + ms;
+    }
+  }
   if (!MANUAL_STATUSES.includes(status)) {
     return errorResponse(400, `status must be ${MANUAL_STATUSES.join(", ")}`);
   }
@@ -1547,13 +1560,33 @@ async function setManualStatus(
       path.pane === undefined ? "no agents in this workspace" : "no such agent",
     );
   }
-  for (const agent of agents) {
-    const key = summaryKey(target.id, agent.record);
-    if (status === "silenced") store.silence(key, agent);
-    else store.setManualStatus(key, status as ManualStatus);
+  const machine = machines.get(target.id);
+  if (!machine) return errorResponse(404, "no such machine");
+  try {
+    for (const agent of agents) {
+      const body =
+        status === "silenced"
+          ? {
+              action: "silence",
+              silence: {
+                at: Math.max(now, agent.lastActivity ?? now),
+                stateChangeSeq: agent.record.seq,
+                until,
+              },
+            }
+          : { action: "manualStatus", status };
+      const meta = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "set", agent.record.id],
+          JSON.stringify(body),
+        ),
+      ) as AgentMeta;
+      store.applyAgentMeta(target.id, agent.record.id, meta);
+    }
+    return Response.json({ status });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
   }
-  save();
-  return Response.json({ status });
 }
 
 /**
@@ -1568,7 +1601,7 @@ async function changeLabels(
   path: { machine: string; pane?: string; workspace?: string },
   store: Store,
   targets: Target[],
-  save: () => void,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   const body = await req.json().catch(() => undefined);
   const add: unknown = body?.add ?? [];
@@ -1586,27 +1619,46 @@ async function changeLabels(
   const target = findMachine(targets, path.machine);
   const view = store.state().targets.find((t) => t.id === target?.id);
   if (!target || !view) return errorResponse(404, "no such machine");
+  const machine = machines.get(target.id);
+  if (!machine) return errorResponse(404, "no such machine");
   if (path.pane !== undefined) {
     const agent = view.agents.find((a) => a.record.id === path.pane);
     if (!agent) return errorResponse(404, "no such agent");
-    const key = summaryKey(target.id, agent.record);
-    const labels = store.changeLabels(key, add, remove);
-    save();
-    return Response.json({ labels });
+    try {
+      const meta = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "set", path.pane],
+          JSON.stringify({ action: "labels", add, remove }),
+        ),
+      ) as AgentMeta;
+      store.applyAgentMeta(target.id, path.pane, meta);
+      return Response.json({ labels: meta.labels ?? [] });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
   }
   if (!view.workspaces.some((w) => w.id === path.workspace)) {
     return errorResponse(404, "no such workspace");
   }
-  const key = lineKey(target.id, path.workspace as string);
-  const labels = store.changeLabels(key, add, remove);
-  if (remove.length) {
-    for (const agent of view.agents) {
-      if (agent.record.workspaceId !== path.workspace) continue;
-      store.changeLabels(summaryKey(target.id, agent.record), [], remove);
+  try {
+    const res = JSON.parse(
+      await machine.run(
+        ["workspace", "label", path.workspace as string, "--json"],
+        JSON.stringify({ add, remove }),
+      ),
+    ) as {
+      labels: string[];
+      workspace: Workspace;
+      updatedAgents: Record<string, AgentMeta>;
+    };
+    store.applyWorkspaceMeta(target.id, res.workspace);
+    for (const [id, meta] of Object.entries(res.updatedAgents ?? {})) {
+      store.applyAgentMeta(target.id, id, meta);
     }
+    return Response.json({ labels: res.labels });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
   }
-  save();
-  return Response.json({ labels });
 }
 
 /**
@@ -1621,16 +1673,27 @@ async function changePins(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],
-  save: () => void,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   const change = readPinChange(await req.json().catch(() => undefined));
   if (typeof change === "string") return errorResponse(400, change);
   const target = findMachine(targets, path.machine);
   const record = target && store.findRecord(target.id, path.pane);
   if (!target || !record) return errorResponse(404, "no such agent");
-  const pins = store.changePins(summaryKey(target.id, record), change);
-  save();
-  return Response.json({ pins });
+  const machine = machines.get(target.id);
+  if (!machine) return errorResponse(404, "no such machine");
+  try {
+    const meta = JSON.parse(
+      await machine.run(
+        ["agent", "meta", "set", path.pane],
+        JSON.stringify({ action: "pins", change }),
+      ),
+    ) as AgentMeta;
+    store.applyAgentMeta(target.id, path.pane, meta);
+    return Response.json({ pins: meta.pins ?? [] });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
 }
 
 /**
@@ -1663,7 +1726,7 @@ function listPins(store: Store, closed: ClosedList): Response {
     const key = summaryKey(entry.target, entry.record);
     if (listed.has(key)) continue;
     listed.add(key);
-    for (const pin of store.pinsOf(key))
+    for (const pin of entry.meta?.pins ?? [])
       pins.push({
         ...pin,
         time: pinTime(pin.block),
@@ -1691,7 +1754,7 @@ async function renameLabel(
   action: string,
   store: Store,
   closed: ClosedList,
-  save: () => void,
+  machines: Map<string, MachineClient>,
 ): Promise<Response> {
   if (action !== "rename" && action !== "remove") {
     return errorResponse(404, "Not found");
@@ -1703,11 +1766,42 @@ async function renameLabel(
   if (error) return errorResponse(400, error);
   const to: string | null = action === "rename" ? body.to : null;
   if (from === to) return Response.json({ changed: 0 });
-  const changed =
-    store.renameLabel(from as string, to) +
-    closed.renameLabel(from as string, to);
-  save();
-  return Response.json({ changed });
+
+  const views = store.state().targets;
+  const offlineTargets = new Set<string>();
+  const skipped: string[] = [];
+  let changed = 0;
+
+  await Promise.all(
+    views.map(async (target) => {
+      const machine = machines.get(target.id);
+      if (!machine || target.status !== "online") {
+        offlineTargets.add(target.id);
+        skipped.push(target.label);
+        return;
+      }
+      try {
+        const res = JSON.parse(
+          await machine.run(
+            ["agent", "meta", "rename-label"],
+            JSON.stringify({ from, to }),
+          ),
+        ) as { changed: number };
+        changed += res.changed;
+      } catch {
+        offlineTargets.add(target.id);
+        skipped.push(target.label);
+      }
+    }),
+  );
+
+  store.renameLabel(from as string, to, offlineTargets);
+  closed.renameLabel(from as string, to, offlineTargets);
+  skipped.sort();
+  return Response.json({
+    changed,
+    ...(skipped.length > 0 ? { skipped } : {}),
+  });
 }
 
 /** The frame's stream: the full state, then each change, as Server-Sent Events, and the code of the frame (page-streams.ts). */
@@ -1749,7 +1843,8 @@ function eventStream(
       if (org) send({ type: "org", ...org.snapshot() });
       if (routines) {
         send(routines.change());
-        // The minute's read waits while no page is open: read anew.
+        // A stand-in backend without a feed is read at each page's connect;
+        // with feeds, load() reads nothing.
         void routines.load();
       }
       const stop = store.listen(send);

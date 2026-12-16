@@ -53,32 +53,57 @@ const hintEl = dialog.querySelector("#keep-warm-hint") as HTMLElement;
 const errorEl = dialog.querySelector("#keep-warm-error") as HTMLElement;
 const stopBtn = dialog.querySelector("#keep-warm-stop") as HTMLButtonElement;
 
-interface ActiveTarget {
+interface KeepWarmTarget {
   machine: string;
   agent: AgentView;
+}
+
+interface ActiveTarget {
+  targets: KeepWarmTarget[];
+  skipped: number;
   notice: (text: string) => void;
   signal: AbortSignal;
 }
 
 let active: ActiveTarget | null = null;
 
+/** Harness in `targets` with the shortest max keep-warm window, so one duration fits every target. */
+function strictestHarness(targets: readonly KeepWarmTarget[]) {
+  let picked = targets[0]?.agent.record.harness;
+  for (const t of targets) {
+    if (
+      picked !== undefined &&
+      maxKeepWarmMs(t.agent.record.harness) < maxKeepWarmMs(picked)
+    ) {
+      picked = t.agent.record.harness;
+    }
+  }
+  return picked;
+}
+
 function updateHint(): void {
   const target = active;
-  if (!target) return;
-  const { harness, runner } = target.agent.record;
-  const { cache } = runner;
+  if (!target?.targets.length) return;
   const now = Date.now();
+  const harness = strictestHarness(target.targets);
   const parsed = parseKeepWarmUntil(inputEl.value, now, harness);
   if ("error" in parsed) {
     hintEl.textContent = `Enter a duration (such as 2h, 4h, 90m) or clock time (such as 18:00), up to ${formatKeepWarmLeft(maxKeepWarmMs(harness))}.`;
     return;
   }
   const untilLabel = byText(parsed.until, now);
+  if (target.targets.length > 1) {
+    hintEl.textContent = `Keep ${target.targets.length} agents warm until ${untilLabel}.`;
+    return;
+  }
+  const single = target.targets[0];
+  if (!single) return;
+  const { cache } = single.agent.record.runner;
   if (!cache || cache.life === null) {
     hintEl.textContent = `Until ${untilLabel}.`;
     return;
   }
-  const model = target.agent.model?.model ?? runner.model;
+  const model = single.agent.model?.model ?? single.agent.record.runner.model;
   const price = model ? snapshotPrice(model, store.prices) : null;
   const est = keepWarmEstimate(cache, parsed.until, now, price, harness);
   if (est.pings === 0) {
@@ -97,23 +122,70 @@ async function sendKeepWarm(
   target: ActiveTarget,
   until: number | null,
 ): Promise<void> {
-  const { machine, agent, notice, signal } = target;
-  const name = agent.record.name ?? agent.record.id;
-  const url = agentUrl(machine, agent.record.id, "keep-warm");
-  try {
-    await postJson(url, { until });
+  const { targets, skipped, notice, signal } = target;
+  if (targets.length === 1) {
+    const single = targets[0];
+    if (!single) return;
+    const { machine, agent } = single;
+    const name = agent.record.name ?? agent.record.id;
+    const url = agentUrl(machine, agent.record.id, "keep-warm");
+    try {
+      await postJson(url, { until });
+      if (until === null) {
+        echo(`Stopped keeping ${name} warm`, false, signal);
+      } else {
+        const now = Date.now();
+        const extra = skipped > 0 ? ` (${skipped} skipped)` : "";
+        echo(
+          `Keeping ${name} warm until ${byText(until, now)} (${formatKeepWarmLeft(until - now)})${extra}`,
+          false,
+          signal,
+        );
+      }
+    } catch (err) {
+      notice(`Keep cache warm failed: ${errorMessage(err)}`);
+    }
+    return;
+  }
+  const now = Date.now();
+  const batch =
+    until === null
+      ? targets.filter((t) =>
+          isKeepingWarm(t.agent.record.runner.keepWarm, now),
+        )
+      : targets;
+  const results = await Promise.all(
+    batch.map(async ({ machine, agent }) => {
+      const name = agent.record.name ?? agent.record.id;
+      try {
+        await postJson(agentUrl(machine, agent.record.id, "keep-warm"), {
+          until,
+        });
+        return undefined;
+      } catch (err) {
+        return `${name}: ${errorMessage(err)}`;
+      }
+    }),
+  );
+  if (signal.aborted) return;
+  const failed = results.filter((e): e is string => e !== undefined);
+  const ok = batch.length - failed.length;
+  if (failed.length) {
+    notice(`Keep cache warm failed: ${failed.join("; ")}`);
+  }
+  if (ok > 0) {
+    const noun = ok === 1 ? "agent" : "agents";
+    const extra = skipped > 0 ? ` (${skipped} skipped)` : "";
     if (until === null) {
-      echo(`Stopped keeping ${name} warm`, false, signal);
+      echo(`Stopped keeping ${ok} ${noun} warm${extra}`, false, signal);
     } else {
-      const now = Date.now();
+      const doneNow = Date.now();
       echo(
-        `Keeping ${name} warm until ${byText(until, now)} (${formatKeepWarmLeft(until - now)})`,
+        `Keeping ${ok} ${noun} warm until ${byText(until, doneNow)} (${formatKeepWarmLeft(until - doneNow)})${extra}`,
         false,
         signal,
       );
     }
-  } catch (err) {
-    notice(`Keep cache warm failed: ${errorMessage(err)}`);
   }
 }
 
@@ -126,8 +198,9 @@ export function openKeepWarmDialog(
   signal: AbortSignal,
   machine: string,
   agent: AgentView,
+  skipped = 0,
 ): void {
-  active = { machine, agent, notice, signal };
+  active = { targets: [{ machine, agent }], skipped, notice, signal };
   const now = Date.now();
   const name = agent.record.name ?? agent.record.id;
   const { cache, keepWarm } = agent.record.runner;
@@ -162,8 +235,61 @@ export function openKeepWarmDialog(
         : "";
     parts.push(`Keeping warm until ${byText(keepWarm.until, now)}${pings}.`);
   }
+  if (skipped > 0) {
+    parts.push(
+      `${skipped} other marked ${skipped === 1 ? "agent" : "agents"} skipped (cold or unsupported).`,
+    );
+  }
   statusEl.textContent = parts.join(" ");
   stopBtn.hidden = !keeping;
+  inputEl.value = DEFAULT_KEEP_WARM_DURATION;
+  errorEl.textContent = "";
+  errorEl.hidden = true;
+  updateHint();
+  dialog.showModal();
+  inputEl.focus();
+  inputEl.select();
+}
+
+/**
+ * Opens the Keep cache warm dialog for multiple eligible marked agents.
+ */
+export function openKeepWarmDialogForAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: KeepWarmTarget[],
+  skipped = 0,
+): void {
+  if (!targets.length) return;
+  if (targets.length === 1) {
+    const only = targets[0];
+    if (only)
+      openKeepWarmDialog(notice, signal, only.machine, only.agent, skipped);
+    return;
+  }
+  active = { targets, skipped, notice, signal };
+  const now = Date.now();
+  const harness = strictestHarness(targets);
+  titleEl.textContent = `Keep cache warm — ${targets.length} marked agents`;
+  presets.innerHTML = keepWarmPresets(harness)
+    .map(
+      (p) =>
+        `<button type="button" class="keep-warm-preset" data-preset="${p}">${p}</button>`,
+    )
+    .join("");
+  const keepingCount = targets.filter((t) =>
+    isKeepingWarm(t.agent.record.runner.keepWarm, now),
+  ).length;
+  const parts: string[] = [
+    `${targets.length} eligible marked agents${keepingCount > 0 ? ` (${keepingCount} keeping warm now)` : ""}.`,
+  ];
+  if (skipped > 0) {
+    parts.push(
+      `${skipped} ${skipped === 1 ? "agent" : "agents"} skipped (cold or unsupported).`,
+    );
+  }
+  statusEl.textContent = parts.join(" ");
+  stopBtn.hidden = keepingCount === 0;
   inputEl.value = DEFAULT_KEEP_WARM_DURATION;
   errorEl.textContent = "";
   errorEl.hidden = true;
@@ -203,7 +329,7 @@ dialog.querySelector("form")?.addEventListener("submit", (e) => {
   const parsed = parseKeepWarmUntil(
     inputEl.value,
     Date.now(),
-    target.agent.record.harness,
+    strictestHarness(target.targets),
   );
   if ("error" in parsed) {
     e.preventDefault();

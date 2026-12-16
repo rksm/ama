@@ -18,7 +18,6 @@ import {
 } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -162,11 +161,9 @@ beforeAll(async () => {
     .state()
     .targets[0]?.agents?.find((a) => a.record.id === chat)?.record;
   if (!record) throw new Error("no agent");
-  dashboard.store.changeLabels(
-    summaryKey("local", record),
-    ["ama", "herdr"],
-    [],
-  );
+  dashboard.store.applyAgentMeta("local", record.id, {
+    labels: ["ama", "herdr"],
+  });
   // A turn gives the agent a context, which the mode line shows.
   await session.prompt(chat, "a turn");
   await waitFor(

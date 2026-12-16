@@ -112,7 +112,7 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
   const refresher = new Refresher(store, [local], {
     client: {} as RefreshClient,
     concurrency: 1,
-    save: () => {},
+    machines: new Map(),
   });
   const server = serve({
     port: 0,

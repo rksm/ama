@@ -8,6 +8,7 @@
 // The frame (frame.ts) saves them in the saved view each time the server
 // sends config.yaml, and the pages read them there.
 
+import { parseDuration } from "../view/waits.ts";
 import { type AvySettings, DEFAULT_AVY } from "./avy.ts";
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
@@ -270,6 +271,11 @@ export function savedQuotaWindow(): string | null {
   return typeof picked === "string" ? picked : null;
 }
 
+export function savedHideDuration(): string {
+  const value = savedView().hideFor;
+  return typeof value === "string" && parseDuration(value) ? value : "24h";
+}
+
 /** Puts these fields into the saved view, and keeps its other fields. */
 export function saveView(fields: Record<string, unknown>): void {
   try {
@@ -296,6 +302,7 @@ function savedView(): {
   avy?: unknown;
   filtersPerTab?: unknown;
   quotaWindow?: unknown;
+  hideFor?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

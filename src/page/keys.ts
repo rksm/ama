@@ -1499,6 +1499,32 @@ export const OVERVIEW = [
     ],
   },
   {
+    title: "Marking",
+    context: "list",
+    commands: [
+      {
+        name: "mark-row",
+        label: "Toggle mark on agent or group and step down",
+        keys: ["C-SPC", "C-@", "m"],
+      },
+      {
+        name: "mark-all",
+        label: "Mark all visible agents (C-x h)",
+        keys: [],
+      },
+      {
+        name: "unmark-all",
+        label: "Clear all marks",
+        keys: ["U"],
+      },
+      {
+        name: "invert-marks",
+        label: "Invert marks on visible agents",
+        keys: ["* t"],
+      },
+    ],
+  },
+  {
     title: "Folding",
     context: "list",
     commands: [
@@ -1579,6 +1605,16 @@ export const OVERVIEW = [
         name: "status-done",
         label: `Set agent or workspace status to ${AGENT_STATUS.done.label}`,
         keys: ["S d"],
+      },
+      {
+        name: "hide-agent",
+        label: "Hide agent for the remembered duration (C-u: choose duration)",
+        keys: ["h"],
+      },
+      {
+        name: "hide-agent-forever",
+        label: "Hide agent indefinitely",
+        keys: ["H"],
       },
       {
         name: "status-silenced",

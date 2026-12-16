@@ -91,6 +91,166 @@ export function editLabels(
 }
 
 /**
+ * Opens a tri-state label picker for multiple marked agents. A label present on
+ * all of them shows a check mark; one present on some shows "−" with "k/n";
+ * pressing RET on a partial or absent label adds it to all, and pressing RET
+ * when all have it removes it from all that allow removal (skipping agents
+ * where a rule or workspace gives it).
+ */
+export function editMarkedLabels(
+  notice: (text: string) => void,
+  rows: readonly Row[],
+  inUse: readonly string[],
+  signal?: AbortSignal,
+): void {
+  if (!rows.length) return;
+  const total = rows.length;
+  const title = `Labels of ${total} marked ${total === 1 ? "agent" : "agents"}`;
+  const members = new Map<string, Set<number>>();
+  for (const [idx, row] of rows.entries()) {
+    for (const label of row.labels) {
+      let set = members.get(label);
+      if (!set) {
+        set = new Set();
+        members.set(label, set);
+      }
+      set.add(idx);
+    }
+  }
+  const allHave: string[] = [];
+  const someHave: string[] = [];
+  for (const [label, set] of members) {
+    if (set.size === total) allHave.push(label);
+    else if (set.size > 0) someHave.push(label);
+  }
+  allHave.sort();
+  someHave.sort();
+  const seen = new Set([...allHave, ...someHave]);
+  const names = [
+    ...allHave,
+    ...someHave,
+    ...[...inUse].sort().filter((l) => !seen.has(l)),
+  ];
+
+  const isFixed = (row: Row, name: string): boolean =>
+    (row.workspace?.labels.includes(name) ?? false) ||
+    row.agent.ruleLabels.includes(name);
+
+  const labelUrl = (row: Row): string =>
+    `/api/agents/${encodeURIComponent(row.target.id)}/${encodeURIComponent(row.agent.record.id)}/labels`;
+
+  const apply = (name: string): void => {
+    const current = members.get(name) ?? new Set<number>();
+    const removing = current.size === total;
+    if (removing) {
+      const removable: number[] = [];
+      const fixedCount = rows.reduce((n, row, idx) => {
+        if (isFixed(row, name)) return n + 1;
+        removable.push(idx);
+        return n;
+      }, 0);
+      if (!removable.length) {
+        echo(
+          `Cannot remove "${name}": given by a rule or workspace on all ${total} agents`,
+        );
+        return;
+      }
+      for (const idx of removable) current.delete(idx);
+      members.set(name, current);
+      if (fixedCount > 0) {
+        echo(
+          `Removed "${name}" from ${removable.length} (${fixedCount} kept by rule/workspace)`,
+        );
+      }
+      requests = requests
+        .then(() =>
+          Promise.all(
+            removable.map(async (idx) => {
+              const row = rows[idx];
+              if (!row) return undefined;
+              const error = await post(labelUrl(row), { remove: [name] });
+              return error ? `${row.agent.record.id}: ${error}` : undefined;
+            }),
+          ),
+        )
+        .then((errors) => {
+          const failed = errors.filter((e): e is string => e !== undefined);
+          if (!failed.length) return;
+          closePalette(title);
+          notice(`Changing the labels failed: ${failed.join("; ")}`);
+        });
+      return;
+    }
+    const missing: number[] = [];
+    for (let idx = 0; idx < total; idx++) {
+      if (!current.has(idx)) {
+        missing.push(idx);
+        current.add(idx);
+      }
+    }
+    members.set(name, current);
+    requests = requests
+      .then(() =>
+        Promise.all(
+          missing.map(async (idx) => {
+            const row = rows[idx];
+            if (!row) return undefined;
+            const error = await post(labelUrl(row), { add: [name] });
+            return error ? `${row.agent.record.id}: ${error}` : undefined;
+          }),
+        ),
+      )
+      .then((errors) => {
+        const failed = errors.filter((e): e is string => e !== undefined);
+        if (!failed.length) return;
+        closePalette(title);
+        notice(`Changing the labels failed: ${failed.join("; ")}`);
+      });
+  };
+
+  const show = (start: number): void => {
+    const entries: PaletteEntry[] = names.map((name, i) => {
+      const count = members.get(name)?.size ?? 0;
+      const checked: PaletteEntry["checked"] =
+        count === total ? true : count > 0 ? "partial" : false;
+      return {
+        label: name,
+        checked,
+        detail: count > 0 && count < total ? `${count}/${total}` : undefined,
+        run: () => {
+          apply(name);
+          show(i);
+        },
+      };
+    });
+    openPalette(entries, title, {
+      start,
+      forTyped: create,
+      signal,
+    });
+  };
+
+  const create = (typed: string): PaletteEntry | undefined => {
+    const { name, error } = typedLabel(typed);
+    if (!name || names.includes(name)) return undefined;
+    return {
+      label: `Create ${name}`,
+      detail: error ?? undefined,
+      run: () => {
+        if (error) echo(error);
+        else {
+          names.unshift(name);
+          apply(name);
+        }
+        show(0);
+      },
+    };
+  };
+
+  show(0);
+}
+
+/**
  * The label picker of an agent, a workspace, or a heading of the notes page. It lists
  * the labels that the thing has first, then the others `inUse`. The list
  * keeps this order while the picker is open, so a label stays in its place
@@ -257,14 +417,17 @@ async function changeEverywhere(
   done: () => void,
 ): Promise<void> {
   try {
-    const { changed } = await postJson<{ changed: number }>(
-      `/api/labels/${action}`,
-      body,
-    );
+    const { changed, skipped } = await postJson<{
+      changed: number;
+      skipped?: string[];
+    }>(`/api/labels/${action}`, body);
     done();
-    echo(
-      `${action === "rename" ? "Renamed" : "Removed"} the label in ${changed} ${changed === 1 ? "place" : "places"}`,
-    );
+    const verb = action === "rename" ? "Renamed" : "Removed";
+    const base = `${verb} the label in ${changed} ${changed === 1 ? "place" : "places"}`;
+    const suffix = skipped?.length
+      ? ` (skipped offline: ${skipped.join(", ")})`
+      : "";
+    echo(`${base}${suffix}`);
   } catch (err) {
     notice(`The label's ${action} failed: ${(err as Error).message}`);
   }

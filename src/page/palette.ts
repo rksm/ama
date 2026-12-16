@@ -77,9 +77,9 @@ export interface ShownEntry {
   muted?: boolean;
   /**
    * Shows the entry as a switch that is on or off, as the label pickers do,
-   * or "excluded", as a label of the filter by label can be.
+   * "excluded" (filter by label), or "partial" (present on some marked agents).
    */
-  checked?: boolean | "excluded";
+  checked?: boolean | "excluded" | "partial";
   /** What typed words match, in place of the label and the detail. */
   match?: string;
   /**
@@ -631,8 +631,12 @@ function showMatching(): void {
     li.id = `palette-${i}`;
     li.setAttribute("role", "option");
     if (entry.checked !== undefined)
-      li.setAttribute("aria-checked", String(entry.checked !== false));
+      li.setAttribute(
+        "aria-checked",
+        entry.checked === "partial" ? "mixed" : String(entry.checked !== false),
+      );
     if (entry.checked === "excluded") li.dataset.excluded = "";
+    if (entry.checked === "partial") li.dataset.partial = "";
     if (entry.muted) li.classList.add("muted");
     if (entry.heading) {
       li.classList.add("heading");

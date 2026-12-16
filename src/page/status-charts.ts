@@ -401,6 +401,69 @@ export function nearestPoint(
   return bestDist <= maxDistMs ? best : null;
 }
 
+/**
+ * Evaluates a line's value at `at`, using linear interpolation between adjacent
+ * non-null points when `at` falls within a continuous segment (`<= gapThreshold`),
+ * or falling back to `nearestPoint` within `maxSnapDist`.
+ */
+export function lineValueAt(
+  points: readonly MetricSeriesPoint[],
+  at: number,
+  gapThreshold: number,
+  maxSnapDist: number,
+): number | null {
+  if (points.length === 0) return null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((points[mid] as MetricSeriesPoint).at < at) lo = mid + 1;
+    else hi = mid;
+  }
+  const right = points[lo];
+  const left = lo > 0 ? points[lo - 1] : undefined;
+  if (
+    left &&
+    right &&
+    left.value !== null &&
+    right.value !== null &&
+    left.at <= at &&
+    at <= right.at &&
+    right.at - left.at > 0 &&
+    right.at - left.at <= gapThreshold
+  ) {
+    const frac = (at - left.at) / (right.at - left.at);
+    return left.value + frac * (right.value - left.value);
+  }
+  return nearestPoint(points, at, maxSnapDist)?.value ?? null;
+}
+
+/**
+ * Finds the ID of the polyline closest vertically to `cursorY` at timestamp
+ * `hoverAt`, or null if no line has data near `hoverAt`.
+ */
+export function closestLineAt(
+  lines: readonly MetricChartLine[],
+  hoverAt: number,
+  cursorY: number,
+  yOf: (v: number) => number,
+  gapThreshold: number,
+  maxSnapDist: number,
+): string | null {
+  let bestId: string | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const line of lines) {
+    const val = lineValueAt(line.points, hoverAt, gapThreshold, maxSnapDist);
+    if (val === null || !Number.isFinite(val)) continue;
+    const dist = Math.abs(yOf(val) - cursorY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = line.id;
+    }
+  }
+  return bestId;
+}
+
 /** Builds the 6 metric chart specs for the currently visible machines. */
 export function buildMetricCharts(
   visibleMachines: readonly MachineMetricsSeries[],
@@ -836,6 +899,8 @@ interface TipRow {
   name: string;
   value: string;
   color?: string;
+  /** True for the polyline closest to the pointer cursor. */
+  active?: boolean;
 }
 
 export interface MetricsTooltip {
@@ -858,7 +923,7 @@ export function createMetricsTooltip(root: HTMLElement): MetricsTooltip {
         title,
         ...rows.map((r) => {
           const row = document.createElement("div");
-          row.className = "row";
+          row.className = r.active ? "row is-closest" : "row";
           if (r.color) {
             const swatch = document.createElement("i");
             swatch.className = "swatch";
@@ -894,8 +959,12 @@ export function createMetricsTooltip(root: HTMLElement): MetricsTooltip {
 interface MountedChart {
   spec: MetricChartSpec;
   svg: SVGSVGElement;
+  linesLayer: SVGGElement | null;
+  areasLayer: SVGGElement | null;
   crosshair: SVGLineElement;
   dotsGroup: SVGGElement;
+  width: number;
+  height: number;
   left: number;
   right: number;
   head: number;
@@ -903,6 +972,334 @@ interface MountedChart {
   max: number;
   from: number;
   to: number;
+  yOf: (v: number) => number;
+}
+
+interface BuiltSvg {
+  svgHtml: string;
+  width: number;
+  height: number;
+  left: number;
+  right: number;
+  head: number;
+  plot: number;
+  max: number;
+  yOf: (v: number) => number;
+}
+
+function buildChartSvg(
+  spec: MetricChartSpec,
+  meta: {
+    from: number;
+    to: number;
+    stepMs: number;
+    range: MetricsRange;
+    width: number;
+    height: number;
+    expanded?: boolean;
+  },
+): BuiltSvg {
+  const { from, to, stepMs, range, width: W, height: H, expanded } = meta;
+  const span = Math.max(1, to - from);
+  const gapThreshold = Math.max(stepMs * 3.5, 45_000);
+  const head = expanded ? 16 : 8;
+  const bottom = expanded ? 28 : 20;
+  const rightPad = expanded ? 18 : 8;
+  const plot = Math.max(40, H - head - bottom);
+
+  let dataMax = 0;
+  let totalPoints = 0;
+  for (const line of spec.lines) {
+    for (const p of line.points) {
+      if (p.value !== null && Number.isFinite(p.value)) {
+        totalPoints++;
+        if (p.value > dataMax) dataMax = p.value;
+      }
+    }
+  }
+
+  const max =
+    spec.fixedMax !== undefined
+      ? spec.fixedMax
+      : spec.byteRate
+        ? niceByteRateMax(dataMax)
+        : niceMax(dataMax, spec.minMax ?? 1);
+
+  const maxLabel = spec.formatTick(max);
+  const left = Math.max(
+    expanded ? 50 : 42,
+    Math.min(78, maxLabel.length * 7 + 12),
+  );
+  const right = W - rightPad;
+  const plotW = Math.max(1, right - left);
+  const xOf = (at: number) => left + ((at - from) / span) * plotW;
+  const yOf = (v: number) =>
+    head + plot - (Math.min(max, Math.max(0, v)) / max) * plot;
+
+  let svg = "";
+
+  // Horizontal gridlines & Y ticks
+  const gridFracs =
+    expanded && H >= 240 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
+  for (const frac of gridFracs) {
+    const y = yOf(max * frac);
+    svg += `<line class="grid" x1="${left}" x2="${right}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
+    svg += `<text class="y-tick" x="${left - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(spec.formatTick(max * frac))}</text>`;
+  }
+
+  // Optional threshold reference line
+  if (spec.refLine && spec.refLine.value > 0 && spec.refLine.value <= max) {
+    const ry = yOf(spec.refLine.value);
+    svg += `<line class="ref-line${spec.refLine.warn ? " warn" : ""}" x1="${left}" x2="${right}" y1="${ry.toFixed(1)}" y2="${ry.toFixed(1)}"/>`;
+    svg += `<text class="ref-label" x="${right - 2}" y="${(ry - 3).toFixed(1)}" text-anchor="end">${esc(spec.refLine.label)}</text>`;
+  }
+
+  // X-axis time ticks
+  const tickCount = W >= 840 ? 9 : W >= 560 ? 7 : W >= 360 ? 5 : 3;
+  for (let i = 0; i < tickCount; i++) {
+    const frac = i / (tickCount - 1);
+    const t = from + span * frac;
+    const x = left + plotW * frac;
+    const anchor = i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle";
+    svg += `<text class="x-tick" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="${anchor}">${esc(formatAxisTime(t, range))}</text>`;
+  }
+
+  // Data lines & optional area fill
+  if (totalPoints === 0) {
+    svg += `<text class="chart-empty" x="${(left + plotW / 2).toFixed(1)}" y="${(head + plot / 2 + 4).toFixed(1)}" text-anchor="middle">Collecting samples…</text>`;
+  } else {
+    const baseY = yOf(0).toFixed(1);
+    let areasHtml = "";
+    let linesHtml = "";
+    for (const line of spec.lines) {
+      let path = "";
+      let seg = "";
+      let segStartX = "";
+      let segEndX = "";
+      let segCount = 0;
+      let lastAt = -1;
+      let singleDots = "";
+      const idAttr = `data-line-id="${esc(line.id)}"`;
+
+      const flushSeg = () => {
+        if (line.area && segCount > 1) {
+          areasHtml += `<path class="area" ${idAttr} d="M${segStartX} ${baseY}L${seg}L${segEndX} ${baseY}Z" fill="${line.color}"/>`;
+        }
+        seg = "";
+        segStartX = "";
+        segEndX = "";
+        segCount = 0;
+      };
+
+      let nonNullCount = 0;
+      let lastPt: { x: string; y: string } | null = null;
+      for (const p of line.points) {
+        if (p.value === null || !Number.isFinite(p.value)) {
+          flushSeg();
+          lastAt = -1;
+          continue;
+        }
+        const x = xOf(p.at).toFixed(1);
+        const y = yOf(p.value).toFixed(1);
+        const gap = lastAt >= 0 && p.at - lastAt > gapThreshold;
+        if (gap) flushSeg();
+        const pen = lastAt >= 0 && !gap;
+        path += `${pen ? "L" : "M"}${x} ${y}`;
+        if (segCount === 0) segStartX = x;
+        seg += `${segCount > 0 ? "L" : ""}${x} ${y}`;
+        segEndX = x;
+        segCount++;
+        lastAt = p.at;
+        nonNullCount++;
+        lastPt = { x, y };
+      }
+      flushSeg();
+      if (nonNullCount === 1 && lastPt) {
+        singleDots += `<circle class="pt-dot" ${idAttr} cx="${lastPt.x}" cy="${lastPt.y}" r="3.5" fill="${line.color}"/>`;
+      }
+      if (path) {
+        linesHtml += `<path class="line${line.dash ? " dash" : ""}" ${idAttr} d="${path}" stroke="${line.color}"/>${singleDots}`;
+      }
+    }
+    svg += `<g class="areas-layer">${areasHtml}</g>`;
+    svg += `<g class="lines-layer">${linesHtml}</g>`;
+  }
+
+  // Crosshair + dynamic hover dots layer
+  svg += `<line class="crosshair" x1="0" x2="0" y1="${head}" y2="${H - bottom}" hidden/>`;
+  svg += `<g class="hover-dots"></g>`;
+
+  return {
+    svgHtml: `<svg class="m-chart${expanded ? " is-expanded" : ""}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(spec.title)}">${svg}</svg>`,
+    width: W,
+    height: H,
+    left,
+    right,
+    head,
+    plot,
+    max,
+    yOf,
+  };
+}
+
+function applyChartHighlight(
+  chart: MountedChart,
+  highlightedId: string | null,
+): void {
+  const hasMatch =
+    highlightedId !== null &&
+    chart.spec.lines.some((l) => l.id === highlightedId);
+  const dimOthers = hasMatch && chart.spec.lines.length > 1;
+  chart.svg.classList.toggle("has-highlight", dimOthers);
+
+  if (chart.linesLayer) {
+    let topEl: Element | null = null;
+    for (const el of chart.linesLayer.children) {
+      const id = el.getAttribute("data-line-id");
+      const isHit = hasMatch && id === highlightedId;
+      el.classList.toggle("is-highlighted", isHit);
+      if (isHit && el.tagName.toLowerCase() === "path") topEl = el;
+    }
+    if (topEl && topEl !== chart.linesLayer.lastElementChild) {
+      chart.linesLayer.append(topEl);
+    }
+  }
+  if (chart.areasLayer) {
+    for (const el of chart.areasLayer.children) {
+      const id = el.getAttribute("data-line-id");
+      el.classList.toggle("is-highlighted", hasMatch && id === highlightedId);
+    }
+  }
+}
+
+function bindHoverInteraction(
+  mounted: readonly MountedChart[],
+  meta: { from: number; to: number; stepMs: number; range: MetricsRange },
+  tip: MetricsTooltip,
+  signal: AbortSignal,
+  onHoverChange?: (hovering: boolean) => void,
+): void {
+  const { from, to, stepMs, range } = meta;
+  const span = Math.max(1, to - from);
+  const gapThreshold = Math.max(stepMs * 3.5, 45_000);
+  const maxSnapDist = Math.max(stepMs * 2.5, 25_000);
+
+  let isHovering = false;
+  const setHovering = (next: boolean) => {
+    if (next === isHovering) return;
+    isHovering = next;
+    onHoverChange?.(next);
+  };
+
+  const clearAll = () => {
+    for (const m of mounted) {
+      m.crosshair.setAttribute("hidden", "");
+      m.dotsGroup.replaceChildren();
+      applyChartHighlight(m, null);
+    }
+    tip.hide();
+    setHovering(false);
+  };
+
+  for (const active of mounted) {
+    active.svg.addEventListener(
+      "pointermove",
+      (event: PointerEvent) => {
+        const rect = active.svg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const svgX = ((event.clientX - rect.left) / rect.width) * active.width;
+        const svgY = ((event.clientY - rect.top) / rect.height) * active.height;
+        const clampedX = Math.max(active.left, Math.min(active.right, svgX));
+        const frac =
+          (clampedX - active.left) / Math.max(1, active.right - active.left);
+        const hoverAt = from + frac * span;
+
+        setHovering(true);
+
+        const closestId = closestLineAt(
+          active.spec.lines,
+          hoverAt,
+          svgY,
+          active.yOf,
+          gapThreshold,
+          maxSnapDist,
+        );
+
+        // Update crosshairs, polyline highlight, and hover dots on ALL charts simultaneously.
+        let snappedAt: number | null = null;
+        for (const m of mounted) {
+          const x = m.left + frac * Math.max(1, m.right - m.left);
+          m.crosshair.setAttribute("x1", x.toFixed(1));
+          m.crosshair.setAttribute("x2", x.toFixed(1));
+          m.crosshair.removeAttribute("hidden");
+          applyChartHighlight(m, closestId);
+
+          const hasMatch =
+            closestId !== null && m.spec.lines.some((l) => l.id === closestId);
+          const dimOtherDots = hasMatch && m.spec.lines.length > 1;
+          let otherDots = "";
+          let closestDot = "";
+          for (const line of m.spec.lines) {
+            const pt = nearestPoint(line.points, hoverAt, maxSnapDist);
+            if (!pt || pt.value === null) continue;
+            if (m === active && snappedAt === null) snappedAt = pt.at;
+            const px =
+              m.left +
+              ((pt.at - m.from) / Math.max(1, m.to - m.from)) *
+                Math.max(1, m.right - m.left);
+            const py = m.yOf(pt.value);
+            const isClosest = hasMatch && line.id === closestId;
+            if (isClosest) {
+              closestDot = `<circle class="hover-dot is-highlighted" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${line.color}"/>`;
+            } else {
+              otherDots += `<circle class="hover-dot${dimOtherDots ? " is-dim" : ""}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${dimOtherDots ? "3" : "3.5"}" fill="${line.color}"/>`;
+            }
+          }
+          m.dotsGroup.innerHTML = `${otherDots}${closestDot}`;
+        }
+
+        // Build tooltip rows for the hovered chart, sorted highest value first
+        // when comparing multiple machines, with the closest polyline highlighted.
+        const entries: {
+          id: string;
+          name: string;
+          value: string;
+          num: number;
+          color: string;
+          active: boolean;
+        }[] = [];
+        for (const line of active.spec.lines) {
+          const pt = nearestPoint(line.points, hoverAt, maxSnapDist);
+          if (!pt || pt.value === null) continue;
+          entries.push({
+            id: line.id,
+            name: line.label,
+            value: pt.detail ?? active.spec.formatValue(pt.value),
+            num: pt.value,
+            color: line.color,
+            active: closestId !== null && line.id === closestId,
+          });
+        }
+        if (active.spec.lines.length > 2) {
+          entries.sort((a, b) => b.num - a.num);
+        }
+        const headText = `${active.spec.title} · ${formatTooltipTime(snappedAt ?? hoverAt, range)}`;
+        const rows: TipRow[] =
+          entries.length > 0
+            ? entries.map((e) => ({
+                name: e.name,
+                value: e.value,
+                color: e.color,
+                active: e.active,
+              }))
+            : [{ name: "No data at this time", value: "" }];
+        tip.show(event, headText, rows);
+      },
+      { signal },
+    );
+
+    active.svg.addEventListener("pointerleave", clearAll, { signal });
+  }
 }
 
 /**
@@ -917,14 +1314,8 @@ export function renderMetricCharts(
   signal: AbortSignal,
   onHoverChange?: (hovering: boolean) => void,
 ): void {
-  const { from, to, stepMs, range } = meta;
-  const span = Math.max(1, to - from);
-  const gapThreshold = Math.max(stepMs * 3.5, 45_000);
+  const { from, to } = meta;
   const H = 148;
-  const head = 8;
-  const bottom = 20;
-  const rightPad = 8;
-  const plot = H - head - bottom;
 
   // Measure chart width BEFORE mutating the DOM so we never force a layout
   // reflow while chart bodies are empty (which would collapse height and clamp
@@ -944,141 +1335,30 @@ export function renderMetricCharts(
 
   const builtMeta: {
     spec: MetricChartSpec;
-    left: number;
-    right: number;
-    max: number;
+    built: BuiltSvg;
     cardHtml: string;
   }[] = [];
 
   for (const spec of specs) {
-    let dataMax = 0;
-    let totalPoints = 0;
-    for (const line of spec.lines) {
-      for (const p of line.points) {
-        if (p.value !== null && Number.isFinite(p.value)) {
-          totalPoints++;
-          if (p.value > dataMax) dataMax = p.value;
-        }
-      }
-    }
-
-    const max =
-      spec.fixedMax !== undefined
-        ? spec.fixedMax
-        : spec.byteRate
-          ? niceByteRateMax(dataMax)
-          : niceMax(dataMax, spec.minMax ?? 1);
-
-    const maxLabel = spec.formatTick(max);
-    const left = Math.max(42, Math.min(72, maxLabel.length * 7 + 10));
-    const right = W - rightPad;
-    const plotW = Math.max(1, right - left);
-    const xOf = (at: number) => left + ((at - from) / span) * plotW;
-    const yOf = (v: number) =>
-      head + plot - (Math.min(max, Math.max(0, v)) / max) * plot;
-
-    let svg = "";
-
-    // Horizontal gridlines & Y ticks
-    for (const frac of [0, 0.5, 1]) {
-      const y = yOf(max * frac);
-      svg += `<line class="grid" x1="${left}" x2="${right}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
-      svg += `<text class="y-tick" x="${left - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(spec.formatTick(max * frac))}</text>`;
-    }
-
-    // Optional threshold reference line
-    if (spec.refLine && spec.refLine.value > 0 && spec.refLine.value <= max) {
-      const ry = yOf(spec.refLine.value);
-      svg += `<line class="ref-line${spec.refLine.warn ? " warn" : ""}" x1="${left}" x2="${right}" y1="${ry.toFixed(1)}" y2="${ry.toFixed(1)}"/>`;
-      svg += `<text class="ref-label" x="${right - 2}" y="${(ry - 3).toFixed(1)}" text-anchor="end">${esc(spec.refLine.label)}</text>`;
-    }
-
-    // X-axis time ticks (4 evenly spaced ticks)
-    const tickCount = W >= 360 ? 5 : 3;
-    for (let i = 0; i < tickCount; i++) {
-      const frac = i / (tickCount - 1);
-      const t = from + span * frac;
-      const x = left + plotW * frac;
-      const anchor = i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle";
-      svg += `<text class="x-tick" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="${anchor}">${esc(formatAxisTime(t, range))}</text>`;
-    }
-
-    // Data lines & optional area fill
-    if (totalPoints === 0) {
-      svg += `<text class="chart-empty" x="${(left + plotW / 2).toFixed(1)}" y="${(head + plot / 2 + 4).toFixed(1)}" text-anchor="middle">Collecting samples…</text>`;
-    } else {
-      const baseY = yOf(0).toFixed(1);
-      for (const line of spec.lines) {
-        let path = "";
-        let areas = "";
-        let seg = "";
-        let segStartX = "";
-        let segEndX = "";
-        let segCount = 0;
-        let lastAt = -1;
-        let singleDots = "";
-
-        const flushSeg = () => {
-          if (line.area && segCount > 1) {
-            areas += `<path class="area" d="M${segStartX} ${baseY}L${seg}L${segEndX} ${baseY}Z" fill="${line.color}"/>`;
-          }
-          seg = "";
-          segStartX = "";
-          segEndX = "";
-          segCount = 0;
-        };
-
-        let nonNullCount = 0;
-        let lastPt: { x: string; y: string } | null = null;
-        for (const p of line.points) {
-          if (p.value === null || !Number.isFinite(p.value)) {
-            flushSeg();
-            lastAt = -1;
-            continue;
-          }
-          const x = xOf(p.at).toFixed(1);
-          const y = yOf(p.value).toFixed(1);
-          const gap = lastAt >= 0 && p.at - lastAt > gapThreshold;
-          if (gap) flushSeg();
-          const pen = lastAt >= 0 && !gap;
-          path += `${pen ? "L" : "M"}${x} ${y}`;
-          if (segCount === 0) segStartX = x;
-          seg += `${segCount > 0 ? "L" : ""}${x} ${y}`;
-          segEndX = x;
-          segCount++;
-          lastAt = p.at;
-          nonNullCount++;
-          lastPt = { x, y };
-        }
-        flushSeg();
-        if (nonNullCount === 1 && lastPt) {
-          singleDots += `<circle class="pt-dot" cx="${lastPt.x}" cy="${lastPt.y}" r="3" fill="${line.color}"/>`;
-        }
-        if (path) {
-          svg += `${areas}<path class="line${line.dash ? " dash" : ""}" d="${path}" stroke="${line.color}"/>${singleDots}`;
-        }
-      }
-    }
-
-    // Crosshair + dynamic hover dots layer
-    svg += `<line class="crosshair" x1="0" x2="0" y1="${head}" y2="${H - bottom}" hidden/>`;
-    svg += `<g class="hover-dots"></g>`;
-
+    const built = buildChartSvg(spec, { ...meta, width: W, height: H });
     const cardHtml = `
-      <div class="chart-card" data-chart="${esc(spec.id)}">
+      <div class="chart-card" data-chart="${esc(spec.id)}" title="Click chart to expand">
         <div class="chart-head">
           <span class="chart-title">${esc(spec.title)}</span>
           ${spec.subtitle ? `<span class="chart-sub">${esc(spec.subtitle)}</span>` : ""}
-          ${
-            spec.toggle
-              ? `<button type="button" class="chart-toggle" data-act="${esc(spec.toggle.action)}" aria-pressed="${spec.toggle.active}">${esc(spec.toggle.label)}</button>`
-              : ""
-          }
+          <span class="chart-head-right">
+            ${
+              spec.toggle
+                ? `<button type="button" class="chart-toggle" data-act="${esc(spec.toggle.action)}" aria-pressed="${spec.toggle.active}">${esc(spec.toggle.label)}</button>`
+                : ""
+            }
+            <button type="button" class="chart-expand-btn" data-act="expand-chart" data-chart="${esc(spec.id)}" title="Expand ${esc(spec.title)}" aria-label="Expand ${esc(spec.title)}">⤢</button>
+          </span>
         </div>
-        <div class="chart-body"><svg class="m-chart" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(spec.title)}">${svg}</svg></div>
+        <div class="chart-body">${built.svgHtml}</div>
       </div>`;
 
-    builtMeta.push({ spec, left, right, max, cardHtml });
+    builtMeta.push({ spec, built, cardHtml });
   }
 
   // Write all complete cards + SVGs in a single atomic DOM update.
@@ -1090,117 +1370,128 @@ export function renderMetricCharts(
       `.chart-card[data-chart="${CSS.escape(item.spec.id)}"] svg.m-chart`,
     );
     if (!svgEl) continue;
-    const crosshair = svgEl.querySelector(".crosshair") as SVGLineElement;
-    const dotsGroup = svgEl.querySelector(".hover-dots") as SVGGElement;
     mounted.push({
       spec: item.spec,
       svg: svgEl,
-      crosshair,
-      dotsGroup,
-      left: item.left,
-      right: item.right,
-      head,
-      plot,
-      max: item.max,
+      linesLayer: svgEl.querySelector<SVGGElement>(".lines-layer"),
+      areasLayer: svgEl.querySelector<SVGGElement>(".areas-layer"),
+      crosshair: svgEl.querySelector(".crosshair") as SVGLineElement,
+      dotsGroup: svgEl.querySelector(".hover-dots") as SVGGElement,
+      width: item.built.width,
+      height: item.built.height,
+      left: item.built.left,
+      right: item.built.right,
+      head: item.built.head,
+      plot: item.built.plot,
+      max: item.built.max,
       from,
       to,
+      yOf: item.built.yOf,
     });
   }
 
-  let isHovering = false;
-  const setHovering = (next: boolean) => {
-    if (next === isHovering) return;
-    isHovering = next;
-    onHoverChange?.(next);
-  };
+  bindHoverInteraction(mounted, meta, tip, signal, onHoverChange);
+}
 
-  const clearAllCrosshairs = () => {
-    for (const m of mounted) {
-      m.crosshair.setAttribute("hidden", "");
-      m.dotsGroup.replaceChildren();
-    }
-    tip.hide();
-    setHovering(false);
-  };
+export const DEFAULT_EXPANDED_ASPECT = 2.4;
+export const MIN_EXPANDED_ASPECT = 1.6;
+export const MAX_EXPANDED_ASPECT = 2.8;
 
-  const maxSnapDist = Math.max(stepMs * 2.5, 25_000);
-
-  for (const active of mounted) {
-    active.svg.addEventListener(
-      "pointermove",
-      (event: PointerEvent) => {
-        const rect = active.svg.getBoundingClientRect();
-        if (rect.width <= 0) return;
-        const svgX =
-          ((event.clientX - rect.left) / rect.width) *
-          (active.right + rightPad);
-        const clampedX = Math.max(active.left, Math.min(active.right, svgX));
-        const frac =
-          (clampedX - active.left) / Math.max(1, active.right - active.left);
-        const hoverAt = from + frac * span;
-
-        setHovering(true);
-
-        // Update crosshairs and hover dots on ALL charts simultaneously.
-        let snappedAt: number | null = null;
-        for (const m of mounted) {
-          const x = m.left + frac * Math.max(1, m.right - m.left);
-          m.crosshair.setAttribute("x1", x.toFixed(1));
-          m.crosshair.setAttribute("x2", x.toFixed(1));
-          m.crosshair.removeAttribute("hidden");
-          let dotsHtml = "";
-          for (const line of m.spec.lines) {
-            const pt = nearestPoint(line.points, hoverAt, maxSnapDist);
-            if (!pt || pt.value === null) continue;
-            if (m === active && snappedAt === null) snappedAt = pt.at;
-            const px =
-              m.left +
-              ((pt.at - m.from) / Math.max(1, m.to - m.from)) *
-                Math.max(1, m.right - m.left);
-            const py =
-              m.head +
-              m.plot -
-              (Math.min(m.max, Math.max(0, pt.value)) / m.max) * m.plot;
-            dotsHtml += `<circle class="hover-dot" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="${line.color}"/>`;
-          }
-          m.dotsGroup.innerHTML = dotsHtml;
-        }
-
-        // Build tooltip rows for the hovered chart, sorted highest value first
-        // when comparing multiple machines.
-        const entries: {
-          name: string;
-          value: string;
-          num: number;
-          color: string;
-        }[] = [];
-        for (const line of active.spec.lines) {
-          const pt = nearestPoint(line.points, hoverAt, maxSnapDist);
-          if (!pt || pt.value === null) continue;
-          entries.push({
-            name: line.label,
-            value: pt.detail ?? active.spec.formatValue(pt.value),
-            num: pt.value,
-            color: line.color,
-          });
-        }
-        if (active.spec.lines.length > 2) {
-          entries.sort((a, b) => b.num - a.num);
-        }
-        const headText = `${active.spec.title} · ${formatTooltipTime(snappedAt ?? hoverAt, range)}`;
-        const rows: TipRow[] =
-          entries.length > 0
-            ? entries.map((e) => ({
-                name: e.name,
-                value: e.value,
-                color: e.color,
-              }))
-            : [{ name: "No data at this time", value: "" }];
-        tip.show(event, headText, rows);
-      },
-      { signal },
-    );
-
-    active.svg.addEventListener("pointerleave", clearAllCrosshairs, { signal });
+/** Clamps a source chart aspect ratio (width / height) to a readable landscape range. */
+export function clampExpandedAspect(ratio: number | null | undefined): number {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio <= 0) {
+    return DEFAULT_EXPANDED_ASPECT;
   }
+  return Math.max(MIN_EXPANDED_ASPECT, Math.min(MAX_EXPANDED_ASPECT, ratio));
+}
+
+/**
+ * Computes the largest rectangle of the requested aspect ratio that fits inside
+ * `availW × availH` without distorting the chart's proportions.
+ */
+export function fitAspectRect(
+  availW: number,
+  availH: number,
+  aspectRatio: number,
+): { width: number; height: number } {
+  const safeW = Math.max(240, Math.floor(availW));
+  const safeH = Math.max(140, Math.floor(availH));
+  const ratio = clampExpandedAspect(aspectRatio);
+  if (safeW / safeH > ratio) {
+    const height = safeH;
+    const width = Math.max(240, Math.min(safeW, Math.round(height * ratio)));
+    return { width, height };
+  }
+  const width = safeW;
+  const height = Math.max(140, Math.min(safeH, Math.round(width / ratio)));
+  return { width, height };
+}
+
+/**
+ * Renders a single large, aspect-ratio-preserving SVG chart centered inside
+ * `containerEl` with the same closest-polyline hover highlighting and tooltip.
+ */
+export function renderExpandedMetricChart(
+  containerEl: HTMLElement,
+  spec: MetricChartSpec,
+  meta: {
+    from: number;
+    to: number;
+    stepMs: number;
+    range: MetricsRange;
+    aspectRatio?: number;
+  },
+  tip: MetricsTooltip,
+  signal: AbortSignal,
+  onHoverChange?: (hovering: boolean) => void,
+): void {
+  const cs =
+    typeof getComputedStyle === "function"
+      ? getComputedStyle(containerEl)
+      : null;
+  const padX = cs
+    ? (Number.parseFloat(cs.paddingLeft) || 0) +
+      (Number.parseFloat(cs.paddingRight) || 0)
+    : 0;
+  const padY = cs
+    ? (Number.parseFloat(cs.paddingTop) || 0) +
+      (Number.parseFloat(cs.paddingBottom) || 0)
+    : 0;
+  const availW = (containerEl.clientWidth || 900) - padX;
+  const availH = (containerEl.clientHeight || 460) - padY;
+  const { width: W, height: H } = fitAspectRect(
+    availW,
+    availH,
+    meta.aspectRatio ?? DEFAULT_EXPANDED_ASPECT,
+  );
+  const built = buildChartSvg(spec, {
+    ...meta,
+    width: W,
+    height: H,
+    expanded: true,
+  });
+  containerEl.innerHTML = `<div class="chart-expand-frame" style="width:${W}px;height:${H}px">${built.svgHtml}</div>`;
+  const svgEl = containerEl.querySelector<SVGSVGElement>("svg.m-chart");
+  if (!svgEl) return;
+  const mounted: MountedChart[] = [
+    {
+      spec,
+      svg: svgEl,
+      linesLayer: svgEl.querySelector<SVGGElement>(".lines-layer"),
+      areasLayer: svgEl.querySelector<SVGGElement>(".areas-layer"),
+      crosshair: svgEl.querySelector(".crosshair") as SVGLineElement,
+      dotsGroup: svgEl.querySelector(".hover-dots") as SVGGElement,
+      width: built.width,
+      height: built.height,
+      left: built.left,
+      right: built.right,
+      head: built.head,
+      plot: built.plot,
+      max: built.max,
+      from: meta.from,
+      to: meta.to,
+      yOf: built.yOf,
+    },
+  ];
+  bindHoverInteraction(mounted, meta, tip, signal, onHoverChange);
 }

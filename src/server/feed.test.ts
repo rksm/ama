@@ -23,6 +23,7 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
       unreadable: {},
       facts: {},
       routines: {},
+      meta: {},
     },
   });
   expect(() => take({ type: "gone", id: "a1" })).toThrow();
@@ -53,6 +54,7 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
     agents: [a1, a2],
     workspaces: [w1],
     unreadable: [],
+    meta: {},
   });
   const facts = {
     lastActivity: "2026-12-16T10:00:00.000Z",
@@ -96,8 +98,8 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
     { type: "workspace-gone", id: "w1" },
   ]);
   const closed = { ...a2, closed: { by: "request" }, handled: [] };
-  expect(take({ type: "closed", record: closed as never })).toEqual([
-    { type: "agent", agent: closed },
+  expect(take({ type: "closed", record: closed as never, meta: {} })).toEqual([
+    { type: "agent", agent: closed, meta: {} },
   ]);
 
   // The next connection's digests are the machine's of the same rows.
@@ -255,4 +257,70 @@ test("feed parses and forwards metrics lines and rejects malformed ones", () => 
   expect(
     parseFeedLine(JSON.stringify({ type: "metrics", sample: { at: "bad" } })),
   ).toBeNull();
+});
+
+test("feed parses and forwards routines-error lines and rejects malformed ones", () => {
+  const copy = feedCopy();
+  copy.take(hello);
+  const parsed = parseFeedLine(
+    JSON.stringify({ type: "routines-error", error: "EACCES" }),
+  );
+  expect(parsed).toEqual({ type: "routines-error", error: "EACCES" });
+  if (!parsed) throw new Error("expected parsed line");
+  expect(copy.take(parsed)).toEqual([
+    { type: "routines-error", error: "EACCES" },
+  ]);
+  expect(
+    parseFeedLine(JSON.stringify({ type: "routines-error", error: 123 })),
+  ).toBeNull();
+});
+
+test("meta table syncs via groups, emits live meta updates, and carries meta on closed", () => {
+  const copy = feedCopy();
+  const take = (line: FeedLine): unknown[] => copy.take(line);
+  take(hello);
+  const a1 = agent("a1");
+  const m1 = { labels: ["urgent"] };
+  take({
+    type: "group",
+    table: "agents",
+    group: groupOf("a1"),
+    rows: { a1 },
+  });
+  take({
+    type: "group",
+    table: "meta",
+    group: groupOf("a1"),
+    rows: { a1: m1 },
+  });
+  const [snap] = take({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable", "meta"],
+  });
+  expect(snap).toMatchObject({
+    type: "snapshot",
+    agents: [a1],
+    meta: { a1: m1 },
+  });
+
+  const updated = rowChange("meta", "a1", m1, {
+    labels: ["urgent"],
+    manualStatus: "done",
+  });
+  expect(take(updated as FeedLine)).toEqual([
+    {
+      type: "meta",
+      id: "a1",
+      meta: { labels: ["urgent"], manualStatus: "done" },
+    },
+  ]);
+
+  const closed = { ...a1, closed: { by: "request" }, handled: [] };
+  expect(
+    take({
+      type: "closed",
+      record: closed as never,
+      meta: { labels: ["urgent"] },
+    }),
+  ).toEqual([{ type: "agent", agent: closed, meta: { labels: ["urgent"] } }]);
 });

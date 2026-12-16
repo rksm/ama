@@ -60,6 +60,15 @@ import {
   setsCompactWindow,
 } from "../view/compact-window.ts";
 import { parseKeepWarmUntil } from "../view/keep-warm.ts";
+import {
+  applyAgentLabels,
+  applyWorkspaceLabels,
+  isManualStatus,
+  isSilence,
+  isStoredLine,
+  isStoredSummary,
+} from "../view/meta.ts";
+import { readPinChange } from "../view/pins.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import {
   differingGroups,
@@ -68,6 +77,7 @@ import {
   isDigests,
   rowTag,
 } from "../view/table.ts";
+import { labelError } from "../view/view.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
@@ -97,6 +107,23 @@ import {
   readServiceLog,
   readUnitJournal,
 } from "./logs.ts";
+import {
+  changeAgentLabels,
+  changeAgentPins,
+  changeWorkspaceLabels,
+  claimAgentSummary,
+  claimWorkspaceLine,
+  readAgentMeta,
+  releaseSummaryLease,
+  renameSessionLabel,
+  setAgentManualStatus,
+  setAgentSilence,
+  setAgentSummary,
+  setWorkspaceLine,
+  unsilenceSession,
+  updateAgentMeta,
+  updateWorkspace,
+} from "./meta.ts";
 import {
   agentDir,
   agentFolder,
@@ -411,7 +438,12 @@ export const USAGE = `Usage:
       fields q, regex, word, case, state, harness, limit, excludeAgent,
       timeout, and folders, a list of DIRs, so that no text passes a shell.
 
-  ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
+  ama agent label ID [--add NAME]... [--remove NAME]... [--json]
+      Reads or updates an agent's hand-set labels in its meta.json.
+      With --json, reads {"add": [...], "remove": [...]} from stdin.
+  ama agent meta get|set|line|claim|release|rename-label|unsilence-all
+      Reads or updates machine-side agent/workspace metadata and summary leases.
+  ama workspace create --name NAME --folder DIR [--id ID] [--after ID] [--label NAME]...
       Creates a workspace after the workspace ID, or after the last one, and
       prints it. A create with the ID of a workspace that exists prints it.
       With --json, the options come from stdin as one JSON object, keyed as
@@ -419,6 +451,10 @@ export const USAGE = `Usage:
   ama workspace rename ID NAME
       With --json, the name comes from stdin as {"name": NAME}.
   ama workspace move ID --after ID | --first
+  ama workspace label ID [--add NAME]... [--remove NAME]... [--json]
+      Updates a workspace's hand-set labels (and removes removed labels from
+      its open agents). With --json, reads {"add": [...], "remove": [...]}
+      from stdin.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default". With --machine LABEL, the command runs on
@@ -511,12 +547,17 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "branch-of": { type: "string" },
       at: { type: "string" },
       guard: { type: "string" },
+      label: { type: "string", multiple: true },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
     const flags = parse(args, options);
     noPositionals(flags.positionals);
-    const { values, objects } = await jsonOptions(flags.values, options);
+    const { values, objects, lists } = await jsonOptions(flags.values, options);
+    const labels = checkLabelList([
+      ...(flags.values.label ?? []),
+      ...(lists.labels ?? []),
+    ]);
     const standalone = flags.values.standalone === true;
     const { session, paths } = sessionOf(values, env);
     const id = values.id ?? agentId(values.name ?? "");
@@ -535,6 +576,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
         );
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await writeWhole(startFile, params);
+        if (labels.length > 0) {
+          await updateAgentMeta(
+            paths,
+            id,
+            (m) => applyAgentLabels(m, labels, []),
+            { createDir: true },
+          );
+        }
       }
       const params: StartParams = JSON.parse(await readFile(startFile, "utf8"));
       await allowWorktreeEnvrc(params.cwd, env);
@@ -1006,6 +1055,194 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!record) throw new Error(`no agent ${id}`);
     printRecord(record);
     return 0;
+  },
+
+  async label(args, env) {
+    const { values, positionals } = parse(args, {
+      add: { type: "string", multiple: true },
+      remove: { type: "string", multiple: true },
+      json: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    let add: string[];
+    let remove: string[];
+    if (values.json) {
+      const data = await readStdinJson("label --json");
+      add = checkLabelList(data.add ?? []);
+      remove = checkLabelList(data.remove ?? []);
+    } else {
+      add = checkLabelList(values.add ?? []);
+      remove = checkLabelList(values.remove ?? []);
+    }
+    if (add.length === 0 && remove.length === 0) {
+      const dir = agentDir(paths, id);
+      if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+      const meta = await readAgentMeta(dir);
+      console.log(JSON.stringify({ labels: meta.labels ?? [], meta }));
+      return 0;
+    }
+    const meta = await changeAgentLabels(paths, id, add, remove);
+    console.log(JSON.stringify({ labels: meta.labels ?? [], meta }));
+    return 0;
+  },
+
+  async meta(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [action, ...rest] = positionals;
+    if (!action) {
+      throw new UsageError(
+        "give an action: get, set, line, claim, release, rename-label, or unsilence-all",
+      );
+    }
+    switch (action) {
+      case "get": {
+        const id = oneId(rest);
+        const dir = agentDir(paths, id);
+        if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+        console.log(JSON.stringify(await readAgentMeta(dir)));
+        return 0;
+      }
+      case "set": {
+        const id = oneId(rest);
+        const data = await readStdinJson("meta set");
+        let meta: unknown;
+        switch (data.action) {
+          case "labels": {
+            const add = checkLabelList(data.add ?? []);
+            const remove = checkLabelList(data.remove ?? []);
+            if (add.length + remove.length === 0) {
+              throw new UsageError("give add or remove, each a list of labels");
+            }
+            meta = await changeAgentLabels(paths, id, add, remove);
+            break;
+          }
+          case "pins": {
+            const change = readPinChange(data.change);
+            if (typeof change === "string") throw new UsageError(change);
+            meta = await changeAgentPins(paths, id, change);
+            break;
+          }
+          case "manualStatus": {
+            if (!isManualStatus(data.status)) {
+              throw new UsageError("bad manualStatus");
+            }
+            meta = await setAgentManualStatus(paths, id, data.status);
+            break;
+          }
+          case "silence": {
+            if (!isSilence(data.silence)) {
+              throw new UsageError("bad silence");
+            }
+            meta = await setAgentSilence(paths, id, data.silence);
+            break;
+          }
+          case "summary": {
+            if (!isStoredSummary(data.summary)) {
+              throw new UsageError("bad summary");
+            }
+            const owner =
+              typeof data.owner === "string" ? data.owner : undefined;
+            meta = await setAgentSummary(paths, id, data.summary, owner);
+            break;
+          }
+          default:
+            throw new UsageError(
+              `unknown meta set action ${String(data.action)}`,
+            );
+        }
+        console.log(JSON.stringify(meta));
+        return 0;
+      }
+      case "line": {
+        const id = oneId(rest);
+        const data = await readStdinJson("meta line");
+        if (!isStoredLine(data.line)) throw new UsageError("bad line");
+        const owner = typeof data.owner === "string" ? data.owner : undefined;
+        const workspace = await setWorkspaceLine(paths, id, data.line, owner);
+        console.log(JSON.stringify(workspace));
+        return 0;
+      }
+      case "claim": {
+        noPositionals(rest);
+        const data = await readStdinJson("meta claim");
+        if (typeof data.owner !== "string" || !data.owner) {
+          throw new UsageError("claim needs owner");
+        }
+        if (typeof data.id !== "string" || !isName(data.id)) {
+          throw new UsageError("claim needs valid id");
+        }
+        const force = data.force === true;
+        if (data.kind === "agent") {
+          if (typeof data.seq !== "number" || !Number.isInteger(data.seq)) {
+            throw new UsageError("agent claim needs integer seq");
+          }
+          const conversation =
+            typeof data.conversation === "string" ? data.conversation : null;
+          const lastActivity =
+            typeof data.lastActivity === "number" ? data.lastActivity : null;
+          const res = await claimAgentSummary(paths, data.id, {
+            owner: data.owner,
+            seq: data.seq,
+            conversation,
+            lastActivity,
+            force,
+          });
+          console.log(JSON.stringify(res));
+          return 0;
+        }
+        if (data.kind === "workspace") {
+          if (typeof data.latestAgentRanAt !== "number") {
+            throw new UsageError("workspace claim needs latestAgentRanAt");
+          }
+          const res = await claimWorkspaceLine(paths, data.id, {
+            owner: data.owner,
+            latestAgentRanAt: data.latestAgentRanAt,
+            force,
+          });
+          console.log(JSON.stringify(res));
+          return 0;
+        }
+        throw new UsageError('claim kind must be "agent" or "workspace"');
+      }
+      case "release": {
+        noPositionals(rest);
+        const data = await readStdinJson("meta release");
+        if (
+          (data.kind !== "agent" && data.kind !== "workspace") ||
+          typeof data.id !== "string" ||
+          typeof data.owner !== "string"
+        ) {
+          throw new UsageError("release needs kind, id, and owner");
+        }
+        await releaseSummaryLease(paths, data.kind, data.id, data.owner);
+        console.log(JSON.stringify({ ok: true }));
+        return 0;
+      }
+      case "rename-label": {
+        noPositionals(rest);
+        const data = await readStdinJson("meta rename-label");
+        const err =
+          labelError(data.from) ??
+          (data.to === null ? null : labelError(data.to));
+        if (err) throw new UsageError(err);
+        const res = await renameSessionLabel(
+          paths,
+          data.from as string,
+          data.to as string | null,
+        );
+        console.log(JSON.stringify(res));
+        return 0;
+      }
+      case "unsilence-all": {
+        noPositionals(rest);
+        console.log(JSON.stringify(await unsilenceSession(paths)));
+        return 0;
+      }
+      default:
+        throw new UsageError(`unknown meta action ${action}`);
+    }
   },
 
   async wait(args, env) {
@@ -1712,11 +1949,16 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
       folder: { type: "string" },
       id: { type: "string" },
       after: { type: "string" },
+      label: { type: "string", multiple: true },
       json: { type: "boolean" },
     } as const;
     const flags = parse(args, options);
     noPositionals(flags.positionals);
-    const { values } = await jsonOptions(flags.values, options);
+    const { values, lists } = await jsonOptions(flags.values, options);
+    const labels = checkLabelList([
+      ...(flags.values.label ?? []),
+      ...(lists.labels ?? []),
+    ]);
     const { paths } = sessionOf(values, env);
     if (!values.name) throw new UsageError("create needs --name");
     if (!values.folder) throw new UsageError("create needs --folder");
@@ -1731,11 +1973,13 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
       values.after === undefined
         ? all.toSorted((a, b) => b.order - a.order)[0]
         : findWorkspace(all, values.after);
-    const workspace = {
+    const clean = applyWorkspaceLabels(undefined, labels, []);
+    const workspace: Workspace = {
       id,
       name: values.name,
       folder,
       order: orderAfter(all, after ?? null),
+      ...(clean ? { labels: clean } : {}),
     };
     await mkdir(paths.workspaces, { recursive: true, mode: 0o700 });
     await writeWorkspace(paths.workspaces, workspace);
@@ -1756,9 +2000,11 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
       throw new UsageError("give the workspace's ID and its new name");
     }
     noPositionals(rest);
-    const workspace = findWorkspace(await readWorkspaces(paths.workspaces), id);
-    workspace.name = name;
-    await writeWorkspace(paths.workspaces, workspace);
+    const found = findWorkspace(await readWorkspaces(paths.workspaces), id);
+    const workspace = await updateWorkspace(paths, found.id, (w) => ({
+      ...w,
+      name,
+    }));
     return printWorkspace(workspace);
   },
 
@@ -1773,15 +2019,81 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
       throw new UsageError("move needs either --after ID or --first");
     }
     const all = await readWorkspaces(paths.workspaces);
-    const workspace = findWorkspace(all, id);
-    const others = all.filter((w) => w !== workspace);
+    const found = findWorkspace(all, id);
+    const others = all.filter((w) => w.id !== found.id);
     const after =
       values.after === undefined ? null : findWorkspace(others, values.after);
-    workspace.order = orderAfter(others, after);
-    await writeWorkspace(paths.workspaces, workspace);
+    const order = orderAfter(others, after);
+    const workspace = await updateWorkspace(paths, found.id, (w) => ({
+      ...w,
+      order,
+    }));
     return printWorkspace(workspace);
   },
+
+  async label(args, env) {
+    const { values, positionals } = parse(args, {
+      add: { type: "string", multiple: true },
+      remove: { type: "string", multiple: true },
+      json: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    let add: string[];
+    let remove: string[];
+    if (values.json) {
+      const data = await readStdinJson("workspace label --json");
+      add = checkLabelList(data.add ?? []);
+      remove = checkLabelList(data.remove ?? []);
+    } else {
+      add = checkLabelList(values.add ?? []);
+      remove = checkLabelList(values.remove ?? []);
+    }
+    const found = findWorkspace(await readWorkspaces(paths.workspaces), id);
+    if (add.length === 0 && remove.length === 0) {
+      console.log(
+        JSON.stringify({ labels: found.labels ?? [], workspace: found }),
+      );
+      return 0;
+    }
+    const res = await changeWorkspaceLabels(paths, found.id, add, remove);
+    console.log(
+      JSON.stringify({
+        labels: res.workspace.labels ?? [],
+        workspace: res.workspace,
+        updatedAgents: res.updatedAgents,
+      }),
+    );
+    return 0;
+  },
 };
+
+const LISTS = ["labels"];
+
+function checkLabelList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw new UsageError("labels must be a list of label names");
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    const normalized = typeof item === "string" ? item.toLowerCase() : item;
+    const err = labelError(normalized);
+    if (err) throw new UsageError(err);
+    out.push(normalized as string);
+  }
+  return out;
+}
+
+async function readStdinJson(what: string): Promise<Record<string, unknown>> {
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError(`${what} needs JSON on stdin`);
+  }
+  if (!isObject(data)) throw new UsageError(`${what} needs a JSON object`);
+  return data;
+}
 
 /**
  * The options of a start that the JSON can give as objects: the whole
@@ -1798,16 +2110,21 @@ const OBJECTS = ["profile", "continue", "fork", "guard", "routine"];
  * folder can hold any text.
  */
 async function jsonOptions(
-  flags: Record<string, string | boolean | undefined>,
-  options: Record<string, { type: "string" | "boolean" }>,
+  flags: Record<string, string | boolean | string[] | undefined>,
+  options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>,
 ): Promise<{
   values: Record<string, string | undefined>;
   objects: Record<string, Record<string, unknown>>;
+  lists: Record<string, string[]>;
 }> {
   const { json, ...given } = flags;
-  const values = given as Record<string, string | undefined>;
+  const values: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(given)) {
+    if (typeof v === "string") values[k] = v;
+  }
   const objects: Record<string, Record<string, unknown>> = {};
-  if (!json) return { values, objects };
+  const lists: Record<string, string[]> = {};
+  if (!json) return { values, objects, lists };
   let data: unknown;
   try {
     data = JSON.parse(await Bun.stdin.text());
@@ -1818,14 +2135,24 @@ async function jsonOptions(
   for (const [key, value] of Object.entries(data)) {
     // routine is an option of the JSON only, which the tick of a routine
     // gives (src/runner/routines/runs.ts).
-    if (options[key]?.type !== "string" && !OBJECTS.includes(key)) {
+    if (
+      options[key]?.type !== "string" &&
+      !OBJECTS.includes(key) &&
+      !LISTS.includes(key)
+    ) {
       throw new UsageError(`no option ${key}`);
     }
     if (typeof value === "string") values[key] = value;
     else if (OBJECTS.includes(key) && isObject(value)) objects[key] = value;
-    else throw new UsageError(`the option ${key} is no text`);
+    else if (
+      LISTS.includes(key) &&
+      Array.isArray(value) &&
+      value.every((v) => typeof v === "string")
+    ) {
+      lists[key] = value;
+    } else throw new UsageError(`the option ${key} is no text`);
   }
-  return { values, objects };
+  return { values, objects, lists };
 }
 
 /** The start parameters of a new agent, from the flags. */

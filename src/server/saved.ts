@@ -1,58 +1,22 @@
-// The JSON files in --state-dir: how they load and save, and the summaries
-// file with the stored agent summaries and workspace lines. closed.ts keeps
-// the list of closed agents in a file of its own.
+// Dashboard settings and the JSON files in --state-dir.
 
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { STATUSES } from "../ai/summary.ts";
-import { isPins } from "../view/pins.ts";
-import { labelError } from "../view/view.ts";
+import { isManualStatus, isStoredSummary, isTime } from "../view/meta.ts";
 import type { SavedCleanup } from "./cleanup.ts";
-import type {
-  Clippy,
-  ManualStatus,
-  Saved,
-  Silence,
-  StoredLine,
-  StoredSummary,
-} from "./state.ts";
+import type { Clippy, Saved } from "./state.ts";
+
+export { isManualStatus, isStoredSummary, isTime };
 
 export function savedFile(stateDir: string): string {
   return join(stateDir, "summaries.json");
 }
 
 export function loadSaved(file: string): Promise<Saved> {
-  const empty: Saved = {
-    summaries: {},
-    lines: {},
-    manualStatuses: {},
-    silences: {},
-    labels: {},
-    removedLabels: {},
-    pins: {},
-  };
-  return loadJson(file, empty, (data) => {
-    const saved = data as Partial<Saved> | null;
-    if (!isRecord(saved?.summaries) || !isRecord(saved.lines)) {
-      throw new Error("summaries or lines missing");
-    }
+  return loadJson(file, {}, (data) => {
+    if (!isRecord(data)) throw new Error("expected dashboard settings");
+    const saved: Saved = data;
     return {
-      summaries: keep(saved.summaries, isStoredSummary),
-      lines: keep(saved.lines, isStoredLine),
-      // Files from before manual statuses have none.
-      manualStatuses: isRecord(saved.manualStatuses)
-        ? keep(saved.manualStatuses, isManualStatus)
-        : {},
-      // Files from before silences have none.
-      silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
-      // Files from before labels have none.
-      labels: isRecord(saved.labels) ? keep(saved.labels, isLabels) : {},
-      removedLabels: isRecord(saved.removedLabels)
-        ? keep(saved.removedLabels, isLabels)
-        : {},
-      // Files from before pins have none.
-      pins: isRecord(saved.pins) ? keep(saved.pins, isPins) : {},
-      // Files from before these have none.
       ...(typeof saved.autoSummaries === "boolean" && {
         autoSummaries: saved.autoSummaries,
       }),
@@ -143,65 +107,9 @@ export function saver(file: string, read: () => unknown) {
   };
 }
 
-function keep<T>(
-  entries: Record<string, unknown>,
-  valid: (value: unknown) => value is T,
-): Record<string, T> {
-  return Object.fromEntries(
-    Object.entries(entries).filter((entry): entry is [string, T] =>
-      valid(entry[1]),
-    ),
-  );
-}
-
-export function isStoredSummary(value: unknown): value is StoredSummary {
-  const v = value as StoredSummary | null;
-  return (
-    isTime(v?.ranAt) &&
-    typeof v.summary?.work === "string" &&
-    typeof v.summary.next === "string" &&
-    STATUSES.includes(v.summary.status) &&
-    Array.isArray(v.summary.links) &&
-    // Summaries from before files have none.
-    (v.summary.files === undefined || Array.isArray(v.summary.files)) &&
-    // Summaries from before labels have none.
-    (v.summary.labels === undefined ||
-      (Array.isArray(v.summary.labels) &&
-        v.summary.labels.every((l) => labelError(l) === null)))
-  );
-}
-
-export function isManualStatus(value: unknown): value is ManualStatus {
-  return STATUSES.includes(value as ManualStatus);
-}
-
-/**
- * A time in ms since the epoch: a whole number that a Date can hold. Others
- * break toISOString() or a cursor of the closed list.
- */
-export function isTime(value: unknown): value is number {
-  return (
-    Number.isInteger(value) &&
-    !Number.isNaN(new Date(value as number).getTime())
-  );
-}
-
-function isSilence(value: unknown): value is Silence {
-  const v = value as Silence | null;
-  return isTime(v?.at) && Number.isInteger(v.stateChangeSeq);
-}
-
 function isClippy(value: unknown): value is Clippy {
   const v = value as Clippy | null;
   return typeof v?.target === "string" && typeof v.agent === "string";
-}
-
-function isLabels(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((l) => labelError(l) === null)
-  );
 }
 
 function isSavedCleanup(value: unknown): value is SavedCleanup {
@@ -215,11 +123,6 @@ function isSavedCleanup(value: unknown): value is SavedCleanup {
     (v.session === null || typeof v.session === "string") &&
     typeof v.check === "boolean"
   );
-}
-
-function isStoredLine(value: unknown): value is StoredLine {
-  const v = value as StoredLine | null;
-  return isTime(v?.ranAt) && typeof v.line === "string";
 }
 
 function isRecord(value: unknown): value is Record<string, never> {

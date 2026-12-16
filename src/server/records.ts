@@ -1,5 +1,5 @@
 // Keeps the store in sync with one machine's records, through the machine
-// client's watch. It maps each record into the agent that the view knows
+// client's feed. It maps each record into the agent that the view knows
 // (RecordView), under the record's names, with `status` the status of
 // BRIEF.org's "Status and unread". The record's other fields come as
 // `runner`.
@@ -8,17 +8,18 @@
 // change of one agent pushes only that agent to the pages (state.ts).
 //
 // The closed agents go into the closed list (closed.ts) with their final
-// record: from the watch's line when one closes, and at each connect from
-// `ama agent closed`, which brings the closes that the dashboard missed
-// while it was down or the watch was broken, also of runners that died.
+// record: from the feed's line when one closes, and at each connect from
+// `ama agent closed --groups`, which brings the closes that the dashboard
+// missed while it was down or the feed was broken, also of runners that died.
 // An agent whose folder went, after a forget by any dashboard, leaves the
-// list: at once by the watch's line, and at the next connect by its
-// absence from `ama agent closed`.
+// list: at once by the feed's line, and at the next connect by its absence
+// from `ama agent closed --groups`.
 //
 // The machine shows what is wrong with it while it is online: an ama too
-// old for this dashboard, each record that the watch cannot read, such as
+// old for this dashboard, each record that the feed cannot read, such as
 // one of a newer runner, and a live sync that failed (src/live/sync.ts),
-// which runs at each connect. The overview shows it in its machine segment.
+// which runs at each connect and also when a remote feed fails before its
+// snapshot. The overview shows it in its machine segment.
 
 import { syncLive } from "../live/sync.ts";
 import type { FeedFacts, OpenRow } from "../runner/feed.ts";
@@ -33,15 +34,16 @@ import {
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
+import type { ClosedRecord } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
 import { contextWithin } from "../view/compact-window.ts";
+import { type AgentMeta, isEmptyMeta } from "../view/meta.ts";
 import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
-import type { ClosedEntry, ClosedList } from "./closed.ts";
+import type { ClosedList } from "./closed.ts";
 import {
-  CommandFailed,
   connectMachine,
   type MachineClient,
   type MachineOptions,
@@ -171,9 +173,9 @@ export function followMachine(
   store: Store,
   closed: ClosedList,
   options: MachineOptions,
-  fed: Set<string> = new Set(),
   onRoutines?: (event: RoutineFeedEvent) => void,
   onMetrics?: (sample: MachineMetricSample) => void,
+  syncMachine: typeof syncLive = syncLive,
 ): MachineClient {
   const records = new Map<string, OpenRow>();
   /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
@@ -187,7 +189,12 @@ export function followMachine(
   let liveFailed: string | null = null;
   /** The live syncs so far: only the newest one shows its result. */
   let syncs = 0;
-  /** Whether the watch runs: the machine shows its problems only then. */
+  /** The live sync currently in flight, so retries never overlap pushes or takes. */
+  let syncInFlight: Promise<{
+    live: string | null;
+    error: string | null;
+  }> | null = null;
+  /** Whether the feed is online: the machine shows its problems only then. */
   let online = false;
   /**
    * Set by stop. A line of the watch or a listing that comes after it no
@@ -227,7 +234,6 @@ export function followMachine(
   };
   const unlisten = store.listen((change) => {
     if (change.type !== "agents" || change.target !== target.id) return;
-    if (!fed.has(target.id)) return;
     for (const view of change.upsert) applyFacts(view.record.id);
   });
 
@@ -235,12 +241,15 @@ export function followMachine(
   // the workspace as it was when the agent started.
   // A meta agent's worktree is on this machine, where the repo is; a scratch
   // agent's folder lives on the agent's machine.
-  const recordClosed = (record: OpenRow) => {
+  const recordClosed = (record: OpenRow & { meta?: AgentMeta }) => {
+    const { meta = {}, ...row } = record;
+    const taggedRow = isEmptyMeta(meta) ? row : record;
     store.recordClosedRunner(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
-      rowTag(record),
+      rowTag(taggedRow),
+      meta,
     );
     // A wait could not resume the agent without its folder, so its waits
     // end first (S28). The folder stays when the agent opened again, or
@@ -265,25 +274,32 @@ export function followMachine(
   const removing = new Set<string>();
 
   /** Brings the machine to this dashboard's live commit, and shows how that went. */
-  async function sync(): Promise<{
+  function sync(): Promise<{
     live: string | null;
     error: string | null;
   }> {
+    if (syncInFlight) return syncInFlight;
     const mine = ++syncs;
-    let said: string | null;
-    let failed: string | null = null;
-    try {
-      said = await syncLive(target, client, process.env);
-    } catch (err) {
-      said = failed = `live sync: ${errorMessage(err)}`;
-    }
-    if (stopped || mine !== syncs) return { live: said, error: failed };
-    liveFailed = failed;
-    if (said !== null) store.setLive(target.id, said);
-    if (online) showProblems();
-    // The machine's feed or watch still runs the code from before the take.
-    if (said?.endsWith(" is live")) client.reconnect?.();
-    return { live: said, error: failed };
+    const run = (async () => {
+      let said: string | null;
+      let failed: string | null = null;
+      try {
+        said = await syncMachine(target, client, process.env);
+      } catch (err) {
+        said = failed = `live sync: ${errorMessage(err)}`;
+      } finally {
+        syncInFlight = null;
+      }
+      if (stopped || mine !== syncs) return { live: said, error: failed };
+      liveFailed = failed;
+      if (said !== null) store.setLive(target.id, said);
+      if (online) showProblems();
+      // The machine's feed still runs the code from before the take.
+      if (said?.endsWith(" is live")) client.reconnect?.();
+      return { live: said, error: failed };
+    })();
+    syncInFlight = run;
+    return run;
   }
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
@@ -314,16 +330,10 @@ export function followMachine(
           JSON.stringify({ groups }),
         );
       } catch (err) {
-        if (
-          err instanceof CommandFailed &&
-          err.message.includes("Unknown option '--groups'")
-        ) {
-          if (late()) return;
-          await syncClosedAll(known, gone, late);
-          return;
-        }
         // The next connect tries again.
-        console.error(`ama agent closed on ${target.label}: ${err}`);
+        console.error(
+          `ama agent closed --groups on ${target.label}: ${errorMessage(err)}`,
+        );
         return;
       }
       if (late()) return;
@@ -359,59 +369,13 @@ export function followMachine(
     }
   }
 
-  /** Fallback for a machine whose ama predates `ama agent closed --groups`. */
-  async function syncClosedAll(
-    known: ClosedEntry[],
-    gone: Set<string>,
-    late: () => boolean,
-  ): Promise<void> {
-    let output: string;
-    try {
-      output = await client.run(["agent", "closed"]);
-      if (late()) return;
-    } catch (err) {
-      // The next connect tries again.
-      console.error(`ama agent closed on ${target.label}: ${err}`);
-      return;
-    }
-    const listed = new Set<string>();
-    for (const line of output.split("\n")) {
-      const record: AgentRecord | null = line ? JSON.parse(line) : null;
-      if (!record) continue;
-      listed.add(record.id);
-      // An agent that the watch shows open by now was resumed meanwhile,
-      // and one that it reported gone was forgotten.
-      if (!records.has(record.id) && !gone.has(record.id)) {
-        recordClosed(record);
-      }
-    }
-    for (const entry of known) {
-      if (
-        !listed.has(entry.record.id) &&
-        closed.find(target.id, entry.record.id) === entry
-      ) {
-        closed.forget(target.id, entry.record.id);
-      }
-    }
-  }
-
   const client = connectMachine(
     target,
     (event) => {
       if (stopped) return;
       switch (event.type) {
         case "snapshot":
-          if (event.facts) fed.add(target.id);
-          else {
-            // The tracker reads for a machine on the watch; facts of an
-            // earlier feed would win over its reads once the feed is back.
-            fed.delete(target.id);
-            facts.clear();
-          }
-          onRoutines?.({
-            type: "snapshot",
-            facts: Boolean(event.facts),
-          });
+          onRoutines?.({ type: "snapshot" });
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
@@ -419,6 +383,12 @@ export function followMachine(
           unreadable.clear();
           for (const u of event.unreadable ?? [])
             unreadable.set(u.id, u.reason);
+          store.applyMachineSnapshotMeta(
+            target.id,
+            [...records.keys()],
+            event.meta,
+            [...workspaces.values()],
+          );
           tooOld = event.problem;
           online = true;
           apply();
@@ -441,9 +411,12 @@ export function followMachine(
           // view. The watch shows an agent whose runner died as closed too.
           if (event.agent.closed) {
             records.delete(event.agent.id);
-            recordClosed(event.agent);
+            recordClosed({ ...event.agent, meta: event.meta });
           } else records.set(event.agent.id, event.agent);
           return apply();
+        case "meta":
+          store.applyAgentMeta(target.id, event.id, event.meta);
+          return;
         case "unreadable":
           // Its last state that the watch could read is no longer true.
           records.delete(event.id);
@@ -459,6 +432,7 @@ export function followMachine(
           return apply();
         case "workspace":
           workspaces.set(event.workspace.id, event.workspace);
+          store.applyWorkspaceMeta(target.id, event.workspace);
           return apply();
         case "workspace-gone":
           workspaces.delete(event.id);
@@ -473,6 +447,9 @@ export function followMachine(
         case "routine":
           onRoutines?.({ type: "routine", key: event.key, row: event.row });
           return;
+        case "routines-error":
+          onRoutines?.({ type: "routines-error", error: event.error });
+          return;
         case "metrics":
           onMetrics?.(event.sample);
           return;
@@ -480,6 +457,8 @@ export function followMachine(
           online = false;
           store.setStatus(target.id, "offline", event.reason, event.retryAt);
           onRoutines?.({ type: "offline", reason: event.reason });
+          if (event.beforeSnapshot) void sync();
+          return;
       }
     },
     options,
@@ -488,7 +467,6 @@ export function followMachine(
   client.stop = () => {
     stopped = true;
     unlisten();
-    fed.delete(target.id);
     stop();
   };
   client.syncLive = () => sync();
@@ -588,7 +566,7 @@ function statusOf(record: OpenRow): AgentStatus {
 
 interface ClosedGroup {
   group: string;
-  rows: AgentRecord[];
+  rows: ClosedRecord[];
 }
 
 /**
@@ -619,7 +597,7 @@ function parseClosedGroups(output: string): ClosedGroup[] | null {
     ) {
       return null;
     }
-    groups.push({ group: item.group, rows: item.rows as AgentRecord[] });
+    groups.push({ group: item.group, rows: item.rows as ClosedRecord[] });
   }
   return groups;
 }

@@ -669,7 +669,7 @@ test("machineRoutines tidies with the long timeout and sends the tidy's change o
   ]);
 });
 
-test("machineRoutines passes the hash of its last list, keeps that list while the machine says it is the same, and lists all from an older machine", async () => {
+test("machineRoutines passes the hash of its last list, keeps that list while the machine says it is the same, and errors when --if-changed is refused", async () => {
   const calls: string[][] = [];
   let older = false;
   let routines = [{ name: "a" }];
@@ -679,7 +679,6 @@ test("machineRoutines passes the hash of its last list, keeps that list while th
       if (older && args.includes("--if-changed"))
         throw new CommandFailed("ama: Unknown option '--if-changed'", "", 2);
       const lines = routines.map((r) => JSON.stringify(r));
-      if (!args.includes("--if-changed")) return lines.join("\n");
       const hash = routines.map((r) => r.name).join("");
       return args.at(-1) === hash
         ? JSON.stringify({ same: hash })
@@ -695,14 +694,13 @@ test("machineRoutines passes the hash of its last list, keeps that list while th
   routines = [{ name: "a" }, { name: "b" }];
   expect(await names()).toEqual(["a", "b"]);
   older = true;
-  expect(await names()).toEqual(["a", "b"]);
+  await expect(names()).rejects.toThrow("Unknown option '--if-changed'");
   const list = ["routine", "list", "--json", "--removed"];
   expect(calls).toEqual([
     [...list, "--if-changed", "none"],
     [...list, "--if-changed", "a"],
     [...list, "--if-changed", "a"],
     [...list, "--if-changed", "ab"],
-    list,
   ]);
 });
 
@@ -972,7 +970,7 @@ test("fed machines build RoutinesJson without polling list, hold full views only
       },
     ],
   ];
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "snapshot" });
   routines.feedEvent(storm, { type: "routines-ready", rows });
 
   // load() skips fed machines: still zero list calls.
@@ -1045,32 +1043,37 @@ test("fed machines build RoutinesJson without polling list, hold full views only
     { machine: "storm", error: "ssh lost", since: expect.any(Number) },
   ]);
   expect(routines.change().routines.routines.length).toBe(fixtures.length);
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "snapshot" });
   routines.feedEvent(storm, { type: "routines-ready", rows });
   expect(routines.change().routines.errors).toEqual([]);
 
-  // Across a reconnect that never sends routines-ready (e.g. routines look failed),
-  // the dashboard falls back to polling list again, keeping last rows if a poll fails.
+  // Across a reconnect whose routines fail before ready, the dashboard keeps
+  // last rows, reports the error, never falls back to polling list, and clears
+  // the error once a later feed sends routines-ready.
+  const callsBeforeErr = listCalls.length;
   routines.feedEvent(storm, { type: "offline", reason: "drop" });
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
-  base.fails = "still broken";
+  routines.feedEvent(storm, { type: "snapshot" });
+  routines.feedEvent(storm, {
+    type: "routines-error",
+    error: "routines folder unreadable",
+  });
   await routines.load();
+  expect(listCalls.length).toBe(callsBeforeErr);
   expect(routines.change().routines.routines.length).toBe(fixtures.length);
-  expect(routines.change().routines.errors[0]?.error).toBe("still broken");
-  base.fails = null;
-  const beforePoll = listCalls.length;
-  await routines.load();
-  expect(listCalls.length).toBe(beforePoll + 1);
-  expect(routines.change().routines.routines.every((r) => !r.indicator)).toBe(
-    true,
-  );
-  // Once a later feed sends routines-ready, polling stops again.
+  expect(routines.change().routines.errors).toEqual([
+    {
+      machine: "storm",
+      error: "routines folder unreadable",
+      since: expect.any(Number),
+    },
+  ]);
   routines.feedEvent(storm, { type: "routines-ready", rows });
+  expect(routines.change().routines.errors).toEqual([]);
   await routines.load();
-  expect(listCalls.length).toBe(beforePoll + 1);
+  expect(listCalls.length).toBe(callsBeforeErr);
 });
 
-test("machines count as routine-fed only on routines-ready, so older machines and failed routines feeds keep polling", async () => {
+test("feed-driven machines show routines-error and initial offline without polling list", async () => {
   const [storm, agent1] = targets as [Target, Target];
   const now = Date.now();
   const base = fixtureRoutinesBackend(now);
@@ -1083,26 +1086,28 @@ test("machines count as routine-fed only on routines-ready, so older machines an
     },
   };
   routines = new Routines(store, [storm, agent1], backend, () => true, true);
-  const fixtures = fixtureRoutines(now);
-  const firstFixture = fixtures[0] as RoutineView;
 
-  // Both connect via feed (facts: true), but only storm sends routines-ready;
-  // agent-1 is an older feed or one whose routines look failed.
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  // storm's feed fails routines before ready; agent-1 starts offline before ready.
+  routines.feedEvent(storm, { type: "snapshot" });
   routines.feedEvent(storm, {
-    type: "routines-ready",
-    rows: [[firstFixture.name, routineRowFromView(firstFixture, now)]],
+    type: "routines-error",
+    error: "EACCES: permission denied",
   });
-  routines.feedEvent(agent1, { type: "snapshot", facts: true });
+  routines.feedEvent(agent1, { type: "offline", reason: "ssh timed out" });
 
-  // load() skips storm and polls agent-1.
+  // Both errors show immediately with at > 0 and since: null, and zero list calls run.
+  const state = routines.change().routines;
+  expect(state.at).toBeGreaterThan(0);
+  expect(state.errors).toEqual([
+    { machine: "storm", error: "EACCES: permission denied", since: null },
+    { machine: "agent-1", error: "ssh timed out", since: null },
+  ]);
   await routines.load();
-  expect(listCalls).toEqual(["agent-1"]);
-  await routines.load();
-  expect(listCalls).toEqual(["agent-1", "agent-1"]);
-  // storm's routine is indicator-backed; agent-1's comes from polled list.
-  const all = routines.change().routines.routines;
-  expect(all.some((r) => r.machine === "storm" && r.indicator)).toBe(true);
+  const res = await routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  expect(res.status).toBe(200);
+  expect(listCalls).toEqual([]);
 });
 
 test("fed full list coalesces overlapping changes, keeps last full list during flight and on error, and retries on renewal", async () => {
@@ -1150,7 +1155,7 @@ test("fed full list coalesces overlapping changes, keeps last full list during f
     v.name,
     routineRowFromView(v, now),
   ]);
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "snapshot" });
   routines.feedEvent(storm, { type: "routines-ready", rows });
 
   // Initial list fails: rows stay visible, error is reported, renewal retries.
@@ -1393,17 +1398,14 @@ test("fed full list coalesces overlapping changes, keeps last full list during f
   await routines.watch(post("watch", { id: "p2", hold: false }));
   expect(routines.change().routines.errors).toEqual([]);
 
-  // A queued fetchFull waiter resolves cleanly if the fed entry goes away mid-list
-  // (e.g. a watch snapshot + poll replaces the FedMachine while a list is in flight).
+  // A queued fetchFull waiter resolves cleanly if a reconnect snapshot cancels it mid-list.
   await routines.watch(post("watch", { id: "p3", hold: true }));
   expect(listQueue.length).toBe(14);
   const queuedGet = routines.respond(
     new Request("http://127.0.0.1/api/routines"),
   );
-  // Watch snapshot clears ready and triggers load(storm), which replaces the fed entry.
-  routines.feedEvent(storm, { type: "snapshot", facts: false });
-  expect(listQueue.length).toBe(15);
-  listQueue[14]?.resolve({ routines: fixtures, removed: [] });
+  routines.feedEvent(storm, { type: "snapshot" });
+  expect(listQueue.length).toBe(14);
   listQueue[13]?.resolve({ routines: fixtures, removed: [] });
   const queuedRes = await queuedGet;
   expect(queuedRes.status).toBe(200);
@@ -1418,7 +1420,7 @@ test("skips unchanged broadcasts, refreshes fed states on connect, and sets sinc
 
   // L9.4: machine with only a .removed/ row reports since: null when offline.
   const remKey = removedFeedKey({ name: "gone", at: now - 1000 });
-  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "snapshot" });
   routines.feedEvent(storm, {
     type: "routines-ready",
     rows: [

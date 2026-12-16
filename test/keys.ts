@@ -3630,6 +3630,52 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await until(`!location.search.includes("sort=")`);
 });
 
+/** Opens the overview again in this tab, after `script` runs on a page without it. */
+const reopen = async (script = "") => {
+  const detour = new URL("/not-a-page", base).href;
+  await cdp("Page.navigate", { url: detour });
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js(`${script};0`);
+  await cdp("Page.navigate", { url: base });
+  await until(
+    `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+  );
+};
+
+test("C-u h remembers a hide across reloads, h expires and H hides indefinitely", async () => {
+  const row = `document.querySelector('${rowOf(pane.closable)}')`;
+  const hidden = async (span: string) => {
+    await until(
+      `document.getElementById("echo").textContent === "Hidden agent ${span}"`,
+    );
+    await until(`!${row}`);
+  };
+  await select(agentKey(pane.closable));
+  await press("C-u h");
+  expect(
+    await js<string>('document.getElementById("palette-input").value'),
+  ).toBe("24h");
+  await type("1s");
+  await press("RET");
+  await hidden("for 1s");
+  await until(`!!${row}`);
+
+  await reopen();
+  await js(`${row}.click()`);
+  await press("h");
+  await hidden("for 1s");
+  await until(`!!${row}`);
+
+  await reopen();
+  await js(`${row}.click()`);
+  await press("H");
+  await hidden("indefinitely");
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!${row}`);
+}, 15000);
+
 test("S d sets an agent's status, S s on a workspace header silences its agents, t h shows them, and Unsilence all brings them back", async () => {
   await select(agentKey(pane.closable));
   await press("S d");
@@ -4285,17 +4331,6 @@ test("config.yaml's overview.show-cache starts the prompt cache's pill on idle a
     );
     await press("C-g");
     return mark;
-  };
-  /** Opens the overview again in this tab, after `script` runs on a page without it. */
-  const reopen = async (script = "") => {
-    const detour = new URL("/not-a-page", base).href;
-    await cdp("Page.navigate", { url: detour });
-    await until(`location.href === ${JSON.stringify(detour)}`);
-    await js(`${script};0`);
-    await cdp("Page.navigate", { url: base });
-    await until(
-      `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
-    );
   };
   const saved = `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}")`;
 

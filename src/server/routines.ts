@@ -1,16 +1,14 @@
 // The routines of the machines, for the Routines pages (ROUTINES.org, "The
 // pages"): GET /api/routines and the routes of the pages' actions.
 //
-// For a machine whose feed sends the `routines` table (DATA-FEED.org,
-// "Routines"), the server keeps the machine's slim indicator rows from its
-// feed copy and builds the pages' "routines" change from them without a
-// minute poll. While a Routines page holds a detail lease (POST
-// /api/routines/watch), the server keeps full RoutineViews from coalesced
-// `list --if-changed` calls (on lease start and on row changes, at most one
-// in flight plus one queued), dropping back to rows when the lease ends. For
-// an older machine whose feed lacks the table, it keeps reading `ama routine
-// list` each minute while a frame page is open. The backend is the one seam
-// to the machine: machineRoutines runs `ama routine` there, and tests pass
+// Each machine's feed sends its `routines` table (DATA-FEED.org, "Routines"):
+// the server keeps the machine's slim indicator rows from its feed copy and
+// builds the pages' "routines" change from them without polling. While a
+// Routines page holds a detail lease (POST /api/routines/watch), the server
+// keeps full RoutineViews from coalesced `list --if-changed` calls (on lease
+// start and on row changes, at most one in flight plus one queued), dropping
+// back to rows when the lease ends. The backend is the one seam to the
+// machine: machineRoutines runs `ama routine` there, and tests pass
 // fixtureRoutinesBackend (fixtures/routines.ts).
 
 import { errorMessage } from "../shared/errors.ts";
@@ -75,9 +73,10 @@ type RoutineList = { routines: RoutineView[]; removed: RemovedRoutine[] };
 
 /** Events forwarded from a machine's feed (records.ts) to Routines. */
 export type RoutineFeedEvent =
-  | { type: "snapshot"; facts: boolean }
+  | { type: "snapshot" }
   | { type: "routines-ready"; rows: [string, RoutineFeedRow][] }
   | { type: "routine"; key: string; row: RoutineFeedRow | null }
+  | { type: "routines-error"; error: string }
   | { type: "offline"; reason: string };
 
 export interface RoutinesBackend {
@@ -273,9 +272,6 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   },
 };
 
-/** What a machine whose ama predates `ama routine list --if-changed` says to it. */
-const OLDER_LIST = "Unknown option '--if-changed'";
-
 /** What a machine whose ama predates `ama routine stats` says to it: it then has no rows. */
 const OLDER_STATS = "no command routine stats";
 
@@ -317,19 +313,13 @@ export function machineRoutines(
   return {
     async list(target) {
       const last = lists.get(target.id);
-      const args = ["list", "--json", "--removed"];
-      let out: string;
-      try {
-        out = await routine(target, [
-          ...args,
-          "--if-changed",
-          last?.hash ?? "none",
-        ]);
-      } catch (err) {
-        // A machine whose ama predates the flag lists them all each time.
-        if (!errorMessage(err).includes(OLDER_LIST)) throw err;
-        out = await routine(target, args);
-      }
+      const out = await routine(target, [
+        "list",
+        "--json",
+        "--removed",
+        "--if-changed",
+        last?.hash ?? "none",
+      ]);
       const routines: RoutineView[] = [];
       const removed: RemovedRoutine[] = [];
       let hash: string | null = null;
@@ -632,7 +622,7 @@ const MOVE_IN_MS = 300_000;
 const isTime = (v: unknown): v is number =>
   Number.isSafeInteger(v) && (v as number) >= 0;
 
-/** How often the server polls non-fed machines and checks time-based state boundaries. */
+/** How often the server checks expired detail leases and time-based state boundaries. */
 const READ_MS = 60_000;
 
 /** How long a Routines page's detail lease holds before renewal (ms). */
@@ -868,13 +858,13 @@ export class Routines {
     at: 0,
   };
   private readonly timer: ReturnType<typeof setInterval>;
-  /** The number of the last polled read that started. */
+  /** The number of the last direct-backend read that started (stand-ins without a feed). */
   private started = 0;
-  /** Each polled machine's last applied read number and answer time. */
+  /** Each stand-in target's last applied read number and answer time. */
   private readonly reads = new Map<string, { n: number; at: number | null }>();
-  /** Latest polled list per non-fed machine, by target.id. */
+  /** Latest list per target when driven by a stand-in backend (not a feed). */
   private readonly polled = new Map<string, PolledMachine>();
-  /** Machines whose feed has delivered the `routines` table, by target.id. */
+  /** State of each feed-driven machine, by target.id. */
   private readonly fed = new Map<string, FedMachine>();
   /** Active detail leases from open Routines pages: leaseId -> expiry ms. */
   private readonly leases = new Map<string, number>();
@@ -893,16 +883,18 @@ export class Routines {
   private readonly statsReads = new Map<string, Promise<string>>();
 
   /**
-   * `watched` says whether a frame page is open, which the minute's read needs.
-   * When `waitForFeed` is true (live server with followMachine), the constructor
-   * skips an immediate `list` so fed machines deliver `routines-ready` first.
+   * `watched` says whether a frame page is open, so time-based state boundaries
+   * refresh on fed machines. When `fromFeed` is true (live server with
+   * followMachine), routines come only from each machine's feed and leased or
+   * explicit `list --if-changed` calls; stand-in backends in tests pass false
+   * and read once via `load()`.
    */
   constructor(
     private readonly store: Store,
     private readonly targets: readonly Target[],
     private readonly backend: RoutinesBackend,
     watched: () => boolean = () => true,
-    waitForFeed = false,
+    private readonly fromFeed = false,
   ) {
     this.timer = setInterval(() => {
       if (
@@ -912,10 +904,9 @@ export class Routines {
         this.dropFull();
       }
       if (!watched()) return;
-      void this.load();
       this.refreshFedStates();
     }, READ_MS);
-    if (!waitForFeed) void this.load();
+    if (!this.fromFeed) void this.load();
   }
 
   stop(): void {
@@ -980,16 +971,12 @@ export class Routines {
     const now = Date.now();
     switch (event.type) {
       case "snapshot": {
-        // A new connection is not routine-fed until it sends `routines-ready`.
-        // Keep any previous fed rows until `routines-ready` or a poll replaces them.
+        // A new connection is not routine-ready until it sends `routines-ready`.
+        // Keep any previous rows until `routines-ready` replaces them.
         const m = this.fed.get(target.id);
         if (m) {
           this.cancelFedList(m);
           m.ready = false;
-        }
-        // A watch connection (facts: false) can never send `routines-ready`.
-        if (!event.facts && !this.polled.has(target.id)) {
-          void this.load(target);
         }
         return;
       }
@@ -1002,7 +989,6 @@ export class Routines {
         m.fullRemoved = [];
         m.error = null;
         m.at = now;
-        this.polled.delete(target.id);
         this.rebuild(now);
         if (this.hasLease(now)) void this.fetchFull(target);
         return;
@@ -1017,18 +1003,26 @@ export class Routines {
         if (this.hasLease(now)) void this.fetchFull(target);
         return;
       }
+      case "routines-error": {
+        const m = this.fedOf(target.id);
+        this.cancelFedList(m);
+        m.ready = false;
+        m.error = {
+          error: event.error,
+          since: this.hasActiveRows(m) || (m.full?.size ?? 0) > 0 ? m.at : null,
+        };
+        this.rebuild(now);
+        return;
+      }
       case "offline": {
-        const m = this.fed.get(target.id);
-        if (m) {
-          this.cancelFedList(m);
-          m.ready = false;
-          m.error = {
-            error: event.reason,
-            since:
-              this.hasActiveRows(m) || (m.full?.size ?? 0) > 0 ? m.at : null,
-          };
-          this.rebuild(now);
-        }
+        const m = this.fedOf(target.id);
+        this.cancelFedList(m);
+        m.ready = false;
+        m.error = {
+          error: event.reason,
+          since: this.hasActiveRows(m) || (m.full?.size ?? 0) > 0 ? m.at : null,
+        };
+        this.rebuild(now);
         return;
       }
     }
@@ -1223,7 +1217,7 @@ export class Routines {
       const { label } = target;
       const m = this.fed.get(target.id);
       if (m) {
-        if (m.at) anyAt = true;
+        if (m.at || m.error) anyAt = true;
         const active: RoutineView[] = [];
         const rem: RemovedRoutine[] = [];
         if (leased && m.full) {
@@ -1291,14 +1285,12 @@ export class Routines {
   }
 
   /**
-   * Reads every non-fed machine's routines, or only `only`'s after an action
-   * there, so an offline machine does not hold up the action's answer. Fed
-   * machines are skipped.
+   * Reads a stand-in backend (no feed): every target, or only `only` after an
+   * action there. No-op for feed-driven servers.
    */
   async load(only?: Target): Promise<RoutinesJson> {
-    const list = (only ? [only] : this.targets).filter(
-      (t) => !this.isFed(t.id),
-    );
+    if (this.fromFeed) return this.json;
+    const list = only ? [only] : this.targets;
     if (list.length === 0) return this.json;
     const n = ++this.started;
     const read = await Promise.all(
@@ -1329,20 +1321,7 @@ export class Routines {
     const now = Date.now();
     let anyFresh = false;
     for (const r of read) {
-      if (this.isFed(r.id)) continue;
       if ((this.reads.get(r.label)?.n ?? 0) > n) continue;
-      const fed = this.fed.get(r.id);
-      if (!r.views && fed) {
-        // Keep last fed rows while offline until a poll succeeds or routines-ready returns.
-        fed.error = {
-          error: r.error,
-          since: this.hasActiveRows(fed) ? fed.at : null,
-        };
-        anyFresh = true;
-        continue;
-      }
-      if (fed) this.cancelFedList(fed);
-      this.fed.delete(r.id);
       const at = r.at ?? this.reads.get(r.label)?.at ?? null;
       this.reads.set(r.label, { n, at });
       const prev = this.polled.get(r.id);
@@ -1357,7 +1336,7 @@ export class Routines {
     return anyFresh ? this.rebuild(now) : this.json;
   }
 
-  /** Refreshes one machine via coalesced `list` (fed) or `load(target)` (polled). */
+  /** Refreshes one machine via coalesced `list` (fed) or `load(target)` (stand-in). */
   private async refreshTarget(target: Target): Promise<RoutinesJson> {
     if (this.isFed(target.id)) {
       const fresh = await this.fetchFull(target, true);
@@ -1376,7 +1355,7 @@ export class Routines {
       }
       return this.json;
     }
-    return this.load(target);
+    return this.fromFeed ? this.json : this.load(target);
   }
 
   /**
@@ -1424,18 +1403,16 @@ export class Routines {
     return Response.json(json);
   }
 
-  /** GET /api/routines: reads anew on explicit request, triggering the coalesced list on fed machines. */
+  /** GET /api/routines: reads anew on explicit request, triggering the coalesced list on ready fed machines. */
   async respond(req: Request): Promise<Response> {
     if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    if (!this.fromFeed) return Response.json(await this.load());
     const fedTargets = this.targets.filter((t) => this.isFed(t.id));
-    const [, refreshed] = await Promise.all([
-      this.load(),
-      Promise.all(
-        fedTargets.map(
-          async (t) => [t.label, await this.fetchFull(t, true)] as const,
-        ),
+    const refreshed = await Promise.all(
+      fedTargets.map(
+        async (t) => [t.label, await this.fetchFull(t, true)] as const,
       ),
-    ]);
+    );
     if (!this.hasLease()) {
       const byMachine = new Map(
         refreshed.filter(

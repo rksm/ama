@@ -6,21 +6,30 @@
 // The page imports these types, so this file is the contract between the
 // server and the page.
 
-import type { AgentSummary } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { RunnerConversation } from "../conversation/history.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
-import { PROTO, type RequestView } from "../runner/record.ts";
+import { PROTO, type RequestView, type Workspace } from "../runner/record.ts";
 import type { HealthIssue } from "../shared/status.ts";
+import type {
+  AgentMeta,
+  ManualStatus,
+  Silence,
+  StoredLine,
+  StoredSummary,
+} from "../view/meta.ts";
 import type { OrgChangeJson } from "../view/org.ts";
-import { changePins, type Pin, type PinChange } from "../view/pins.ts";
+import type { Pin } from "../view/pins.ts";
 import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
 import { isKeeperId } from "../view/routines.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
+
+export type { ManualStatus, Silence, StoredLine, StoredSummary };
+
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
@@ -38,31 +47,6 @@ import type { Snippets } from "./snippets.ts";
 const OWN_LABELS = ["ama", "worker", "scratch"];
 
 export type TargetStatus = "connecting" | "online" | "offline";
-
-/** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
-export interface StoredSummary {
-  summary: AgentSummary;
-  /** When the summary ran, in ms since the epoch. */
-  ranAt: number;
-  /** The agent's last activity when the summary ran. */
-  lastActivity: number | null;
-  /**
-   * The conversation that the summary was made from. A summary of another
-   * conversation than the agent's counts as none. Summaries from before the
-   * runners have none.
-   */
-  conversation?: string | null;
-  stateChangeSeq: number;
-  effort: string;
-  runMs: number;
-}
-
-export interface StoredLine {
-  line: string;
-  ranAt: number;
-  effort: string;
-  runMs: number;
-}
 
 /** A refresh of one agent or one workspace line: waiting for a slot, or running. */
 export type Progress = "queued" | "running";
@@ -85,34 +69,8 @@ export interface PendingSwitch {
   error: string | null;
 }
 
-/** A status that Robert sets by hand. The agent's next summary replaces it. */
-export type ManualStatus = AgentSummary["status"];
-
-/**
- * Robert silenced the agent at `at`, when the agent's status count was
- * `stateChangeSeq`. It holds until the agent does something: see
- * silenceHolds.
- */
-export interface Silence {
-  at: number;
-  stateChangeSeq: number;
-}
-
 /** The saved part of the store: the summaries file. */
 export interface Saved {
-  summaries: Record<string, StoredSummary>;
-  lines: Record<string, StoredLine>;
-  /** By summary key. */
-  manualStatuses: Record<string, ManualStatus>;
-  /** By summary key. */
-  silences: Record<string, Silence>;
-  /** The labels set by hand: an agent's by summary key, a workspace's by line key. */
-  labels: Record<string, string[]>;
-  /** By summary key: the labels of the AI that Robert took off the agent, so its next summary does not give them again. */
-  removedLabels: Record<string, string[]>;
-  /** By summary key: the agent's pins (src/view/pins.ts). Files from before pins have none. */
-  pins: Record<string, Pin[]>;
-  /** The "auto" switch as Robert left it. Files from before it have none, and config.yaml's on-at-start applies. */
   autoSummaries?: boolean;
   /** Dynamic override of config.yaml's stale-days, if set. */
   staleDaysOverride?: number;
@@ -160,7 +118,7 @@ export interface AgentView {
   lastActivity: number | null;
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
-  /** Robert silenced the agent, and it did nothing since. */
+  /** The agent’s silence still holds. */
   silenced: boolean;
   /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
   labels: string[];
@@ -233,16 +191,18 @@ export function isOutdated(
 }
 
 /**
- * BRIEF.org: a silence holds until the agent does something after it: a
+ * Without a deadline or "forever", a silence holds until the agent does something after it: a
  * newer last activity or, as for isOutdated, a higher status count. The
  * count only grows, so a lower one is an older state, such as the record
- * before a resume that carried the silence (carrySilence).
+ * before a resume that carried the silence.
  */
 function silenceHolds(
   silence: Silence,
   lastActivity: number | null,
   agent: RecordView,
 ): boolean {
+  if (silence.until !== undefined)
+    return silence.until === "forever" || silence.until > Date.now();
   return (
     agent.seq <= silence.stateChangeSeq &&
     (lastActivity === null || lastActivity <= silence.at)
@@ -329,8 +289,6 @@ interface TargetEntry {
   polled: RecordView[];
   /** The workspaces of the last snapshot. */
   workspaces: SnapshotWorkspace[];
-  /** By agent ID: the labels of a start, until the machine lists the agent. */
-  startLabels: Map<string, { labels: string[]; until: number }>;
 }
 
 export class Store {
@@ -350,16 +308,16 @@ export class Store {
     quota: null,
     error: null,
   };
-  private readonly summaries: Map<string, StoredSummary>;
-  private readonly lines: Map<string, StoredLine>;
-  private readonly manualStatuses: Map<string, ManualStatus>;
-  private readonly silences: Map<string, Silence>;
+  private readonly summaries = new Map<string, StoredSummary>();
+  private readonly lines = new Map<string, StoredLine>();
+  private readonly manualStatuses = new Map<string, ManualStatus>();
+  private readonly silences = new Map<string, Silence>();
   /** By summary key or line key. No entry is empty. */
-  private readonly storedLabels: Map<string, string[]>;
+  private readonly storedLabels = new Map<string, string[]>();
   /** By summary key. No entry is empty. */
-  private readonly removedLabels: Map<string, string[]>;
+  private readonly removedLabels = new Map<string, string[]>();
   /** By summary key. No entry is empty. */
-  private readonly pins: Map<string, Pin[]>;
+  private readonly pins = new Map<string, Pin[]>();
   /** By summary key. The activity tracker reads them. */
   private readonly models = new Map<string, ModelSetting>();
   /** By summary key. The activity tracker reads them. */
@@ -385,25 +343,10 @@ export class Store {
 
   constructor(
     targets: { id: string; label: string }[],
-    saved: Saved = {
-      summaries: {},
-      lines: {},
-      manualStatuses: {},
-      silences: {},
-      labels: {},
-      removedLabels: {},
-      pins: {},
-    },
+    saved: Saved = {},
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
   ) {
-    this.summaries = new Map(Object.entries(saved.summaries));
-    this.lines = new Map(Object.entries(saved.lines));
-    this.manualStatuses = new Map(Object.entries(saved.manualStatuses));
-    this.silences = new Map(Object.entries(saved.silences));
-    this.storedLabels = new Map(Object.entries(saved.labels));
-    this.removedLabels = new Map(Object.entries(saved.removedLabels));
-    this.pins = new Map(Object.entries(saved.pins));
     this.clippyMark = saved.clippy ?? null;
     for (const { id, label } of targets) this.addEntry(id, label);
     // A close, a forget, and a resume change which closed agents are kin.
@@ -426,7 +369,6 @@ export class Store {
       agents: new Map(),
       polled: [],
       workspaces: [],
-      startLabels: new Map(),
     });
   }
 
@@ -535,15 +477,141 @@ export class Store {
       ...(this.settings.staleDaysOverride !== null && {
         staleDaysOverride: this.settings.staleDaysOverride,
       }),
-      summaries: Object.fromEntries(this.summaries),
-      lines: Object.fromEntries(this.lines),
-      manualStatuses: Object.fromEntries(this.manualStatuses),
-      silences: Object.fromEntries(this.silences),
-      labels: Object.fromEntries(this.storedLabels),
-      removedLabels: Object.fromEntries(this.removedLabels),
-      pins: Object.fromEntries(this.pins),
       clippy: this.clippyMark,
     };
+  }
+
+  private syncAgentMeta(key: string, m: AgentMeta): boolean {
+    let changed = false;
+    changed = syncMapEntry(this.storedLabels, key, m.labels) || changed;
+    changed = syncMapEntry(this.removedLabels, key, m.removedLabels) || changed;
+    changed = syncMapEntry(this.summaries, key, m.summary) || changed;
+    changed = syncMapEntry(this.manualStatuses, key, m.manualStatus) || changed;
+    changed = syncMapEntry(this.silences, key, m.silence) || changed;
+    changed = syncMapEntry(this.pins, key, m.pins) || changed;
+    return changed;
+  }
+
+  /**
+   * Applies machine-side metadata for one agent (open or closed) into the
+   * store and rebuilds its view if anything changed.
+   */
+  applyAgentMeta(
+    targetId: string,
+    agentId: string,
+    meta: AgentMeta | null,
+  ): void {
+    const key = `${targetId} ${agentId}`;
+    const m = meta ?? {};
+    const changed = this.syncAgentMeta(key, m);
+    if (changed) this.rebuild(key);
+    const closedEntry = this.closed?.find(targetId, agentId);
+    if (closedEntry) {
+      const summary =
+        m.summary &&
+        (m.summary.conversation === undefined ||
+          m.summary.conversation ===
+            (closedEntry.record.conversation?.value ?? null))
+          ? m.summary
+          : null;
+      this.closed?.updateMeta(targetId, agentId, m, {
+        labels: this.closedLabels(
+          targetId,
+          closedEntry.record,
+          closedEntry.workspaceLabel,
+          m,
+        ),
+        summary,
+        manualStatus: m.manualStatus ?? null,
+        outdated: isOutdated(
+          summary,
+          closedEntry.lastActivity,
+          closedEntry.record.seq,
+        ),
+      });
+    }
+  }
+
+  /** Applies machine-side metadata (`labels` and `line`) from one workspace row. */
+  applyWorkspaceMeta(targetId: string, workspace: Workspace): void {
+    const key = lineKey(targetId, workspace.id);
+    const labelsChanged = syncMapEntry(
+      this.storedLabels,
+      key,
+      workspace.labels,
+    );
+    const lineChanged = syncMapEntry(this.lines, key, workspace.line);
+    if (labelsChanged || lineChanged) this.rebuild(key);
+    if (labelsChanged) this.refreshClosedLabels(targetId);
+  }
+
+  /**
+   * Applies a snapshot's machine-side metadata for all open agents and
+   * workspaces of this machine.
+   */
+  applyMachineSnapshotMeta(
+    targetId: string,
+    openAgentIds: readonly string[],
+    metas: Record<string, AgentMeta>,
+    workspaces: readonly Workspace[],
+  ): void {
+    const wsIds = new Set(workspaces.map((w) => w.id));
+    for (const w of workspaces) {
+      const key = lineKey(targetId, w.id);
+      syncMapEntry(this.storedLabels, key, w.labels);
+      syncMapEntry(this.lines, key, w.line);
+    }
+    const prefix = lineKey(targetId, "");
+    for (const map of [this.storedLabels, this.lines]) {
+      for (const key of [...map.keys()]) {
+        if (!key.startsWith(prefix)) continue;
+        const id = key.slice(prefix.length);
+        if (!wsIds.has(id)) map.delete(key);
+      }
+    }
+    for (const id of openAgentIds) {
+      this.syncAgentMeta(`${targetId} ${id}`, metas[id] ?? {});
+    }
+    this.refreshClosedLabels(targetId);
+  }
+
+  /** Recomputes dynamic labels on closed entries of `targetId` that carry machine meta. */
+  refreshClosedLabels(targetId: string): void {
+    this.closed?.refreshLabels(targetId, (e) =>
+      this.closedLabels(targetId, e.record, e.workspaceLabel, e.meta ?? {}),
+    );
+  }
+
+  /**
+   * Computes effective labels for a closed agent dynamically from its
+   * `meta.json`, current workspace labels, and `config.yaml` / built-in rules.
+   */
+  closedLabels(
+    targetId: string,
+    record: RecordView,
+    workspaceLabel: string | null,
+    meta: AgentMeta,
+  ): string[] {
+    const summary =
+      meta.summary &&
+      (meta.summary.conversation === undefined ||
+        meta.summary.conversation === (record.conversation?.value ?? null))
+        ? meta.summary
+        : null;
+    const removed = meta.removedLabels ?? [];
+    const aiLabels = (summary?.summary.labels ?? []).filter(
+      (l) => !removed.includes(l),
+    );
+    const wsLabels =
+      this.storedLabels.get(lineKey(targetId, record.workspaceId)) ?? [];
+    const rules = this.ruleLabelsFor(
+      targetId,
+      record,
+      workspaceLabel ?? undefined,
+    );
+    return [
+      ...new Set([...(meta.labels ?? []), ...wsLabels, ...rules, ...aiLabels]),
+    ].sort();
   }
 
   /**
@@ -595,13 +663,6 @@ export class Store {
     this.rebuild(key);
   }
 
-  /** Sets a status by hand. It also ends a silence. */
-  setManualStatus(key: string, status: ManualStatus): void {
-    this.manualStatuses.set(key, status);
-    this.silences.delete(key);
-    this.rebuild(key);
-  }
-
   /**
    * Offers Restart on the row of the runner's agent, for its runner of now,
    * or takes the offer back with null. A runner of another process, as
@@ -635,116 +696,20 @@ export class Store {
     return why ? `A code change needs a Restart: ${why}.` : null;
   }
 
-  /**
-   * The agent's silence, which a resume carries over for an old runner
-   * (resume.ts): its new status count would end it.
-   */
-  silenceOf(key: string): Silence | undefined {
-    return this.silences.get(key);
-  }
-
-  /** Puts back a silence that a resume carried, at the resumed agent's status count. */
-  carrySilence(key: string, silence: Silence, stateChangeSeq: number): void {
-    this.silences.set(key, { ...silence, stateChangeSeq });
-    this.rebuild(key);
-  }
-
-  /**
-   * Keeps a summary that was up to date before a resume up to date after
-   * it: an old runner counts its resume as status changes, which would make
-   * the summary outdated, and the "auto" switch would ask Codex for a new one.
-   */
-  carrySummary(key: string, stateChangeSeq: number): void {
-    const summary = this.summaries.get(key);
-    if (!summary) return;
-    this.summaries.set(key, { ...summary, stateChangeSeq });
-    this.rebuild(key);
-  }
-
-  /** Silences the agent until it does something. A summary keeps the silence. */
-  silence(key: string, agent: AgentView, now = Date.now()): void {
-    this.silences.set(key, {
-      // A transcript time from a machine whose clock runs ahead can be later
-      // than now. The silence covers all activity the store knows of.
-      at: Math.max(now, agent.lastActivity ?? now),
-      stateChangeSeq: agent.record.seq,
-    });
-    this.rebuild(key);
-  }
-
-  /**
-   * Ends every silence, also those of agents that are gone, and sets no
-   * status. Returns how many listed agents it unsilenced.
-   */
-  unsilenceAll(): number {
-    let unsilenced = 0;
-    for (const target of this.targets.values()) {
-      for (const view of target.agents.values()) {
-        if (view.silenced) unsilenced++;
+  /** Wake idle agents too, even if no record or transcript changes. */
+  expireSilences(now = Date.now()): void {
+    for (const [key, { until }] of this.silences) {
+      if (typeof until === "number" && until <= now) {
+        this.silences.delete(key);
+        this.rebuild(key);
       }
     }
-    const keys = [...this.silences.keys()];
-    this.silences.clear();
-    for (const key of keys) this.rebuild(key);
-    return unsilenced;
   }
 
-  /** The pins of the agent with the summary key `key`, also after it closed. */
-  pinsOf(key: string): Pin[] {
-    return this.pins.get(key) ?? [];
-  }
-
-  /** Changes the pins of the agent with the summary key `key`, and returns them. */
-  changePins(key: string, change: PinChange): Pin[] {
-    const pins = changePins(this.pinsOf(key), change);
-    setOrDelete(this.pins, key, pins);
-    this.rebuild(key);
-    return pins;
-  }
-
-  /**
-   * Adds labels to the agent or workspace that `key` names, a summary key or
-   * a line key, and removes others. Returns its labels.
-   */
-  changeLabels(
-    key: string,
-    add: readonly string[],
-    remove: readonly string[],
-  ): string[] {
-    const old = this.storedLabels.get(key) ?? [];
-    const labels = [...new Set([...old, ...add])]
-      .filter((l) => !remove.includes(l))
-      .sort();
-    setOrDelete(this.storedLabels, key, labels);
-    // A label that is taken off an agent stays off, also for the AI, until
-    // it is added again. A workspace's key remembers nothing: the route
-    // takes the label off each of its agents.
-    const ofWorkspace = [...this.targets.keys()].some((id) =>
-      key.startsWith(lineKey(id, "")),
-    );
-    if (!ofWorkspace) {
-      const removed = [
-        ...(this.removedLabels.get(key) ?? []),
-        ...remove,
-      ].filter((l) => !add.includes(l));
-      setOrDelete(this.removedLabels, key, [...new Set(removed)].sort());
-    }
-    this.rebuild(key);
-    return labels;
-  }
-
-  /**
-   * Gives the agent that a start names these labels, once its machine lists
-   * it. A start that fails starts none, so the wait ends after a minute.
-   */
-  labelStarted(
-    targetId: string,
-    id: string,
-    labels: string[],
-    now = Date.now(),
-  ): void {
-    const until = now + 60_000;
-    this.entry(targetId).startLabels.set(id, { labels, until });
+  /** Clears a silence on one agent (after machine-side unsilence-all). */
+  clearSilence(targetId: string, agentId: string): void {
+    const key = `${targetId} ${agentId}`;
+    if (this.silences.delete(key)) this.rebuild(key);
   }
 
   /**
@@ -771,11 +736,19 @@ export class Store {
   }
 
   /**
-   * Gives the label `from` the name `to` wherever it is stored, also on
-   * agents and workspaces that are gone, or with `to` null takes it off.
-   * Returns how many agents and workspaces had it.
+   * Gives the label `from` the name `to` wherever it is stored (excluding
+   * targets in `skipTargets`), also on agents and workspaces that are gone, or
+   * with `to` null takes it off. Returns how many agents and workspaces had it.
    */
-  renameLabel(from: string, to: string | null): number {
+  renameLabel(
+    from: string,
+    to: string | null,
+    skipTargets?: ReadonlySet<string>,
+  ): number {
+    const skipped = (key: string) => {
+      const targetId = targetOfKey(key);
+      return targetId !== null && (skipTargets?.has(targetId) ?? false);
+    };
     const swap = (labels: string[]) =>
       [
         ...new Set(labels.flatMap((l) => (l !== from ? [l] : to ? [to] : []))),
@@ -785,7 +758,7 @@ export class Store {
     const unremoved: string[] = [];
     for (const map of [this.storedLabels, this.removedLabels]) {
       for (const [key, labels] of [...map]) {
-        if (!labels.includes(from)) continue;
+        if (skipped(key) || !labels.includes(from)) continue;
         setOrDelete(map, key, swap(labels));
         if (map === this.storedLabels) changed.add(key);
         else unremoved.push(key);
@@ -793,6 +766,7 @@ export class Store {
     }
     // The labels of the AI, in the stored summaries.
     for (const [key, stored] of this.summaries) {
+      if (skipped(key)) continue;
       const labels = stored.summary.labels ?? [];
       if (!labels.includes(from)) continue;
       const summary = { ...stored.summary, labels: swap(labels) };
@@ -827,8 +801,9 @@ export class Store {
     this.rebuild(key);
   }
 
-  setError(key: string, error: string): void {
-    this.errors.set(key, error);
+  setError(key: string, error: string | null): void {
+    if (error !== null) this.errors.set(key, error);
+    else this.errors.delete(key);
     this.rebuild(key);
   }
 
@@ -873,6 +848,7 @@ export class Store {
     if (!rulesChanged) return;
     for (const [id, target] of this.targets) {
       this.replaceAgents(id, target.polled);
+      this.refreshClosedLabels(id);
     }
   }
 
@@ -954,27 +930,25 @@ export class Store {
     this.updateInfo(id, { live });
   }
 
-  applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {
+  applySnapshot(id: string, snapshot: Snapshot): void {
     const target = this.entry(id);
     target.workspaces = snapshot.workspaces;
     this.updateInfo(id, { workspaces: this.workspaceViews(id) });
-    this.applyAgents(id, snapshot.agents, now);
+    this.applyAgents(id, snapshot.agents);
   }
 
   /** Applies the machine's open agents, hidden sub-agents included. */
-  applyAgents(id: string, agents: RecordView[], now = Date.now()): void {
+  applyAgents(id: string, agents: RecordView[]): void {
     // A resumed agent leaves the closed list.
     this.closed?.reopened(id, agents);
     for (const agent of agents) this.learnWindow(agent);
-    this.applyStartLabels(id, agents, now);
     this.replaceAgents(id, agents);
   }
 
   /**
    * Records a runner's agent that closed, from its final record, with what
-   * the store knows about it: its view while the store shows it, or else
-   * its saved state, as for a close that the dashboard did not see. Then
-   * its last activity is unknown. Sub-agents are saved in closed.json too so
+   * the machine reports and the last activity seen while open.
+   * Sub-agents are saved in closed.json too so
    * agent links and stats reach them, while ClosedList.query hides them from
    * the Recently closed page.
    */
@@ -983,26 +957,35 @@ export class Store {
     record: RecordView,
     workspaceLabel: string,
     tag?: string,
+    meta: AgentMeta = {},
   ): void {
     this.learnWindow(record, true);
     const runner = record.runner;
     if (!runner.closed) return;
     const target = this.entry(targetId);
-    const view =
-      target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
+    this.syncAgentMeta(summaryKey(targetId, record), meta);
+    const previous = target.agents.get(record.id);
+    const view = this.agentView(
+      targetId,
+      record,
+      0,
+      previous?.lastActivity ?? null,
+    );
+    const labels = this.closedLabels(targetId, record, workspaceLabel, meta);
     this.closed?.add({
       closedAt: runner.closed.at,
       target: targetId,
       machine: target.info.label,
       record,
       workspaceLabel,
-      labels: this.agentLabels(targetId, view),
+      labels,
       summary: view.summary,
       manualStatus: view.manualStatus,
       lastActivity: view.lastActivity,
       outdated: view.outdated,
       model: view.model,
       ...(tag !== undefined && { tag }),
+      meta,
     });
   }
 
@@ -1113,8 +1096,8 @@ export class Store {
         continue;
       }
       // Another conversation of the agent starts without a last activity.
-      // A status change alone sets none: the activity tracker reads the
-      // transcript after it (activity.ts).
+      // A status change alone sets none: the machine's feed reads the
+      // transcript after it (src/runner/facts.ts).
       const same =
         old !== undefined && sameConversation(id, old.record, record);
       const lastActivity = same ? old.lastActivity : null;
@@ -1170,32 +1153,6 @@ export class Store {
     this.updateInfo(id, { closedKin: views.length ? views : undefined });
   }
 
-  /**
-   * Gives a started agent the labels of its start once the machine lists it
-   * (labelStarted).
-   * lessismore: the labels reach summaries.json only with the next save, and
-   * labels that still wait end with the server. Revisit when such labels go
-   * missing or come back after a server restart.
-   */
-  private applyStartLabels(
-    targetId: string,
-    agents: RecordView[],
-    now: number,
-  ): void {
-    const { startLabels } = this.entry(targetId);
-    for (const [id, { labels, until }] of [...startLabels]) {
-      const agent = agents.find((a) => a.id === id);
-      if (agent || now > until) startLabels.delete(id);
-      if (!agent) continue;
-      const key = summaryKey(targetId, agent);
-      const merged = new Set([
-        ...(this.storedLabels.get(key) ?? []),
-        ...labels,
-      ]);
-      this.storedLabels.set(key, [...merged].sort());
-    }
-  }
-
   private agentView(
     targetId: string,
     record: RecordView,
@@ -1233,7 +1190,7 @@ export class Store {
       aiLabels: (summary?.summary.labels ?? []).filter(
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
-      pins: this.pinsOf(key),
+      pins: this.pins.get(key) ?? [],
       ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
@@ -1257,11 +1214,19 @@ export class Store {
     const workspace = this.entry(targetId).workspaces.find(
       (w) => w.id === record.workspaceId,
     );
+    return this.ruleLabelsFor(targetId, record, workspace?.label);
+  }
+
+  private ruleLabelsFor(
+    _targetId: string,
+    record: RecordView,
+    workspaceLabel: string | undefined,
+  ): string[] {
     const scratch = { label: "scratch", folder: this.config.scratchDir };
     const labels = ruleLabels(
       [...this.config.labels.rules, scratch],
       record.cwd,
-      workspace?.label,
+      workspaceLabel,
     );
     // A worker that a meta agent started has its profile, and is none.
     if (record.runner.parent !== null) labels.push("worker");
@@ -1371,6 +1336,29 @@ export class Store {
 function setOrDelete<T>(map: Map<string, T[]>, key: string, list: T[]): void {
   if (list.length) map.set(key, list);
   else map.delete(key);
+}
+
+/** Updates a map entry to `value` (deleting when undefined). Returns true when changed. */
+function syncMapEntry<T>(
+  map: Map<string, T>,
+  key: string,
+  value: T | undefined,
+): boolean {
+  const prev = map.get(key);
+  if (value === undefined) {
+    if (prev === undefined) return false;
+    map.delete(key);
+    return true;
+  }
+  if (Bun.deepEquals(prev, value)) return false;
+  map.set(key, value);
+  return true;
+}
+
+/** Extracts the target ID prefix from a summary key or line key. */
+function targetOfKey(key: string): string | null {
+  const space = key.indexOf(" ");
+  return space > 0 ? key.slice(0, space) : null;
 }
 
 /**

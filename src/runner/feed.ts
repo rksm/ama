@@ -27,6 +27,7 @@
 
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
+import type { AgentMeta } from "../view/meta.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import {
   canonical,
@@ -56,6 +57,7 @@ export const TABLES = [
   "unreadable",
   "facts",
   "routines",
+  "meta",
 ] as const;
 export type Table = (typeof TABLES)[number];
 
@@ -78,6 +80,7 @@ export interface Rows {
   unreadable: { reason: string };
   facts: FeedFacts;
   routines: RoutineFeedRow;
+  meta: AgentMeta;
 }
 
 export type FeedLine =
@@ -103,8 +106,9 @@ export type FeedLine =
       unset: string[];
     }
   | { type: "remove"; table: Table; key: string }
-  | { type: "closed"; record: AgentRecord }
+  | { type: "closed"; record: AgentRecord; meta: AgentMeta }
   | { type: "gone"; id: string }
+  | { type: "routines-error"; error: string }
   | { type: "metrics"; sample: MachineMetricSample };
 
 /** The dashboard's group digests of its copy of each table: the feed's first line of stdin. */
@@ -194,6 +198,7 @@ export async function feed(
     unreadable: new Map(),
     facts: new Map(),
     routines: new Map(),
+    meta: new Map(),
   };
   /** Sends the change of the row to `value`, or its removal for undefined. */
   function put<T extends Table>(
@@ -250,9 +255,9 @@ export async function feed(
   };
 
   // A failed agents look ends the feed, and its tracker stops with it, so no
-  // late read writes while ama exits. The routines table is secondary: its
-  // errors log to stderr and disable routines for this feed without ending
-  // the agents feed.
+  // late read writes while ama exits. The routines table is secondary: an
+  // initial failure logs to stderr, sends `routines-error`, and disables
+  // routines for this feed without ending the agents feed.
   try {
     const look = sessionLook(session, env);
     await look.first();
@@ -268,7 +273,11 @@ export async function feed(
       "unreadable",
       new Map(look.unreadable().map(({ id, reason }) => [id, { reason }])),
     );
-    print({ type: "ready", tables: ["agents", "workspaces", "unreadable"] });
+    sync("meta", look.openMeta());
+    print({
+      type: "ready",
+      tables: ["agents", "workspaces", "unreadable", "meta"],
+    });
     for (const record of look.open()) tracker.update(record);
     void tracker.firstReads().then(() => {
       if (ended) return;
@@ -292,6 +301,7 @@ export async function feed(
       rLook = null;
       routinesReady = false;
       logRoutinesError(err);
+      if (!ended) print({ type: "routines-error", error: errorMessage(err) });
     };
     if (have.routines !== undefined) {
       try {
@@ -338,27 +348,43 @@ export async function feed(
     while (!ended) {
       await Bun.sleep(lookMs(env));
       const changes = await look.next();
+      const closedSent = new Set<string>();
       for (const id of changes.agents) {
         const record = look.record(id);
         const reason = look.reason(id);
         if (record?.closed) {
           put("unreadable", id, undefined);
           sent.agents.delete(id);
-          print({ type: "closed", record });
+          sent.meta.delete(id);
+          print({ type: "closed", record, meta: look.meta(id) ?? {} });
+          closedSent.add(id);
           forget(id);
         } else if (record) {
           put("unreadable", id, undefined);
           put("agents", id, openRow(record));
+          put("meta", id, look.meta(id) ?? undefined);
           tracker.update(record);
         } else if (reason !== null) {
           put("agents", id, undefined);
+          put("meta", id, undefined);
           put("unreadable", id, { reason });
           forget(id);
+        }
+      }
+      for (const id of changes.meta) {
+        if (sent.agents.has(id)) put("meta", id, look.meta(id) ?? undefined);
+      }
+      for (const id of changes.closedMeta) {
+        if (closedSent.has(id)) continue;
+        const record = look.record(id);
+        if (record?.closed) {
+          print({ type: "closed", record, meta: look.meta(id) ?? {} });
         }
       }
       for (const id of changes.gone) {
         put("agents", id, undefined);
         put("unreadable", id, undefined);
+        put("meta", id, undefined);
         forget(id);
         print({ type: "gone", id });
       }

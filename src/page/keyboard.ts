@@ -277,6 +277,10 @@ export interface KeyPage<T extends Table> {
   texts?: () => CursorText[];
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
+  /** Runs on cancel (C-g / ESC) when on the list with no panel or field open. Returns whether marks were cleared. */
+  clearMarks?: () => boolean;
+  /** Runs on select-all (C-x h) outside text fields (e.g. marking all visible rows on the overview). */
+  selectAll?: () => void;
   /** The inner scroller for unbound scroll keys (SPC, S-SPC, etc.), when the page scrolls an inner pane instead of `root`. */
   scrollTarget?: () => HTMLElement | null;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
@@ -3658,10 +3662,15 @@ const editing: Record<
     at.field.setSelectionRange(start, end);
     markSelection(at.field);
   }),
-  "select-all": onCursor((at) => {
-    at.field.select();
-    markSelection(at.field);
-  }),
+  "select-all": () => {
+    const field = document.activeElement;
+    if (isCursorTextField(field)) {
+      field.select();
+      markSelection(field);
+      return;
+    }
+    if (!topModalDialog()) active()?.page.selectAll?.();
+  },
   "iy-go-to-char": () => startGoTo(false),
   "iy-go-up-to-char-backward": () => startGoTo(true),
   "isearch-forward": () => search(false),
@@ -4557,7 +4566,11 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
     // Also a check box or a button in a panel that stays, such as the
     // question form on the conversation page.
     const leaves = isTextField(focus) || page?.panel?.contains(focus);
-    if (focus instanceof HTMLElement && leaves) focus.blur();
+    if (focus instanceof HTMLElement && leaves) {
+      focus.blur();
+      return;
+    }
+    page?.clearMarks?.();
   },
   // Copies the focused text field's selection, or any selected text on the page
   // (such as an interactive prompt, a modal dialog, or a text display), to the

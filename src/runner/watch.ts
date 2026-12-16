@@ -25,7 +25,9 @@ import { type Stats, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../shared/errors.ts";
+import { type AgentMeta, isEmptyMeta } from "../view/meta.ts";
 import type { Wait } from "../view/waits.ts";
+import { META, metaStampPath, readAgentMeta } from "./meta.ts";
 import { type Env, sessionPaths } from "./paths.ts";
 import {
   type AgentRecord,
@@ -94,6 +96,10 @@ export interface Changes {
   agents: string[];
   /** The agents whose folder went. */
   gone: string[];
+  /** Open agents whose `meta.json` changed. */
+  meta: string[];
+  /** Closed agents whose `meta.json` changed. */
+  closedMeta: string[];
   workspaces: Workspace[];
   workspacesGone: string[];
 }
@@ -108,6 +114,9 @@ export function sessionLook(session: string, env: Env) {
   const agents = new Map<string, Seen>();
   /** The records that it cannot use, by ID, with the file that it read. */
   const unreadable = new Map<string, { file: string; reason: string }>();
+  /** Each agent's metadata from `agents/<id>/meta.json`, keyed by ID. */
+  const metas = new Map<string, { file: string; meta: AgentMeta }>();
+  let metaStamp = "";
   const workspaces = new Map<string, Workspace>();
 
   /** Reads the records that changed, and returns the IDs of those and of the agents that went. */
@@ -159,8 +168,62 @@ export function sessionLook(session: string, env: Env) {
     for (const id of gone) {
       agents.delete(id);
       unreadable.delete(id);
+      metas.delete(id);
     }
     return { changed, gone };
+  }
+
+  /** Reads `meta.json` for one agent ID when its file stat changed. Returns true when changed. */
+  async function lookAtOneMeta(id: string): Promise<boolean> {
+    const dir = join(paths.agents, id);
+    let info: Stats | null = null;
+    try {
+      info = statSync(join(dir, META));
+    } catch {
+      info = null;
+    }
+    const prev = metas.get(id);
+    if (!info) {
+      if (!prev) return false;
+      metas.delete(id);
+      return !isEmptyMeta(prev.meta);
+    }
+    const file = `${info.ino}:${info.mtimeMs}:${info.size}`;
+    if (prev?.file === file) return false;
+    const next = await readAgentMeta(dir).catch((): AgentMeta => ({}));
+    metas.set(id, { file, meta: next });
+    return JSON.stringify(prev?.meta ?? {}) !== JSON.stringify(next);
+  }
+
+  /**
+   * Checks the session's `meta.seq` stamp (one stat on idle ticks) and scans
+   * `agents/<id>/meta.json` when the stamp changed or on a forced periodic
+   * scan (to catch hand-edits). Also inspects newly seen `checkIds`.
+   */
+  async function lookAtMeta(
+    force: boolean,
+    checkIds: readonly string[] = [],
+  ): Promise<{ openChanged: string[]; closedChanged: string[] }> {
+    let stamp = "none";
+    try {
+      const info = statSync(metaStampPath(paths));
+      stamp = `${info.ino}:${info.mtimeMs}:${info.size}`;
+    } catch {
+      // No meta write has occurred yet.
+    }
+    const scanAll = force || (stamp !== "none" && stamp !== metaStamp);
+    metaStamp = stamp;
+    const toCheck = scanAll ? [...agents.keys()] : checkIds;
+    const openChanged: string[] = [];
+    const closedChanged: string[] = [];
+    for (const id of toCheck) {
+      const seen = agents.get(id);
+      if (!seen) continue;
+      if (!(await lookAtOneMeta(id))) continue;
+      if (seen.record.closed) closedChanged.push(id);
+      else openChanged.push(id);
+    }
+    return { openChanged, closedChanged };
   }
 
   /** Asks whether each open agent's runner lives, and returns those that changed. */
@@ -240,11 +303,27 @@ export function sessionLook(session: string, env: Env) {
     unreadable(): Unreadable[] {
       return [...unreadable].map(([id, { reason }]) => ({ id, reason }));
     },
+    /** The agent's non-empty metadata, or null when empty or absent. */
+    meta(id: string): AgentMeta | null {
+      const found = metas.get(id)?.meta;
+      return found && !isEmptyMeta(found) ? found : null;
+    },
+    /** Non-empty metadata for all open agents, keyed by agent ID. */
+    openMeta(): Map<string, AgentMeta> {
+      const out = new Map<string, AgentMeta>();
+      for (const [id, seen] of agents) {
+        if (seen.record.closed) continue;
+        const found = metas.get(id)?.meta;
+        if (found && !isEmptyMeta(found)) out.set(id, found);
+      }
+      return out;
+    },
     workspaces(): Workspace[] {
       return [...workspaces.values()].toSorted((a, b) => a.order - b.order);
     },
     async first(): Promise<void> {
       await lookAtAgents();
+      await lookAtMeta(true);
       await lookAtWaits();
       await checkLives();
       checked = Date.now();
@@ -255,19 +334,24 @@ export function sessionLook(session: string, env: Env) {
       // removes its socket, so the look after it reads that close, and the
       // agent shows closed with its true reason, not as a runner that died.
       let died: string[] = [];
+      let didCheckLives = false;
       if (Date.now() - checked >= (Number(env.AMA_LIVES_MS) || LIVES_MS)) {
         died = await checkLives();
         checked = Date.now();
+        didCheckLives = true;
       }
       // The waits first: the tick resumes an agent before it removes the
       // wait, so a wait that went never shows with the record of before, as
       // closed without waits.
       const waited = await lookAtWaits();
       const { changed, gone } = await lookAtAgents();
+      const metaChanges = await lookAtMeta(didCheckLives, changed);
       const spaces = await lookAtWorkspaces();
       return {
         agents: [...new Set([...died, ...changed, ...waited])],
         gone,
+        meta: metaChanges.openChanged,
+        closedMeta: metaChanges.closedChanged,
         workspaces: spaces.changed,
         workspacesGone: spaces.gone,
       };
@@ -323,21 +407,28 @@ export async function watch(
   }
 }
 
+/** A closed agent's record with its optional non-empty metadata. */
+export type ClosedRecord = AgentRecord & { meta?: AgentMeta };
+
 /** The closed agents of the session that closed at `since` or later, newest first. */
 export async function closedAgents(
   session: string,
   since: number,
   env: Env,
-): Promise<AgentRecord[]> {
-  const ids = await readdir(sessionPaths(session, env).agents).catch(
-    (): string[] => [],
-  );
+): Promise<ClosedRecord[]> {
+  const paths = sessionPaths(session, env);
+  const ids = await readdir(paths.agents).catch((): string[] => []);
   const waits = waitsByAgent(await readWaits(session, env));
-  const closed: AgentRecord[] = [];
+  const closed: ClosedRecord[] = [];
   for (const id of ids) {
     const record = await shownRecord(session, id, env).catch(() => null);
     if (record?.closed && record.closed.at >= since) {
-      closed.push(withWaits(shareable(record), waits));
+      const meta = await readAgentMeta(join(paths.agents, id)).catch(
+        (): AgentMeta => ({}),
+      );
+      const row: ClosedRecord = withWaits(shareable(record), waits);
+      if (!isEmptyMeta(meta)) row.meta = meta;
+      closed.push(row);
     }
   }
   return closed.sort((a, b) => (b.closed?.at ?? 0) - (a.closed?.at ?? 0));

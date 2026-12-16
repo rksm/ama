@@ -1076,6 +1076,12 @@
     background: var(--code);
     padding: 7px 10px 6px;
     min-width: 0;
+    cursor: pointer;
+    transition: border-color 120ms ease;
+  }
+
+  .chart-card:hover {
+    border-color: var(--edge);
   }
 
   .chart-head {
@@ -1095,8 +1101,15 @@
     color: var(--dim);
   }
 
-  .chart-toggle {
+  .chart-head-right {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  .chart-toggle {
     padding: 1px 6px;
     border: 1px solid var(--edge);
     border-radius: 3px;
@@ -1116,6 +1129,28 @@
     border-color: var(--ml-sep);
   }
 
+  .chart-expand-btn {
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--dim);
+    font: 13px / 18px var(--mono);
+    cursor: pointer;
+  }
+
+  .chart-card:hover .chart-expand-btn,
+  .chart-expand-btn:focus-visible {
+    color: var(--text);
+    border-color: var(--edge);
+    background: var(--bg);
+  }
+
+  .chart-expand-btn:hover {
+    background: var(--sel);
+    color: var(--text);
+  }
+
   .chart-body {
     width: 100%;
     min-width: 0;
@@ -1130,10 +1165,19 @@
     touch-action: pan-y;
   }
 
+  .m-chart.is-expanded {
+    width: 100%;
+    height: 100%;
+  }
+
   .m-chart text {
     font: 11px var(--mono);
     fill: var(--dim);
     user-select: none;
+  }
+
+  .m-chart.is-expanded text {
+    font-size: 12px;
   }
 
   .m-chart .grid {
@@ -1163,6 +1207,13 @@
     stroke-width: 1.75;
     stroke-linejoin: round;
     stroke-linecap: round;
+    transition:
+      opacity 90ms ease,
+      stroke-width 90ms ease;
+  }
+
+  .m-chart.is-expanded .line {
+    stroke-width: 2.1;
   }
 
   .m-chart .line.dash {
@@ -1170,9 +1221,40 @@
     stroke-dasharray: 4 3;
   }
 
+  .m-chart.is-expanded .line.dash {
+    stroke-width: 1.7;
+  }
+
+  .m-chart.has-highlight .line:not(.is-highlighted),
+  .m-chart.has-highlight .pt-dot:not(.is-highlighted) {
+    opacity: 0.24;
+  }
+
+  .m-chart .line.is-highlighted {
+    stroke-width: 3;
+    opacity: 1;
+  }
+
+  .m-chart.is-expanded .line.is-highlighted {
+    stroke-width: 3.4;
+  }
+
+  .m-chart .line.dash.is-highlighted {
+    stroke-width: 2.5;
+  }
+
   .m-chart .area {
     opacity: 0.14;
     pointer-events: none;
+    transition: opacity 90ms ease;
+  }
+
+  .m-chart.has-highlight .area:not(.is-highlighted) {
+    opacity: 0.04;
+  }
+
+  .m-chart .area.is-highlighted {
+    opacity: 0.22;
   }
 
   .m-chart .crosshair {
@@ -1189,15 +1271,129 @@
     pointer-events: none;
   }
 
+  .m-chart .hover-dot.is-dim {
+    opacity: 0.35;
+  }
+
+  .m-chart .hover-dot.is-highlighted {
+    stroke: var(--text);
+    stroke-width: 2;
+    opacity: 1;
+  }
+
   .m-chart .chart-empty {
     font-size: 12px;
     fill: var(--dim);
   }
 
+  /* Window-filling expanded chart overlay */
+  .chart-expand-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chart-expand-head {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 14px;
+    background: var(--hdr);
+    border-bottom: 1px solid var(--hdr-sep);
+  }
+
+  .chart-expand-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .expand-tab {
+    padding: 3px 9px;
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--text);
+    font: 500 12px / 18px var(--prose);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .expand-tab:last-child {
+    border-right: 0;
+  }
+
+  .expand-tab:hover {
+    background: var(--sel);
+  }
+
+  .expand-tab[aria-selected="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    font-weight: 600;
+  }
+
+  .chart-expand-sub {
+    font: 12px / 18px var(--mono);
+    color: var(--dim-raised);
+    white-space: nowrap;
+  }
+
+  .chart-expand-actions {
+    margin-left: auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .chart-expand-close {
+    font-size: 16px;
+    line-height: 18px;
+    padding: 2px 8px;
+  }
+
+  .chart-expand-legend {
+    flex: none;
+    margin: 0;
+    padding: 6px 14px 2px;
+  }
+
+  .chart-expand-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 12px 14px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .chart-expand-frame {
+    flex: none;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: var(--code);
+    display: flex;
+    overflow: hidden;
+  }
+
   /* Floating hover tooltip */
   .metrics-tip {
     position: fixed;
-    z-index: 8;
+    z-index: 9;
     min-width: 18ch;
     max-width: 48ch;
     padding: 6px 10px;
@@ -1220,10 +1416,22 @@
     display: flex;
     align-items: center;
     gap: 7px;
+    padding: 1px 4px;
+    margin: 0 -4px;
+    border-radius: 3px;
   }
 
   .metrics-tip .of {
     color: var(--dim-raised);
+  }
+
+  .metrics-tip .row.is-closest {
+    background: var(--sel);
+  }
+
+  .metrics-tip .row.is-closest .of {
+    color: var(--text);
+    font-weight: 600;
   }
 
   .metrics-tip .row b {
@@ -1260,6 +1468,18 @@
 
     .metrics-ranges {
       margin-left: 0;
+    }
+
+    .chart-expand-head {
+      padding: 6px 8px;
+    }
+
+    .chart-expand-actions {
+      margin-left: 0;
+    }
+
+    .chart-expand-body {
+      padding: 6px 8px 8px;
     }
   }
 

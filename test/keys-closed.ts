@@ -231,6 +231,13 @@ beforeAll(async () => {
   );
   mkdirSync(join(session.dir, "state"));
   for (const closed of RECORDS) await session.closedRecord(closed);
+  for (const { record, summary } of ENTRIES) {
+    if (summary)
+      await session.ama(
+        ["agent", "meta", "set", record.id],
+        JSON.stringify({ action: "summary", summary }),
+      );
+  }
   await Bun.write(
     join(session.dir, "state", "closed.json"),
     JSON.stringify(ENTRIES),

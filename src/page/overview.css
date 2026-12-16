@@ -220,6 +220,16 @@
     background: currentColor;
     flex: none;
   }
+  /* Marked agents indicator in the mode line (multi-select). */
+  .mode-line .segment.marked-segment {
+    font-weight: 600;
+    background: color-mix(in srgb, var(--mark) 22%, var(--ml));
+    color: var(--ml-text);
+  }
+  .mode-line .segment.marked-segment .mark-check {
+    color: var(--mark);
+    margin-right: 4px;
+  }
   /* The lines under a cell's first line: the harness's state, the agent's ID,
      the model and folder, when the summary ran, and the age. */
   #agents .meta {
@@ -1185,5 +1195,10 @@
       --guide-pad: 12px;
       --step: 16px;
     }
+  }
+  #agents .row-mark {
+    color: var(--mark);
+    font-weight: 700;
+    margin-right: 5px;
   }
 }

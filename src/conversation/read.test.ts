@@ -3578,17 +3578,17 @@ test("follow ends fresh without wrong-offset entries on truncation, empty shrink
     expect(wrong).toEqual([]);
   }
 
-  // 3. Truncated to 0 bytes with no new writes (local and remote fallback).
-  for (const ssh of [null, machine] as const) {
-    const empty = await transcript(
-      `trunc-empty-${ssh ? "remote" : "local"}.jsonl`,
-      [piLine(0, "one"), piLine(1, "two")],
-    );
+  // 3. Truncated to 0 bytes with no new writes.
+  {
+    const empty = await transcript("trunc-empty.jsonl", [
+      piLine(0, "one"),
+      piLine(1, "two"),
+    ]);
     let started = false;
     const wrong: Entry[] = [];
     const follower = follow(
       pi(empty.path),
-      ssh,
+      null,
       empty.end,
       (entries) => {
         if (!entries.length) started = true;
@@ -3605,32 +3605,29 @@ test("follow ends fresh without wrong-offset entries on truncation, empty shrink
 });
 
 test("follow ends fresh without wrong-offset entries when the file is replaced at the same path", async () => {
-  for (const ssh of [null, machine] as const) {
-    const label = ssh ? "remote" : "local";
-    const { path, end } = await transcript(`replace-${label}.jsonl`, [
-      piLine(0, "original one"),
-      piLine(1, "original two"),
-    ]);
-    let started = false;
-    const wrong: Entry[] = [];
-    const follower = follow(
-      pi(path),
-      ssh,
-      end,
-      (entries) => {
-        if (!entries.length) started = true;
-        else wrong.push(...entries);
-      },
-      undefined,
-      0.1,
-    );
-    await until(() => started);
-    const replacement = resolve(home, `replace-new-${label}.jsonl`);
-    await writeFile(replacement, `${piLine(0, "replaced")}\n`);
-    await rename(replacement, path);
-    expect(await follower.ended).toMatchObject({ fresh: true });
-    expect(wrong).toEqual([]);
-  }
+  const { path, end } = await transcript("replace.jsonl", [
+    piLine(0, "original one"),
+    piLine(1, "original two"),
+  ]);
+  let started = false;
+  const wrong: Entry[] = [];
+  const follower = follow(
+    pi(path),
+    null,
+    end,
+    (entries) => {
+      if (!entries.length) started = true;
+      else wrong.push(...entries);
+    },
+    undefined,
+    0.1,
+  );
+  await until(() => started);
+  const replacement = resolve(home, "replace-new.jsonl");
+  await writeFile(replacement, `${piLine(0, "replaced")}\n`);
+  await rename(replacement, path);
+  expect(await follower.ended).toMatchObject({ fresh: true });
+  expect(wrong).toEqual([]);
 });
 
 test("follow ignores tail stderr messages without shifting offsets or checks", async () => {

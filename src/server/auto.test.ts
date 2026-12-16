@@ -37,15 +37,9 @@ function setup(
   autoSummaries = true,
   summaries: Record<string, StoredSummary> = {},
 ) {
-  const store = new Store([{ id: "local", label: "storm" }], {
-    summaries,
-    lines: {},
-    manualStatuses: {},
-    silences: {},
-    labels: {},
-    removedLabels: {},
-    pins: {},
-  });
+  const store = new Store([{ id: "local", label: "storm" }]);
+  for (const [key, summary] of Object.entries(summaries))
+    store.setSummary(key, summary);
   store.setSettings({ autoSummaries });
   const calls: string[] = [];
   const stop = startAutoSummaries(store, {

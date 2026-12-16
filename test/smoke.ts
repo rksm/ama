@@ -311,10 +311,19 @@ test("a refresh summarizes the agent and its workspace with Codex", async () => 
       "Echo the lines it gets",
     "the summary",
   );
-  // The summary read the transcript.
+  // The summary read the transcript and persisted in the agent's meta.json.
   expect(await Bun.file(log).text()).toContain("Echo the lines you get.");
-  const saved = await Bun.file(join(STATE_DIR, "summaries.json")).json();
-  expect(Object.keys(saved.summaries)).toEqual([`local ${paneId}`]);
+  const metaFile = join(
+    session.dir,
+    "ama-state",
+    "sessions",
+    session.name,
+    "agents",
+    paneId,
+    "meta.json",
+  );
+  const meta = await Bun.file(metaFile).json();
+  expect(meta.summary?.summary.work).toBe("Echo the lines it gets");
 
   // The agent works: its summary is outdated.
   await session.reportAgent(paneId, "omp", "idle");

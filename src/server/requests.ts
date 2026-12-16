@@ -174,7 +174,6 @@ export async function runnerRoute(
   machines: Map<string, MachineClient>,
   cleaner: Cleaner,
   switcher: Switcher,
-  save: () => void,
   reader: Pick<ConversationReader, "lineEntries" | "newestPage" | "olderPage">,
   closed: ClosedList,
   list: SessionLister,
@@ -779,7 +778,7 @@ export async function runnerRoute(
               edit: { at: place.at, n: edit.n, text: edit.text },
             },
             () =>
-              tryWriteEditedCopy(record, found.target.ssh, {
+              tryWriteEditedCopy(record, null, {
                 ...edit,
                 at: place.at,
               }),
@@ -882,11 +881,9 @@ export async function runnerRoute(
       return reopenRunner(
         "restart",
         found.agent.record,
-        found.agent.summary !== null && !found.agent.outdated,
         found.target,
         machine,
         store,
-        save,
         undefined,
         body?.allowEnvrc === true,
       );
@@ -924,11 +921,9 @@ export async function runnerRoute(
       return reopenRunner(
         "cd",
         found.agent.record,
-        found.agent.summary !== null && !found.agent.outdated,
         found.target,
         machine,
         store,
-        save,
         folder,
         body?.allowEnvrc === true,
       );

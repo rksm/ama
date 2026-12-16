@@ -252,8 +252,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "status-needs_you": { mx: "agent-status-needs-you", section: "Agents" },
   "status-in_progress": { mx: "agent-status-in-progress", section: "Agents" },
   "status-done": { mx: "agent-status-done", section: "Agents" },
+  "hide-agent": { mx: "agent-hide", section: "Agents" },
+  "hide-agent-forever": { mx: "agent-hide-forever", section: "Agents" },
   "status-silenced": { mx: "agent-silence", section: "Agents" },
   "mark-unread": { mx: "agent-mark-unread", section: "Agents" },
+  "mark-row": { mx: "overview-mark-row", section: "Agents" },
+  "mark-all": { mx: "overview-mark-all", section: "Agents" },
+  "unmark-all": { mx: "overview-unmark-all", section: "Agents" },
+  "invert-marks": { mx: "overview-invert-marks", section: "Agents" },
   "mark-unread-stay": {
     mx: "agent-mark-unread-stay",
     section: "Agents",
@@ -1088,7 +1094,7 @@ export interface MxItem<T> {
   section?: string;
   tag?: string;
   /** For a toggle: whether it is on, which the list shows as a check mark. */
-  checked?: boolean | "excluded";
+  checked?: boolean | "excluded" | "partial";
   run: T;
 }
 
@@ -1123,7 +1129,7 @@ export function buildMxEntries<T>(options: {
     keys: string[];
     section?: string;
     tag?: string;
-    checked?: boolean | "excluded";
+    checked?: boolean | "excluded" | "partial";
     run: T;
   }
   const byMx = new Map<string, Collected>();

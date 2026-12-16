@@ -12,7 +12,10 @@ import { errorMessage } from "../shared/errors.ts";
 import { isKeepingWarm, keepWarmUnsupportedReason } from "../view/keep-warm.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
-import { openKeepWarmDialog } from "./keep-warm-dialog.ts";
+import {
+  openKeepWarmDialog,
+  openKeepWarmDialogForAgents,
+} from "./keep-warm-dialog.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 import { askFolder } from "./resume.ts";
@@ -440,6 +443,326 @@ export function keepWarmAgent(
     }
   }
   openKeepWarmDialog(notice, signal, machine, agent);
+}
+
+export interface AgentTarget {
+  machine: string;
+  agent: AgentView;
+}
+
+/**
+ * Restarts all marked agents, asking first in the palette if any of them are
+ * currently working on a turn.
+ */
+export function restartAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: readonly AgentTarget[],
+): void {
+  if (!targets.length) return;
+  const working = targets.filter((t) => t.agent.record.status === "working");
+  const runBatch = async (list: readonly AgentTarget[]) => {
+    echo(`Restarting ${agents(list.length)}…`, true, signal);
+    const failed = await Promise.all(
+      list.map(async ({ machine, agent }) => {
+        const key = `${machine}/${agent.record.id}`;
+        if (restarting.has(key)) return undefined;
+        restarting.add(key);
+        const error = await post(
+          agentUrl(machine, agent.record.id, "restart"),
+          {},
+        );
+        restarting.delete(key);
+        return error && `${agent.record.name ?? agent.record.id}: ${error}`;
+      }),
+    ).then((errors) => errors.filter((e) => e !== undefined));
+    if (signal.aborted) return;
+    echo(`Restarted ${agents(list.length - failed.length)}`, false, signal);
+    if (failed.length) notice(`Restart failed: ${failed.join("; ")}`);
+  };
+  if (!working.length) {
+    void runBatch(targets);
+    return;
+  }
+  const names = working.map((t) => t.agent.record.name ?? t.agent.record.id);
+  const idle = targets.filter((t) => t.agent.record.status !== "working");
+  openPalette(
+    [
+      {
+        label: `Restart all ${targets.length} marked, also the working ones`,
+        detail: `cuts the turns of ${names.join(", ")}`,
+        run: () => void runBatch(targets),
+      },
+      ...(idle.length
+        ? [
+            {
+              label: `Restart only the ${idle.length} that do not work`,
+              detail: "the working ones keep running",
+              run: () => void runBatch(idle),
+            },
+          ]
+        : []),
+    ],
+    `${working.length} of the ${agents(targets.length)} marked work on a turn`,
+    { signal },
+  );
+}
+
+/**
+ * Moves multiple marked agents on the same machine to another workspace.
+ */
+export async function moveAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: readonly AgentTarget[],
+): Promise<void> {
+  if (!targets.length) return;
+  const machines = new Set(targets.map((t) => t.machine));
+  if (machines.size > 1) {
+    echo(
+      "Marked agents are on different machines — mark agents on one machine to move",
+      false,
+      signal,
+    );
+    return;
+  }
+  const first = targets[0];
+  if (!first) return;
+  const machine = first.machine;
+  let workspaces: { id: string; name: string }[];
+  try {
+    const res = await fetch(agentUrl(machine, first.agent.record.id, "move"));
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    workspaces = reply.workspaces;
+  } catch (err) {
+    return echo(
+      `Listing the workspaces failed: ${errorMessage(err)}`,
+      false,
+      signal,
+    );
+  }
+  if (signal.aborted) return;
+  const choices = workspaces.filter(
+    (w) => !targets.every((t) => t.agent.record.workspaceId === w.id),
+  );
+  if (!choices.length) {
+    return echo("The machine has no other workspace", false, signal);
+  }
+  openPalette(
+    choices.map((w) => ({
+      label: w.name,
+      detail: w.id,
+      run: async () => {
+        const toMove = targets.filter(
+          (t) => t.agent.record.workspaceId !== w.id,
+        );
+        const results = await Promise.all(
+          toMove.map(async ({ agent }) => {
+            const error = await post(
+              agentUrl(machine, agent.record.id, "move"),
+              {
+                workspace: w.id,
+              },
+            );
+            return error && `${agent.record.name ?? agent.record.id}: ${error}`;
+          }),
+        );
+        if (signal.aborted) return;
+        const failed = results.filter((e): e is string => Boolean(e));
+        const ok = toMove.length - failed.length;
+        const skipped = targets.length - toMove.length;
+        if (failed.length)
+          notice(`Move to ${w.name} failed: ${failed.join("; ")}`);
+        if (ok > 0) {
+          const extra = skipped > 0 ? ` (${skipped} already there)` : "";
+          echo(`Moved ${agents(ok)} to ${w.name}${extra}`, false, signal);
+        }
+      },
+    })),
+    `Move ${agents(targets.length)} to workspace`,
+    { signal },
+  );
+}
+
+/**
+ * Changes the working directory of multiple marked agents on the same machine.
+ */
+export function changeFolderAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: readonly AgentTarget[],
+): Promise<void> {
+  if (!targets.length) return Promise.resolve();
+  const machines = new Set(targets.map((t) => t.machine));
+  if (machines.size > 1) {
+    echo(
+      "Marked agents are on different machines — mark agents on one machine to change folder",
+      false,
+      signal,
+    );
+    return Promise.resolve();
+  }
+  const machine = targets[0]?.machine ?? "";
+  return askFolder(
+    machine,
+    `Move ${agents(targets.length)} to folder`,
+    "Move to",
+    signal,
+    async (folder) => {
+      echo(`Moving ${agents(targets.length)} to ${folder}…`, true, signal);
+      const results = await Promise.all(
+        targets.map(async ({ agent }) => {
+          const key = `${machine}/${agent.record.id}`;
+          if (restarting.has(key))
+            return `${agent.record.name ?? agent.record.id}: restart running`;
+          restarting.add(key);
+          try {
+            await postJson(agentUrl(machine, agent.record.id, "cd"), {
+              folder,
+            });
+            return undefined;
+          } catch (err) {
+            return `${agent.record.name ?? agent.record.id}: ${errorMessage(err)}`;
+          } finally {
+            restarting.delete(key);
+          }
+        }),
+      );
+      if (signal.aborted) return;
+      const failed = results.filter((e): e is string => Boolean(e));
+      const ok = targets.length - failed.length;
+      if (failed.length)
+        notice(`Move to ${folder} failed: ${failed.join("; ")}`);
+      if (ok > 0) {
+        echo(`Moved ${agents(ok)} to ${folder}`, false, signal);
+      } else {
+        echo("", false, signal);
+      }
+    },
+  );
+}
+
+/**
+ * Switches the permission mode of multiple marked agents that share a harness.
+ */
+export async function switchModeAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: readonly AgentTarget[],
+): Promise<void> {
+  if (!targets.length) return;
+  const harnesses = new Set(targets.map((t) => t.agent.record.harness));
+  if (harnesses.size > 1) {
+    echo(
+      "Marked agents use different harnesses — mark agents of one harness to switch mode",
+      false,
+      signal,
+    );
+    return;
+  }
+  const first = targets[0];
+  if (!first) return;
+  let modes: { current: string | null; modes: string[]; asksNothing: string };
+  try {
+    const res = await fetch(
+      agentUrl(first.machine, first.agent.record.id, "mode"),
+    );
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    modes = reply;
+  } catch (err) {
+    return echo(
+      `Listing the permission modes failed: ${errorMessage(err)}`,
+      false,
+      signal,
+    );
+  }
+  if (signal.aborted) return;
+  const { asksNothing } = modes;
+  openPalette(
+    modes.modes.map((mode) => ({
+      label: mode,
+      detail: mode === asksNothing ? "asks nothing" : "may ask",
+      run: async () => {
+        const results = await Promise.all(
+          targets.map(async ({ machine, agent }) => {
+            const error = await post(
+              agentUrl(machine, agent.record.id, "mode"),
+              {
+                mode,
+              },
+            );
+            return error && `${agent.record.name ?? agent.record.id}: ${error}`;
+          }),
+        );
+        if (signal.aborted) return;
+        const failed = results.filter((e): e is string => Boolean(e));
+        const ok = targets.length - failed.length;
+        if (failed.length)
+          notice(`Switch to ${mode} failed: ${failed.join("; ")}`);
+        if (ok > 0) {
+          echo(
+            `Switched ${agents(ok)} to permission mode ${mode}`,
+            false,
+            signal,
+          );
+        }
+      },
+    })),
+    `Switch permission mode for ${agents(targets.length)}`,
+    { signal },
+  );
+}
+
+/**
+ * Opens Keep cache warm for all eligible marked agents, skipping any that are
+ * cold or on an unsupported harness/model.
+ */
+export function keepWarmAgents(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: readonly AgentTarget[],
+): void {
+  if (!targets.length) return;
+  const now = Date.now();
+  const eligible: AgentTarget[] = [];
+  for (const target of targets) {
+    const { agent } = target;
+    if (
+      keepWarmUnsupportedReason(
+        agent.record.harness,
+        agent.model?.model ?? agent.record.runner.model,
+      )
+    )
+      continue;
+    const { cache, closed, keepWarm } = agent.record.runner;
+    if (closed) continue;
+    const keeping = isKeepingWarm(keepWarm, now);
+    if (!keeping) {
+      if (!cache || cache.life === null) continue;
+      if (
+        agent.record.status !== "working" &&
+        cache.at + cache.life * 1000 <= now
+      )
+        continue;
+    }
+    eligible.push(target);
+  }
+  if (!eligible.length) {
+    echo(
+      `None of the ${agents(targets.length)} marked have a warm supported cache`,
+      false,
+      signal,
+    );
+    return;
+  }
+  openKeepWarmDialogForAgents(
+    notice,
+    signal,
+    eligible,
+    targets.length - eligible.length,
+  );
 }
 
 /** Sends the change. A failure shows in `notice`. */

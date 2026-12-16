@@ -35,7 +35,7 @@ import {
   splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
-import { onMachine } from "../conversation/query.ts";
+import { askMachine, onMachine } from "../conversation/query.ts";
 import {
   type Agent,
   type lineEntries,
@@ -277,10 +277,10 @@ export async function handleConversationRequest(
               target.ssh,
               "subagents",
               { conversation },
-              () => reader.listSubagents(agent.record, target.ssh, req.signal),
+              () => reader.listSubagents(agent.record, null, req.signal),
               req.signal,
             )
-          : await reader.listSubagents(agent.record, target.ssh, req.signal);
+          : [];
       const subagents = foundSubagents.map((s) =>
         fillSubagentWindow(s, harness, store),
       );
@@ -301,29 +301,24 @@ export async function handleConversationRequest(
     const runners = store.runnerAgents(target.id);
     const cache = promptCache(store, target.id, runners);
     try {
-      const read = () =>
-        reader.readPromptHistory(
+      let prompts: PastPrompt[];
+      if (target.ssh === null) {
+        prompts = await reader.readPromptHistory(
           folder,
-          target.ssh,
+          null,
           req.signal,
           runners,
           cache,
         );
-      let prompts: PastPrompt[];
-      if (target.ssh === null) {
-        prompts = await read();
       } else {
         const { cached, misses } = splitRunnerCache(runners, folder, cache);
-        const result = await onMachine<PromptHistoryAnswer | PastPrompt[]>(
+        const answer = await askMachine<PromptHistoryAnswer>(
           target.ssh,
           "prompt-history",
           { folder, runners: misses },
-          read,
           req.signal,
         );
-        prompts = Array.isArray(result)
-          ? result
-          : mergePromptHistory(folder, result, cached, cache);
+        prompts = mergePromptHistory(folder, answer, cached, cache);
       }
       const history: PromptHistory = { folder, prompts };
       return Response.json(history, { headers: NO_STORE });
@@ -342,7 +337,7 @@ export async function handleConversationRequest(
         target.ssh,
         "task-output",
         { task: { id: task.id, output: task.output }, session },
-        () => reader.readTaskOutput(task, target.ssh, req.signal, session),
+        () => reader.readTaskOutput(task, null, req.signal, session),
         req.signal,
       );
       const answer: TaskOutput = { output };

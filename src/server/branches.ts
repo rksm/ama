@@ -18,7 +18,7 @@
 // So a branch's parent in the answer is the line that owns its branch point,
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
-import { onMachine } from "../conversation/query.ts";
+import { askMachine } from "../conversation/query.ts";
 import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
   applyTurnsDelta,
@@ -223,8 +223,7 @@ export async function readFamily(
 
 /**
  * Reads the turns of stale members: directly for this machine (no digests),
- * or over SSH via `turns-since` (falling back to `turns`, then remote
- * `reader` pages for older machines).
+ * or over SSH via `turns-since`.
  */
 async function readStaleTurns(
   stale: readonly Member[],
@@ -234,20 +233,19 @@ async function readStaleTurns(
   keyOf: (m: Member) => string,
   signal?: AbortSignal,
 ): Promise<{ turns: LineTurns | null; have: TurnsHave | null }[]> {
-  const readViaReader = () =>
-    Promise.all(
-      stale.map(({ record }) =>
-        readTurns(
+  if (target.ssh === null) {
+    return Promise.all(
+      stale.map(async ({ record }) => ({
+        turns: await readTurns(
           (before) =>
             before === null
-              ? reader.newestPage(record, target.ssh, signal)
-              : reader.olderPage(record, target.ssh, before, signal),
+              ? reader.newestPage(record, null, signal)
+              : reader.olderPage(record, null, before, signal),
           record.runner.rewind,
         ),
-      ),
+        have: null,
+      })),
     );
-  if (target.ssh === null) {
-    return (await readViaReader()).map((turns) => ({ turns, have: null }));
   }
   const timeout = READ_TIMEOUT_MS * stale.length;
   // Snapshot held turns before awaiting so each delta merges into the exact
@@ -258,7 +256,7 @@ async function readStaleTurns(
       ? { turns: prev.turns, have: prev.have }
       : null;
   });
-  const deltas = await onMachine<(TurnsDelta | null)[]>(
+  const deltas = await askMachine<(TurnsDelta | null)[]>(
     target.ssh,
     "turns-since",
     stale.map((m, i) => ({
@@ -266,20 +264,6 @@ async function readStaleTurns(
       rewind: m.record.runner.rewind,
       have: held[i]?.have ?? null,
     })),
-    async () => {
-      const whole = await onMachine(
-        target.ssh,
-        "turns",
-        stale.map(({ record }) => ({
-          agent: { conversation: record.conversation },
-          rewind: record.runner.rewind,
-        })),
-        readViaReader,
-        signal,
-        timeout,
-      );
-      return whole.map((line) => (line ? { from: 0, ...line } : null));
-    },
     signal,
     timeout,
   );
