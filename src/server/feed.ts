@@ -1,9 +1,7 @@
 // The dashboard's copy of one machine's tables from its feed
-// (src/runner/feed.ts). It turns the feed's lines into the events that the
-// watch gives (machine.ts), plus each agent's facts, so that records.ts
-// follows a machine in the same way through either. The copy outlives a
-// connection: its digests let the next connection send only the groups
-// that changed meanwhile.
+// (src/runner/feed.ts). It turns the feed's lines into the machine client's
+// events (machine.ts). The copy outlives a connection: its digests let the
+// next connection send only the groups that changed meanwhile.
 
 import {
   FEED,

@@ -274,6 +274,18 @@ test("a dashboard that learns of a close after its restart keeps the agent's sil
   expect(restarted.silenceOf("box a1")).toBeDefined();
 });
 
+const feedHello = JSON.stringify({
+  type: "hello",
+  proto: PROTO,
+  feed: 1,
+  session: "s1",
+});
+const feedReady = JSON.stringify({
+  type: "ready",
+  tables: ["agents", "workspaces", "unreadable"],
+});
+const emptyFeed = `read have; echo '${feedHello}'; echo '${feedReady}'`;
+
 test("an agent that another dashboard forgets while the closed list loads stays forgotten", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ama-records-"));
   const closed = record("a1", {
@@ -286,21 +298,14 @@ test("an agent that another dashboard forgets while the closed list loads stays 
       call: null,
     },
   });
-  const snapshot = {
-    type: "snapshot",
-    proto: PROTO,
-    session: "s1",
-    agents: [],
-    workspaces: [],
-  };
-  // The watch reports the forget while ama agent closed still runs, and the
+  // The feed reports the forget while ama agent closed still runs, and the
   // listing then still names the agent.
   await writeFile(
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(snapshot)}'; sleep 0.2
-    echo '{"type":"agent-gone","id":"a1"}'; exec cat >/dev/null ;;
+  feed) ${emptyFeed}; sleep 0.2
+    echo '{"type":"gone","id":"a1"}'; exec cat >/dev/null ;;
   closed) sleep 0.5
     echo '${JSON.stringify({ group: groupOf("a1"), rows: [closed] })}'
     echo '{"end":true}' ;;
@@ -336,18 +341,18 @@ test("a closed agent's entry names its workspace as the workspace's file does no
       call: null,
     },
   });
-  const snapshot = {
-    type: "snapshot",
-    proto: PROTO,
-    session: "s1",
-    agents: [],
-    workspaces: [{ ...workspace("w1", 1), name: "renamed" }],
-  };
+  const renamedWs = { ...workspace("w1", 1), name: "renamed" };
+  const wsGroup = JSON.stringify({
+    type: "group",
+    table: "workspaces",
+    group: groupOf("w1"),
+    rows: { w1: renamedWs },
+  });
   await writeFile(
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(snapshot)}'; exec cat >/dev/null ;;
+  feed) read have; echo '${feedHello}'; echo '${wsGroup}'; echo '${feedReady}'; exec cat >/dev/null ;;
   closed) sleep 0.2
     echo '${JSON.stringify({ group: groupOf("a1"), rows: [closed] })}'
     echo '{"end":true}' ;;
@@ -424,14 +429,6 @@ async function waitForFile(path: string): Promise<void> {
   throw new Error(`timed out waiting for ${path}`);
 }
 
-const emptySnapshot = {
-  type: "snapshot",
-  proto: PROTO,
-  session: "s1",
-  agents: [],
-  workspaces: [],
-};
-
 test("syncClosed with an unchanged list calls neither recordClosed nor forget", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ama-sync-same-"));
   const [a, b] = pickDistinctIds(2) as [string, string];
@@ -443,7 +440,7 @@ test("syncClosed with an unchanged list calls neither recordClosed nor forget", 
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  feed) ${emptyFeed}; exec cat >/dev/null ;;
   closed)
     cat > '${stdinFile}'
     echo '{"end":true}'
@@ -525,7 +522,7 @@ test("syncClosed applies a missed close and a forget in two groups, leaving othe
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  feed) ${emptyFeed}; exec cat >/dev/null ;;
   closed)
     cat > '${stdinFile}'
     echo '${JSON.stringify({ group: groupOf(forgottenId), rows: [] })}'
@@ -602,7 +599,7 @@ test("syncClosed ignores a cut-off --groups answer without an end line", async (
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  feed) ${emptyFeed}; exec cat >/dev/null ;;
   closed)
     echo '${JSON.stringify({ group: groupOf(kept), rows: [] })}'
     echo '${JSON.stringify({ group: groupOf(missed), rows: [recMissed] })}'
@@ -651,7 +648,7 @@ test("syncClosed logs an error and keeps the list when a machine refuses --group
     join(dir, "ama"),
     `#!/bin/sh
 case "$2" in
-  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  feed) ${emptyFeed}; exec cat >/dev/null ;;
   closed)
     echo "$*" >> '${callsFile}'
     echo "ama: Unknown option '--groups'" >&2
@@ -838,4 +835,236 @@ test("a runner's agent takes its request, context, and model from its record", (
     machineSnapshot(byId([make(2, [])]), byId([workspace("w1", 1)])),
   );
   expect(store.agent("box", "a1")?.question).toBeNull();
+});
+
+test("a feed that fails before its snapshot runs live sync and reconnects on take; unreachable (255) does not", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-live-sync-"));
+  const amaPath = join(dir, "ama");
+  const writeAma = async (script: string) => {
+    await writeFile(amaPath, `#!/bin/sh\n${script}\n`);
+    await chmod(amaPath, 0o755);
+  };
+  const target = {
+    id: "box",
+    label: "box",
+    session: "s1",
+    ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+    live: true,
+  };
+  try {
+    // 1. Feed fails before snapshot (exit 2): machine shows offline with the
+    //    reason, runs live sync, and reconnects at once when take reports " is live".
+    await writeAma('echo "ama: no command agent feed" >&2; exit 2');
+    const list1 = new ClosedList([]);
+    const store1 = new Store([{ id: "box", label: "box" }], undefined, list1);
+    let syncCalls = 0;
+    const client1 = followMachine(
+      target,
+      store1,
+      list1,
+      { retryMs: 60_000 },
+      undefined,
+      undefined,
+      async () => {
+        syncCalls++;
+        if (syncCalls === 1) {
+          // Simulate the take installing an ama that speaks the feed.
+          await writeAma(
+            `case "$2" in
+  feed) ${emptyFeed}; exec cat >/dev/null ;;
+  closed) echo '{"end":true}' ;;
+esac`,
+          );
+          return "abc1234 is live";
+        }
+        return "abc1234 is already live";
+      },
+    );
+    try {
+      for (
+        let i = 0;
+        i < 200 && store1.state().targets[0]?.status !== "online";
+        i++
+      ) {
+        await Bun.sleep(20);
+      }
+      expect(store1.state().targets[0]?.status).toBe("online");
+      // Once from the pre-snapshot failure, then once on the resulting snapshot.
+      expect(syncCalls).toBe(2);
+    } finally {
+      client1.stop();
+    }
+
+    // 2. Keep failing when live sync says "already live": stays offline with
+    //    the reason and respects backoff (one live sync per attempt, no loop).
+    await writeAma('echo "feed crashed" >&2; exit 1');
+    const list2 = new ClosedList([]);
+    const store2 = new Store([{ id: "box", label: "box" }], undefined, list2);
+    let failSyncs = 0;
+    const client2 = followMachine(
+      target,
+      store2,
+      list2,
+      { retryMs: 60_000 },
+      undefined,
+      undefined,
+      async () => {
+        failSyncs++;
+        return "abc1234 is already live";
+      },
+    );
+    try {
+      for (let i = 0; i < 100 && failSyncs === 0; i++) await Bun.sleep(20);
+      await Bun.sleep(100);
+      expect(failSyncs).toBe(1);
+      expect(store2.state().targets[0]).toMatchObject({
+        status: "offline",
+        error: "feed crashed",
+        live: "abc1234 is already live",
+      });
+    } finally {
+      client2.stop();
+    }
+
+    // 3. Unreachable (exit 255): shows offline with the reason, zero live syncs.
+    await writeAma('echo "ssh: connect timed out" >&2; exit 255');
+    const list3 = new ClosedList([]);
+    const store3 = new Store([{ id: "box", label: "box" }], undefined, list3);
+    let unreachableSyncs = 0;
+    const client3 = followMachine(
+      target,
+      store3,
+      list3,
+      { retryMs: 60_000 },
+      undefined,
+      undefined,
+      async () => {
+        unreachableSyncs++;
+        return "should not run";
+      },
+    );
+    try {
+      for (
+        let i = 0;
+        i < 100 && store3.state().targets[0]?.status !== "offline";
+        i++
+      ) {
+        await Bun.sleep(20);
+      }
+      await Bun.sleep(100);
+      expect(store3.state().targets[0]).toMatchObject({
+        status: "offline",
+        error: "ssh: connect timed out",
+      });
+      expect(unreachableSyncs).toBe(0);
+    } finally {
+      client3.stop();
+    }
+
+    // 4. Feed that disconnects after its snapshot runs live sync at snapshot,
+    //    not again on the post-snapshot offline event.
+    await writeAma(
+      `case "$2" in
+  feed) ${emptyFeed}; sleep 0.05; exit 1 ;;
+  closed) echo '{"end":true}' ;;
+esac`,
+    );
+    const list4 = new ClosedList([]);
+    const store4 = new Store([{ id: "box", label: "box" }], undefined, list4);
+    let postSnapSyncs = 0;
+    const client4 = followMachine(
+      target,
+      store4,
+      list4,
+      { retryMs: 60_000 },
+      undefined,
+      undefined,
+      async () => {
+        postSnapSyncs++;
+        return "abc1234 is already live";
+      },
+    );
+    try {
+      for (
+        let i = 0;
+        i < 100 && store4.state().targets[0]?.status !== "offline";
+        i++
+      ) {
+        await Bun.sleep(20);
+      }
+      await Bun.sleep(100);
+      expect(store4.state().targets[0]?.status).toBe("offline");
+      expect(postSnapSyncs).toBe(1);
+    } finally {
+      client4.stop();
+    }
+
+    // 5. A slow live sync in flight does not overlap with a retry's live sync.
+    await writeAma('echo "still broken" >&2; exit 1');
+    const list5 = new ClosedList([]);
+    const store5 = new Store([{ id: "box", label: "box" }], undefined, list5);
+    let slowSyncCalls = 0;
+    let releaseSync = () => {};
+    const client5 = followMachine(
+      target,
+      store5,
+      list5,
+      { retryMs: 30 },
+      undefined,
+      undefined,
+      async () => {
+        slowSyncCalls++;
+        await new Promise<void>((resolve) => {
+          releaseSync = resolve;
+        });
+        return "abc1234 is already live";
+      },
+    );
+    try {
+      for (let i = 0; i < 100 && slowSyncCalls === 0; i++) await Bun.sleep(20);
+      // Let multiple backoff attempts fire while the first sync is still in flight.
+      await Bun.sleep(150);
+      expect(slowSyncCalls).toBe(1);
+      releaseSync();
+    } finally {
+      client5.stop();
+    }
+
+    // 6. Local machine (ssh: null) failing before snapshot runs no live sync.
+    const list6 = new ClosedList([]);
+    const store6 = new Store(
+      [{ id: "local", label: "local" }],
+      undefined,
+      list6,
+    );
+    let localSyncs = 0;
+    const client6 = followMachine(
+      { id: "local", label: "local", session: "bad/session", ssh: null },
+      store6,
+      list6,
+      { retryMs: 60_000 },
+      undefined,
+      undefined,
+      async () => {
+        localSyncs++;
+        return "should not run";
+      },
+    );
+    try {
+      for (
+        let i = 0;
+        i < 100 && store6.state().targets[0]?.status !== "offline";
+        i++
+      ) {
+        await Bun.sleep(20);
+      }
+      await Bun.sleep(100);
+      expect(store6.state().targets[0]?.status).toBe("offline");
+      expect(localSyncs).toBe(0);
+    } finally {
+      client6.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 });
