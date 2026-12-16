@@ -2576,6 +2576,7 @@ export async function routineView(
   m: Machine,
   name: string,
   now: number,
+  prefetchedSnapshot?: Awaited<ReturnType<typeof machineSnapshot>>,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
   const [
@@ -2627,7 +2628,9 @@ export async function routineView(
     readChanges(ctx.state, 5),
     readLines<ActionLine>(ctx.state, ACTIONS),
     readLines<UsageLine>(ctx.state, USAGE_FILE),
-    machineSnapshot(m.session, m.env),
+    prefetchedSnapshot !== undefined
+      ? prefetchedSnapshot
+      : machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
     filesAtHead(m.repo, name, [TRIGGER, LISTEN, OLD_TRIGGER], m.env),

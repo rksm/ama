@@ -60,14 +60,21 @@ export function watchRoutinesDetail(signal: AbortSignal): void {
   };
   send(true);
   const timer = setInterval(() => send(true), WATCH_RENEW_MS);
-  signal.addEventListener(
-    "abort",
-    () => {
-      clearInterval(timer);
-      send(false);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearInterval(timer);
+    send(false);
+  };
+  window.addEventListener(
+    "pagehide",
+    (e) => {
+      if (!e.persisted) release();
     },
-    { once: true },
+    { signal },
   );
+  signal.addEventListener("abort", release, { once: true });
 }
 
 /**

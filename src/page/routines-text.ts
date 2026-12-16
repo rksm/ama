@@ -722,8 +722,9 @@ export function runOf(
 
 /**
  * Whether an agent on `machine` with `link` belongs to a known routine in
- * `json`, and whether its verdict is "needs-you": works for both full views
- * and feed-backed indicator views without loading routine history.
+ * `json`, and whether its open run's verdict is "needs-you": treats active,
+ * past, and older runs identically in both full views and feed-backed
+ * indicator views.
  */
 export function runNeedsYou(
   json: RoutinesJson,
@@ -731,18 +732,18 @@ export function runNeedsYou(
   link: { name: string; run: number } | undefined,
 ): { needsYou: boolean } | undefined {
   if (!link) return undefined;
-  const full = runOf(json, machine, link);
-  if (full) return { needsYou: full.run.verdict === "needs-you" };
   const agent = `${link.name}-r${link.run}`;
   for (const view of json.routines) {
-    if (!view.indicator || !view.record) continue;
+    if (!view.record) continue;
     const ran = runMachine(view.record, link.run) ?? view.machine;
     if (ran !== machine) continue;
-    if (
-      view.indicator.openRun?.n === link.run &&
-      view.indicator.openRun.agent === agent
-    ) {
-      return { needsYou: view.indicator.openRun.verdict === "needs-you" };
+    if (view.record.openRun === link.run) {
+      const open = view.indicator
+        ? view.indicator.openRun
+        : view.runs.find((r) => r.n === link.run);
+      if (open?.agent === agent) {
+        return { needsYou: open.verdict === "needs-you" };
+      }
     }
     if (
       link.run >= 1 &&

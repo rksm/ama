@@ -391,7 +391,13 @@ async function tickOn(
   const name = ctx.name;
   let record = first;
   // The record as the tick found it, before the steps change it in place.
-  const onDisk = JSON.stringify(first);
+  let onDisk = JSON.stringify(first);
+  const saveRecord = async () => {
+    const next = JSON.stringify(record);
+    if (next === onDisk) return;
+    await writeRoutineRecord(ctx.state, record);
+    onDisk = next;
+  };
   const now = Date.now();
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
@@ -464,15 +470,14 @@ async function tickOn(
       record = await checkLimits(ctx, record, settings, now);
     // Before the listener stops, which may fail: a run that closed must
     // not close again, and log the end again, at the next tick.
-    if (JSON.stringify(record) !== onDisk)
-      await writeRoutineRecord(ctx.state, record);
+    await saveRecord();
     await seams.stopListener(ctx);
     return;
   }
   if (!settings) {
     // A file that does not parse stops the checks: the routine shows as broken with the file's error.
     ctx.problems.push(`the last commit's ${error}`);
-    await writeRoutineRecord(ctx.state, record);
+    await saveRecord();
     return;
   }
 
@@ -486,7 +491,7 @@ async function tickOn(
       ...record,
       waiting: record.waiting.filter((e) => !moved.includes(e)),
     };
-    await writeRoutineRecord(ctx.state, record);
+    await saveRecord();
     await addEvents(
       ctx.state,
       moved.map((e) => ({
@@ -512,7 +517,7 @@ async function tickOn(
           fate: { kind: "waits" as const, label: null },
         };
         record = { ...record, waiting: addNew(record.waiting, [passed]) };
-        await writeRoutineRecord(ctx.state, record);
+        await saveRecord();
         await addEvents(ctx.state, [passed]);
         const holds = await whyWait(
           ctx,
@@ -540,7 +545,7 @@ async function tickOn(
         }
       }
     }
-    await writeRoutineRecord(ctx.state, record);
+    await saveRecord();
     return;
   }
 
@@ -774,7 +779,7 @@ async function tickOn(
 
   // The gate's results in one write, before a run starts: the events, and
   // the IDs that the seen-list file takes at the next tick.
-  await writeRoutineRecord(ctx.state, record);
+  await saveRecord();
   crashPoint(ctx.env, "record");
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
@@ -801,7 +806,7 @@ async function tickOn(
       `${held === 1 ? "1 event waits" : `${held} events wait`}: ${holds}`,
     );
   }
-  await writeRoutineRecord(ctx.state, record);
+  await saveRecord();
 
   // 8. The line of the check, and the inbox's events that came without one.
   const counts = {

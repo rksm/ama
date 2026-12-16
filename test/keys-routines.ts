@@ -501,8 +501,15 @@ test("two windows on the Ledger share its folds, sort, and grouping, and a headi
     await js(
       `document.querySelectorAll("${LEDGER} #rows > [data-key]").forEach((r) => { r.dataset.old = "1"; })`,
     );
-    await js(`fetch("/api/routines").then((r) => r.ok)`);
-    await until(`!document.querySelector("${LEDGER} #rows [data-old]")`);
+    const bike = backend.views.find((v) => v.name === "bike-watch");
+    const prevNext = bike?.record?.nextCheck ?? null;
+    if (bike?.record) bike.record.nextCheck = (prevNext ?? Date.now()) + 1000;
+    try {
+      await js(`fetch("/api/routines").then((r) => r.ok)`);
+      await until(`!document.querySelector("${LEDGER} #rows [data-old]")`);
+    } finally {
+      if (bike?.record) bike.record.nextCheck = prevNext;
+    }
     await until(`document.querySelector(".menu:popover-open")`);
     await js(
       `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.includes("rename")).click()`,

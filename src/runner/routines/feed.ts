@@ -3,8 +3,15 @@
 // routineRowFromView, and watches the routines repo and state folder with
 // synchronous file stats so idle minutes run no git commands and send nothing.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  type Dirent,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "../../shared/errors.ts";
 import {
   type RemovedRoutine,
   type RoutineFeedRow,
@@ -28,7 +35,7 @@ import {
   routinesStateDir,
 } from "./store.ts";
 import { type Machine, routineNames } from "./tick.ts";
-import { USAGE as USAGE_FILE } from "./usage.ts";
+import { machineSnapshot, USAGE as USAGE_FILE } from "./usage.ts";
 
 /** How often the feed stats routine files by default (ms). */
 const DEFAULT_ROUTINES_LOOK_MS = 2_000;
@@ -88,7 +95,7 @@ export function routinesLook(
   const routineStamp = (name: string, openRun: number | null) => {
     const state = join(stateRoot, name);
     return [
-      dirChildrenStamp(join(m.repo, name)),
+      dirTreeStamp(join(m.repo, name)),
       fileStamp(state),
       fileStamp(join(state, RECORD)),
       fileStamp(join(state, CHECKS)),
@@ -99,7 +106,7 @@ export function routinesLook(
       fileStamp(join(state, "move.json")),
       fileStamp(join(state, RUNS)),
       openRun !== null ? fileStamp(join(state, RUNS, `${openRun}.json`)) : "",
-      dirChildrenStamp(join(state, CHANGES)),
+      dirTreeStamp(join(state, CHANGES)),
     ].join("|");
   };
 
@@ -121,25 +128,40 @@ export function routinesLook(
     return out;
   }
 
-  async function readRow(name: string, t: number): Promise<RoutineRow> {
-    return routineRowFromView(await routineView(m, name, t), t);
+  async function readRow(
+    name: string,
+    t: number,
+    snapshot: Awaited<ReturnType<typeof machineSnapshot>>,
+  ): Promise<RoutineRow> {
+    try {
+      return routineRowFromView(await routineView(m, name, t, snapshot), t);
+    } catch (err) {
+      return errorRow(name, join(m.repo, name), errorMessage(err));
+    }
   }
 
   return {
     async first(): Promise<Map<string, RoutineFeedRow>> {
       const t = now();
-      lastGlobal = globalStamp();
-      lastRemoved = removedStamp();
+      // Resolve the machine quota snapshot once before taking lastGlobal so
+      // updating stateRoot/quota.json does not trigger a second rebuild.
+      const snapshot = await machineSnapshot(session, env).catch(() => null);
+      const nextGlobal = globalStamp();
+      const nextRemovedStamp = removedStamp();
       const [{ names }, nextRemoved] = await Promise.all([
         routineNames(m),
         readRemovedMap(),
       ]);
+      const read = await Promise.all(
+        names.map(
+          async (name) => [name, await readRow(name, t, snapshot)] as const,
+        ),
+      );
+      lastGlobal = nextGlobal;
+      lastRemoved = nextRemovedStamp;
       active.clear();
       removed.clear();
       const rows = new Map<string, RoutineFeedRow>();
-      const read = await Promise.all(
-        names.map(async (name) => [name, await readRow(name, t)] as const),
-      );
       for (const [name, row] of read) {
         active.set(name, {
           stamp: routineStamp(name, row.record?.openRun ?? null),
@@ -162,21 +184,21 @@ export function routinesLook(
       const rem = removedStamp();
       const removedChanged = rem !== lastRemoved;
 
-      const changed: [string, RoutineFeedRow][] = [];
-      const gone: string[] = [];
-
-      if (globalChanged) lastGlobal = g;
-      const names = globalChanged
-        ? (await routineNames(m)).names
-        : [...active.keys()];
-
-      const present = new Set(names);
-      for (const name of [...active.keys()]) {
-        if (!present.has(name)) {
-          active.delete(name);
-          gone.push(name);
-        }
+      let snapshot: Awaited<ReturnType<typeof machineSnapshot>> | undefined;
+      let nextGlobal = lastGlobal;
+      if (globalChanged) {
+        snapshot = await machineSnapshot(session, env).catch(() => null);
+        nextGlobal = globalStamp();
       }
+
+      // Run async directory/removed reads before mutating local state so a
+      // transient failure leaves stamps untouched for the next retry.
+      const [names, nextRemoved] = await Promise.all([
+        globalChanged
+          ? routineNames(m).then((r) => r.names)
+          : Promise.resolve([...active.keys()]),
+        removedChanged ? readRemovedMap() : Promise.resolve(null),
+      ]);
 
       const toRead = names.filter((name) => {
         const seen = active.get(name);
@@ -188,23 +210,41 @@ export function routinesLook(
         );
       });
 
+      let read: (readonly [string, RoutineRow])[] = [];
       if (toRead.length > 0) {
-        const read = await Promise.all(
-          toRead.map(async (name) => [name, await readRow(name, t)] as const),
+        const snap =
+          snapshot !== undefined
+            ? snapshot
+            : await machineSnapshot(session, env).catch(() => null);
+        read = await Promise.all(
+          toRead.map(
+            async (name) => [name, await readRow(name, t, snap)] as const,
+          ),
         );
-        for (const [name, row] of read) {
-          active.set(name, {
-            stamp: routineStamp(name, row.record?.openRun ?? null),
-            row,
-            at: t,
-          });
-          changed.push([name, row]);
-        }
       }
 
-      if (removedChanged) {
+      const changed: [string, RoutineFeedRow][] = [];
+      const gone: string[] = [];
+
+      if (globalChanged) lastGlobal = nextGlobal;
+      const present = new Set(names);
+      for (const name of [...active.keys()]) {
+        if (!present.has(name)) {
+          active.delete(name);
+          gone.push(name);
+        }
+      }
+      for (const [name, row] of read) {
+        active.set(name, {
+          stamp: routineStamp(name, row.record?.openRun ?? null),
+          row,
+          at: t,
+        });
+        changed.push([name, row]);
+      }
+
+      if (nextRemoved !== null) {
         lastRemoved = rem;
-        const nextRemoved = await readRemovedMap();
         for (const key of [...removed.keys()]) {
           if (!nextRemoved.has(key)) {
             removed.delete(key);
@@ -222,6 +262,32 @@ export function routinesLook(
   };
 }
 
+function errorRow(name: string, folder: string, error: string): RoutineRow {
+  return {
+    name,
+    folder,
+    workspace: null,
+    error,
+    changed: [],
+    trigger: "none",
+    approver: null,
+    zone: null,
+    hasMemory: false,
+    settings: null,
+    record: null,
+    nextCheck: null,
+    openRun: null,
+    asking: { changes: 0, tidies: 0, unknown: 0, firstUnknown: null },
+    unread: 0,
+    lastActivity: 0,
+    funnel: { fresh: 0, passed: 0, dropped: 0, runs: 0 },
+    weekCost: { dollars: 0, unpriced: [] },
+  };
+}
+
+const MAX_STAMP_DEPTH = 6;
+const MAX_STAMP_ENTRIES = 500;
+
 function fileStamp(path: string): string {
   try {
     const s = statSync(path);
@@ -231,26 +297,50 @@ function fileStamp(path: string): string {
   }
 }
 
-function dirChildrenStamp(dir: string): string {
-  const self = fileStamp(dir);
-  if (!self) return "";
+function lfileStamp(path: string): string {
   try {
-    const entries = readdirSync(dir).sort();
-    return `${self};${entries.map((e) => `${e}=${fileStamp(join(dir, e))}`).join(",")}`;
+    const s = lstatSync(path);
+    return `${s.ino}:${s.mtimeMs}:${s.size}`;
   } catch {
-    return self;
+    return "";
   }
 }
 
 function dirTreeStamp(dir: string): string {
-  const self = fileStamp(dir);
-  if (!self) return "";
-  try {
-    const entries = readdirSync(dir).sort();
-    return `${self};${entries.map((e) => `${e}=${fileStamp(join(dir, e, RECORD))}`).join(",")}`;
-  } catch {
-    return self;
-  }
+  const parts: string[] = [];
+  let seen = 0;
+  const walk = (cur: string, rel: string, depth: number): void => {
+    const self = fileStamp(cur);
+    if (!self) return;
+    parts.push(`${rel}=${self}`);
+    if (depth >= MAX_STAMP_DEPTH || seen >= MAX_STAMP_ENTRIES) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === ".git") continue;
+      if (++seen > MAX_STAMP_ENTRIES) {
+        parts.push("!");
+        return;
+      }
+      const child = join(cur, entry.name);
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        parts.push(`${childRel}=${lfileStamp(child)}`);
+      } else if (entry.isDirectory()) {
+        walk(child, childRel, depth + 1);
+      } else {
+        parts.push(`${childRel}=${fileStamp(child)}`);
+      }
+    }
+  };
+  walk(dir, "", 0);
+  return parts.join(";");
 }
 
 function gitHeadStamp(repo: string): string {
