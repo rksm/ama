@@ -18,7 +18,7 @@
 // So a branch's parent in the answer is the line that owns its branch point,
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
-import { onMachine } from "../conversation/query.ts";
+import { askMachine } from "../conversation/query.ts";
 import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
   applyTurnsDelta,
@@ -256,7 +256,7 @@ async function readStaleTurns(
       ? { turns: prev.turns, have: prev.have }
       : null;
   });
-  const deltas = await onMachine<(TurnsDelta | null)[]>(
+  const deltas = await askMachine<(TurnsDelta | null)[]>(
     target.ssh,
     "turns-since",
     stale.map((m, i) => ({
@@ -264,7 +264,6 @@ async function readStaleTurns(
       rewind: m.record.runner.rewind,
       have: held[i]?.have ?? null,
     })),
-    null,
     signal,
     timeout,
   );

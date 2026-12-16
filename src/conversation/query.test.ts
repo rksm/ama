@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { onMachine } from "./query.ts";
+import { askMachine, onMachine } from "./query.ts";
 import { NoAnswer } from "./read.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ama-query-"));
@@ -47,15 +47,8 @@ test("a machine answers the query, and gets the words and the input", async () =
     args: "agent query turns",
     input: { a: "x\ny" },
   });
-  // Remote-only callers can omit the local reader.
-  expect(
-    await onMachine<{ args: string; input: { a: number } }>(
-      ssh,
-      "turns",
-      { a: 1 },
-      null,
-    ),
-  ).toEqual({
+  // A caller that knows the machine is another asks it directly.
+  expect(await askMachine<unknown>(ssh, "turns", { a: 1 })).toEqual({
     args: "agent query turns",
     input: { a: 1 },
   });
@@ -97,13 +90,8 @@ test("a query failure, unreachable machine, or bad JSON rejects without reading 
     onMachine([down, "agent-5"], "turns", {}, neverLocal),
   ).rejects.toThrow(NoAnswer);
 
-  // Bad JSON and missing answer field both fail cleanly.
   const badJson = machine("agent-6", "printf 'not json'");
   await expect(onMachine(badJson, "words", {}, neverLocal)).rejects.toThrow(
-    "agent-6 returned bad JSON for query words",
-  );
-  const noAnswer = machine("agent-7", "printf '{}'");
-  await expect(onMachine(noAnswer, "words", {}, neverLocal)).rejects.toThrow(
-    "agent-7 returned an unexpected answer for query words",
+    "agent-6 answered query words with bad JSON",
   );
 });

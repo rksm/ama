@@ -1583,7 +1583,7 @@ test("a remote edit-copy error reaches the user as 502 without switching", async
     expect(bad?.status).toBe(502);
     expect(
       ((await bad?.json()) as { error?: string } | undefined)?.error,
-    ).toContain("agent-3 returned bad JSON for query edit-copy");
+    ).toContain("agent-3 answered query edit-copy with bad JSON");
     expect(calls).toHaveLength(0);
   } finally {
     await rm(dir, { recursive: true, force: true });

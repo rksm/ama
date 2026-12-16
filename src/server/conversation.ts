@@ -35,7 +35,7 @@ import {
   splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
-import { onMachine } from "../conversation/query.ts";
+import { askMachine, onMachine } from "../conversation/query.ts";
 import {
   type Agent,
   type lineEntries,
@@ -312,11 +312,10 @@ export async function handleConversationRequest(
         );
       } else {
         const { cached, misses } = splitRunnerCache(runners, folder, cache);
-        const answer = await onMachine<PromptHistoryAnswer>(
+        const answer = await askMachine<PromptHistoryAnswer>(
           target.ssh,
           "prompt-history",
           { folder, runners: misses },
-          null,
           req.signal,
         );
         prompts = mergePromptHistory(folder, answer, cached, cache);

@@ -786,11 +786,7 @@ export async function runnerRoute(
             undefined,
             4 * READ_TIMEOUT_MS,
           );
-          if (!edited || typeof edited !== "object")
-            throw new Error("edit-copy returned an unexpected answer");
-          if (!edited.ok) throw new EditRefused(edited.error || "edit refused");
-          if (typeof edited.session !== "string" || !edited.session)
-            throw new Error("edit-copy returned no session");
+          if (!edited.ok) throw new EditRefused(edited.error);
           copy = edited.session;
         }
       } catch (err) {
