@@ -288,6 +288,23 @@ test("ESC in the frame gives the keys back to the conversation, on the artifact'
   expect(key).toContain("artifact");
 });
 
+test("o lists the artifact by its title and opens its page", async () => {
+  await loadArtifact(`/agents/local/${pane}`);
+  await js(`document.activeElement.blur()`);
+  await js(`window.open = (url) => { window.opened = url; }`);
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  const items = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+  );
+  expect(items[0]).toBe("Page: Probe");
+  await press("RET");
+  await until("window.opened");
+  expect(await js<string>("window.opened")).toBe(
+    new URL(`/api/artifacts/local/${pane}/${artifact.id}?v=2`, base).href,
+  );
+});
+
 test("a closed agent's conversation shows the artifact again", async () => {
   await session.ama(["agent", "close", pane]);
   let path: string | null = null;

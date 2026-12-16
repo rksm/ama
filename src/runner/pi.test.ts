@@ -1074,6 +1074,77 @@ test("a Pi whose /mcp comes from another extension, such as pi-mcp-adapter, refu
   await pi.adapter.stop();
 });
 
+test("/autocompact sets the window through the extension without a turn, and a Pi from before it refuses", async () => {
+  const recorded = (await readFile(fixture("side-question"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const tag = "5526441b";
+  const lines = [
+    ...[0, 1, 2, 4].map((i) => recorded[i]),
+    { dir: "in", msg: { id: `${tag}-3`, type: "get_commands" } },
+    {
+      dir: "out",
+      msg: {
+        id: `${tag}-3`,
+        type: "response",
+        command: "get_commands",
+        success: true,
+        data: {
+          commands: [
+            {
+              name: "ama-autocompact",
+              source: "extension",
+              sourceInfo: { path: "/agent/pi-extension.ts", source: "cli" },
+            },
+          ],
+        },
+      },
+    },
+    {
+      dir: "in",
+      msg: {
+        id: `${tag}-4`,
+        type: "prompt",
+        message: "/ama-autocompact 300000",
+      },
+    },
+    {
+      dir: "out",
+      msg: {
+        id: `${tag}-4`,
+        type: "response",
+        command: "prompt",
+        success: true,
+        data: { disposition: "handled" },
+      },
+    },
+  ];
+  const file = join(root, "autocompact.jsonl");
+  await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n"));
+  const pi = await start(file, {
+    model: null,
+    effort: null,
+    compactWindow: 200_000,
+  });
+  expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
+    'registerCommand("ama-autocompact"',
+  );
+  await pi.adapter.prompt({ text: "/autocompact 300k", images: [] });
+  expect(pi.events.slice(-2)).toEqual([
+    { type: "settings", settings: { compactWindow: 300_000 } },
+    { type: "activity", activity: "idle" },
+  ]);
+  expect(pi.events.some((e) => e.type === "turn-end")).toBe(false);
+  await pi.adapter.stop();
+
+  const older = await startWithCommands([]);
+  await expect(
+    older.adapter.prompt({ text: "/autocompact auto", images: [] }),
+  ).rejects.toThrow("this agent's Pi started before /autocompact");
+  await older.adapter.stop();
+});
+
 /** A history of a Claude Code stint, as a switch to Pi hands it on. */
 const HISTORY: History = {
   marker: {

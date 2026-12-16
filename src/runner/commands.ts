@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   type ParseArgsConfig,
@@ -48,6 +48,10 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import {
+  autocompactCommand,
+  setsCompactWindow,
+} from "../view/compact-window.ts";
 import { parseKeepWarmUntil } from "../view/keep-warm.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import type { ForkCut } from "./adapter.ts";
@@ -105,6 +109,7 @@ import {
   isProfile,
   type Profile,
   type QueuedMerge,
+  type QueuedPrompt,
   readRecord,
   readWorkspaces,
   shareable,
@@ -189,13 +194,22 @@ export const USAGE = `Usage:
       the runner's logic, it starts over with how the reply is.
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue until the
-      agent's current turn ends, so a busy agent does not see it for a while.
-      With --steer, it goes into the running turn at once: use --steer for an
+      agent's current turn ends. Then the prompts that wait go to the agent
+      as one. Sent by an agent, the prompt comes under a line with the
+      agent's ID and the time, and with --machine also this machine's host
+      name: ama passes them as --from HOST:ID to the other machine. To an
+      idle agent, an agent's prompt waits config.yaml's message-hold (30 s
+      by default) for others to join it, unless it has --steer. About
+      30 seconds after an agent's prompt came, a busy agent gets the
+      prompt itself, or a notice of it (config.yaml's mid-turn), in its
+      running turn. With --steer, it
+      goes into the running turn at once: use --steer for an
       urgent message, such as a blocker, a changed commit, or a course
       correction, and no --steer for a routine update.
   ama agent steer-queue ID
       Steers the prompts that wait in the queue, except the held ones, into
-      the agent's running turn, in order, and prints them.
+      the agent's running turn, in order, and prints each one's ID, sender,
+      and first line.
   ama agent side ID [--history FILE] [QUESTION...]
       Asks the agent a side question, QUESTION or stdin without it, and
       prints the answer. The harness answers from a copy of the
@@ -207,6 +221,14 @@ export const USAGE = `Usage:
       Keeps the prompt cache warm for DURATION (such as 4h or 90m) or until
       TIME (such as 18:00). Claude Code accepts up to 24h and Codex
       (GPT-6 Astra) up to 4h. --off stops refreshes.
+  ama agent compact-window ID (TOKENS|auto)
+      Sets the auto-compact window of a Claude Code, Codex, or Pi agent: the
+      harness compacts the conversation as its context nears TOKENS (at
+      least 100k, such as 300000, 300k, or 1m), or the model's window if
+      that is smaller. auto takes the harness's own window. It queues
+      /autocompact TOKENS, so a busy agent gets it when its turn ends. Claude
+      keeps the window until it starts again, as at a resume or a restart,
+      and its user's settings.json stays as it was; Codex and Pi keep it.
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
@@ -399,7 +421,17 @@ export async function machineCommand(
   try {
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null) {
-      return await onMachine(machine, [`${group}`, `${name}`, ...given], env);
+      // Over SSH, the other machine's ama has no AMA_AGENT, so an agent's
+      // message names its sender and this machine (prompt's --from).
+      const from =
+        group === "agent" && name === "prompt" && env.AMA_AGENT
+          ? ["--from", `${hostname()}:${env.AMA_AGENT}`]
+          : [];
+      return await onMachine(
+        machine,
+        [`${group}`, `${name}`, ...from, ...given],
+        env,
+      );
     }
     const command =
       name !== undefined && Object.hasOwn(commands, name)
@@ -627,20 +659,29 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { values, positionals } = parse(args, {
       steer: { type: "boolean" },
       image: { type: "string", multiple: true },
+      from: { type: "string" },
     });
     const { session, paths } = sessionOf(values, env);
     const [id, ...words] = positionals;
     if (id === undefined) throw new UsageError("give the agent's ID");
     const text = words.length > 0 ? words.join(" ") : await Bun.stdin.text();
     await warnOfAnothersWorker(session, paths, id, env);
-    return printAnswer(
-      await send(paths, id, {
-        type: "prompt",
-        text,
-        mode: values.steer ? "steer" : "queue",
-        images: (values.image ?? []).map((file) => resolve(file)),
-      }),
-    );
+    const request = {
+      type: "prompt",
+      text,
+      mode: values.steer ? "steer" : "queue",
+      images: (values.image ?? []).map((file) => resolve(file)),
+    };
+    // An agent signs its message, so the receiver sees who sent it (queue.ts).
+    const from = values.from ?? env.AMA_AGENT;
+    if (!from) return printAnswer(await send(paths, id, request));
+    const answer = await send(paths, id, { ...request, from });
+    // A runner's logic from before senders takes no "from".
+    const older =
+      !answer.ok &&
+      answer.error === "unknown_request" &&
+      / from$/.test(String(answer.message));
+    return printAnswer(older ? await send(paths, id, request) : answer);
   },
 
   async side(args, env) {
@@ -679,6 +720,29 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if ("error" in parsed) throw new UsageError(parsed.error);
     return printAnswer(
       await send(paths, id, { type: "keep-warm", until: parsed.until }),
+    );
+  },
+
+  async "compact-window"(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [id, window, ...rest] = positionals;
+    if (id === undefined || window === undefined || rest.length > 0) {
+      throw new UsageError("give the agent's ID and the window");
+    }
+    const parsed = autocompactCommand(window);
+    if ("error" in parsed) throw new UsageError(parsed.error);
+    const harness = (await recordOf(paths, id)).harness;
+    if (!setsCompactWindow(harness)) {
+      throw new UsageError(`ama sets no compact window of a ${harness} agent`);
+    }
+    return printAnswer(
+      await send(paths, id, {
+        type: "prompt",
+        text: parsed.command,
+        mode: "queue",
+        images: [],
+      }),
     );
   },
 
@@ -762,9 +826,22 @@ const AGENT_COMMANDS: Record<string, Command> = {
   async "steer-queue"(args, env) {
     const { values, positionals } = parse(args, {});
     const { paths } = sessionOf(values, env);
-    return printAnswer(
-      await send(paths, oneId(positionals), { type: "steer-queue" }),
-    );
+    const answer = await send(paths, oneId(positionals), {
+      type: "steer-queue",
+    });
+    // The texts went into the agent's turn, so the answer shows only each
+    // one's first line: an agent that fetches its own queue after a notice
+    // would get each text twice.
+    if (Array.isArray(answer.prompts)) {
+      answer.prompts = (answer.prompts as QueuedPrompt[]).map(
+        ({ id, from, text }) => {
+          const line = text.trimStart().split("\n")[0] ?? "";
+          const preview = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+          return { id, ...(from && { from }), preview };
+        },
+      );
+    }
+    return printAnswer(answer);
   },
 
   async harness(args, env) {

@@ -1,7 +1,8 @@
 // Keeps each agent's last activity up to date with its transcript: the time
 // of its newest real message. The tracker reads the transcript when the
 // store first shows an agent and after each change of its record's seq,
-// not on every look of the watch. Only when the transcript gives no time
+// not on every look of the watch, and reads only its end where it can
+// (readLastActivity). Only when the transcript gives no time
 // does such a change count, with the time the tracker saw it. A change of
 // seq alone is no activity: a resume raises seq too. A grep of the
 // transcript gives the model and effort that it names last
@@ -23,7 +24,7 @@
 //
 // It works from the store's changes, so it never sees hidden sub-agents.
 
-import { readTranscript, type Transcript } from "../ai/transcript.ts";
+import { readLastActivity } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { readTasks, type TaskLines } from "../conversation/read.ts";
 import { TASK_AGENTS, type Tasks } from "../conversation/tasks.ts";
@@ -59,7 +60,7 @@ export function trackActivity(
   read: (
     agent: RecordView,
     ssh: Target["ssh"],
-  ) => Promise<Transcript> = readTranscript,
+  ) => Promise<string | null> = readLastActivity,
   tasks: (
     agent: RecordView,
     ssh: Target["ssh"],
@@ -90,7 +91,7 @@ export function trackActivity(
     changedAt,
   }: Job): Promise<void> {
     if (!tasksOnly) {
-      const [{ lastActivity }, setting] = await Promise.all([
+      const [lastActivity, setting] = await Promise.all([
         read(agent, target.ssh),
         model(agent, target.ssh),
       ]);

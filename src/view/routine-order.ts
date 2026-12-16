@@ -4,7 +4,7 @@
 // and its unit test share it.
 
 import {
-  type RoutineRecord,
+  type RoutineRecordView,
   type RoutineState,
   type RoutineView,
   workspaceOf,
@@ -52,7 +52,9 @@ export const URGENCY: readonly RoutineState[] = [
 export type Ordered = Pick<
   RoutineView,
   "name" | "machine" | "state" | "runs" | "events" | "log" | "workspace"
-> & { record: Pick<RoutineRecord, "createdAt" | "waiting" | "pending"> | null };
+> & {
+  record: Pick<RoutineRecordView, "createdAt" | "waiting" | "pending"> | null;
+};
 
 /** A workspace with its routines in the sort's order. */
 export interface Workspace<T extends Ordered = RoutineView> {

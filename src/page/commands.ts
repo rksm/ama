@@ -231,6 +231,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "close-and-cleanup": { mx: "agent-close-and-cleanup", section: "Agents" },
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },
   "keep-warm": { mx: "agent-keep-warm", section: "Agents" },
+  "compact-window": { mx: "agent-compact-window", section: "Agents" },
   stop: { mx: "agent-stop", section: "Agents" },
   resume: { mx: "agent-resume", section: "Agents" },
   restart: { mx: "agent-restart", section: "Agents" },
@@ -289,6 +290,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "show-tools": { mx: "conversation-toggle-tools", section: "Conversation" },
   "show-thinking": {
     mx: "conversation-toggle-thinking",
+    section: "Conversation",
+  },
+  "collapse-agent-messages": {
+    mx: "conversation-toggle-agent-messages",
     section: "Conversation",
   },
 
@@ -913,6 +918,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "open-space": { mx: "open-space", section: "Text Editing" },
   "delete-char": { mx: "delete-char", section: "Text Editing" },
   "transpose-chars": { mx: "transpose-chars", section: "Text Editing" },
+  "transpose-words": { mx: "transpose-words", section: "Text Editing" },
   "kill-line": { mx: "kill-line", section: "Text Editing" },
   "kill-word": { mx: "kill-word", section: "Text Editing" },
   "backward-kill-word": { mx: "backward-kill-word", section: "Text Editing" },

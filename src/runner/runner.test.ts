@@ -100,6 +100,8 @@ async function newAgent(
     PATH: await fakeTools(root, tools),
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
+    // Not Robert's: configFile reads the process's home, not HOME.
+    AMA_CONFIG: join(root, "config.yaml"),
     HOME: root,
   };
   const paths = sessionPaths(session, env);
@@ -838,7 +840,7 @@ async function queueOf(agent: TestAgent): Promise<string[]> {
   return (record?.queue ?? []).map((prompt) => prompt.text);
 }
 
-test("queued prompts run one per turn, in order, and a steer joins the turn", async () => {
+test("queued prompts run together in the next turn, and a steer joins the running turn", async () => {
   const agent = await newAgent();
   await run(agent);
   // Sent while the harness may still start: it waits, and runs once idle.
@@ -856,16 +858,73 @@ test("queued prompts run one per turn, in order, and a steer joins the turn", as
     request: asking.requests[0]?.id,
     answers: [{ picks: [0], text: "" }],
   });
-  const done = await until(agent, (r) => r.turns === 3);
+  // The two queued prompts run as one turn after the asking one.
+  const done = await until(agent, (r) => r.turns === 2);
   expect(done.queue).toEqual([]);
-  await nextTurnIsOurs(agent, 3);
+  await nextTurnIsOurs(agent, 2);
   // A steer to an idle agent starts a turn.
   await call(agent, { type: "prompt", mode: "steer", text: "hi" });
-  await until(agent, (r) => r.turns === 5);
+  await until(agent, (r) => r.turns === 4);
   expect(
     await call(agent, { type: "prompt", mode: "later", text: "hi" }),
   ).toMatchObject({ ok: false, error: "bad_request" });
 });
+
+test("the queue's plain prompts go as one, Robert's first and each agent's message under its sender", async () => {
+  const { agent } = await idleAgent();
+  const hold = join(root, "release-batch");
+  await call(agent, { type: "prompt", text: `hold ${hold}` });
+  await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "prompt", text: "status", from: "cc-flow" });
+  await call(agent, { type: "prompt", text: "mine" });
+  // A command goes alone, unsigned, and splits the queue.
+  await call(agent, { type: "prompt", text: "/compact", from: "cc-flow" });
+  await call(agent, { type: "prompt", text: "later" });
+  expect(
+    await call(agent, { type: "prompt", text: "x", from: "Not An ID" }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
+  const { record } = await call(agent, { type: "get" });
+  expect(record?.queue[0]?.from).toEqual({
+    agent: "cc-flow",
+    at: expect.any(Number),
+  });
+  await writeFile(hold, "go");
+  // The held turn, the two prompts, the command, and the last prompt.
+  await until(agent, (r) => r.turns === 4 && r.activity === "idle");
+  const log = await readFile(join(agent.dir, LOG), "utf8");
+  const order = ["got: mine", "From [cc-flow](ama:cc-flow), sent ", "status"];
+  order.push("got: /compact", "got: later");
+  const at = order.map((text) => log.indexOf(text));
+  expect(at.every((i) => i !== -1)).toBe(true);
+  expect(at).toEqual(at.toSorted((a, b) => a - b));
+});
+
+test("an idle agent holds agents' messages for config.yaml's message-hold, and Robert's prompt or a steer ends the hold", async () => {
+  const config = join(root, "config.yaml");
+  await writeFile(config, "message-hold: 3\n");
+  const { agent } = await idleAgent();
+  // Both wait, and then start one turn together.
+  const one = await call(agent, { type: "prompt", text: "one", from: "a" });
+  expect(one.queued).toBeDefined();
+  await call(agent, { type: "prompt", text: "two", from: "b" });
+  await until(agent, (r) => r.turns === 1 && r.activity === "idle");
+  expect(await readFile(join(agent.dir, LOG), "utf8")).toContain(
+    "2 messages from other agents waited in your queue:",
+  );
+  // Robert's prompt, and a sender's --steer, go at once and take the
+  // waiting message along.
+  await writeFile(config, "message-hold: 600\n");
+  await call(agent, { type: "prompt", text: "three", from: "a" });
+  await call(agent, { type: "prompt", text: "mine" });
+  await until(agent, (r) => r.turns === 2 && r.activity === "idle");
+  await call(agent, { type: "prompt", text: "four", from: "a" });
+  await call(agent, { type: "prompt", text: "five", from: "b", mode: "steer" });
+  const done = await until(
+    agent,
+    (r) => r.turns === 3 && r.activity === "idle",
+  );
+  expect(done.queue).toEqual([]);
+}, 30_000);
 
 test("dequeue takes a prompt out of the queue", async () => {
   const { agent } = await idleAgent();

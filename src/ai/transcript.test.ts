@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { cpSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeMarkerText } from "../conversation/marker.ts";
@@ -8,6 +8,7 @@ import {
   type Agent,
   buildExcerpt,
   type Message,
+  readLastActivity,
   readTranscript,
 } from "./transcript.ts";
 
@@ -93,6 +94,72 @@ test("a rewind filters the recent excerpt, while the head keeps its original fir
       firstPrompt: "Discard this task.",
       context: null,
     });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("readLastActivity reads the transcript's last 256 kB, and its whole tail only when those hold no message", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-last-activity-"));
+  const path = join(dir, "session.jsonl");
+  // Stands in for ssh, and counts the bytes that each read prints.
+  const printed = join(dir, "printed");
+  const machine = ["sh", "-c", `"$@" | tee -a ${printed}`, "sh"];
+  const read = async () => {
+    await rm(printed, { force: true });
+    const time = await readLastActivity(agent("claude", "path", path), machine);
+    return { time, bytes: Bun.file(printed).size };
+  };
+  const line = (
+    uuid: string,
+    parentUuid: string | null,
+    time: string,
+    rest: object,
+  ) => `${JSON.stringify({ uuid, parentUuid, timestamp: time, ...rest })}\n`;
+  try {
+    // The reply at 10:01 lies 400 kB of tool output before the end.
+    await Bun.write(
+      path,
+      line("p", null, "2026-12-15T10:00:00.000Z", {
+        type: "user",
+        message: { content: "Look at the logs." },
+      }) +
+        line("r", "p", "2026-12-15T10:01:00.000Z", {
+          type: "assistant",
+          message: { content: "I'll read them." },
+        }) +
+        line("t", "r", "2026-12-15T10:02:00.000Z", {
+          type: "assistant",
+          message: {
+            content: [{ type: "tool_use", id: "x", name: "Bash", input: {} }],
+          },
+        }) +
+        line("o", "t", "2026-12-15T10:03:00.000Z", {
+          type: "user",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "x",
+                content: "a".repeat(400_000),
+              },
+            ],
+          },
+        }),
+    );
+    const far = await read();
+    expect(far.time).toBe("2026-12-15T10:01:00.000Z");
+    expect(far.bytes).toBeGreaterThan(400_000);
+    await appendFile(
+      path,
+      line("d", "o", "2026-12-15T10:04:00.000Z", {
+        type: "assistant",
+        message: { content: "The logs are clean." },
+      }),
+    );
+    const near = await read();
+    expect(near.time).toBe("2026-12-15T10:04:00.000Z");
+    expect(near.bytes).toBeLessThan(260_000);
   } finally {
     await rm(dir, { recursive: true });
   }

@@ -135,11 +135,12 @@ export function fixtureRoutinesBackend(
         removed: structuredClone(own.removed),
       };
     },
-    // As the machine: an event that waits, or else its newest line.
+    // As the machine: an event that waits, or else its newest line. The
+    // made-up views keep their records whole, with the lines.
     event: async (target, name, id) => {
-      const view = find(target, name);
+      const record = find(target, name).record as RoutineRecord | null;
       const found =
-        [...(view.record?.waiting ?? []), ...(view.record?.pending ?? [])].find(
+        [...(record?.waiting ?? []), ...(record?.pending ?? [])].find(
           (e) => e.id === id,
         ) ?? (fixtureEvents(now)[name] ?? []).findLast((e) => e.id === id);
       if (!found) throw new Error(`${name} has no event ${JSON.stringify(id)}`);

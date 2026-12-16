@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { Transcript } from "../ai/transcript.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { TaskLines } from "../conversation/read.ts";
 import type { Tasks } from "../conversation/tasks.ts";
@@ -46,14 +45,9 @@ const question: PendingQuestion = {
 function setup() {
   const store = new Store([local]);
   const reads: string[] = [];
-  const read = async (a: RecordView): Promise<Transcript> => {
+  const read = async (a: RecordView) => {
     reads.push(a.id);
-    return {
-      lastActivity: "2026-11-02T10:00:00.000Z",
-      excerpt: null,
-      firstPrompt: null,
-      context: { tokens: 420_000, window: 1_000_000 },
-    };
+    return "2026-11-02T10:00:00.000Z";
   };
   const model = async () => ({ model: "claude-opus-5-5", effort: "high" });
   const stop = trackActivity(store, [local], read, undefined, model);
@@ -100,12 +94,7 @@ test("the transcript is read when an agent appears and after a status change onl
 test("a status change sets the last activity only for an agent whose transcript gives no time", async () => {
   const store = new Store([local]);
   const message = "2026-11-02T10:00:00.000Z";
-  const read = async (a: RecordView): Promise<Transcript> => ({
-    lastActivity: a.id === "w1:p1" ? message : null,
-    excerpt: null,
-    firstPrompt: null,
-    context: null,
-  });
+  const read = async (a: RecordView) => (a.id === "w1:p1" ? message : null);
   const stop = trackActivity(store, [local], read);
   const snapshot = (seq: number) =>
     store.applySnapshot("local", {
@@ -140,17 +129,12 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
   const store = new Store([local]);
   const reads: string[] = [];
   let release = () => {};
-  const read = async (a: RecordView): Promise<Transcript> => {
+  const read = async (a: RecordView) => {
     reads.push(a.id);
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return {
-      lastActivity: null,
-      excerpt: null,
-      firstPrompt: null,
-      context: null,
-    };
+    return null;
   };
   const stop = trackActivity(store, [local], read);
   const agents = Array.from({ length: 6 }, (_, i) => agent(`w1:p${i}`));
@@ -189,12 +173,7 @@ test("the tasks of a working Claude agent are read again while it works, from th
       kept: { file: "f", end: given.length, text: "" },
     };
   };
-  const read = async (): Promise<Transcript> => ({
-    lastActivity: null,
-    excerpt: null,
-    firstPrompt: null,
-    context: null,
-  });
+  const read = async () => null;
   // Only an online machine's agents are polled.
   store.setStatus("local", "online");
   const stop = trackActivity(

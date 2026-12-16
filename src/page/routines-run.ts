@@ -8,9 +8,15 @@
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { RequestView } from "../runner/record.ts";
-import type { RoutineRun, RoutineView, Verdict } from "../view/routines.ts";
+import type {
+  EventLine,
+  RoutineRunView,
+  RoutineView,
+  Verdict,
+} from "../view/routines.ts";
 import { logAddress, routineAddress, routineKey } from "../view/routines.ts";
 import { askText } from "../view/view.ts";
+import { getJson } from "./agent-panel.ts";
 import { askConfirm } from "./confirm-dialog.ts";
 import { esc } from "./html.ts";
 import { routineAction } from "./routines-actions.ts";
@@ -30,18 +36,20 @@ const VERDICT: Record<Verdict, string> = {
  * The blocks of the run that an agent on `machine` is by its record's link,
  * or empty texts for another agent. `question` is what the agent asks now:
  * while it asks for a permission, the verdict block offers "allow for this
- * routine" (P10), whose button names the request.
+ * routine" (P10), whose button names the request. `fetched` runs when the
+ * line of an event that woke the run comes, to show the blocks again.
  */
 export function runBlocks(
   machine: string,
   link: { name: string; run: number } | undefined,
   question: PendingQuestion | RequestView | null,
+  fetched: () => void,
 ): { woke: string; verdict: string } {
   const found = runOf(store.routines, machine, link);
   if (!found) return { woke: "", verdict: "" };
   const command = askedCommand(question);
   return {
-    woke: woke(found.view, found.run),
+    woke: woke(found.view, found.run, fetched),
     verdict:
       verdict(found.view, found.run) +
       (question && command
@@ -108,7 +116,40 @@ export async function allowForRoutine(
   );
 }
 
-function woke(view: RoutineView, run: RoutineRun): string {
+/**
+ * The lines of the events that woke the runs that a page showed, by
+ * machine, routine, and ID, or "reading" while one comes: a routine's view
+ * leaves them out (EventRow), and an event's line never changes. A failed
+ * read leaves none, so the next showing asks again.
+ */
+const lines = new Map<string, EventLine | "reading">();
+
+/** The event's line, or null until it comes; then `fetched` runs. */
+function lineOf(
+  view: RoutineView,
+  id: string,
+  fetched: () => void,
+): EventLine | null {
+  const key = JSON.stringify([view.machine, view.name, id]);
+  const line = lines.get(key);
+  if (line !== undefined) return line === "reading" ? null : line;
+  lines.set(key, "reading");
+  const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/event?id=${encodeURIComponent(id)}`;
+  getJson<{ line: EventLine }>(url).then(
+    (reply) => {
+      lines.set(key, reply.line);
+      fetched();
+    },
+    () => lines.delete(key),
+  );
+  return null;
+}
+
+function woke(
+  view: RoutineView,
+  run: RoutineRunView,
+  fetched: () => void,
+): string {
   const now = Date.now();
   const events = run.events.length
     ? `<ul>${run.events
@@ -117,7 +158,7 @@ function woke(view: RoutineView, run: RoutineRun): string {
             e.fate.kind === "woke" && e.fate.label
               ? ` <span class="label">${esc(e.fate.label)}</span>`
               : "";
-          const extra = Object.entries(e.line)
+          const extra = Object.entries(lineOf(view, e.id, fetched) ?? {})
             .filter(([k]) => !["id", "title", "drop", "urgent"].includes(k))
             .map(([k, v]) => `${esc(k)} ${esc(JSON.stringify(v))}`)
             .join(" · ");
@@ -129,7 +170,7 @@ function woke(view: RoutineView, run: RoutineRun): string {
   return `<header><b>What woke run ${run.n}</b> of <a href="${esc(routineAddress(view))}">${esc(view.name)}</a> <span class="dim">· check planned ${esc(clock(run.planned, now))}${late > 60_000 ? `, ran ${esc(clock(run.checked, now))}` : ""} · started ${esc(clock(run.startedAt, now))}</span></header>${events}`;
 }
 
-function verdict(view: RoutineView, run: RoutineRun): string {
+function verdict(view: RoutineView, run: RoutineRunView): string {
   const now = Date.now();
   const v = run.verdict;
   const head = v

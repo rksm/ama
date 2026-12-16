@@ -25,6 +25,7 @@ import {
   type LiveMcpServer,
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
+import { autocompactWindow } from "../view/compact-window.ts";
 import {
   type Adapter,
   type AdapterOptions,
@@ -54,11 +55,40 @@ const SIDE_REMINDER =
  * command goes back to before a prompt in the same session file: Pi moves
  * the session's leaf to the prompt's parent, and the label line keeps that
  * across a restart (E7). Its /ama-reload is Pi's /reload, which RPC mode
- * lacks: Pi would send "/reload" to the model as a prompt.
+ * lacks: Pi would send "/reload" to the model as a prompt. Its
+ * /ama-autocompact sets the agent's auto-compact window (BRIEF.org, "The
+ * compact window"): Pi compacts after a turn once the context holds the
+ * window, as Pi's example trigger-compact.ts does, besides at its own
+ * threshold near the model's window. The window lives in the process's
+ * environment, where the runner puts it at a start, so that a reload, which
+ * runs this module again, keeps it.
  */
 const EXTENSION = `import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 export default function (pi) {
+  const compactWindow = () => Number(process.env.AMA_COMPACT_WINDOW) || null;
+  let compacting = false;
+  pi.registerCommand("ama-autocompact", {
+    description: "Compact once the context holds TOKENS, or at Pi's own threshold with auto (all-my-agents)",
+    handler: async (args) => {
+      const arg = args.trim();
+      const tokens = Number(arg);
+      if (arg === "auto") delete process.env.AMA_COMPACT_WINDOW;
+      else if (Number.isSafeInteger(tokens) && tokens > 0) process.env.AMA_COMPACT_WINDOW = String(tokens);
+      else throw new Error("give the window in tokens, or auto");
+    },
+  });
+  pi.on("turn_end", (_event, ctx) => {
+    const window = compactWindow();
+    const tokens = ctx.getContextUsage()?.tokens;
+    // The tokens are null from a compaction until the next answer.
+    if (!window || compacting || tokens == null || tokens < window) return;
+    compacting = true;
+    const done = () => {
+      compacting = false;
+    };
+    ctx.compact({ onComplete: done, onError: done });
+  });
   pi.registerCommand("ama-reload", {
     description: "Reload extensions, skills, prompts, context files, and MCP servers (all-my-agents)",
     handler: async (_args, ctx) => {
@@ -149,7 +179,12 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const child = options.spawn({
     argv: [...fixed, ...piArgs(options, written)],
     cwd: options.cwd,
-    env: options.env,
+    env: {
+      ...options.env,
+      ...(options.compactWindow && {
+        AMA_COMPACT_WINDOW: String(options.compactWindow),
+      }),
+    },
     fixed,
   });
 
@@ -769,9 +804,31 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     void readStats();
   }
 
+  /**
+   * Runs an /autocompact through the extension's /ama-autocompact, which
+   * runs no turn. The runner sends a command only between turns.
+   */
+  async function setCompactWindow(window: number | null): Promise<void> {
+    if (!(await has("ama-autocompact"))) {
+      throw new Error(
+        "this agent's Pi started before /autocompact: restart the agent",
+      );
+    }
+    commandErrors.delete("ama-autocompact");
+    await call("prompt", { message: `/ama-autocompact ${window ?? "auto"}` });
+    const error = commandErrors.get("ama-autocompact");
+    if (error) throw new Error(`Pi refused /autocompact: ${error}`);
+    onEvent({ type: "settings", settings: { compactWindow: window } });
+    onEvent({ type: "activity", activity: "idle" });
+  }
+
   return {
     merge,
-    prompt: (prompt) => sendPrompt(prompt, "followUp"),
+    prompt: async (prompt) => {
+      const window = autocompactWindow(prompt.text);
+      if (window === undefined) await sendPrompt(prompt, "followUp");
+      else await setCompactWindow(window);
+    },
     steer: (prompt) => sendPrompt(prompt, "steer"),
     interrupt,
     answer,

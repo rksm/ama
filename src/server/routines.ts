@@ -6,7 +6,8 @@
 // which the store keeps. It reads again each minute while a frame page is
 // open, at each page's connect, and at each GET, and the action's machine
 // after each action: a routine changes at its machine's tick, once a
-// minute, and at Robert's actions. The backend is the one seam to the
+// minute, and at Robert's actions. A machine whose list is the same as
+// the last one answers only that. The backend is the one seam to the
 // machine: machineRoutines runs `ama routine` there, and the tests and
 // checks pass fixtureRoutinesBackend (fixtures/routines.ts).
 
@@ -64,10 +65,11 @@ export interface RoutinesJson {
  * The machine's side of the pages: one function per read and per action.
  * Each action names the routine by its name on the target's machine.
  */
+/** A machine's routines, and those that Robert removed there. */
+type RoutineList = { routines: RoutineView[]; removed: RemovedRoutine[] };
+
 export interface RoutinesBackend {
-  list(
-    target: Target,
-  ): Promise<{ routines: RoutineView[]; removed: RemovedRoutine[] }>;
+  list(target: Target): Promise<RoutineList>;
   /** The line of one event as the script or the inbox gave it, which the list leaves out. */
   event(target: Target, name: string, id: string): Promise<EventLine>;
   /** The diff of a commit in the routine's folder, for the log book's change entries. */
@@ -259,6 +261,9 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   },
 };
 
+/** What a machine whose ama predates `ama routine list --if-changed` says to it. */
+const OLDER_LIST = "Unknown option '--if-changed'";
+
 /** What a machine whose ama predates `ama routine stats` says to it: it then has no rows. */
 const OLDER_STATS = "no command routine stats";
 
@@ -295,13 +300,41 @@ export function machineRoutines(
   const action = async (target: Target, args: string[]) => {
     await routine(target, args);
   };
+  /** Each machine's last list, with the hash that the machine gave it. */
+  const lists = new Map<string, { hash: string; list: RoutineList }>();
   return {
     async list(target) {
-      const out = await routine(target, ["list", "--json", "--removed"]);
+      const last = lists.get(target.id);
+      const args = ["list", "--json", "--removed"];
+      let out: string;
+      try {
+        out = await routine(target, [
+          ...args,
+          "--if-changed",
+          last?.hash ?? "none",
+        ]);
+      } catch (err) {
+        // A machine whose ama predates the flag lists them all each time.
+        if (!errorMessage(err).includes(OLDER_LIST)) throw err;
+        out = await routine(target, args);
+      }
       const routines: RoutineView[] = [];
       const removed: RemovedRoutine[] = [];
+      let hash: string | null = null;
       for (const line of out.split("\n").filter((l) => l.trim())) {
         const json = JSON.parse(line);
+        // The machine says "same" only to the hash that it was given.
+        if (json.same !== undefined) {
+          if (!last || json.same !== last.hash)
+            throw new Error(
+              `${target.label} says that its routines are the same as a list that the dashboard does not have`,
+            );
+          return last.list;
+        }
+        if (json.hash !== undefined) {
+          hash = json.hash;
+          continue;
+        }
         // A removed routine's line holds only that (listRemoved).
         if (json.removed) {
           removed.push(json.removed as RemovedRoutine);
@@ -315,7 +348,10 @@ export function machineRoutines(
         };
         routines.push(view);
       }
-      return { routines, removed };
+      const list = { routines, removed };
+      if (hash === null) lists.delete(target.id);
+      else lists.set(target.id, { hash, list });
+      return list;
     },
     // The ID is the script's text, so it goes on stdin.
     event: async (target, name, id) =>

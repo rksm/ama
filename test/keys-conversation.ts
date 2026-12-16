@@ -371,6 +371,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Show contextt c",
     "✓Show tool callst t",
     "✓Show thinkingt T",
+    "✓Collapse agent messagest m",
     "Expand allS-TAB",
   ]);
   // The view's toggles have a heading of their own.

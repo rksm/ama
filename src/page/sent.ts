@@ -19,7 +19,27 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
   let left = sent;
   for (const entry of arrived) {
     const i = left.findIndex((prompt) => records(entry, prompt));
-    if (i !== -1) left = left.toSpliced(i, 1);
+    left = i !== -1 ? left.toSpliced(i, 1) : withoutBatched(left, entry);
+  }
+  return left;
+}
+
+/**
+ * `sent` without the prompts that a prompt entry holds at its start: the
+ * runner sends the queued prompts as one, the page's first, in order, with
+ * blank lines between them (src/runner/queue.ts). The comparison drops
+ * whitespace, so a mark whose words start the batch's first prompt goes
+ * too, early, as with the marks in conversation.ts's settle.
+ */
+function withoutBatched(sent: Prompt[], entry: Entry): Prompt[] {
+  if (entry.kind !== "prompt") return sent;
+  let rest = withoutMarks(entry.text);
+  let left = sent;
+  for (const prompt of sent) {
+    const text = withoutMarks(prompt.text);
+    if (!text || !(rest === text || rest.startsWith(`${text} `))) continue;
+    rest = rest.slice(text.length + 1);
+    left = left.filter((p) => p !== prompt);
   }
   return left;
 }

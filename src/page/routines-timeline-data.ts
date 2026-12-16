@@ -19,8 +19,7 @@ import {
   isSilent,
   LATE_GRACE,
   type LogEntry,
-  type RoutineEvent,
-  type RoutineRun,
+  type RoutineRunView,
   type RoutineView,
   routineKey,
 } from "../view/routines.ts";
@@ -250,7 +249,7 @@ export interface RunItem {
    * ends at `end`.
    */
   waits: [number, number][];
-  run: RoutineRun;
+  run: RoutineRunView;
 }
 
 export type CheckKind = "quiet" | "filtered" | "failed" | "skipped";
@@ -284,8 +283,8 @@ export interface BatchItem {
   routineKey: string;
   at: number;
   flushAt: number | null;
-  waiting: RoutineEvent[];
-  pending: RoutineEvent[];
+  waiting: EventRow[];
+  pending: EventRow[];
   reason: string;
 }
 
@@ -1059,7 +1058,7 @@ function computeHistoryFloor(
  * only their sum: when it asked once, its question's log book entry gives
  * the wait's start.
  */
-function pastWaits(run: RoutineRun, log: LogEntry[]): [number, number][] {
+function pastWaits(run: RoutineRunView, log: LogEntry[]): [number, number][] {
   if (run.waits) return [...run.waits];
   if (!run.waited) return [];
   const asked = log.filter(

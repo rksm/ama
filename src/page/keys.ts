@@ -897,6 +897,17 @@ export const KEEP_WARM = {
 } as const;
 
 /**
+ * Sets a Claude agent's auto-compact window (compact-window-dialog.ts). The
+ * conversation page binds it in the list and in the panel, without default
+ * keys; a click on the context segment runs it too.
+ */
+export const COMPACT_WINDOW = {
+  name: "compact-window",
+  label: "Set the auto-compact window",
+  keys: [],
+} as const;
+
+/**
  * Restarts the runner of a runner's agent with the current code, also one
  * that hangs (runner-actions.ts). The overview and the conversation page
  * bind it, without default keys.
@@ -1297,6 +1308,11 @@ export const EDITING = {
       name: "transpose-chars",
       label: "Transpose characters around cursor",
       keys: ["C-t"],
+    },
+    {
+      name: "transpose-words",
+      label: "Transpose words around cursor",
+      keys: ["M-t"],
     },
     { name: "kill-line", label: "Kill to end of line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to end of word", keys: ["M-d"] },
@@ -2481,6 +2497,11 @@ export const CONVERSATION = [
         label: "Toggle thinking blocks",
         keys: ["t T"],
       },
+      {
+        name: "collapse-agent-messages",
+        label: "Collapse or open agents' messages in prompts",
+        keys: ["t m"],
+      },
       SUB_AGENTS,
     ],
   },
@@ -2562,6 +2583,7 @@ export const CONVERSATION = [
       },
       FORK,
       KEEP_WARM,
+      COMPACT_WINDOW,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -2658,6 +2680,7 @@ export const CONVERSATION = [
       ...IMMEDIATE_SEND,
       FORK,
       KEEP_WARM,
+      COMPACT_WINDOW,
       MODEL,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,

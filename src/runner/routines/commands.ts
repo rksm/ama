@@ -4,6 +4,7 @@
 // run's outbox, which the tick takes (P26). `tick` is what the timer runs
 // each minute.
 
+import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import {
   lstat,
@@ -28,6 +29,7 @@ import {
   DEFAULT_SANDBOX,
   dayOf,
   type EventLine,
+  eventRow,
   formChanges,
   HOST_NAME,
   isCommitId,
@@ -260,13 +262,15 @@ export const USAGE = `Usage:
       its schedule and what the keeper commits of the trigger rests, and
       prompts the keeper to build it (D83). It refuses a routine that has a
       trigger.
-  ama routine list [--json [--removed]]
+  ama routine list [--json [--removed] [--if-changed HASH]]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
       events.
       With --json, prints each routine as ama routine show does, one per
       line. --removed adds each removed routine as {"removed": {name,
-      machine, at, commit}}.
+      machine, at, commit}}. --if-changed adds {"hash": H}, the hash of the
+      lines before it, or prints only {"same": H} when H is HASH: the
+      dashboard passes the hash of its last list, or none.
   ama routine rename OLD NEW
       Renames a routine: its folder and its SANDBOX.yaml entry in one
       commit, ama's record of it, and its listener, whose old unit stops;
@@ -321,9 +325,9 @@ export const USAGE = `Usage:
   ama routine show NAME [--event ID | --commit ID]
       Prints the routine as JSON: its settings, its sandbox entry, ama's
       record, its newest checks, events, runs, and log book entries, its
-      memory.md, and its script changes. With --event, prints only the line
-      of the event ID as the script or the inbox gave it; ID - reads the ID
-      from stdin. With --commit, prints only the diff of the commit ID, of 7
+      memory.md, and its script changes, each event without its line. With
+      --event, prints only the line of the event ID as the script or the
+      inbox gave it; ID - reads the ID from stdin. With --commit, prints only the diff of the commit ID, of 7
       to 40 hex characters, in the routine's folder, with paths from the
       folder, at most about 64 kB.
   ama routine silent NAME [--until TIME]
@@ -547,6 +551,7 @@ const OPTIONS = {
   session: { type: "string" },
   json: { type: "boolean" },
   removed: { type: "boolean" },
+  "if-changed": { type: "string" },
   until: { type: "string" },
   skip: { type: "boolean" },
   lines: { type: "string" },
@@ -938,10 +943,11 @@ const COMMANDS: Record<string, Command> = {
     const now = Date.now();
     const { names, refused } = await routineNames(m);
     for (const error of refused) console.error(`ama routine list: ${error}`);
+    const lines: string[] = [];
     for (const name of names) {
       const view = await routineView(m, name, now);
       if (values.json) {
-        console.log(JSON.stringify(view));
+        lines.push(JSON.stringify(view));
         continue;
       }
       const r = view.record;
@@ -970,8 +976,25 @@ const COMMANDS: Record<string, Command> = {
           commit: r.record?.removed?.commit ?? null,
           ...(to && { to }),
         };
-        console.log(JSON.stringify({ removed }));
+        lines.push(JSON.stringify({ removed }));
       }
+    // The dashboard reads the list each minute, and it seldom changes: with
+    // the hash of its last answer, an unchanged list costs one short line
+    // instead of 80 kB on the wire.
+    const last = values.json ? values["if-changed"] : undefined;
+    const hash =
+      typeof last === "string"
+        ? createHash("sha256")
+            .update(lines.join("\n"))
+            .digest("hex")
+            .slice(0, 16)
+        : null;
+    if (hash !== null && hash === last) {
+      console.log(JSON.stringify({ same: hash }));
+      return 0;
+    }
+    for (const line of lines) console.log(line);
+    if (hash !== null) console.log(JSON.stringify({ hash }));
     return 0;
   },
 
@@ -2629,7 +2652,11 @@ export async function routineView(
     // A move that a crash cut says what is left, before what it left broken.
     error: move ? markText(move) : (read.error ?? sandbox.error),
     sandbox: sandbox.sandbox,
-    record,
+    record: record && {
+      ...record,
+      waiting: record.waiting.map(eventRow),
+      pending: record.pending.map(eventRow),
+    },
     tidyDue: record ? tidyDue(record, read.settings?.tz ?? null) : null,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
     ...((read.settings?.cron || read.settings?.by != null) && {
@@ -2642,7 +2669,7 @@ export async function routineView(
     }),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
-    runs,
+    runs: runs.map((run) => ({ ...run, events: run.events.map(eventRow) })),
     log,
     memory,
     changes,

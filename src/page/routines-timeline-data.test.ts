@@ -569,7 +569,6 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
           title: "Item 1",
           urgent: false,
           source: "watch",
-          line: { id: "ev-1", title: "Item 1" },
           fate: { kind: "waits", label: null },
         },
       ];
@@ -907,6 +906,7 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
       urgent: false,
       source: "inbox" as const,
       at: NOW - (20 - i) * MINUTE,
+      planned: NOW - (20 - i) * MINUTE,
       fate: { kind: "dropped" as const, reason: "rule" },
     }));
     const pannedStart = NOW - 10 * HOUR;

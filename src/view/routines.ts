@@ -532,18 +532,36 @@ export function withShownStderr(checks: CheckLine[]): CheckLine[] {
 }
 
 /**
- * An event as the opened routine's page lists it: without its line, which
- * can be several kB, and which the page fetches when Robert opens the event.
+ * An event as a routine's view carries it, in its rows, its runs, and its
+ * record: without its line, which can be several kB, and which the page
+ * fetches when it shows the line (`ama routine show NAME --event -`). The
+ * list of every routine went to the pages once a minute, and the lines
+ * made 248 of its 600 kB (2026-12-14).
  */
-export type EventRow = Pick<
-  RoutineEvent,
-  "id" | "title" | "urgent" | "source" | "at" | "fate"
->;
+export type EventRow = Omit<RoutineEvent, "line">;
 
 /** How many of a routine's newest events its view lists (RoutineView.events). */
 export const EVENTS_LISTED = 20;
 /** How much of an event's title a listed row keeps. */
 const TITLE_KEPT = 200;
+
+/** The event without its line, and with its title cut to TITLE_KEPT. */
+export function eventRow({ line: _, ...event }: RoutineEvent): EventRow {
+  return event.title.length > TITLE_KEPT
+    ? { ...event, title: `${event.title.slice(0, TITLE_KEPT)}…` }
+    : event;
+}
+
+/** A run as a routine's view carries it: its events without their lines. */
+export type RoutineRunView = Omit<RoutineRun, "events"> & {
+  events: EventRow[];
+};
+
+/** ama's record as a routine's view carries it: the events that wait without their lines. */
+export type RoutineRecordView = Omit<RoutineRecord, "waiting" | "pending"> & {
+  waiting: EventRow[];
+  pending: EventRow[];
+};
 
 // ---------------------------------------------------------------------------
 // ama's record of a routine
@@ -1120,7 +1138,7 @@ export interface RoutineView {
   error: string | null;
   sandbox: SandboxEntry;
   /** Null while the routine is off. */
-  record: RoutineRecord | null;
+  record: RoutineRecordView | null;
   /**
    * The approver of its script changes (routineApprover), with the
    * fallback of its machine's config.yaml, which can differ from the
@@ -1142,7 +1160,7 @@ export interface RoutineView {
    */
   events: EventRow[];
   /** The newest runs, newest last. */
-  runs: RoutineRun[];
+  runs: RoutineRunView[];
   /** The newest entries of the log book, newest last. */
   log: LogEntry[];
   /** The text of memory.md, or null when the routine has none. */
@@ -1249,7 +1267,7 @@ export function failureWait(failures: number): number {
 
 /** Whether the routine is currently paused (nothing runs). */
 export function isPaused(
-  record: RoutineRecord | null | undefined,
+  record: RoutineRecordView | null | undefined,
   now: number,
 ): boolean {
   return record?.paused != null && (record.paused.until ?? Infinity) > now;
@@ -1257,7 +1275,7 @@ export function isPaused(
 
 /** Whether the routine is currently silent (checking only; no runs or alerts). */
 export function isSilent(
-  record: RoutineRecord | null | undefined,
+  record: RoutineRecordView | null | undefined,
   now: number,
 ): boolean {
   return (
@@ -1272,7 +1290,7 @@ export function isSilent(
  * run's verdict, and the number of script changes that wait for Robert.
  */
 export function routineState(
-  record: RoutineRecord | null,
+  record: RoutineRecordView | null,
   settings: RoutineSettings | null,
   now: number,
   openVerdict: Verdict | null = null,
@@ -1423,7 +1441,7 @@ export function waitNote(view: RoutineView): string | null {
 }
 
 /** The limits that a soft routine passed, such as "over: 3 of 2 runs today", or null. */
-export function overNote(record: RoutineRecord | null): string | null {
+export function overNote(record: RoutineRecordView | null): string | null {
   const over = record?.over ?? [];
   return over.length ? `over: ${over.map((o) => o.text).join("; ")}` : null;
 }
@@ -1433,12 +1451,12 @@ export function overNote(record: RoutineRecord | null): string | null {
  * first), newest last. An event's last line wins, as a resume with --skip
  * drops an event that passed. An event that passed shows the run that it
  * woke, which only the run's file names. The events that still wait are
- * left out: the record lists them with their lines.
+ * left out: the record lists them.
  */
 export function recentEvents(
   lines: RoutineEvent[],
-  runs: RoutineRun[],
-  record: RoutineRecord | null,
+  runs: RoutineRunView[],
+  record: RoutineRecordView | null,
   most = EVENTS_LISTED,
 ): EventRow[] {
   const woke = new Map<string, EventFate>();
@@ -1452,14 +1470,7 @@ export function recentEvents(
     if (!e || taken.has(e.id)) continue;
     taken.add(e.id);
     rows.push({
-      id: e.id,
-      title:
-        e.title.length > TITLE_KEPT
-          ? `${e.title.slice(0, TITLE_KEPT)}…`
-          : e.title,
-      urgent: e.urgent,
-      source: e.source,
-      at: e.at,
+      ...eventRow(e),
       fate: (e.fate.kind === "waits" && woke.get(e.id)) || e.fate,
     });
   }

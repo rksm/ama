@@ -37,6 +37,7 @@ import {
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
 import { buildMxEntries, pageTableName } from "./commands.ts";
+import { compactWindowDialogKey } from "./compact-window-dialog.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type Caret,
@@ -125,6 +126,7 @@ import {
   savedWindmovePrompts,
 } from "./start.ts";
 import { store } from "./store.ts";
+import { isWord, transposeWords, wordEnd, wordStart } from "./transpose.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -611,8 +613,14 @@ export function openLinks(
   }[] = [
     ...links.flatMap(agentEntries),
     ...webLinks(links).map((l) => ({
-      // A bare address is its own label.
-      label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
+      // A bare address is its own label, and a link into the dashboard, such
+      // as a page that an agent showed, names itself by its label alone.
+      label:
+        l.label === l.url
+          ? l.url
+          : URL.parse(l.url)?.origin === location.origin
+            ? l.label
+            : `${l.label}: ${l.url}`,
       text: l.url,
       open: () => openLink(l.url),
       browse: () =>
@@ -1778,24 +1786,6 @@ function lineMove(at: Cursor, direction: "forward" | "backward"): number {
   const backward = direction === "backward";
   const to = textLine(at.value, at.start, backward ? -1 : 1);
   return to ?? (backward ? 0 : at.value.length);
-}
-
-const isWord = (char: string | undefined) => /[\p{L}\p{N}]/u.test(char ?? "");
-
-/** The end of the next word from the index on, where Emacs's M-f stops. */
-function wordEnd(value: string, index: number): number {
-  let i = index;
-  while (i < value.length && !isWord(value[i])) i++;
-  while (i < value.length && isWord(value[i])) i++;
-  return i;
-}
-
-/** The start of the word before the index, where Emacs's M-b stops. */
-function wordStart(value: string, index: number): number {
-  let i = index;
-  while (i > 0 && !isWord(value[i - 1])) i--;
-  while (i > 0 && isWord(value[i - 1])) i--;
-  return i;
 }
 
 const isBlank = (value: string, index: number) =>
@@ -3518,6 +3508,40 @@ const editing: Record<
     const swapped = value.slice(point, after) + value.slice(before, point);
     document.execCommand("insertText", false, swapped);
   }),
+  // Swaps words around point, drags a word past N words with a prefix arg,
+  // or with 0 swaps the words at point and mark, as Emacs's transpose-words.
+  "transpose-words": onCursor((at, arg) => {
+    if (at.field.readOnly || at.field.disabled)
+      return echo("The text is read-only");
+    const n = checkedCount(arg);
+    if (n === undefined) return;
+    const point = pointOf(at.field);
+    const marks = savedEmacsSelection() ? marksOf(at.field) : undefined;
+    const mark =
+      n === 0
+        ? marks
+          ? marks.marks[0]
+          : at.start !== at.end
+            ? at.start === point
+              ? at.end
+              : at.start
+            : undefined
+        : undefined;
+    const result = transposeWords(at.value, point, n, mark);
+    if (typeof result === "string") return echo(result);
+    if (result.from < result.to || result.text !== "") {
+      at.field.setSelectionRange(result.from, result.to);
+      document.execCommand("insertText", false, result.text);
+    }
+    at.field.setSelectionRange(result.point, result.point);
+    if (result.mark !== undefined) {
+      const afterMarks = marksOf(at.field);
+      if (afterMarks) {
+        afterMarks.marks[0] = result.mark;
+        afterMarks.active = false;
+      }
+    }
+  }),
   // Without prefix: to end of line, or its line break at EOL. With prefix:
   // N > 0 kills N lines including newlines, 0 kills back to BOL, N < 0 kills
   // N lines backward, all as one kill.
@@ -4795,6 +4819,7 @@ function modalKey(dialog: Element, name: string): boolean {
         ? helpKey(name)
         : staleDialogKey(name) ||
           keepWarmDialogKey(name) ||
+          compactWindowDialogKey(name) ||
           // The confirm dialog asks on every page, so its keys hold on every page.
           confirmDialogKey(name) ||
           (active()?.page.dialogKey?.(name) ?? false);
