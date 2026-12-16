@@ -192,11 +192,12 @@ Steps 1 to 4 and step 7 went in on 2026-12-16. Where they differ from the plan:
 
 Step 5 went in on 2026-12-16 via ~onMachine~ (=src/conversation/query.ts=), ~ama agent query KIND~ (=src/runner/commands.ts=), and the registry in =src/runner/queries.ts=. Each query runs its reader locally (~ssh = null~) on the machine that holds the transcripts, and falls back to the old remote read when the machine's ama lacks that kind:
 
-- ~turns~ :: the family's turns, merges, and rewound histories (=src/server/branches.ts=), without prompt images and with replies cut to 200 characters.
+- ~turns~ :: the family's turns, merges, and rewound histories (=src/server/branches.ts=), read sequentially in one process per family, without prompt images and with replies cut to 200 characters.
+- ~page~ and ~line~ :: clipped conversation pages and single transcript lines (=src/conversation/chain.ts= ~machinePage~/~machineLine~).
 - ~excerpt~ :: the summary/reply excerpt, first prompt, last activity, and context (=src/server/refresh.ts=, =cleanup.ts=, =reply.ts=); no model runs on the machine.
-- ~words~ :: each conversation's distinct words and inline-code symbols, newest first (=src/conversation/words.ts=, =src/server/words.ts=); the dashboard merges per-conversation sets and serves ~{words, symbols}~ to the prompt box.
+- ~words~ :: distinct words and inline-code symbols, newest first, batched per machine in one process (=src/conversation/words.ts=, =src/server/words.ts=); the dashboard merges per-conversation sets and serves ~{words, symbols}~ to the prompt box.
 - ~prompt-history~ :: past prompts of all harnesses and uncached runners, filtered by folder and deduplicated on the machine, returning per-runner cache buckets so the dashboard keeps its closed-runner cache (=src/conversation/history.ts=, =src/server/conversation.ts=).
-- ~stats~ :: incremental turn folds (=src/conversation/stats.ts=, =src/server/stats.ts=); the dashboard keeps its scans in =stats.json= and sends ~version~, byte position ~from~, and only the unfinished last-turn seed (~FoldSeed~), receiving a ~FoldDelta~ (rescanning from scratch on version mismatch).
+- ~stats~ :: incremental turn folds batched per machine in one process (=src/conversation/stats.ts=, =src/server/stats.ts=); the dashboard keeps its scans in =stats.json= and sends each pending job's saved stint and subagent ~version~, byte position, and unfinished last-turn seed (~FoldSeed~), receiving compact deltas (rescanning from scratch on version mismatch).
 - ~quota-seed~ :: Claude Code and Codex model calls summed by harness, model, and 5-minute interval (=src/conversation/usage.ts=, =src/server/quota-seed.ts=).
 - ~subagents~ :: harness subagent listings (=src/server/conversation.ts=, =src/server/stats.ts=).
 - ~model~ :: newest model and effort named in a transcript (=src/server/start.ts=).

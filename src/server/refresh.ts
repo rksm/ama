@@ -29,6 +29,7 @@ import {
 } from "../ai/summary.ts";
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { onMachine } from "../conversation/query.ts";
+import { readsTranscript } from "../conversation/read.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
 import type { LogBuffer } from "./log-buffer.ts";
@@ -71,7 +72,7 @@ export function readExcerpt(
   signal?: AbortSignal,
 ): Promise<Transcript> {
   const { conversation } = agent;
-  return conversation
+  return conversation && readsTranscript(agent)
     ? onMachine(
         ssh,
         "excerpt",
