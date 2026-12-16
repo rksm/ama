@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a branch leaves before or after a merge as a prompt, which is a turn, and keeps a merge of turns with the turn before it"
+
+- File :: =test/units.ts=, in ~just units~: =this test timed out after 5000ms= at 5,448 ms.
+- Seen :: [2026-12-16 Wed], once, in ~just units~ at 9d66b5fd (the data feed, which changes no runner or merge), right after ~just dashboard-units~ and ~just smoke-machine~, at a load of about 26 from other agents' work. It passed alone right after in 3.5 s, at a load of about 9: the test runs close to its 5 s limit.
+
 ** "S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay"
 
 - File :: =test/keys-conversation.ts=, line 2943, in ~just keys~.
