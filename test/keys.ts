@@ -3661,13 +3661,13 @@ test("C-u h remembers a hide across reloads, h expires and H hides indefinitely"
   await until(`!!${row}`);
 
   await reopen();
-  await select(agentKey(pane.closable));
+  await js(`${row}.click()`);
   await press("h");
   await hidden("for 1s");
   await until(`!!${row}`);
 
   await reopen();
-  await select(agentKey(pane.closable));
+  await js(`${row}.click()`);
   await press("H");
   await hidden("indefinitely");
   await press("M-x");

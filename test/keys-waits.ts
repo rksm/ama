@@ -165,7 +165,7 @@ test("the conversation page's mode line shows the waits, and C-c w lists them in
   await load(new URL("agents/local/waiter", base).href);
   await until(`!document.getElementById("waits").hidden`);
   expect(await text("#waits")).toMatch(
-    /^waits until \d\d:\d\d \(\+1\)CI of PR 12/,
+    /^waits until (\w{3} \d+ \w{3}, )?\d\d:\d\d \(\+1\)CI of PR 12/,
   );
   await shot("conversation-head");
   await press("C-c w");
@@ -215,7 +215,9 @@ test("the Close dialog counts the waits, which a close keeps and Recently closed
   await load(new URL("closed", base).href);
   await until(`document.querySelector("tr.agent .wait") !== null`);
   expect(await waitLines("tr.agent .wait")).toEqual([
-    expect.stringMatching(/^waits until \d\d:\d\d: Check that storm came back/),
+    expect.stringMatching(
+      /^waits until (\w{3} \d+ \w{3}, )?\d\d:\d\d: Check that storm came back/,
+    ),
   ]);
   await shot("closed-list");
   // The closed agent's page shows it too, and C-c w cancels it there.

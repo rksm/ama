@@ -6,6 +6,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Transcript follower timeout and keep-warm setup failure
+
+- Seen :: [2026-12-16 Wed] on storm at 5d0e02f2, with the unit tests, browser checks, smoke checks, dashboard units, runner units and routines running together. The load was about 14 at the end.
+- =src/conversation/read.test.ts= :: The follower test for a repeated Codex count beyond the first window timed out at 5 s. It passed alone in 47 ms.
+- =test/keys-keep-warm.ts= :: Starting the fake Astra agent failed because systemd-run could not connect to the user bus. Setup and the warm-cache tests passed on a separate run.
+
 ** "a branch leaves before or after a merge as a prompt, which is a turn, and keeps a merge of turns with the turn before it"
 
 - File :: =test/units.ts=, in ~just units~: =this test timed out after 5000ms= at 5,448 ms.
