@@ -983,7 +983,10 @@ export class Routines {
         // A new connection is not routine-fed until it sends `routines-ready`.
         // Keep any previous fed rows until `routines-ready` or a poll replaces them.
         const m = this.fed.get(target.id);
-        if (m) m.ready = false;
+        if (m) {
+          this.cancelFedList(m);
+          m.ready = false;
+        }
         // A watch connection (facts: false) can never send `routines-ready`.
         if (!event.facts && !this.polled.has(target.id)) {
           void this.load(target);
@@ -1140,44 +1143,47 @@ export class Routines {
       let result: RoutineList | null = null;
       try {
         const { routines, removed } = await this.backend.list(target);
-        const cur = this.fed.get(target.id);
-        if (!cur?.ready || cur.conn !== conn) return null;
+        if (this.fed.get(target.id) !== m || !m.ready || m.conn !== conn) {
+          return null;
+        }
         const now = Date.now();
         const views = routines.map((v) => ({ ...v, machine: target.label }));
         const rem = removed.map((r) => ({ ...r, machine: target.label }));
         result = { routines: views, removed: rem };
         if (this.hasLease(now)) {
-          cur.full = new Map(views.map((v) => [v.name, v]));
-          cur.fullRemoved = rem;
-          cur.error = null;
-          cur.at = now;
+          m.full = new Map(views.map((v) => [v.name, v]));
+          m.fullRemoved = rem;
+          m.error = null;
+          m.at = now;
           this.rebuild(now);
         }
       } catch (err) {
-        const cur = this.fed.get(target.id);
-        if (cur?.ready && cur.conn === conn && this.hasLease()) {
-          cur.error = {
+        if (
+          this.fed.get(target.id) === m &&
+          m.ready &&
+          m.conn === conn &&
+          this.hasLease()
+        ) {
+          m.error = {
             error: errorMessage(err),
             since:
-              this.hasActiveRows(cur) || (cur.full?.size ?? 0) > 0
-                ? cur.at
-                : null,
+              this.hasActiveRows(m) || (m.full?.size ?? 0) > 0 ? m.at : null,
           };
           this.rebuild();
         }
       } finally {
-        const cur = this.fed.get(target.id);
-        if (cur && cur.listing === id) {
-          cur.listing = 0;
-          const next = cur.queued;
-          cur.queued = null;
+        if (m.listing === id) {
+          m.listing = 0;
+          const next = m.queued;
+          m.queued = null;
           if (next) {
             if (
-              cur.ready &&
-              cur.conn === conn &&
+              this.fed.get(target.id) === m &&
+              m.ready &&
+              m.conn === conn &&
               (next.forced || this.hasLease())
             ) {
-              void this.startList(target, cur).then(next.resolve);
+              void this.startList(target, m).then(next.resolve);
             } else {
               next.resolve(null);
             }
@@ -1335,6 +1341,7 @@ export class Routines {
         anyFresh = true;
         continue;
       }
+      if (fed) this.cancelFedList(fed);
       this.fed.delete(r.id);
       const at = r.at ?? this.reads.get(r.label)?.at ?? null;
       this.reads.set(r.label, { n, at });

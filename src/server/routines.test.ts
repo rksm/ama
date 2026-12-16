@@ -1392,6 +1392,21 @@ test("fed full list coalesces overlapping changes, keeps last full list during f
   ]);
   await routines.watch(post("watch", { id: "p2", hold: false }));
   expect(routines.change().routines.errors).toEqual([]);
+
+  // A queued fetchFull waiter resolves cleanly if the fed entry goes away mid-list
+  // (e.g. a watch snapshot + poll replaces the FedMachine while a list is in flight).
+  await routines.watch(post("watch", { id: "p3", hold: true }));
+  expect(listQueue.length).toBe(14);
+  const queuedGet = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  // Watch snapshot clears ready and triggers load(storm), which replaces the fed entry.
+  routines.feedEvent(storm, { type: "snapshot", facts: false });
+  expect(listQueue.length).toBe(15);
+  listQueue[14]?.resolve({ routines: fixtures, removed: [] });
+  listQueue[13]?.resolve({ routines: fixtures, removed: [] });
+  const queuedRes = await queuedGet;
+  expect(queuedRes.status).toBe(200);
 });
 
 test("skips unchanged broadcasts, refreshes fed states on connect, and sets since only for active rows", async () => {
