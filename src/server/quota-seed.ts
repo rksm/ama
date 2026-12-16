@@ -60,7 +60,7 @@ export type ReadCalls = (ssh: Target["ssh"], days: number) => Promise<Call[]>;
 
 export { weightOf };
 
-/** Reads a machine's 5-minute token sums on its machine, falling back to readCalls. */
+/** Reads a machine's 5-minute token sums on its machine (or directly for this machine). */
 export function readMachineCalls(
   ssh: Target["ssh"],
   days: number,
@@ -69,7 +69,7 @@ export function readMachineCalls(
     ssh,
     "quota-seed",
     { days },
-    () => readCalls(ssh, days),
+    () => readCalls(null, days),
     undefined,
     CALLS_TIMEOUT_MS,
   );

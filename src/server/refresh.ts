@@ -65,7 +65,7 @@ export interface RefreshClient {
   summarizeWorkspace: typeof summarizeWorkspace;
 }
 
-/** Reads a transcript's summary excerpt on its machine, falling back to a remote read. */
+/** Reads a transcript's summary excerpt on its machine (directly for this machine, or via the excerpt query). */
 export function readExcerpt(
   agent: Pick<RecordView, "id" | "status" | "conversation">,
   ssh: Target["ssh"],
@@ -77,10 +77,10 @@ export function readExcerpt(
         ssh,
         "excerpt",
         { conversation },
-        () => readTranscript(agent, ssh, signal),
+        () => readTranscript(agent, null, signal),
         signal,
       )
-    : readTranscript(agent, ssh, signal);
+    : readTranscript(agent, null, signal);
 }
 
 export const realClient: RefreshClient = {

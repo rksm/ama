@@ -7,9 +7,9 @@
 //
 // Each remote machine's uncached conversations are read in one batched
 // `ama agent query words` process (one conversation at a time on the machine),
-// falling back to reading newest pages over SSH on an older machine. The
-// server keeps each conversation's words, and reads them again only after the
-// agent did something. A closed agent's conversation is read once.
+// while this machine's conversations are read locally. The server keeps each
+// conversation's words, and reads them again only after the agent did
+// something. A closed agent's conversation is read once.
 
 import type { Server } from "bun";
 import { newestStint } from "../conversation/chain.ts";
@@ -36,7 +36,7 @@ import type { Store } from "./state.ts";
  */
 export type OtherWords = WordSet;
 
-/** How many transcripts the local/fallback reader reads at once. */
+/** How many local transcripts the reader reads at once. */
 const READS = 8;
 const DAY_MS = 86_400_000;
 
@@ -68,7 +68,7 @@ export function otherWords(
   let reading = 0;
   const waiting: (() => void)[] = [];
 
-  /** Fallback/local read of one conversation, when one of READS slots is free. Null when the read fails. */
+  /** Local read of one conversation, when one of READS slots is free. Null when the read fails. */
   async function readOne(
     c: Conversation,
     count: number,
@@ -77,7 +77,7 @@ export function otherWords(
     else reading++;
     try {
       // The newest stint only, as before a harness switch.
-      const page = await reader.newestPage(newestStint(c.record), c.target.ssh);
+      const page = await reader.newestPage(newestStint(c.record), null);
       return distinctWords(recentMessages(page?.entries ?? [], count));
     } catch {
       return null;
@@ -90,9 +90,9 @@ export function otherWords(
   }
 
   /**
-   * Starts one batched `words` query per machine for `misses` (or the local
-   * fallback for this machine / an older ama) and records each conversation's
-   * promise in `kept`.
+   * Starts one batched `words` query per remote machine (or local reads for
+   * this machine) for `misses`, and records each conversation's promise in
+   * `kept`.
    */
   function startBatches(misses: Conversation[], count: number): void {
     const byTarget = new Map<

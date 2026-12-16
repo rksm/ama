@@ -322,7 +322,7 @@ async function findSession(
         conversation,
         fork: true,
         model: await onMachine(target.ssh, "model", { conversation }, () =>
-          readModel({ conversation }, target.ssh),
+          readModel({ conversation }, null),
         ),
       };
     }

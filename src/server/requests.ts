@@ -779,14 +779,18 @@ export async function runnerRoute(
               edit: { at: place.at, n: edit.n, text: edit.text },
             },
             () =>
-              tryWriteEditedCopy(record, found.target.ssh, {
+              tryWriteEditedCopy(record, null, {
                 ...edit,
                 at: place.at,
               }),
             undefined,
             4 * READ_TIMEOUT_MS,
           );
-          if (!edited.ok) throw new EditRefused(edited.error);
+          if (!edited || typeof edited !== "object")
+            throw new Error("edit-copy returned an unexpected answer");
+          if (!edited.ok) throw new EditRefused(edited.error || "edit refused");
+          if (typeof edited.session !== "string" || !edited.session)
+            throw new Error("edit-copy returned no session");
           copy = edited.session;
         }
       } catch (err) {

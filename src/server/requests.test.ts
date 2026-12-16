@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
@@ -63,9 +70,11 @@ function setup(
   runAnswer?: (args: string[], stdin: unknown) => string | undefined,
   /** What `newestPage` returns when called. */
   newestPage?: Page | null,
+  /** The target machine, defaulting to this machine (`local`). */
+  target: Target = local,
 ) {
-  const store = new Store([local]);
-  store.applySnapshot("local", snapshot(fields));
+  const store = new Store([target]);
+  store.applySnapshot(target.id, snapshot(fields));
   const calls: { id: string; request: Record<string, unknown> }[] = [];
   /** The files that `ama agent save` got, by their paths. */
   const saved = new Map<string, { args: string[]; bytes: unknown }>();
@@ -107,7 +116,7 @@ function setup(
     stream: () => ({ stop() {} }),
     stop() {},
   };
-  const machines = new Map([["local", machine]]);
+  const machines = new Map([[target.id, machine]]);
   const checks: CleanupClient = {
     readTranscript: async () => ({
       lastActivity: null,
@@ -141,9 +150,9 @@ function setup(
         },
       ),
       server,
-      { machine: "box", pane: "a1", action },
+      { machine: target.label, pane: "a1", action },
       store,
-      [local],
+      [target],
       machines,
       cleaner,
       switcher,
@@ -1512,6 +1521,73 @@ test("an Antigravity edit runs edit-copy on the agent's machine, switches to the
     configDir: agyConv.configDir,
     session: copyId,
   });
+});
+
+test("a remote edit-copy error reaches the user as 502 without switching", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-req-edit-"));
+  try {
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const amaPath = join(bin, "ama");
+    await writeFile(amaPath, "#!/bin/sh\nexit 2\n");
+    await chmod(amaPath, 0o755);
+    const fakeSsh = join(bin, "fake-ssh");
+    await writeFile(
+      fakeSsh,
+      `#!/bin/sh\nshift\nPATH=${JSON.stringify(`${bin}:${process.env.PATH}`)} exec "$@"\n`,
+    );
+    await chmod(fakeSsh, 0o755);
+    const remote: Target = {
+      id: "agent-3",
+      label: "agent-3",
+      ssh: [fakeSsh, "agent-3"],
+      session: "s1",
+    };
+    const conv: Conversation = {
+      source: "ama:claude",
+      agent: "claude",
+      kind: "id",
+      value: "s-remote",
+      configDir: dir,
+    };
+    const { calls, route } = setup(
+      { harness: "claude", conversation: conv },
+      { ok: true },
+      new Map(),
+      [],
+      undefined,
+      undefined,
+      remote,
+    );
+    const missing = await route("edit", {
+      session: "s-remote",
+      at: 0,
+      n: 0,
+      text: "New text.",
+    });
+    expect(missing?.status).toBe(502);
+    expect(await missing?.json()).toEqual({
+      error:
+        "agent-3's ama has no query edit-copy; the next live sync brings it",
+    });
+    expect(calls).toHaveLength(0);
+
+    // Bad JSON also refuses with 502 and never switches.
+    await writeFile(amaPath, "#!/bin/sh\ncat >/dev/null\nprintf 'not-json'\n");
+    const bad = await route("edit", {
+      session: "s-remote",
+      at: 0,
+      n: 0,
+      text: "New text.",
+    });
+    expect(bad?.status).toBe(502);
+    expect(
+      ((await bad?.json()) as { error?: string } | undefined)?.error,
+    ).toContain("agent-3 returned bad JSON for query edit-copy");
+    expect(calls).toHaveLength(0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // The harness switch

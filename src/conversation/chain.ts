@@ -315,7 +315,7 @@ export const machinePage = (
         ssh,
         "page",
         { agent: chainAgent(agent), before },
-        () => chainPage(agent, ssh, before, signal),
+        () => chainPage(agent, null, before, signal),
         signal,
       )
     : Promise.resolve(null);
@@ -333,7 +333,7 @@ export const machineLine = (
         ssh,
         "line",
         { agent: chainAgent(agent), at, previous },
-        () => chainLine(agent, ssh, at, signal, previous),
+        () => chainLine(agent, null, at, signal, previous),
         signal,
       )
     : Promise.resolve(null);
