@@ -770,3 +770,111 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("firstReads resolves once every agent named so far read, failed, or was removed", async () => {
+  const emitted = new Map<string, AgentFacts>();
+  const gates = new Map<string, PromiseWithResolvers<string | null>>();
+  const errors: string[] = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) =>
+    errors.push(args.map(String).join(" "));
+
+  const tracker = trackFacts((id, facts) => emitted.set(id, facts), {
+    readLastActivity: async (agent) => {
+      const key = `${agent.id}:${agent.conversation?.value}`;
+      const gate = Promise.withResolvers<string | null>();
+      gates.set(key, gate);
+      return await gate.promise;
+    },
+    readModel: async () => ({ model: null, effort: null }),
+    readTasks: async () => null,
+    transcriptStamp: () => "v1",
+    readsAtOnce: 2,
+    pollMs: 60_000,
+  });
+
+  try {
+    // Empty tracker resolves immediately.
+    await tracker.firstReads();
+
+    // Queue 4 agents with readsAtOnce: 2 so two start and two wait in the queue:
+    // - ok: succeeds
+    // - fail: first read rejects
+    // - gone: removed while still queued
+    // - moved: switches conversation mid-read, then succeeds on its new conversation
+    tracker.update(
+      claudeRecord("ok", { conversation: conv("claude", "c-ok") }),
+    );
+    tracker.update(
+      claudeRecord("moved", { conversation: conv("claude", "c-old") }),
+    );
+    tracker.update(
+      claudeRecord("fail", { conversation: conv("claude", "c-fail") }),
+    );
+    tracker.update(
+      claudeRecord("gone", { conversation: conv("claude", "c-gone") }),
+    );
+
+    let done = false;
+    const waiting = tracker.firstReads().then(() => {
+      done = true;
+    });
+
+    await until(
+      () => gates.has("ok:c-ok") && gates.has("moved:c-old"),
+      "first two reads started",
+    );
+
+    // A late agent added after firstReads() does not block the earlier promise.
+    tracker.update(
+      claudeRecord("late", { conversation: conv("claude", "c-late") }),
+    );
+
+    // Remove queued agent and switch conversation of in-flight agent.
+    tracker.remove("gone");
+    tracker.update(
+      claudeRecord("moved", { conversation: conv("claude", "c-new") }),
+    );
+
+    // Finish ok and the stale read of moved.
+    gates.get("ok:c-ok")?.resolve("2026-12-16T10:00:00.000Z");
+    gates.get("moved:c-old")?.resolve("2026-12-16T09:00:00.000Z");
+
+    // fail and moved's new read still need to finish.
+    await until(() => gates.has("fail:c-fail"), "fail read started");
+    await Bun.sleep(10);
+    expect(done).toBe(false);
+
+    // Fail the failing agent.
+    gates.get("fail:c-fail")?.reject(new Error("boom"));
+    await until(() => gates.has("moved:c-new"), "moved new read started");
+    await Bun.sleep(10);
+    expect(done).toBe(false);
+
+    // Finish moved's new read: now all four original agents have settled, even
+    // though `late` is still in flight.
+    gates.get("moved:c-new")?.resolve("2026-12-16T10:05:00.000Z");
+    await waiting;
+    expect(done).toBe(true);
+    // onFacts has already fired for both succeeded agents before firstReads resolved.
+    expect(emitted.get("ok")?.lastActivity).toBe("2026-12-16T10:00:00.000Z");
+    expect(emitted.get("moved")?.lastActivity).toBe("2026-12-16T10:05:00.000Z");
+    expect(emitted.has("fail")).toBe(false);
+    expect(emitted.has("gone")).toBe(false);
+    expect(errors).toHaveLength(1);
+
+    // A new firstReads() waits for `late`, and unblocks cleanly on stop().
+    let lateDone = false;
+    const waitingLate = tracker.firstReads().then(() => {
+      lateDone = true;
+    });
+    await Bun.sleep(10);
+    expect(lateDone).toBe(false);
+    tracker.stop();
+    await waitingLate;
+    expect(lateDone).toBe(true);
+  } finally {
+    console.error = origError;
+    tracker.stop();
+  }
+});

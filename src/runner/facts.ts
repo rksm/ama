@@ -75,6 +75,11 @@ export interface FactsOptions {
 export interface FactsTracker {
   update(record: AgentRecord): void;
   remove(id: string): void;
+  /**
+   * Resolves once every agent named by `update()` so far has finished its
+   * first read, failed its first read, or been removed.
+   */
+  firstReads(): Promise<void>;
   stop(): void;
 }
 
@@ -115,6 +120,8 @@ interface Entry {
   queued: boolean;
   /** A change arrived while a read was in flight, so run exactly one more look after it. */
   again: boolean;
+  /** Resolves once the agent's first read succeeds, fails, or the agent is removed. */
+  firstRead: PromiseWithResolvers<void>;
   settleTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -252,9 +259,11 @@ export function trackFacts(
     } finally {
       entry.reading = false;
       inFlight--;
+      const current = !stale();
       try {
-        if (facts && !stale()) emitIfChanged(entry, facts);
+        if (facts && current) emitIfChanged(entry, facts);
       } finally {
+        if (current) entry.firstRead.resolve();
         if (!stopped && entries.get(id) === entry && entry.again) {
           entry.again = false;
           scheduleRead(entry);
@@ -339,6 +348,7 @@ export function trackFacts(
           reading: false,
           queued: false,
           again: false,
+          firstRead: Promise.withResolvers<void>(),
           settleTimer: null,
         };
         entries.set(record.id, entry);
@@ -381,13 +391,23 @@ export function trackFacts(
       if (!entry) return;
       clearSettle(entry);
       entries.delete(id);
+      entry.firstRead.resolve();
+    },
+
+    firstReads(): Promise<void> {
+      return Promise.all(
+        [...entries.values()].map((entry) => entry.firstRead.promise),
+      ).then(() => undefined);
     },
 
     stop(): void {
       if (stopped) return;
       stopped = true;
       clearInterval(pollTimer);
-      for (const entry of entries.values()) clearSettle(entry);
+      for (const entry of entries.values()) {
+        clearSettle(entry);
+        entry.firstRead.resolve();
+      }
       entries.clear();
       queue.length = 0;
     },
