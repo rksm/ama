@@ -146,6 +146,7 @@ export async function readFamily(
   target: Target,
   agentId: string,
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<Family | null> {
   const members = membersOf(deps, target);
   if (!members.has(agentId)) return null;
@@ -164,8 +165,11 @@ export async function readFamily(
     (m) => rootOf(m.record.id) === root,
   );
   // A member keeps the turns of the last read while its conversation, its
-  // rewind, its seq, and its last activity stay the same. One query reads
-  // the others on the machine, one at a time, each in the time of one read.
+  // rewind, its seq, and its last activity stay the same, unless the ask is
+  // `fresh`: a page's first ask, one after a change that only the transcript
+  // shows (the last activity follows it seconds later), and a merge. One
+  // query reads the others on the machine, one at a time, each in the time
+  // of one read.
   const { reader, turns: kept } = deps;
   const keyOf = (m: Member) => `${target.id} ${m.record.id}`;
   const stampOf = ({ record }: Member) =>
@@ -178,7 +182,9 @@ export async function readFamily(
   // Stamps are taken before the read, so a change during it reads again.
   const stamps = family.map(stampOf);
   const stale = family.filter(
-    (m, i) => m.record.conversation && kept.get(keyOf(m))?.stamp !== stamps[i],
+    (m, i) =>
+      m.record.conversation &&
+      (fresh || kept.get(keyOf(m))?.stamp !== stamps[i]),
   );
   const read = stale.length
     ? await readStaleTurns(stale, target, reader, kept, keyOf, signal)
@@ -546,6 +552,7 @@ export async function answerBranches(
       query.machine,
       query.agentId,
       req.signal,
+      new URL(req.url).searchParams.get("fresh") === "1",
     );
     if (!family) {
       return errorResponse(

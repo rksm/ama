@@ -3666,7 +3666,7 @@ The state and the view:
 |--------+------+---------|
 | GET | ~/api/state~ | full state: targets, workspaces, agents, summaries, settings, and the code that the server runs ([[*The live commit, the snapshots, and the apply]]) |
 | GET | ~/api/agents~ | the page's view as JSON, for the filters in the query |
-| GET | ~/api/branches?agent=<machine>:<agent ID>~ | the family of any agent of it, open or closed: ~{machine, asked, branches}~, the root first and each branch after its parent ([[*Branches and merges]]). 400 for a bad name, 404 for an agent that the machine does not know, 502 when a read fails |
+| GET | ~/api/branches?agent=<machine>:<agent ID>[&fresh=1]~ | the family of any agent of it, open or closed: ~{machine, asked, branches}~, the root first and each branch after its parent ([[*Branches and merges]]). The server keeps each member's turns while its record and last activity stay the same; ~fresh=1~ reads every member again, as the page asks first and after a change that only the transcript shows. 400 for a bad name, 404 for an agent that the machine does not know, 502 when a read fails |
 | GET | ~/api/pins~ | ~{pins}~: the pins of every open and closed agent, with the agent's machine, ID, name, and workspace, whether it closed, and the block's time from its address, the newest first (see [[*Pins]]). The pins of a forgotten agent stay out |
 | GET | ~/api/events~ | Server-Sent Events with changes, and the frame's code, for the reload of a changed frame ([[*The pages across an apply]]) |
 | GET | ~/api/code~ | the stream of the code for a tab that still shows a page from before the frame, so that it reloads into the frame |

@@ -26,11 +26,15 @@ import {
   unknownMachine,
 } from "./view.ts";
 
-export const BRANCHES_PARAMS = ["agent"] as const;
+export const BRANCHES_PARAMS = ["agent", "fresh"] as const;
 
-/** The path of GET /api/branches for the agent "<machine>:<agent ID>". */
-export const branchesApiPath = (agent: string): string =>
-  `/api/branches?agent=${encodeURIComponent(agent)}`;
+/**
+ * The path of GET /api/branches for the agent "<machine>:<agent ID>". With
+ * `fresh`, the server reads every member's transcript again, not only those
+ * whose record or last activity changed.
+ */
+export const branchesApiPath = (agent: string, fresh = false): string =>
+  `/api/branches?agent=${encodeURIComponent(agent)}${fresh ? "&fresh=1" : ""}`;
 
 /**
  * Reads the query of GET /api/branches: `agent`, an agent of any branch of

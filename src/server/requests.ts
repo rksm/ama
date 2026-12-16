@@ -1060,7 +1060,8 @@ async function mergeSource(
   if (!id) return errorResponse(400, "source names no agent");
   if (id === targetId)
     return errorResponse(400, "an agent merges nothing of its own");
-  const family = await readFamily(deps, target, targetId, signal);
+  // A merge splits the lines as the transcripts hold them now.
+  const family = await readFamily(deps, target, targetId, signal, true);
   const split = family && lineSplit(family, id, targetId);
   const record = family?.lines.get(id)?.member?.record;
   if (!split || !record)

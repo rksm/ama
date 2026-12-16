@@ -162,6 +162,7 @@ function family(
   failing?: string,
   turns: FamilyTurns = new Map(),
   reads: string[] = [],
+  fresh = false,
 ) {
   const store = new Store([local]);
   store.applySnapshot("local", {
@@ -209,6 +210,8 @@ function family(
     },
     local,
     "deep",
+    undefined,
+    fresh,
   );
 }
 
@@ -296,6 +299,10 @@ test("a second read skips the members that did not change since the last", async
   expect(familyJson(second, "deep")).toEqual(familyJson(found, "deep"));
   // Local reads need no digests.
   for (const entry of turns.values()) expect(entry.have).toBeNull();
+  // A fresh ask, as after a change that only the transcript shows, reads again.
+  const fresh: string[] = [];
+  await family(undefined, turns, fresh, true);
+  expect(fresh.sort()).toEqual([...first].sort());
 });
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
