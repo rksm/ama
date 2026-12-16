@@ -23,6 +23,11 @@
 // (state.ts).
 //
 // It works from the store's changes, so it never sees hidden sub-agents.
+//
+// A machine whose feed runs derives these facts itself, with the same reads
+// (src/runner/facts.ts), and records.ts gives them to the store, so the
+// tracker reads nothing of the machines in `fed`. It reads only for a
+// machine whose ama has no feed yet.
 
 import { readLastActivity } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
@@ -71,6 +76,7 @@ export function trackActivity(
     ssh: Target["ssh"],
   ) => Promise<ModelSetting> = readModel,
   pollMs = TASKS_POLL_MS,
+  fed: ReadonlySet<string> = new Set(),
 ): () => void {
   /** The key, conversation, and status count of each agent at its last read. */
   const seen = new Map<
@@ -143,7 +149,7 @@ export function trackActivity(
   const unlisten = store.listen((change) => {
     if (change.type !== "agents") return;
     const target = targets.find((t) => t.id === change.target);
-    if (!target) return;
+    if (!target || fed.has(target.id)) return;
     for (const pane of change.remove) {
       seen.delete(`${target.id} ${pane}`);
       taskLines.delete(`${target.id} ${pane}`);
@@ -170,7 +176,7 @@ export function trackActivity(
   const timer = setInterval(() => {
     for (const info of store.state().targets) {
       const target = targets.find((t) => t.id === info.id);
-      if (!target || info.status !== "online") continue;
+      if (!target || info.status !== "online" || fed.has(target.id)) continue;
       for (const { record } of info.agents) {
         const pane = `${target.id} ${record.id}`;
         if (

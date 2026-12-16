@@ -28,7 +28,7 @@ import {
   differingGroups,
   groupDigests,
   groupOf,
-  isGroup,
+  isDigests,
   rowTag,
 } from "../view/table.ts";
 import { type AgentFacts, trackFacts } from "./facts.ts";
@@ -101,15 +101,8 @@ export function parseHave(line: string): Have | null {
   for (const table of TABLES) {
     const groups = data.groups[table];
     if (groups === undefined) continue;
-    if (
-      !isObject(groups) ||
-      !Object.entries(groups).every(
-        ([group, digest]) => isGroup(group) && typeof digest === "string",
-      )
-    ) {
-      return null;
-    }
-    have[table] = groups as Record<string, string>;
+    if (!isDigests(groups)) return null;
+    have[table] = groups;
   }
   return have;
 }

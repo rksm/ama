@@ -369,7 +369,9 @@ export interface RunnerInfo {
  * Why an open agent needs a Restart to take a code change, or null. A
  * runner from before the holder can take none.
  */
-export function restartReason(record: AgentRecord): string | null {
+export function restartReason(
+  record: Pick<AgentRecord, "closed" | "run" | "needsRestart">,
+): string | null {
   if (record.closed || !record.run) return null;
   if (!record.run.holder) {
     return "its runner has no holder, so no code change reaches it";

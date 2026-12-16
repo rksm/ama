@@ -344,8 +344,18 @@ async function startDashboardWithLogs(
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
     staleDaysOverride: saved.staleDaysOverride ?? null,
   });
+  /** The machines whose feed derives the facts that the tracker reads otherwise. */
+  const fed = new Set<string>();
   // Listens before the first snapshot, so it sees every agent arrive.
-  const stopTracking = trackActivity(store, targets);
+  const stopTracking = trackActivity(
+    store,
+    targets,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    fed,
+  );
   const refresher = new Refresher(store, targets, {
     client: realClient,
     concurrency,
@@ -360,10 +370,13 @@ async function startDashboardWithLogs(
   );
   // The agent routes send their requests to the runners through these (requests.ts).
   const follow = (target: Target) =>
-    followMachine(target, store, closed, {
-      retryMs: 1_000,
-      log: statusLogs.watch(target.id),
-    });
+    followMachine(
+      target,
+      store,
+      closed,
+      { retryMs: 1_000, log: statusLogs.watch(target.id) },
+      fed,
+    );
   const machines = new Map(
     targets.map((target) => [target.id, follow(target)]),
   );

@@ -83,6 +83,18 @@ export function differingGroups(
   return [...all].filter((g) => mine[g] !== theirs[g]).sort();
 }
 
+/** Whether the value maps groups to digests, as a dashboard sends them. */
+export function isDigests(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([group, digest]) => isGroup(group) && typeof digest === "string",
+    )
+  );
+}
+
 /** Whether a text names a group: two lowercase hex digits. */
 export function isGroup(text: string): boolean {
   return /^[0-9a-f]{2}$/.test(text) && Number.parseInt(text, 16) < GROUPS;

@@ -54,7 +54,7 @@ import {
   differingGroups,
   groupDigests,
   groupOf,
-  isGroup,
+  isDigests,
   rowTag,
 } from "../view/table.ts";
 import type { ForkCut } from "./adapter.ts";
@@ -1472,21 +1472,14 @@ async function readClosedGroups(): Promise<Record<string, string>> {
   }
   if (
     !isObject(data) ||
-    !isObject(data.groups) ||
+    !isDigests(data.groups) ||
     Object.keys(data).some((key) => key !== "groups")
   ) {
-    throw new UsageError('closed --groups needs {"groups": {...}} on stdin');
+    throw new UsageError(
+      'closed --groups needs {"groups": {...}} on stdin, which maps two-digit hex groups to digests',
+    );
   }
-  const groups: Record<string, string> = {};
-  for (const [key, value] of Object.entries(data.groups)) {
-    if (!isGroup(key) || typeof value !== "string") {
-      throw new UsageError(
-        "groups must map two-digit hex group names to digest strings",
-      );
-    }
-    groups[key] = value;
-  }
-  return groups;
+  return data.groups;
 }
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */

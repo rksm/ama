@@ -4,22 +4,27 @@
 // per action, such as `ama agent call` with the page's request. BRIEF.org,
 // "The dashboard server", is the design.
 //
-// The watch prints a snapshot at each connect and then a line per change. It
+// The live state comes from the machine's feed (src/runner/feed.ts), whose
+// tables the client keeps a copy of (feed.ts), or from the watch of a
+// machine whose ama has no feed yet. The client turns both into the same
+// events: a snapshot at each connect and then one per change. The machine
 // looks twice a second, but asks whether the runners live only every 30 s.
-// So a call that finds a runner's socket refusing starts a new watch, whose
-// snapshot shows that runner's agent as closed at once.
+// So a call that finds a runner's socket refusing starts a new connection,
+// whose snapshot shows that runner's agent as closed at once.
 
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { FeedFacts, OpenRow } from "../runner/feed.ts";
 import { lines } from "../runner/lines.ts";
-import { isObject, PROTO } from "../runner/record.ts";
+import { isObject, PROTO, type Workspace } from "../runner/record.ts";
 import type { ReplyLine, ReplyPart } from "../runner/runner.ts";
 import { SELF } from "../runner/units.ts";
-import type { WatchLine } from "../runner/watch.ts";
+import type { Unreadable, WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
 import { countTraffic } from "../shared/traffic.ts";
+import { type FeedEvent, feedCopy, parseFeedLine } from "./feed.ts";
 import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
 
 /** A machine and the way to reach it. */
@@ -112,9 +117,25 @@ function controlDir(): string {
 
 /** What the client reports of a machine, in order. */
 export type MachineEvent =
-  /** A snapshot, at each connect. `problem` says why the machine's ama is too old, or is null. */
-  | (Extract<WatchLine, { type: "snapshot" }> & { problem: string | null })
-  | Exclude<WatchLine, { type: "snapshot" }>
+  /**
+   * A snapshot, at each connect. `problem` says why the machine's ama is too
+   * old, or is null. `facts` says whether facts events follow, from a feed.
+   */
+  | {
+      type: "snapshot";
+      proto: number;
+      session: string;
+      agents: OpenRow[];
+      workspaces: Workspace[];
+      unreadable?: Unreadable[];
+      problem: string | null;
+      facts?: boolean;
+    }
+  /** An open agent that is new or changed, or the whole record of a closed one. */
+  | { type: "agent"; agent: OpenRow }
+  | Exclude<WatchLine, { type: "snapshot" | "agent" }>
+  /** An agent's facts from its machine's feed, or null when they went. */
+  | { type: "facts"; id: string; facts: FeedFacts | null }
   /** The watch ended or did not start. The client tries again at `retryAt`. */
   | { type: "offline"; reason: string; retryAt: number };
 
@@ -238,23 +259,36 @@ export function connectMachine(
   /** The next end of the watch is a refresh, not a break. */
   let refreshing = false;
   let wake = () => {};
+  const copy = feedCopy();
+  /**
+   * The machine's ama has no feed, so the client follows its watch, until a
+   * refresh, as after a live sync's take, or a connect that fails.
+   */
+  let watchOnly = false;
 
   const log = options.log ?? null;
 
   async function follow(): Promise<void> {
     let failures = 0;
     while (!stopped) {
-      const { reason, online } = await watchOnce();
+      const { reason, online, noFeed } = await watchOnce();
       if (stopped) {
         log?.info("watch", `Stopped watch for ${target.label}`);
         return;
       }
       if (refreshing) {
         refreshing = false;
+        watchOnly = false;
         failures = 0;
         log?.info("watch", `Refreshing watch for ${target.label}`);
         continue;
       }
+      if (noFeed) {
+        watchOnly = true;
+        log?.info("watch", `${target.label} has no feed: ${reason}`);
+        continue;
+      }
+      if (!online) watchOnly = false;
       // A watch that got its snapshot starts the backoff over.
       failures = online ? 1 : failures + 1;
       const delay = Math.min(
@@ -276,18 +310,34 @@ export function connectMachine(
     }
   }
 
-  /** Runs one watch until it ends. Returns why, and whether it got its snapshot. */
-  async function watchOnce(): Promise<{ reason: string; online: boolean }> {
+  /**
+   * Runs one feed, or watch, until it ends. Returns why, whether it got its
+   * snapshot, and whether it found that the machine's ama has no feed.
+   */
+  async function watchOnce(): Promise<{
+    reason: string;
+    online: boolean;
+    noFeed?: boolean;
+  }> {
+    const feeding = !watchOnly;
+    const command = feeding ? "feed" : "watch";
     let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
-    log?.info("watch", `Connecting watch for ${target.label}`);
+    log?.info("watch", `Connecting ${command} for ${target.label}`);
+    const machine = sshTarget(target) ?? "local";
+    const operation = `ama agent ${command}`;
+    const started = performance.now();
     try {
       // stdin stays open: its end ends the watch on the machine.
-      child = Bun.spawn(amaCommand(target, ["agent", "watch"]), {
+      child = Bun.spawn(amaCommand(target, ["agent", command]), {
         env: callerEnv(),
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
       });
+      const have = feeding ? `${copy.have()}\n` : "";
+      child.stdin.write(have);
+      child.stdin.flush();
+      countTraffic(machine, operation, Buffer.byteLength(have), 0, 0);
     } catch (err) {
       const reason = errorMessage(err);
       log?.error(
@@ -311,19 +361,33 @@ export function connectMachine(
       }
     })();
     let online = false;
+    const take = (event: FeedEvent) => {
+      if (event.type === "snapshot") {
+        online = true;
+        log?.info(
+          "watch",
+          `Connected ${command} for ${target.label} (${event.agents.length} agent(s), proto ${event.proto})`,
+        );
+        onEvent({
+          ...event,
+          problem: protoProblem(event.proto),
+          facts: feeding,
+        });
+      } else if (online) {
+        onEvent(event);
+      }
+    };
+    const received = countChunks(child.stdout, (n) =>
+      countTraffic(machine, operation, 0, n, 0, 0),
+    );
     try {
-      for await (const line of lines(child.stdout)) {
-        const parsed = parseLine(line);
-        if (!parsed) continue;
-        if (parsed.type === "snapshot") {
-          online = true;
-          log?.info(
-            "watch",
-            `Connected watch for ${target.label} (${parsed.agents.length} agent(s), proto ${parsed.proto})`,
-          );
-          onEvent({ ...parsed, problem: protoProblem(parsed.proto) });
-        } else if (online) {
-          onEvent(parsed);
+      for await (const line of lines(received)) {
+        if (feeding) {
+          const parsed = parseFeedLine(line);
+          if (parsed) for (const event of copy.take(parsed)) take(event);
+        } else {
+          const parsed = parseLine(line);
+          if (parsed) take(parsed);
         }
       }
     } catch (err) {
@@ -331,13 +395,24 @@ export function connectMachine(
       return { reason: errorMessage(err), online };
     } finally {
       watch = null;
+      countTraffic(
+        machine,
+        operation,
+        0,
+        0,
+        Math.round(performance.now() - started),
+        0,
+      );
     }
     const code = await child.exited;
     await stderrDone;
     const text = stderrLines.join("\n").trim();
     return {
-      reason: text || `the watch ended with the code ${code}`,
+      reason: text || `the ${command} ended with the code ${code}`,
       online,
+      // An ama without the feed refuses the command; SSH ends with 255 when
+      // it cannot reach the machine.
+      noFeed: feeding && !copy.started() && code !== 255,
     };
   }
 

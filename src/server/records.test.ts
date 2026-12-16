@@ -705,3 +705,82 @@ esac
     await rm(dir, { recursive: true });
   }
 });
+
+test("a machine's feed gives the store each agent's facts while they fit its conversation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-feed-"));
+  const a1 = record("a1", { conversation: conversation("c1") });
+  const { handled: _, ...row } = a1;
+  const facts = {
+    lastActivity: "2026-12-16T10:00:00.000Z",
+    model: { model: "m1", effort: null },
+    tasks: { list: [], background: [] },
+    conversation: "c1",
+  };
+  const lines = [
+    { type: "hello", proto: PROTO, feed: 1, session: "s1" },
+    { type: "group", table: "agents", group: groupOf("a1"), rows: { a1: row } },
+    { type: "ready", tables: ["agents", "workspaces", "unreadable"] },
+    {
+      type: "group",
+      table: "facts",
+      group: groupOf("a1"),
+      rows: { a1: facts },
+    },
+    { type: "ready", tables: ["facts"] },
+  ];
+  const later = [
+    {
+      type: "set",
+      table: "facts",
+      key: "a1",
+      fields: { lastActivity: "2026-12-16T10:05:00.000Z" },
+      unset: [],
+    },
+    // Facts of another conversation wait for the agent to hold it.
+    {
+      type: "set",
+      table: "facts",
+      key: "a1",
+      fields: { lastActivity: "2026-12-16T11:00:00.000Z", conversation: "c2" },
+      unset: [],
+    },
+  ];
+  const echo = (list: unknown[]) =>
+    list.map((l) => `echo '${JSON.stringify(l)}'`).join("\n");
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  feed) read have
+${echo(lines)}
+    sleep 0.3
+${echo(later)}
+    exec cat >/dev/null ;;
+  closed) echo '{"end":true}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+  const list = new ClosedList([]);
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const target = {
+    id: "box",
+    label: "box",
+    session: "s1",
+    ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+  };
+  const fed = new Set<string>();
+  const client = followMachine(target, store, list, { retryMs: 1_000 }, fed);
+  const view = () => store.agent("box", "a1");
+  for (let i = 0; i < 100 && !view()?.lastActivity; i++) await Bun.sleep(20);
+  expect(fed.has("box")).toBe(true);
+  expect(view()).toMatchObject({
+    lastActivity: Date.parse("2026-12-16T10:00:00.000Z"),
+    tasks: { list: [], background: [] },
+  });
+  await Bun.sleep(500);
+  expect(view()?.lastActivity).toBe(Date.parse("2026-12-16T10:05:00.000Z"));
+  client.stop();
+  expect(fed.has("box")).toBe(false);
+  await rm(dir, { recursive: true });
+});

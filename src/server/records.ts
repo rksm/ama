@@ -21,6 +21,7 @@
 // which runs at each connect. The overview shows it in its machine segment.
 
 import { syncLive } from "../live/sync.ts";
+import type { FeedFacts, OpenRow } from "../runner/feed.ts";
 import { asksPermission } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -163,8 +164,11 @@ export function followMachine(
   store: Store,
   closed: ClosedList,
   options: MachineOptions,
+  fed: Set<string> = new Set(),
 ): MachineClient {
-  const records = new Map<string, AgentRecord>();
+  const records = new Map<string, OpenRow>();
+  /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
+  const facts = new Map<string, FeedFacts>();
   const workspaces = new Map<string, Workspace>();
   /** Why the machine's ama is too old, or null. */
   let tooOld: string | null = null;
@@ -195,11 +199,34 @@ export function followMachine(
     ];
     store.setStatus(target.id, "online", problems.join("; ") || null);
   };
+  /**
+   * Gives the store the agent's facts, while they fit its conversation. The
+   * store's setters change nothing for the same facts, so this runs again
+   * for each change of the agent's view, as after a new conversation, or
+   * a hidden agent that shows again.
+   */
+  const applyFacts = (id: string) => {
+    const found = facts.get(id);
+    const agent = store.agent(target.id, id)?.record;
+    if (!found || !agent) return;
+    if (found.conversation !== (agent.conversation?.value ?? null)) return;
+    if (found.lastActivity) {
+      store.addActivity(target.id, agent, Date.parse(found.lastActivity));
+    }
+    store.setModel(target.id, agent, found.model);
+    store.setTasks(target.id, agent, found.tasks);
+  };
+  const unlisten = store.listen((change) => {
+    if (change.type !== "agents" || change.target !== target.id) return;
+    if (!fed.has(target.id)) return;
+    for (const view of change.upsert) applyFacts(view.record.id);
+  });
+
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
   // A meta agent's worktree is on this machine, where the repo is; a scratch
   // agent's folder lives on the agent's machine.
-  const recordClosed = (record: AgentRecord) => {
+  const recordClosed = (record: OpenRow) => {
     store.recordClosedRunner(
       target.id,
       agentOf(record),
@@ -245,6 +272,8 @@ export function followMachine(
     liveFailed = failed;
     if (said !== null) store.setLive(target.id, said);
     if (online) showProblems();
+    // The machine's feed or watch still runs the code from before the take.
+    if (said?.endsWith(" is live")) client.reconnect?.();
     return { live: said, error: failed };
   }
 
@@ -355,6 +384,8 @@ export function followMachine(
       if (stopped) return;
       switch (event.type) {
         case "snapshot":
+          if (event.facts) fed.add(target.id);
+          else fed.delete(target.id);
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
@@ -406,6 +437,10 @@ export function followMachine(
         case "workspace-gone":
           workspaces.delete(event.id);
           return apply();
+        case "facts":
+          if (event.facts) facts.set(event.id, event.facts);
+          else facts.delete(event.id);
+          return applyFacts(event.id);
         case "offline":
           online = false;
           store.setStatus(target.id, "offline", event.reason, event.retryAt);
@@ -416,6 +451,8 @@ export function followMachine(
   const stop = client.stop.bind(client);
   client.stop = () => {
     stopped = true;
+    unlisten();
+    fed.delete(target.id);
     stop();
   };
   client.syncLive = () => sync();
@@ -428,7 +465,7 @@ export function followMachine(
  * workspace shows while it has an open agent.
  */
 export function machineSnapshot(
-  records: Map<string, AgentRecord>,
+  records: Map<string, OpenRow>,
   workspaces: Map<string, Workspace>,
 ): Snapshot {
   const open = [...records.values()].filter((r) => !r.closed);
@@ -455,7 +492,7 @@ export function machineSnapshot(
 }
 
 /** The record as the agent that the view knows. */
-export function agentOf(record: AgentRecord): RecordView {
+export function agentOf(record: OpenRow): RecordView {
   const status = statusOf(record);
   return {
     id: record.id,
@@ -503,7 +540,7 @@ export function agentOf(record: AgentRecord): RecordView {
 }
 
 /** The status of BRIEF.org's "Status and unread". */
-function statusOf(record: AgentRecord): AgentStatus {
+function statusOf(record: OpenRow): AgentStatus {
   if (record.requests.length > 0) return "blocked";
   if (record.activity === "starting" || record.activity === "working") {
     return "working";
