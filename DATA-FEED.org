@@ -123,7 +123,7 @@ Codex and the reply harness still run only under today's rules (=AGENTS.md=). Th
 
 * Versions and live sync
 
-The feed has its own protocol version and list of capabilities, apart from the runner's ~proto~. A newer dashboard uses what a machine offers, and falls back to the old reads for an older machine. A newer machine keeps the public ~ama agent watch~, ~list~, and ~closed~ for an older dashboard. Only the dashboard's old paths go, once every machine speaks the feed. Live sync must work even when a feed cannot start, since the take that it brings may be the fix. Today live sync starts from the watch's snapshot, so that link must go. After a take that changed the machine's code, the dashboard reopens the feed, since a long-running command keeps its old code.
+The feed has its own protocol version and list of capabilities, apart from the runner's ~proto~. Until step 8, a newer dashboard used what a machine offered, and fell back to the old reads for an older machine. A newer machine keeps the public ~ama agent watch~, ~list~, and ~closed~ for an older dashboard. Only the dashboard's old paths go, once every machine speaks the feed. Live sync must work even when a feed cannot start, since the take that it brings may be the fix. Live sync started from the watch's snapshot until step 8, which cut that link. After a take that changed the machine's code, the dashboard reopens the feed, since a long-running command keeps its old code.
 
 No step changes the runner: not its holder, its logic, its record, or its requests. The feed and the queries are processes of their own that read the record and the transcripts, so the runners keep running through the whole migration, and no step needs a Restart. A later change to a runner's logic would still go live by a reload, as today. Only the dashboard server restarts at each apply, as today, and with the design that restart costs kilobytes.
 
@@ -219,6 +219,20 @@ Step 6 went in on 2026-12-16, in three parts. Where it differs from the plan:
 - *Families get what changed.* The query ~turns-since~ takes, per member, what the server holds: the number of turns, a running digest of all of them but the last, and digests of the merges, the late flag, and the dropped histories. The machine reads the whole line locally as before, and answers only the turns from the last held one on, and each other part only when its digest differs, or the whole line when the earlier turns differ. The server merges the answer and extends its running digest over the turns that settled. A machine without ~turns-since~ gets ~turns~, and one without queries the remote read. Measured on a 17 MB transcript of 22 turns and 290 replies: 148 kB for the whole line, 3.2 kB after a new turn, 1.4 kB after a new reply.
 
 Left out: the machine still parses the member's whole transcript for each family read (CPU and disk on the machine, not the network), and each open follow is one ~ama~ process on the machine.
+
+* What step 8 built
+
+Step 8 went in on 2026-12-16, once all 13 machines ran the commit of step 6. The dashboard now asks a machine only through the feed and the queries. A machine that cannot answer is an error, which the next live sync fixes, and never a reason to read its files over SSH.
+
+- *The feed only.* The machine client runs only ~ama agent feed~. The watch connection, its line parser, and the snapshot's ~facts~ flag are gone, and so is the server's activity tracker (=src/server/activity.ts=): every machine's feed derives the last activity, the model, and the tasks, this machine's too. ~syncClosedAll~, the closed list of an ama without ~--groups~, went with them; such a machine logs an error, and the next connect tries again.
+- *Live sync without the watch.* A feed of another machine that ends before its snapshot, while SSH reached the machine (not 255), runs a live sync, since its take may be the fix. A take that makes a new commit live reconnects at once. Only one live sync runs at a time (~sync~ in =src/server/records.ts=), and the backoff between connects stays, so a feed that keeps failing runs at most one live sync per attempt.
+- *Routines.* The minute's ~ama routine list~ poll and the retry without ~--if-changed~ are gone. A machine without routines still reaches ~ready~ with no rows. A feed whose routines table cannot start, such as for a test session without ~AMA_ROUTINES_DIR~, sends ~routines-error~, which the Routines page shows; an older dashboard ignores the line. The polled path of =src/server/routines.ts= stays only for the tests' stand-in backend, which has no feed.
+- *Queries.* ~askMachine~ (=src/conversation/query.ts=) asks a remote machine. An ama that ends with 2 or 127 gives "agent-3's ama has no query words; the next live sync brings it". ~onMachine~ runs the local reader for this machine and asks another. ~turns-since~ no longer falls back to ~turns~, the words to page reads, or any query to its remote reader. Each caller handles the error as it handled a failed read: a route answers 502, the words and the closed list keep that machine's entries for the next try, and the quota seed uses the stats' turns.
+- *Follows.* An ama without ~ama agent follow~ ends the follow non-fresh with the same kind of message, and the page connects again, by then to a machine with the new commit. Before, such a follow stayed on the remote follow until the page reloaded, as after the apply of step 6.
+
+Left as it was: the readers keep their SSH prefix, since the stats scan, the subagent listings, the first prompt, the Codex chain, and the measure of a stint still read over SSH (step 5 skipped them), so =docs/layout.md= does not say that the readers take none. The machine side keeps every query kind, ~turns~ included, for an older dashboard.
+
+The cost: a query of a kind that an apply adds fails on each machine in the seconds before its live sync, where it read over SSH before.
 
 * Rejected
 
