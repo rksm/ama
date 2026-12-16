@@ -105,6 +105,7 @@ async function measure(
     `${sourceScript(file)}\necho "$size"\n${search}`,
     ssh,
     signal,
+    "measuring a stint",
   );
   if (output === null) return null;
   const [size = 0, found] = output.trim().split("\n").map(Number);
@@ -570,6 +571,7 @@ async function ownEntries(
 bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
     ssh,
     signal,
+    "reading a stint for switch",
   );
   if (output === null) return none;
   const reader = await branchReader(file, 0, ssh, signal);

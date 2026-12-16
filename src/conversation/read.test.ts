@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { resetTraffic, trafficCounts } from "../shared/traffic.ts";
 import {
   type CacheMiss,
   type Entry,
@@ -300,6 +301,38 @@ test("a machine that SSH cannot reach gives no answer, but a script's own exit c
   const local = runScript("exit 255", null, undefined, "x");
   await expect(local).rejects.toThrow("x failed (255)");
   await expect(local).rejects.not.toBeInstanceOf(NoAnswer);
+});
+
+test("runScript counts sent and received bytes per machine and operation", async () => {
+  resetTraffic();
+  const script = "printf 'hello'; printf 'err' >&2";
+  expect(
+    await runScript(script, machine, undefined, "counting a stand-in read"),
+  ).toBe("hello");
+  expect(
+    await runScript("printf 'ok'", null, undefined, "counting a local read"),
+  ).toBe("ok");
+
+  const counts = trafficCounts();
+  const standIn = counts.find(
+    (c) =>
+      c.machine === machine.at(-1) &&
+      c.operation === "counting a stand-in read",
+  );
+  expect(standIn).toBeDefined();
+  expect(standIn?.calls).toBe(1);
+  expect(standIn?.sent).toBe(Buffer.byteLength(script));
+  expect(standIn?.received).toBe(8);
+  expect(standIn?.ms).toBeGreaterThanOrEqual(0);
+
+  const local = counts.find(
+    (c) => c.machine === "local" && c.operation === "counting a local read",
+  );
+  expect(local).toBeDefined();
+  expect(local?.calls).toBe(1);
+  expect(local?.sent).toBe(Buffer.byteLength("printf 'ok'"));
+  expect(local?.received).toBe(2);
+  expect(local?.ms).toBeGreaterThanOrEqual(0);
 });
 
 test("finds a Claude transcript by its session ID", async () => {

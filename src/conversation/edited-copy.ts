@@ -279,6 +279,8 @@ async function readLines(
     `${sourceScript(file)}
 ${offsets.map((at) => `${startsLine(at)} || exit 1\nbytes ${at} ${ENTRY_BYTES} | head -n 1`).join("\n")}`,
     ssh,
+    undefined,
+    "reading lines to edit",
   );
   const lines = output?.endsWith("\n") ? output.slice(0, -1).split("\n") : [];
   if (lines.length !== offsets.length)
@@ -304,6 +306,8 @@ async function grepOffsets(
       )
       .join("\n"),
     ssh,
+    undefined,
+    "finding Codex twin lines",
   );
   const ranges = copied(file);
   return (output ?? "")
