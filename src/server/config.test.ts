@@ -1226,3 +1226,28 @@ test("routines.keeper names how a new keeper starts, each key on its own", () =>
     /routines\.keeper must hold keys/,
   );
 });
+
+test("live.snapshot-days sets how many days to keep old live code snapshots, 5 by default and 0 for active only", () => {
+  expect(DEFAULT_CONFIG.live).toEqual({ snapshotDays: 5 });
+  expect(parseConfig("live:\n  snapshot-days: 0\n").live).toEqual({
+    snapshotDays: 0,
+  });
+  expect(parseConfig("live:\n  snapshot-days: 14\n").live).toEqual({
+    snapshotDays: 14,
+  });
+  expect(parseConfig("live:\n  snapshot-days: 0.5\n").live).toEqual({
+    snapshotDays: 0.5,
+  });
+  expect(parseConfig("live:\n").live).toEqual({ snapshotDays: 5 });
+  for (const [text, problem] of [
+    ["live: 5", "live must hold keys"],
+    ["live: [5]", "live must hold keys"],
+    ["live: {snapshot-days: -1}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: five}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: .inf}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: .nan}", "live.snapshot-days must be"],
+    ["live: {keep: 5}", 'unknown key "live.keep"'],
+  ] as const) {
+    expect(() => parseConfig(`${text}\n`)).toThrow(problem);
+  }
+});
