@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a click on a Claude agent's context segment sets its window with /autocompact"
+
+- File :: =test/keys-compact-window.ts=, line 88, in ~just keys~.
+- Seen :: [2026-12-16 Wed], once, in the full ~just checks~ of ~update-harnesses~ on =live= at 04b11173 with the harness bump on top, at about 08:35, at a load of about 6, with three other known flakes of ~just keys~ in the same run: the context segment was still disabled when it showed. The file passed alone right after, 2 of 2.
+
 ** The runner's and the CLI's unit tests at a load of 20 to 36
 
 - Files :: =src/runner/runner.test.ts= and =src/runner/commands.test.ts=, in the gate of ~ama live apply~, which runs them side by side with the other tests next to the changed files.
