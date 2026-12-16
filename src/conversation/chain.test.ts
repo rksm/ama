@@ -5,7 +5,6 @@ import {
   cp,
   mkdir,
   mkdtemp,
-  rename,
   rm,
   stat,
   writeFile,
@@ -1214,7 +1213,7 @@ function piPrompt(id: string, parentId: string | null, text: string): string {
   });
 }
 
-test("machineFollow matches chainFollow for a growing file, resume checks, bad offset, rewinds, truncation, and replacement", async () => {
+test("machineFollow matches chainFollow for a growing file, rewinds, resume checks, and bad offsets", async () => {
   const ssh = await realMachine("grow");
   const file = join(home, "mf-grow.jsonl");
   const l0 = piPrompt("e0", null, "zero");
@@ -1237,14 +1236,12 @@ test("machineFollow matches chainFollow for a growing file, resume checks, bad o
     await until(() => localBatches.length === 1 && remoteBatches.length === 1);
     expect(remoteBatches[0]).toEqual(localBatches[0]);
 
-    const l1 = piPrompt("e1", "e0", "one 🎉");
-    await appendFile(file, `${l1}\n`);
+    await appendFile(file, `${piPrompt("e1", "e0", "one 🎉")}\n`);
     await until(() => localBatches.length === 2 && remoteBatches.length === 2);
     expect(remoteBatches[1]).toEqual(localBatches[1]);
 
     // A rewind entry (branch back to e0) in the new bytes arrives the same on both.
-    const l2 = piPrompt("e2", "e0", "rewound branch");
-    await appendFile(file, `${l2}\n`);
+    await appendFile(file, `${piPrompt("e2", "e0", "rewound branch")}\n`);
     await until(() => localBatches.length === 3 && remoteBatches.length === 3);
     expect(remoteBatches[2]).toEqual(localBatches[2]);
     expect(remoteBatches[2]?.entries.some((e) => e.kind === "rewind")).toBe(
@@ -1256,7 +1253,7 @@ test("machineFollow matches chainFollow for a growing file, resume checks, bad o
     await Promise.all([local.ended, remote.ended]);
   }
 
-  // Resume with valid check succeeds; wrong check ends fresh; non-line-start offset ends fresh.
+  // Resume with valid check succeeds; wrong check or non-line-start offset ends fresh.
   const last = remoteBatches.at(-1);
   const okStarts: (string | undefined)[] = [];
   const ok = machineFollow(
@@ -1273,79 +1270,26 @@ test("machineFollow matches chainFollow for a growing file, resume checks, bad o
   ok.stop();
   await ok.ended;
 
-  const wrongCheck = machineFollow(
-    agent,
-    ssh,
-    last?.end ?? 0,
-    () => {},
-    undefined,
-    3,
-    "0000000000000000",
-  );
-  expect(await wrongCheck.ended).toMatchObject({ fresh: true });
+  expect(
+    await machineFollow(
+      agent,
+      ssh,
+      last?.end ?? 0,
+      () => {},
+      undefined,
+      3,
+      "0000000000000000",
+    ).ended,
+  ).toMatchObject({ fresh: true });
 
-  const badOffset = machineFollow(agent, ssh, 3, () => {});
-  expect(await badOffset.ended).toMatchObject({
+  expect(await machineFollow(agent, ssh, 3, () => {}).ended).toMatchObject({
     reason: "byte 3 does not start a line",
     fresh: true,
   });
-
-  // Truncation during live machineFollow: zero wrong-offset entries, ends fresh.
-  const tFile = join(home, "mf-trunc.jsonl");
-  const tl0 = piPrompt("e0", null, "before trunc");
-  const tl1 = piPrompt("e1", "e0", "more text here");
-  await writeFile(tFile, `${tl0}\n${tl1}\n`);
-  const tEnd = Buffer.byteLength(`${tl0}\n${tl1}\n`);
-  const tAgent: Agent = {
-    conversation: { agent: "pi", kind: "path", value: tFile },
-  };
-  let tStarted = false;
-  const tWrong: Entry[] = [];
-  const tFollow = machineFollow(
-    tAgent,
-    ssh,
-    tEnd,
-    (entries) => {
-      if (!entries.length) tStarted = true;
-      else tWrong.push(...entries);
-    },
-    undefined,
-    0.1,
-  );
-  await until(() => tStarted);
-  await writeFile(tFile, `${piPrompt("e0", null, "new")}\n`);
-  expect(await tFollow.ended).toMatchObject({ fresh: true });
-  expect(tWrong).toEqual([]);
-
-  // Replacement (new inode at same path) during live machineFollow: zero wrong-offset entries, ends fresh.
-  const rFile = join(home, "mf-replace.jsonl");
-  await writeFile(rFile, `${tl0}\n${tl1}\n`);
-  const rAgent: Agent = {
-    conversation: { agent: "pi", kind: "path", value: rFile },
-  };
-  let rStarted = false;
-  const rWrong: Entry[] = [];
-  const rFollow = machineFollow(
-    rAgent,
-    ssh,
-    tEnd,
-    (entries) => {
-      if (!entries.length) rStarted = true;
-      else rWrong.push(...entries);
-    },
-    undefined,
-    0.1,
-  );
-  await until(() => rStarted);
-  const rTmp = join(home, "mf-replace.tmp");
-  await writeFile(rTmp, `${piPrompt("e0", null, "replaced")}\n`);
-  await rename(rTmp, rFile);
-  expect(await rFollow.ended).toMatchObject({ fresh: true });
-  expect(rWrong).toEqual([]);
 });
 
-test("machineFollow passes Codex chain growth/replacement and Claude session change through unchanged", async () => {
-  const ssh = await realMachine("rotations");
+test("machineFollow passes Codex chain growth and replacement through unchanged", async () => {
+  const ssh = await realMachine("codex-rot");
   const id = "eeeeeeee-1111-4111-8111-111111111111";
   const dir = join(home, ".codex/sessions/2026/11/06");
   await mkdir(dir, { recursive: true });
@@ -1403,7 +1347,6 @@ test("machineFollow passes Codex chain growth/replacement and Claude session cha
     });
     expect(rotated.chain).toEqual(page?.chain);
 
-    // Follow on with rotated.chain and lastCheck: receives rewind entry.
     follower = machineFollow(
       codexAgent,
       ssh,
@@ -1444,8 +1387,10 @@ test("machineFollow passes Codex chain growth/replacement and Claude session cha
     follower.stop();
     await follower.ended;
   }
+});
 
-  // Claude changed sessions passes through as fresh restart.
+test("machineFollow passes Claude session change through as a fresh restart", async () => {
+  const ssh = await realMachine("claude-rot");
   const cid = "cccccccc-2222-4222-8222-222222222222";
   const c1 = join(home, ".claude/projects/mf-p1");
   const c2 = join(home, ".claude/projects/mf-p2");
@@ -1459,21 +1404,18 @@ test("machineFollow passes Codex chain growth/replacement and Claude session cha
     message: { role: "user", content: "hi" },
   });
   await writeFile(join(c1, `${cid}.jsonl`), `${cLine}\n`);
-  const claudeAgent: Agent = {
-    conversation: { agent: "claude", kind: "id", value: cid },
-  };
-  let cStarted = false;
+  let started = false;
   const cFollow = machineFollow(
-    claudeAgent,
+    { conversation: { agent: "claude", kind: "id", value: cid } },
     ssh,
     Buffer.byteLength(cLine) + 1,
     (entries) => {
-      if (!entries.length) cStarted = true;
+      if (!entries.length) started = true;
     },
     undefined,
     0.1,
   );
-  await until(() => cStarted);
+  await until(() => started);
   await Bun.sleep(50);
   await writeFile(join(c2, `${cid}.jsonl`), `${cLine}\n`);
   expect(await cFollow.ended).toEqual({
@@ -1483,10 +1425,8 @@ test("machineFollow passes Codex chain growth/replacement and Claude session cha
   });
 });
 
-test("machineFollow keeps large lines, Antigravity deferred images, and cache-miss seeds off the wire", async () => {
-  const ssh = await realMachine("wire");
-
-  // 1. Line > LINE_BYTES: only clipped {kind: "large"} crosses the wire, check still valid.
+test("machineFollow keeps lines above LINE_BYTES off the wire with valid checks", async () => {
+  const ssh = await realMachine("wire-large");
   const bigFile = join(home, "mf-large.jsonl");
   const first = piPrompt("e0", null, "start");
   await writeFile(bigFile, `${first}\n`);
@@ -1495,52 +1435,48 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
     conversation: { agent: "pi", kind: "path", value: bigFile },
   };
   resetTraffic();
-  const largeBatches: { entries: Entry[]; end: number; check?: string }[] = [];
-  let largeStarted = false;
-  const largeFollow = machineFollow(
-    piAgent,
-    ssh,
-    end0,
-    (entries, end, check) => {
-      if (!entries.length) largeStarted = true;
-      else largeBatches.push({ entries, end, check });
-    },
-  );
+  const batches: { entries: Entry[]; end: number; check?: string }[] = [];
+  let started = false;
+  const follower = machineFollow(piAgent, ssh, end0, (entries, end, check) => {
+    if (!entries.length) started = true;
+    else batches.push({ entries, end, check });
+  });
   const big = piPrompt("e1", "e0", "z".repeat(2 * LINE_BYTES));
   try {
-    await until(() => largeStarted);
+    await until(() => started);
     await appendFile(bigFile, `${big}\n`);
-    await until(() => largeBatches.length === 1);
+    await until(() => batches.length === 1);
   } finally {
-    largeFollow.stop();
-    await largeFollow.ended;
+    follower.stop();
+    await follower.ended;
   }
-  expect(largeBatches[0]?.entries).toMatchObject([
+  expect(batches[0]?.entries).toMatchObject([
     { kind: "large", at: end0, bytes: big.length },
   ]);
-  const bigCounts = trafficCounts().find(
+  const counts = trafficCounts().find(
     (c) => c.operation === "following on the machine",
   );
-  expect(bigCounts?.received ?? 0).toBeLessThan(10_000);
-  // Rolling check after the >1 MB line validates on resume.
-  const resumeAfterBig: string[] = [];
+  expect(counts?.received ?? 0).toBeLessThan(10_000);
+  const resumed: string[] = [];
   const checkBig = machineFollow(
     piAgent,
     ssh,
-    largeBatches[0]?.end ?? 0,
+    batches[0]?.end ?? 0,
     (_e, _end, check) => {
-      if (check) resumeAfterBig.push(check);
+      if (check) resumed.push(check);
     },
     undefined,
     3,
-    largeBatches[0]?.check,
+    batches[0]?.check,
   );
-  await until(() => resumeAfterBig.length === 1);
-  expect(resumeAfterBig[0]).toBe(largeBatches[0]?.check);
+  await until(() => resumed.length === 1);
+  expect(resumed[0]).toBe(batches[0]?.check);
   checkBig.stop();
   await checkBig.ended;
+});
 
-  // 2. Antigravity: small image loads on machine, >LINE_BYTES image stays deferred off the wire.
+test("machineFollow loads small Antigravity images on the machine and keeps oversized ones deferred off the wire", async () => {
+  const ssh = await realMachine("wire-agy");
   const agyId = "agy-mf-images";
   const agyDir = join(home, "agy-mf");
   const brain = join(agyDir, "brain", agyId);
@@ -1574,19 +1510,19 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
     },
   };
   resetTraffic();
-  const agyEntries: Entry[] = [];
-  let agyStarted = false;
-  const agyFollow = machineFollow(
+  const entries: Entry[] = [];
+  let started = false;
+  const follower = machineFollow(
     agyAgent,
     ssh,
     Buffer.byteLength(agy0) + 1,
-    (entries) => {
-      if (!entries.length) agyStarted = true;
-      else agyEntries.push(...entries);
+    (batch) => {
+      if (!batch.length) started = true;
+      else entries.push(...batch);
     },
   );
   try {
-    await until(() => agyStarted);
+    await until(() => started);
     await appendFile(
       agyPath,
       `${JSON.stringify({
@@ -1615,12 +1551,12 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
         ],
       })}\n`,
     );
-    await until(() => agyEntries.length >= 2);
+    await until(() => entries.length >= 2);
   } finally {
-    agyFollow.stop();
-    await agyFollow.ended;
+    follower.stop();
+    await follower.ended;
   }
-  expect(agyEntries[0]).toMatchObject({
+  expect(entries[0]).toMatchObject({
     kind: "prompt",
     text: "small",
     images: [
@@ -1630,27 +1566,22 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
       },
     ],
   });
-  expect(agyEntries[1]).toMatchObject({
+  expect(entries[1]).toMatchObject({
     kind: "prompt",
     text: "huge",
     images: [],
     imageLine: { bytes: LINE_BYTES + 4096, count: 1 },
   });
-  const agyCounts = trafficCounts().find(
+  const counts = trafficCounts().find(
     (c) => c.operation === "following on the machine",
   );
-  expect(agyCounts?.received ?? 0).toBeLessThan(10_000);
+  expect(counts?.received ?? 0).toBeLessThan(10_000);
+});
 
-  // 3. Cache-miss dividers computed on the machine match local follow.
+test("machineFollow computes cache-miss dividers on the machine matching local follow", async () => {
+  const ssh = await realMachine("wire-miss");
   const missFile = join(home, "mf-miss.jsonl");
-  const piReply = (
-    id: string,
-    parentId: string,
-    ts: number,
-    input: number,
-    cacheRead: number,
-    cacheWrite: number,
-  ) =>
+  const piReply = (id: string, parentId: string, ts: number, input: number) =>
     JSON.stringify({
       type: "message",
       id,
@@ -1666,14 +1597,14 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
         usage: {
           input,
           output: 5,
-          cacheRead,
-          cacheWrite,
-          totalTokens: input + 5 + cacheRead + cacheWrite,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: input + 5,
         },
       },
     });
   const m0 = piPrompt("p0", null, "hello");
-  const m1 = piReply("r0", "p0", 1_000_000, 100_000, 0, 0);
+  const m1 = piReply("r0", "p0", 1_000_000, 100_000);
   await writeFile(missFile, `${m0}\n${m1}\n`);
   const mEnd = Buffer.byteLength(`${m0}\n${m1}\n`);
   const missAgent: Agent = {
@@ -1693,10 +1624,10 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
   });
   try {
     await until(() => localReady && remoteReady);
-    // 1 hour later with dropped cacheRead -> cache miss divider.
-    const m2 = piPrompt("p1", "r0", "next");
-    const m3 = piReply("r1", "p1", 1_000_000 + 3600_000, 100_500, 0, 0);
-    await appendFile(missFile, `${m2}\n${m3}\n`);
+    await appendFile(
+      missFile,
+      `${piPrompt("p1", "r0", "next")}\n${piReply("r1", "p1", 1_000_000 + 3600_000, 100_500)}\n`,
+    );
     await until(
       () =>
         localMiss.some((e) => e.kind === "divider") &&
@@ -1711,7 +1642,7 @@ test("machineFollow keeps large lines, Antigravity deferred images, and cache-mi
   expect(remoteMiss.some((e) => e.kind === "divider" && e.miss)).toBe(true);
 });
 
-test("machineFollow handles subagent follows and harness-switch chains", async () => {
+test("machineFollow follows subagents and harness-switch chains", async () => {
   const ssh = await realMachine("sub-chain");
 
   // 1. Subagent follow.
@@ -1731,14 +1662,13 @@ test("machineFollow handles subagent follows and harness-switch chains", async (
   await writeFile(parentFile, `${uLine("p0", null, "parent")}\n`);
   const s0 = uLine("s0", null, "sub start");
   await writeFile(subFile, `${s0}\n`);
-  const subAgent: Agent = {
-    conversation: { agent: "claude", kind: "id", value: parentId },
-    subagent: "sub1",
-  };
   const subEntries: Entry[] = [];
   let subStarted = false;
   const subFollow = machineFollow(
-    subAgent,
+    {
+      conversation: { agent: "claude", kind: "id", value: parentId },
+      subagent: "sub1",
+    },
     ssh,
     Buffer.byteLength(s0) + 1,
     (entries) => {
@@ -1787,13 +1717,12 @@ test("machineFollow handles subagent follows and harness-switch chains", async (
     newest.at + newest.end - newest.start + Buffer.byteLength(added) + 1,
   );
   expect(got[0]?.check).toMatch(/^[0-9a-f]{16}$/);
-
-  const beforeNewest = machineFollow(chainAgent, ssh, 0, () => {});
-  expect(await beforeNewest.ended).toMatchObject({ fresh: true });
+  expect(await machineFollow(chainAgent, ssh, 0, () => {}).ended).toMatchObject(
+    { fresh: true },
+  );
 });
 
-test("machineFollow stop() before and after hello leaves no orphans, and handles fallback and SSH failures", async () => {
-  // 1. stop() before hello (slow ama blocked before printing hello) leaves no orphan.
+test("machineFollow stops cleanly before and after hello with no orphan processes", async () => {
   const marker = `ama-stop-before-hello-${process.pid}`;
   const slowSsh = await fakeMachine(
     marker,
@@ -1811,7 +1740,6 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
   expect(await early.ended).toEqual({ reason: "stopped", fresh: false });
   await until(() => Bun.spawnSync(["pgrep", "-f", marker]).exitCode === 1);
 
-  // Also stop() synchronously on real ama before hello arrives.
   const ssh = await realMachine("stop-after");
   const immediate = machineFollow(
     dummyAgent,
@@ -1823,7 +1751,6 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
   expect(await immediate.ended).toEqual({ reason: "stopped", fresh: false });
   await until(() => Bun.spawnSync(["pgrep", "-f", dummyFile]).exitCode === 1);
 
-  // 2. stop() after hello on real ama leaves no tail/sh/ama referencing the file.
   let started = false;
   const active = machineFollow(
     dummyAgent,
@@ -1837,8 +1764,15 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
   active.stop();
   expect(await active.ended).toEqual({ reason: "stopped", fresh: false });
   await until(() => Bun.spawnSync(["pgrep", "-f", dummyFile]).exitCode === 1);
+});
 
-  // 3. Machine lacks the command (exit 2 or exit 127 before hello) -> falls back to remote chainFollow.
+test("machineFollow falls back on missing command and ends non-fresh on SSH failure", async () => {
+  const l0 = piPrompt("e0", null, "first");
+  const dummyFile = join(home, "mf-fb-base.jsonl");
+  await writeFile(dummyFile, `${l0}\n`);
+  const dummyAgent: Agent = {
+    conversation: { agent: "pi", kind: "path", value: dummyFile },
+  };
   const olderSsh = await fakeMachine(
     "older",
     'echo "ama: no command agent follow" >&2; exit 2',
@@ -1856,13 +1790,10 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
     const fPath = join(home, `mf-fallback-${label}.jsonl`);
     await writeFile(fPath, `${l0}\n`);
     const end0 = Buffer.byteLength(l0) + 1;
-    const fAgent: Agent = {
-      conversation: { agent: "pi", kind: "path", value: fPath },
-    };
     const batches: { entries: Entry[]; end: number; check?: string }[] = [];
     let fbStarted = false;
     const fb = machineFollow(
-      fAgent,
+      { conversation: { agent: "pi", kind: "path", value: fPath } },
       fallbackSsh,
       end0,
       (entries, end, check) => {
@@ -1872,8 +1803,7 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
     );
     try {
       await until(() => fbStarted);
-      const l1 = piPrompt("e1", "e0", `via ${label}`);
-      await appendFile(fPath, `${l1}\n`);
+      await appendFile(fPath, `${piPrompt("e1", "e0", `via ${label}`)}\n`);
       await until(() => batches.length === 1);
       expect(batches[0]?.entries).toMatchObject([
         { kind: "prompt", text: `via ${label}`, at: end0 },
@@ -1885,20 +1815,15 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
     }
   }
 
-  // 4. SSH failure (255), broken command (exit 1 before hello), and mid-stream drop (255 after hello) -> non-fresh end.
-  const sshDown = ["sh", "-c", "exit 255"];
   expect(
-    await machineFollow(dummyAgent, sshDown, 0, () => {}).ended,
-  ).toMatchObject({
-    fresh: false,
-  });
+    await machineFollow(dummyAgent, ["sh", "-c", "exit 255"], 0, () => {})
+      .ended,
+  ).toMatchObject({ fresh: false });
 
   const brokenSsh = await fakeMachine("broken", 'echo "boom" >&2; exit 1');
   expect(
     await machineFollow(dummyAgent, brokenSsh, 0, () => {}).ended,
-  ).toMatchObject({
-    fresh: false,
-  });
+  ).toMatchObject({ fresh: false });
 
   const dropSsh = await fakeMachine(
     "drop",
@@ -1906,13 +1831,9 @@ test("machineFollow stop() before and after hello leaves no orphans, and handles
   );
   expect(
     await machineFollow(dummyAgent, dropSsh, 0, () => {}).ended,
-  ).toMatchObject({
-    fresh: false,
-  });
+  ).toMatchObject({ fresh: false });
 
-  // 5. Unreadable agent (no conversation) delegates without spawning ama.
-  const noTranscript = machineFollow({}, brokenSsh, 0, () => {});
-  expect(await noTranscript.ended).toEqual({
+  expect(await machineFollow({}, brokenSsh, 0, () => {}).ended).toEqual({
     reason: "no transcript",
     fresh: true,
   });

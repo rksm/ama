@@ -2538,12 +2538,9 @@ test("ama agent follow streams hello, batches with checks, and ends cleanly with
     "{bad",
     "[]",
     "{}",
+    JSON.stringify({ agent: "not-an-object", from: 0 }),
     JSON.stringify({ agent: {}, from: -1 }),
     JSON.stringify({ agent: {}, from: 1.5 }),
-    JSON.stringify({ agent: {}, from: 0, check: 123 }),
-    JSON.stringify({ agent: {}, from: 0, chain: [1] }),
-    JSON.stringify({ agent: {}, from: 0, lookEvery: 0 }),
-    JSON.stringify({ agent: { conversation: { agent: "pi" } }, from: 0 }),
   ]) {
     const bad = await ama(["agent", "follow"], stdin);
     expect(bad.code).toBe(2);

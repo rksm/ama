@@ -14,6 +14,7 @@
 // It also reads what a harness switch hands to the next model: the active
 // entries of the chain (activeEntries).
 
+import { lines } from "../runner/lines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { countTraffic } from "../shared/traffic.ts";
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
@@ -358,32 +359,7 @@ export type FollowMessage =
       chain?: string[];
     };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonNegInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isConversationRef(value: unknown): value is ConversationRef {
-  if (!isPlainObject(value)) return false;
-  if (
-    typeof value.agent !== "string" ||
-    typeof value.kind !== "string" ||
-    typeof value.value !== "string"
-  )
-    return false;
-  if (value.configDir !== undefined && typeof value.configDir !== "string")
-    return false;
-  if (value.marker !== undefined && typeof value.marker !== "string")
-    return false;
-  if (value.earlier !== undefined && !Array.isArray(value.earlier))
-    return false;
-  return true;
-}
-
-/** Parses and validates the first JSON line of stdin for `ama agent follow`, or null if malformed. */
+/** Parses the first JSON line of stdin for `ama agent follow`, or null if malformed. */
 export function parseFollowRequest(line: string): FollowRequest | null {
   let data: unknown;
   try {
@@ -391,53 +367,32 @@ export function parseFollowRequest(line: string): FollowRequest | null {
   } catch {
     return null;
   }
-  if (!isPlainObject(data) || !isPlainObject(data.agent)) return null;
-  if (!isNonNegInt(data.from)) return null;
-  if (data.check !== undefined && typeof data.check !== "string") return null;
+  const obj = data as { agent?: unknown; from?: unknown } | null;
   if (
-    data.chain !== undefined &&
-    (!Array.isArray(data.chain) ||
-      !data.chain.every((part) => typeof part === "string"))
+    typeof obj !== "object" ||
+    obj === null ||
+    Array.isArray(obj) ||
+    typeof obj.agent !== "object" ||
+    obj.agent === null ||
+    Array.isArray(obj.agent) ||
+    typeof obj.from !== "number" ||
+    !Number.isSafeInteger(obj.from) ||
+    obj.from < 0
   )
     return null;
-  if (
-    data.lookEvery !== undefined &&
-    (typeof data.lookEvery !== "number" ||
-      !Number.isFinite(data.lookEvery) ||
-      data.lookEvery <= 0)
-  )
-    return null;
-  const raw = data.agent;
-  if (
-    raw.conversation !== undefined &&
-    raw.conversation !== null &&
-    !isConversationRef(raw.conversation)
-  )
-    return null;
-  if (raw.subagent !== undefined && typeof raw.subagent !== "string")
-    return null;
-  if (raw.own !== undefined) {
-    if (
-      !isPlainObject(raw.own) ||
-      !isNonNegInt(raw.own.start) ||
-      (raw.own.end !== undefined && !isNonNegInt(raw.own.end))
-    )
-      return null;
+  const { agent, from, check, chain, lookEvery } = data as FollowRequest;
+  return { agent: chainAgent(agent), from, check, chain, lookEvery };
+}
+
+async function* counted(
+  stream: ReadableStream<Uint8Array>,
+  machine: string,
+  operation: string,
+): AsyncIterable<Uint8Array> {
+  for await (const chunk of stream) {
+    countTraffic(machine, operation, 0, chunk.byteLength, 0, 0);
+    yield chunk;
   }
-  if (raw.runner !== undefined) {
-    if (
-      !isPlainObject(raw.runner) ||
-      (raw.runner.model !== null && typeof raw.runner.model !== "string")
-    )
-      return null;
-  }
-  return {
-    agent: chainAgent(raw as ChainAgent),
-    from: data.from,
-    ...(data.check !== undefined && { check: data.check }),
-    ...(data.chain !== undefined && { chain: data.chain }),
-    ...(data.lookEvery !== undefined && { lookEvery: data.lookEvery }),
-  };
 }
 
 /**
@@ -457,7 +412,8 @@ export function machineFollow(
 ): Follower {
   if (ssh === null || !readsTranscript(agent))
     return chainFollow(agent, ssh, from, onEntries, chain, lookEvery, check);
-  if (!isNonNegInt(from)) throw new Error(`not a byte offset: ${from}`);
+  if (!Number.isSafeInteger(from) || from < 0)
+    throw new Error(`not a byte offset: ${from}`);
 
   let stopped = false;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
@@ -465,158 +421,95 @@ export function machineFollow(
   const stopProc = () => {
     if (!proc) return;
     try {
-      void Promise.resolve(proc.stdin.end()).catch(() => {});
-    } catch {
-      // stdin may already be closed
-    }
+      Promise.resolve(proc.stdin.end()).catch(() => {});
+    } catch {}
     proc.kill();
   };
 
   const ended = (async (): Promise<Awaited<Follower["ended"]>> => {
     const machine = ssh.at(-1) ?? "local";
-    const operation = "following on the machine";
-    const request: FollowRequest = {
+    const op = "following on the machine";
+    const payload = `${JSON.stringify({
       agent: chainAgent(agent),
       from,
-      ...(check !== undefined && { check }),
-      ...(chain !== undefined && { chain }),
-      ...(lookEvery !== 3 && { lookEvery }),
-    };
-    const payload = `${JSON.stringify(request)}\n`;
+      check,
+      chain,
+      lookEvery: lookEvery === 3 ? undefined : lookEvery,
+    })}\n`;
     const started = performance.now();
     let sawHello = false;
-    let endMessage: Awaited<Follower["ended"]> | undefined;
-    let protocolError: string | null = null;
-    let fallbackNeeded = false;
-    let outcome: Awaited<Follower["ended"]> | undefined;
+    let end: Awaited<Follower["ended"]> | undefined;
     try {
       proc = Bun.spawn([...ssh, "ama", "agent", "follow"], {
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
       });
-      const running = proc;
-      if (stopped) {
-        stopProc();
-        await running.exited;
-        return { reason: "stopped", fresh: false };
-      }
-      countTraffic(machine, operation, Buffer.byteLength(payload), 0, 0, 1);
+      countTraffic(machine, op, Buffer.byteLength(payload), 0, 0, 1);
       try {
-        running.stdin.write(payload);
-        void Promise.resolve(running.stdin.flush()).catch(() => {});
-      } catch {
-        // Child may exit before reading stdin (e.g. exit 2 or 127).
-      }
-      const stderr = new Response(running.stderr).text().then((text) => {
+        proc.stdin.write(payload);
+        Promise.resolve(proc.stdin.flush()).catch(() => {});
+      } catch {}
+      const stderr = new Response(proc.stderr).text().then((text) => {
         const len = Buffer.byteLength(text);
-        if (len > 0) countTraffic(machine, operation, 0, len, 0, 0);
+        if (len > 0) countTraffic(machine, op, 0, len, 0, 0);
         return text;
       });
-      const handleLine = (line: string): boolean => {
-        if (!line) return true;
-        let msg: FollowMessage;
-        try {
-          msg = JSON.parse(line) as FollowMessage;
-        } catch {
-          protocolError = "invalid JSON from ama agent follow";
-          return false;
-        }
+      for await (const line of lines(counted(proc.stdout, machine, op))) {
+        if (!line) continue;
+        const msg = JSON.parse(line) as FollowMessage;
         if (!sawHello) {
-          if (msg.type === "hello") {
-            sawHello = true;
-            return true;
-          }
-          protocolError = `unexpected first line from ama agent follow: ${String((msg as { type?: unknown }).type)}`;
-          return false;
-        }
-        if (msg.type === "entries") {
+          if (msg.type !== "hello")
+            throw new Error(`unexpected first line: ${String(msg.type)}`);
+          sawHello = true;
+        } else if (msg.type === "entries") {
           if (!stopped) onEntries(msg.entries, msg.end, msg.check);
-          return true;
+        } else if (msg.type === "end") {
+          const { type: _, ...result } = msg;
+          end = result;
+        } else {
+          throw new Error(
+            `unexpected line: ${String((msg as { type?: unknown }).type)}`,
+          );
         }
-        if (msg.type === "end") {
-          endMessage = {
-            reason: msg.reason,
-            fresh: msg.fresh,
-            ...(msg.restart !== undefined && { restart: msg.restart }),
-            ...(msg.chain !== undefined && { chain: msg.chain }),
-          };
-          return true;
-        }
-        protocolError = `unexpected line from ama agent follow: ${String((msg as { type?: unknown }).type)}`;
-        return false;
-      };
-      const decoder = new TextDecoder();
-      let pending = "";
-      for await (const chunk of running.stdout) {
-        countTraffic(machine, operation, 0, chunk.byteLength, 0, 0);
-        pending += decoder.decode(chunk, { stream: true });
-        let nl = pending.indexOf("\n");
-        let ok = true;
-        while (nl >= 0) {
-          const line = pending.slice(0, nl).replace(/\r$/, "");
-          pending = pending.slice(nl + 1);
-          nl = pending.indexOf("\n");
-          if (!handleLine(line)) {
-            ok = false;
-            break;
-          }
-        }
-        if (!ok || stopped) {
-          if (!ok) stopProc();
-          break;
-        }
+        if (stopped) break;
       }
-      if (!stopped && !protocolError) {
-        pending += decoder.decode();
-        if (pending) handleLine(pending.replace(/\r$/, ""));
-      }
-      const code = await running.exited;
+      const code = await proc.exited;
       const errText = (await stderr).trim();
-      if (stopped) {
-        outcome = { reason: "stopped", fresh: false };
-      } else if (endMessage) {
-        outcome = endMessage;
-      } else if (!sawHello && (code === 2 || code === 127)) {
-        fallbackNeeded = true;
-      } else if (protocolError) {
-        outcome = { reason: protocolError, fresh: false };
-      } else {
-        outcome = {
-          reason: `following on the machine ended (${code})${errText ? `: ${errText}` : ""}`,
+      if (stopped) return { reason: "stopped", fresh: false };
+      if (end) return end;
+      if (sawHello || (code !== 2 && code !== 127))
+        return {
+          reason: `${op} ended (${code})${errText ? `: ${errText}` : ""}`,
           fresh: false,
         };
-      }
     } catch (error) {
       stopProc();
-      outcome = {
+      return {
         reason: stopped ? "stopped" : errorMessage(error),
         fresh: false,
       };
     } finally {
       countTraffic(
         machine,
-        operation,
+        op,
         0,
         0,
         Math.round(performance.now() - started),
         0,
       );
     }
-    if (fallbackNeeded && !stopped) {
-      fallback = chainFollow(
-        agent,
-        ssh,
-        from,
-        onEntries,
-        chain,
-        lookEvery,
-        check,
-      );
-      if (stopped) fallback.stop();
-      return await fallback.ended;
-    }
-    return outcome ?? { reason: "stopped", fresh: false };
+    if (stopped) return { reason: "stopped", fresh: false };
+    fallback = chainFollow(
+      agent,
+      ssh,
+      from,
+      onEntries,
+      chain,
+      lookEvery,
+      check,
+    );
+    return fallback.ended;
   })();
 
   return {
