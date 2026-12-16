@@ -25,6 +25,7 @@
 // once the routines repo and state folder were scanned. An agents row
 // leaves only by a closed, an unreadable, or a gone line.
 
+import { errorMessage } from "../shared/errors.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import {
   canonical,
@@ -79,8 +80,6 @@ export type FeedLine =
       proto: number;
       feed: number;
       session: string;
-      /** Present and true only when the dashboard's have line asked for the routines table. */
-      routines?: boolean;
     }
   | {
       type: "group";
@@ -242,14 +241,10 @@ export async function feed(
     putFacts(id, undefined);
   };
 
-  const wantRoutines = have.routines !== undefined;
-  let routinesReady = false;
-  let lastRoutinesLook = 0;
-  let routinesFailed: unknown = null;
-  const rLook = wantRoutines ? routinesLook(session, env) : null;
-
-  // A failed look ends the feed, and its tracker stops with it, so no late
-  // read writes while ama exits.
+  // A failed agents look ends the feed, and its tracker stops with it, so no
+  // late read writes while ama exits. The routines table is secondary: its
+  // errors log to stderr and disable routines for this feed without ending
+  // the agents feed.
   try {
     const look = sessionLook(session, env);
     await look.first();
@@ -258,7 +253,6 @@ export async function feed(
       proto: PROTO,
       feed: FEED,
       session,
-      ...(wantRoutines && { routines: true }),
     });
     sync("agents", new Map(look.open().map((r) => [r.id, openRow(r)])));
     sync("workspaces", new Map(look.workspaces().map((w) => [w.id, w])));
@@ -274,25 +268,39 @@ export async function feed(
       factsReady = true;
       print({ type: "ready", tables: ["facts"] });
     });
-    if (rLook) {
-      void rLook.first().then(
-        (rows) => {
-          if (ended) return;
-          sync("routines", rows);
-          routinesReady = true;
-          lastRoutinesLook = Date.now();
-          print({ type: "ready", tables: ["routines"] });
-        },
-        (err) => {
-          routinesFailed = err;
-        },
-      );
+
+    let rLook: ReturnType<typeof routinesLook> | null = null;
+    let routinesReady = false;
+    let lastRoutinesLook = 0;
+    const failRoutines = (err: unknown) => {
+      rLook = null;
+      routinesReady = false;
+      console.error(`ama agent feed: the routines: ${errorMessage(err)}`);
+    };
+    if (have.routines !== undefined) {
+      try {
+        const lookR = routinesLook(session, env);
+        rLook = lookR;
+        void lookR.first().then(
+          (rows) => {
+            if (ended || rLook !== lookR) return;
+            sync("routines", rows);
+            routinesReady = true;
+            lastRoutinesLook = Date.now();
+            print({ type: "ready", tables: ["routines"] });
+          },
+          (err) => {
+            if (!ended) failRoutines(err);
+          },
+        );
+      } catch (err) {
+        failRoutines(err);
+      }
     }
 
     const rLookMs = routinesLookMs(env);
     while (!ended) {
       await Bun.sleep(lookMs(env));
-      if (routinesFailed !== null) throw routinesFailed;
       const changes = await look.next();
       for (const id of changes.agents) {
         const record = look.record(id);
@@ -322,9 +330,13 @@ export async function feed(
       for (const id of changes.workspacesGone) put("workspaces", id, undefined);
       if (rLook && routinesReady && Date.now() - lastRoutinesLook >= rLookMs) {
         lastRoutinesLook = Date.now();
-        const rChanges = await rLook.next();
-        for (const [key, row] of rChanges.changed) put("routines", key, row);
-        for (const key of rChanges.gone) put("routines", key, undefined);
+        try {
+          const rChanges = await rLook.next();
+          for (const [key, row] of rChanges.changed) put("routines", key, row);
+          for (const key of rChanges.gone) put("routines", key, undefined);
+        } catch (err) {
+          failRoutines(err);
+        }
       }
     }
   } finally {

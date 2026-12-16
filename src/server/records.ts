@@ -407,7 +407,7 @@ export function followMachine(
           }
           onRoutines?.({
             type: "snapshot",
-            routines: Boolean(event.routines),
+            facts: Boolean(event.facts),
           });
           records.clear();
           for (const record of event.agents) records.set(record.id, record);

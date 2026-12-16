@@ -76,7 +76,7 @@ type RoutineList = { routines: RoutineView[]; removed: RemovedRoutine[] };
 
 /** Events forwarded from a machine's feed (records.ts) to Routines. */
 export type RoutineFeedEvent =
-  | { type: "snapshot"; routines: boolean }
+  | { type: "snapshot"; facts: boolean }
   | { type: "routines-ready"; rows: [string, RoutineFeedRow][] }
   | { type: "routine"; key: string; row: RoutineFeedRow | null }
   | { type: "offline"; reason: string };
@@ -851,6 +851,8 @@ interface PolledMachine {
 }
 
 interface FedMachine {
+  /** True only once the current connection sent `ready` for the routines table. */
+  ready: boolean;
   rows: Map<string, RoutineFeedRow>;
   full: Map<string, RoutineView>;
   error: { error: string; since: number | null } | null;
@@ -871,10 +873,8 @@ export class Routines {
   private readonly reads = new Map<string, { n: number; at: number | null }>();
   /** Latest polled list per non-fed machine, by target.id. */
   private readonly polled = new Map<string, PolledMachine>();
-  /** Machines whose feed sends the `routines` table, by target.id. */
+  /** Machines whose feed has delivered the `routines` table, by target.id. */
   private readonly fed = new Map<string, FedMachine>();
-  /** Machines that have reported at least one snapshot or offline event, by target.id. */
-  private readonly seen = new Set<string>();
   /** Active detail leases from open Routines pages: leaseId -> expiry ms. */
   private readonly leases = new Map<string, number>();
   /** Incremented each time a lease starts or ends, to drop late full fetches. */
@@ -886,15 +886,15 @@ export class Routines {
 
   /**
    * `watched` says whether a frame page is open, which the minute's read needs.
-   * When `waitForFeed` is true (live server with followMachine), initial polling
-   * waits for each machine's feed snapshot so fed machines never run `list`.
+   * When `waitForFeed` is true (live server with followMachine), the constructor
+   * skips an immediate `list` so fed machines deliver `routines-ready` first.
    */
   constructor(
     private readonly store: Store,
     private readonly targets: readonly Target[],
     private readonly backend: RoutinesBackend,
     watched: () => boolean = () => true,
-    private readonly waitForFeed = false,
+    waitForFeed = false,
   ) {
     this.timer = setInterval(() => {
       if (!this.hasLease() && [...this.fed.values()].some((m) => m.full.size)) {
@@ -916,10 +916,20 @@ export class Routines {
     return { type: "routines", routines: this.json };
   }
 
+  private isFed(id: string): boolean {
+    return this.fed.get(id)?.ready === true;
+  }
+
   private fedOf(id: string): FedMachine {
     let m = this.fed.get(id);
     if (!m) {
-      m = { rows: new Map(), full: new Map(), error: null, at: 0 };
+      m = {
+        ready: false,
+        rows: new Map(),
+        full: new Map(),
+        error: null,
+        at: 0,
+      };
       this.fed.set(id, m);
     }
     return m;
@@ -930,22 +940,23 @@ export class Routines {
     const now = Date.now();
     switch (event.type) {
       case "snapshot": {
-        this.seen.add(target.id);
-        if (event.routines) {
-          this.fedOf(target.id).error = null;
-          this.polled.delete(target.id);
-        } else {
-          const wasFed = this.fed.delete(target.id);
-          if (wasFed || !this.polled.has(target.id)) void this.load(target);
+        // A new connection is not routine-fed until it sends `routines-ready`.
+        // Keep any previous fed rows until `routines-ready` or a poll replaces them.
+        const m = this.fed.get(target.id);
+        if (m) m.ready = false;
+        // A watch connection (facts: false) can never send `routines-ready`.
+        if (!event.facts && !this.polled.has(target.id)) {
+          void this.load(target);
         }
         return;
       }
       case "routines-ready": {
-        this.seen.add(target.id);
         const m = this.fedOf(target.id);
+        m.ready = true;
         m.rows = new Map(event.rows);
         m.error = null;
         m.at = now;
+        this.polled.delete(target.id);
         for (const name of [...m.full.keys()]) {
           if (!m.rows.has(name)) m.full.delete(name);
         }
@@ -955,7 +966,7 @@ export class Routines {
       }
       case "routine": {
         const m = this.fed.get(target.id);
-        if (!m) return;
+        if (!m?.ready) return;
         if (event.row === null) {
           m.rows.delete(event.key);
           m.full.delete(event.key);
@@ -970,9 +981,9 @@ export class Routines {
         return;
       }
       case "offline": {
-        this.seen.add(target.id);
         const m = this.fed.get(target.id);
         if (m) {
+          m.ready = false;
           m.error = { error: event.reason, since: m.rows.size ? m.at : null };
           this.rebuild(now);
         }
@@ -1011,7 +1022,7 @@ export class Routines {
     if (!wasActive && active) {
       const gen = ++this.fullGen;
       for (const target of this.targets) {
-        if (this.fed.has(target.id)) void this.loadFull(target, gen);
+        if (this.isFed(target.id)) void this.loadFull(target, gen);
       }
     } else if (wasActive && !active) {
       this.dropFull(now);
@@ -1036,7 +1047,7 @@ export class Routines {
     try {
       const { routines } = await this.backend.list(target);
       const m = this.fed.get(target.id);
-      if (gen !== this.fullGen || !m || !this.hasLease()) return;
+      if (gen !== this.fullGen || !m?.ready || !this.hasLease()) return;
       m.full = new Map(
         routines.map((v) => [v.name, { ...v, machine: target.label }]),
       );
@@ -1054,7 +1065,12 @@ export class Routines {
     try {
       const view = await this.backend.show(target, name);
       const m = this.fed.get(target.id);
-      if (gen !== this.fullGen || !m || !this.hasLease() || !m.rows.has(name))
+      if (
+        gen !== this.fullGen ||
+        !m?.ready ||
+        !this.hasLease() ||
+        !m.rows.has(name)
+      )
         return;
       m.full.set(name, { ...view, machine: target.label });
       this.rebuild();
@@ -1068,7 +1084,7 @@ export class Routines {
     const stale = this.targets.some((target) => {
       const m = this.fed.get(target.id);
       return (
-        m &&
+        m?.ready &&
         [...m.rows.values()].some((row) => {
           if ("removed" in row) return false;
           const cur = this.json.routines.find(
@@ -1143,14 +1159,9 @@ export class Routines {
    * machines are skipped.
    */
   async load(only?: Target): Promise<RoutinesJson> {
-    const list = only
-      ? this.fed.has(only.id)
-        ? []
-        : [only]
-      : this.targets.filter(
-          (t) =>
-            !this.fed.has(t.id) && (!this.waitForFeed || this.seen.has(t.id)),
-        );
+    const list = (only ? [only] : this.targets).filter(
+      (t) => !this.isFed(t.id),
+    );
     if (list.length === 0) return this.json;
     const n = ++this.started;
     const read = await Promise.all(
@@ -1181,8 +1192,16 @@ export class Routines {
     const now = Date.now();
     let anyFresh = false;
     for (const r of read) {
-      if (this.fed.has(r.id)) continue;
+      if (this.isFed(r.id)) continue;
       if ((this.reads.get(r.label)?.n ?? 0) > n) continue;
+      const fed = this.fed.get(r.id);
+      if (!r.views && fed) {
+        // Keep last fed rows while offline until a poll succeeds or routines-ready returns.
+        fed.error = { error: r.error, since: fed.rows.size ? fed.at : null };
+        anyFresh = true;
+        continue;
+      }
+      this.fed.delete(r.id);
       const at = r.at ?? this.reads.get(r.label)?.at ?? null;
       this.reads.set(r.label, { n, at });
       const prev = this.polled.get(r.id);
@@ -1206,7 +1225,7 @@ export class Routines {
     succeeded: boolean,
   ): Promise<RoutinesJson> {
     const m = this.fed.get(target.id);
-    if (!m) return this.load(target);
+    if (!m?.ready) return this.load(target);
     const now = Date.now();
     if (succeeded && (action === "remove" || action === "move")) {
       m.rows.delete(name);
@@ -1289,7 +1308,7 @@ export class Routines {
       const gen = this.fullGen;
       await Promise.all(
         this.targets
-          .filter((t) => this.fed.has(t.id))
+          .filter((t) => this.isFed(t.id))
           .map((t) => this.loadFull(t, gen)),
       );
     }

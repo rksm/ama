@@ -30,8 +30,7 @@ export function feedCopy() {
   /** The groups of this connection that wait for their table's ready line. */
   let staged = new Map<Table, Map<string, Record<string, unknown>>>();
   /** The hello of this connection. */
-  let hello: { proto: number; session: string; routines: boolean } | null =
-    null;
+  let hello: { proto: number; session: string } | null = null;
 
   /** The events of the row's change, for a row that is now `value`, or gone for undefined. */
   function events(table: Table, key: string, value: unknown): FeedEvent[] {
@@ -97,11 +96,7 @@ export function feedCopy() {
      */
     take(line: FeedLine): FeedEvent[] {
       if (line.type === "hello") {
-        hello = {
-          proto: line.proto,
-          session: line.session,
-          routines: line.routines === true,
-        };
+        hello = { proto: line.proto, session: line.session };
         return [];
       }
       if (!hello) throw new Error(`a ${line.type} line before the hello`);
@@ -142,7 +137,6 @@ export function feedCopy() {
                 id,
                 reason: (row as { reason: string }).reason,
               })),
-              ...(hello.routines && { routines: true }),
             });
           }
           if (line.tables.includes("facts")) {

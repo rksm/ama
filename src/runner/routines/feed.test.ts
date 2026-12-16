@@ -236,7 +236,7 @@ test("ama agent feed sends routines only when have requests them, and reconciles
     ),
   ).toBe(false);
 
-  // Newer dashboard (routines in have): hello has routines: true, receives alpha group + ready.
+  // Newer dashboard (routines in have): receives alpha group + ready for routines.
   const newer = await runFeedOnce(
     {
       feed: 1,
@@ -253,7 +253,7 @@ test("ama agent feed sends routines only when have requests them, and reconciles
   );
   expect(newer.find((l) => l.type === "hello")).toMatchObject({
     type: "hello",
-    routines: true,
+    feed: 1,
   });
   const groupLines = newer.filter(
     (l) => l.type === "group" && l.table === "routines",
@@ -281,4 +281,66 @@ test("ama agent feed sends routines only when have requests them, and reconciles
   expect(
     reconnect.filter((l) => l.type === "group" && l.table === "routines"),
   ).toEqual([]);
+});
+
+test("a routines look failure logs to stderr and never ends the agents or facts feed", async () => {
+  const { session, env } = makeEnv();
+  // Drop AMA_ROUTINES_DIR: repoDir refuses an ama-test session without it.
+  const { AMA_ROUTINES_DIR: _, ...noRoutinesDir } = env;
+  const child = Bun.spawn([...SELF, "agent", "feed", "--session", session], {
+    env: noRoutinesDir as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  child.stdin.write(
+    `${JSON.stringify({
+      feed: 1,
+      groups: {
+        agents: {},
+        workspaces: {},
+        unreadable: {},
+        facts: {},
+        routines: {},
+      },
+    })}\n`,
+  );
+  child.stdin.flush();
+  const out: FeedLine[] = [];
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let stderr = "";
+  try {
+    while (!out.some((l) => l.type === "ready" && l.tables.includes("facts"))) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      for (;;) {
+        const nl = buf.indexOf("\n");
+        if (nl === -1) break;
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line) out.push(JSON.parse(line) as FeedLine);
+      }
+    }
+    // Give the process a brief moment to ensure no routines ready line follows.
+    await Bun.sleep(80);
+  } finally {
+    child.stdin.end();
+    reader.releaseLock();
+    child.kill();
+    stderr = await new Response(child.stderr).text();
+    await child.exited;
+  }
+  expect(
+    out.some((l) => l.type === "ready" && l.tables.includes("agents")),
+  ).toBe(true);
+  expect(
+    out.some((l) => l.type === "ready" && l.tables.includes("facts")),
+  ).toBe(true);
+  expect(
+    out.some((l) => l.type === "ready" && l.tables.includes("routines")),
+  ).toBe(false);
+  expect(stderr).toContain("ama agent feed: the routines:");
 });

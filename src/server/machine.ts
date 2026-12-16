@@ -131,8 +131,6 @@ export type MachineEvent =
       unreadable?: Unreadable[];
       problem: string | null;
       facts?: boolean;
-      /** True when the machine's feed sends the routines table. */
-      routines?: boolean;
     }
   /** An open agent that is new or changed, or the whole record of a closed one. */
   | { type: "agent"; agent: OpenRow }

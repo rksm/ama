@@ -975,7 +975,7 @@ test("fed machines build RoutinesJson without polling list, hold full views only
       },
     ],
   ];
-  routines.feedEvent(storm, { type: "snapshot", routines: true });
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
   routines.feedEvent(storm, { type: "routines-ready", rows });
 
   // load() skips fed machines: still zero list calls.
@@ -1051,11 +1051,32 @@ test("fed machines build RoutinesJson without polling list, hold full views only
     { machine: "storm", error: "ssh lost", since: expect.any(Number) },
   ]);
   expect(routines.change().routines.routines.length).toBe(fixtures.length);
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
   routines.feedEvent(storm, { type: "routines-ready", rows });
   expect(routines.change().routines.errors).toEqual([]);
+
+  // Across a reconnect that never sends routines-ready (e.g. routines look failed),
+  // the dashboard falls back to polling list again, keeping last rows if a poll fails.
+  routines.feedEvent(storm, { type: "offline", reason: "drop" });
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  base.fails = "still broken";
+  await routines.load();
+  expect(routines.change().routines.routines.length).toBe(fixtures.length);
+  expect(routines.change().routines.errors[0]?.error).toBe("still broken");
+  base.fails = null;
+  const beforePoll = listCalls.length;
+  await routines.load();
+  expect(listCalls.length).toBe(beforePoll + 1);
+  expect(routines.change().routines.routines.every((r) => !r.indicator)).toBe(
+    true,
+  );
+  // Once a later feed sends routines-ready, polling stops again.
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+  await routines.load();
+  expect(listCalls.length).toBe(beforePoll + 1);
 });
 
-test("older machines without routines in the feed fall back to polling list while fed machines do not", async () => {
+test("machines count as routine-fed only on routines-ready, so older machines and failed routines feeds keep polling", async () => {
   const [storm, agent1] = targets as [Target, Target];
   const now = Date.now();
   const base = fixtureRoutinesBackend(now);
@@ -1071,16 +1092,17 @@ test("older machines without routines in the feed fall back to polling list whil
   const fixtures = fixtureRoutines(now);
   const firstFixture = fixtures[0] as RoutineView;
 
-  // storm speaks the routines table; agent-1 is an older ama without it.
-  routines.feedEvent(storm, { type: "snapshot", routines: true });
+  // Both connect via feed (facts: true), but only storm sends routines-ready;
+  // agent-1 is an older feed or one whose routines look failed.
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
   routines.feedEvent(storm, {
     type: "routines-ready",
     rows: [[firstFixture.name, routineRowFromView(firstFixture, now)]],
   });
-  routines.feedEvent(agent1, { type: "snapshot", routines: false });
-  await Bun.sleep(10);
+  routines.feedEvent(agent1, { type: "snapshot", facts: true });
 
-  // Only agent-1 polled list; storm never did.
+  // load() skips storm and polls agent-1.
+  await routines.load();
   expect(listCalls).toEqual(["agent-1"]);
   await routines.load();
   expect(listCalls).toEqual(["agent-1", "agent-1"]);
