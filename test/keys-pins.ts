@@ -103,6 +103,35 @@ let base = "";
 let closedPage = "";
 let oldPinBlock = "";
 
+async function saveSummary(
+  id: string,
+  conversation: string,
+  lines: string[],
+  progress: boolean,
+) {
+  await setAgentSummary(sessionPaths(session.name, process.env), id, {
+    conversation,
+    summary: {
+      work: "Review the list",
+      status: "done",
+      next: "Finished",
+      links: [],
+    },
+    milestone: progress
+      ? {
+          at: Date.parse(JSON.parse(lines[1] as string).timestamp),
+          block: addressOf(lines, 1),
+          text: "First answer received",
+        }
+      : undefined,
+    ranAt: Date.now(),
+    lastActivity: null,
+    stateChangeSeq: 1,
+    effort: "low",
+    runMs: 1,
+  });
+}
+
 beforeAll(async () => {
   session.start();
   const workspace = await session.workspace("pins", "pins", "/tmp");
@@ -124,30 +153,7 @@ beforeAll(async () => {
     join(session.dir, "config.yaml"),
     `clippy-profile: fake\nemacs-selection: true\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
   );
-  for (const [id, conversation, lines] of [
-    ["work", workSession, WORK],
-    ["old", oldSession, OLD],
-  ] as const) {
-    await setAgentSummary(sessionPaths(session.name, process.env), id, {
-      conversation,
-      summary: {
-        work: "Review the list",
-        status: "done",
-        next: "Finished",
-        links: [],
-      },
-      milestone: {
-        at: Date.parse(JSON.parse(lines[1] as string).timestamp),
-        block: addressOf(lines, 1),
-        text: "First answer received",
-      },
-      ranAt: Date.now(),
-      lastActivity: null,
-      stateChangeSeq: 1,
-      effort: "low",
-      runMs: 1,
-    });
-  }
+  await saveSummary("old", oldSession, OLD, true);
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   await waitFor(async () => {
@@ -198,26 +204,6 @@ const keyWith = (words: string) =>
 const pinLine = () => text("#dock .pin-box .pin-line .pin-name");
 const boxOpen = () =>
   js<boolean>(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
-
-test("progress history opens its source, including older pages and closed conversations", async () => {
-  for (const [path, block] of [
-    ["/agents/local/work", addressOf(WORK, 1)],
-    [closedPage, oldPinBlock],
-  ] as const) {
-    await load(new URL(path, base).href);
-    await until(
-      `document.querySelector("#progress-history summary")?.checkVisibility()`,
-    );
-    await js(`document.querySelector("#progress-history summary").click()`);
-    await until(
-      `document.querySelector("#milestones button")?.textContent.includes("First answer received")`,
-    );
-    await js(`document.querySelector("#milestones button").click()`);
-    await until(
-      `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
-    );
-  }
-});
 
 test("C-x r m pins the selected block, its gutter says so, and the pin box names it", async () => {
   await load(new URL("/agents/local/work", base).href);
@@ -1034,4 +1020,38 @@ test("C-x r N on a pinned block and Write a note in C-x r L on marked pins write
   };
   expect(pins.pins.map((p) => p.block)).not.toContain(address);
   expect(pins.pins.map((p) => p.block)).not.toContain(addressOf(WORK, 1));
+});
+
+test("progress history opens its source, including older pages and closed conversations", async () => {
+  const height = () =>
+    js<number>(`document.getElementById("header-line").offsetHeight`);
+  await saveSummary("work", workSession, WORK, false);
+  for (const [path, block] of [
+    ["/agents/local/work", addressOf(WORK, 1)],
+    [closedPage, oldPinBlock],
+  ] as const) {
+    await load(new URL(path, base).href);
+    if (path !== closedPage) {
+      await until(
+        `document.querySelector("#summary .work")?.textContent === "Review the list"`,
+      );
+      const before = await height();
+      await saveSummary("work", workSession, WORK, true);
+      await until(`!document.getElementById("progress-history").hidden`);
+      expect(await height()).toBe(before);
+    }
+    await until(
+      `document.querySelector("#progress-history summary")?.checkVisibility()`,
+    );
+    const folded = await height();
+    await js(`document.querySelector("#progress-history summary").click()`);
+    await until(
+      `document.querySelector("#milestones button")?.textContent.includes("First answer received")`,
+    );
+    expect(await height()).toBe(folded);
+    await js(`document.querySelector("#milestones button").click()`);
+    await until(
+      `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
+    );
+  }
 });
