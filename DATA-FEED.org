@@ -125,6 +125,8 @@ Codex and the reply harness still run only under today's rules (=AGENTS.md=). Th
 
 The feed has its own protocol version and list of capabilities, apart from the runner's ~proto~. A newer dashboard uses what a machine offers, and falls back to the old reads for an older machine. A newer machine keeps the public ~ama agent watch~, ~list~, and ~closed~ for an older dashboard. Only the dashboard's old paths go, once every machine speaks the feed. Live sync must work even when a feed cannot start, since the take that it brings may be the fix. Today live sync starts from the watch's snapshot, so that link must go. After a take that changed the machine's code, the dashboard reopens the feed, since a long-running command keeps its old code.
 
+No step changes the runner: not its holder, its logic, its record, or its requests. The feed and the queries are processes of their own that read the record and the transcripts, so the runners keep running through the whole migration, and no step needs a Restart. A later change to a runner's logic would still go live by a reload, as today. Only the dashboard server restarts at each apply, as today, and with the design that restart costs kilobytes.
+
 * Estimated traffic
 
 The Codex worker modeled these with made-up data of the measured shape: 109 open agents, 2,700 closed ones, and the 85 record changes of a busy minute, as JSON lines through zlib. They are estimates of storm's data to airy, without conversation pages that Robert opens:
