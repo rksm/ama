@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import type { BranchLink } from "../runner/record.ts";
-import { familyJson, lineSplit, readFamily } from "./branches.ts";
+import {
+  type FamilyTurns,
+  familyJson,
+  lineSplit,
+  readFamily,
+} from "./branches.ts";
 import { ClosedList } from "./closed.ts";
 import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
@@ -138,7 +143,11 @@ const conversations: Record<string, Entry[]> = {
   ],
 };
 
-function family(failing?: string) {
+function family(
+  failing?: string,
+  turns: FamilyTurns = new Map(),
+  reads: string[] = [],
+) {
   const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
@@ -167,6 +176,7 @@ function family(failing?: string) {
     },
   ]);
   const page = async (a: { conversation?: { value: string } | null }) => {
+    reads.push(a.conversation?.value ?? "");
     if (a.conversation?.value === failing) throw new Error("SSH timed out");
     return {
       entries: conversations[a.conversation?.value ?? ""] ?? [],
@@ -180,6 +190,7 @@ function family(failing?: string) {
       store,
       closed,
       reader: { newestPage: page, olderPage: async () => null },
+      turns,
     },
     local,
     "deep",
@@ -256,4 +267,16 @@ test("lineSplit says where the source's line leaves the target's", async () => {
 
 test("a member whose conversation fails to read fails the family", async () => {
   await expect(family("left")).rejects.toThrow("SSH timed out");
+});
+
+test("a second read skips the members that did not change since the last", async () => {
+  const turns: FamilyTurns = new Map();
+  const first: string[] = [];
+  const again: string[] = [];
+  const found = await family(undefined, turns, first);
+  const second = await family(undefined, turns, again);
+  if (!found || !second) throw new Error("no family");
+  expect(first.length).toBeGreaterThan(0);
+  expect(again).toEqual([]);
+  expect(familyJson(second, "deep")).toEqual(familyJson(found, "deep"));
 });

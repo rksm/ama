@@ -56,7 +56,15 @@ export interface FamilyDeps {
   store: Store;
   closed: ClosedList;
   reader: Pick<ConversationReader, "newestPage" | "olderPage">;
+  /** The members' turns of the last reads, which the server keeps across them. */
+  turns: FamilyTurns;
 }
+
+/** Each member's turns as its family last read them, by machine and agent, with what they were read at. */
+export type FamilyTurns = Map<
+  string,
+  { stamp: string; turns: LineTurns | null }
+>;
 
 /** An agent of the family, open or closed, as the store or the closed list knows it. */
 interface Member {
@@ -147,36 +155,59 @@ export async function readFamily(
   const family = [...members.values()].filter(
     (m) => rootOf(m.record.id) === root,
   );
-  // One query reads every member's turns on the machine, one at a time,
-  // each in the time of one read.
-  const { reader } = deps;
-  const read = family.some((m) => m.record.conversation)
+  // A member keeps the turns of the last read while its conversation, its
+  // rewind, its seq, and its last activity stay the same. One query reads
+  // the others on the machine, one at a time, each in the time of one read.
+  const { reader, turns: kept } = deps;
+  const keyOf = (m: Member) => `${target.id} ${m.record.id}`;
+  const stampOf = ({ record }: Member) =>
+    JSON.stringify([
+      record.conversation?.value ?? null,
+      record.runner.rewind,
+      record.seq,
+      deps.store.agent(target.id, record.id)?.lastActivity ?? null,
+    ]);
+  // Stamps are taken before the read, so a change during it reads again.
+  const stamps = family.map(stampOf);
+  const stale = family.filter(
+    (m, i) => m.record.conversation && kept.get(keyOf(m))?.stamp !== stamps[i],
+  );
+  const read = stale.length
     ? await onMachine(
         target.ssh,
         "turns",
-        family.map(({ record }) => ({
-          agent: { conversation: record.conversation ?? null },
+        stale.map(({ record }) => ({
+          agent: { conversation: record.conversation },
           rewind: record.runner.rewind,
         })),
         () =>
           Promise.all(
-            family.map(({ record }) =>
-              record.conversation
-                ? readTurns(
-                    (before) =>
-                      before === null
-                        ? reader.newestPage(record, target.ssh, signal)
-                        : reader.olderPage(record, target.ssh, before, signal),
-                    record.runner.rewind,
-                  )
-                : null,
+            stale.map(({ record }) =>
+              readTurns(
+                (before) =>
+                  before === null
+                    ? reader.newestPage(record, target.ssh, signal)
+                    : reader.olderPage(record, target.ssh, before, signal),
+                record.runner.rewind,
+              ),
             ),
           ),
         signal,
-        READ_TIMEOUT_MS * family.length,
+        READ_TIMEOUT_MS * stale.length,
       )
     : [];
-  const lines = family.map((m, i) => lineOf(m, read[i] ?? null));
+  for (const [i, m] of stale.entries()) {
+    kept.set(keyOf(m), {
+      stamp: stamps[family.indexOf(m)] ?? "",
+      turns: read[i] ?? null,
+    });
+  }
+  const lines = family.map((m) =>
+    lineOf(
+      m,
+      m.record.conversation ? (kept.get(keyOf(m))?.turns ?? null) : null,
+    ),
+  );
   // A branch's conversation is a copy of its parent's, with the parts that
   // the parent dropped before the fork: those are the parent's alone.
   const agents = new Map(lines.map((line) => [line.id, line]));

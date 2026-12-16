@@ -93,7 +93,12 @@ import {
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
-import { type FamilyDeps, lineSplit, readFamily } from "./branches.ts";
+import {
+  type FamilyDeps,
+  type FamilyTurns,
+  lineSplit,
+  readFamily,
+} from "./branches.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
@@ -174,6 +179,7 @@ export async function runnerRoute(
   closed: ClosedList,
   list: SessionLister,
   ask: ProgramAsker,
+  familyTurns: FamilyTurns = new Map(),
 ): Promise<Response> {
   if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
   const found = findAgent(path, store, targets);
@@ -275,7 +281,7 @@ export async function runnerRoute(
     // source a side question, which can take minutes.
     server.timeout(req, 0);
     const source = await mergeSource(
-      { store, closed, reader },
+      { store, closed, reader, turns: familyTurns },
       found.target,
       path.pane,
       new URL(req.url).searchParams.get("source"),
@@ -934,7 +940,7 @@ export async function runnerRoute(
       // The family's read and the runner's read of the source take a while.
       server.timeout(req, 0);
       const source = await mergeSource(
-        { store, closed, reader },
+        { store, closed, reader, turns: familyTurns },
         found.target,
         pane,
         merge.source,

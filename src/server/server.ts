@@ -42,7 +42,7 @@ import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
-import { answerBranches } from "./branches.ts";
+import { answerBranches, type FamilyTurns } from "./branches.ts";
 import {
   checkAction,
   checkHost,
@@ -791,6 +791,9 @@ export function serve(options: ServeOptions): Server<undefined> {
   // read here, and for a machine whose ama has no such query, reads up to 8
   // newest pages at once over SSH, without a page query each, which would
   // start 8 ama processes on that machine.
+  // lessismore: the server keeps each family member's turns until it
+  // restarts, also of agents that went. Revisit when its memory grows.
+  const familyTurns: FamilyTurns = new Map();
   const words = otherWords(store, targets, closed, {
     ...conversations,
     newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
@@ -816,6 +819,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       closed,
       list,
       ask,
+      familyTurns,
     );
   /** A start of an agent on a machine (start.ts). */
   const start = (
@@ -1189,7 +1193,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         server.timeout(req, 0);
         return (
           checkHost(req, server.port, tailnet) ??
-          answerBranches(req, { store, closed, reader: conversations }, targets)
+          answerBranches(
+            req,
+            { store, closed, reader: conversations, turns: familyTurns },
+            targets,
+          )
         );
       },
       "/api/search": (req, server) =>
