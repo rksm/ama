@@ -256,3 +256,19 @@ test("feed parses and forwards metrics lines and rejects malformed ones", () => 
     parseFeedLine(JSON.stringify({ type: "metrics", sample: { at: "bad" } })),
   ).toBeNull();
 });
+
+test("feed parses and forwards routines-error lines and rejects malformed ones", () => {
+  const copy = feedCopy();
+  copy.take(hello);
+  const parsed = parseFeedLine(
+    JSON.stringify({ type: "routines-error", error: "EACCES" }),
+  );
+  expect(parsed).toEqual({ type: "routines-error", error: "EACCES" });
+  if (!parsed) throw new Error("expected parsed line");
+  expect(copy.take(parsed)).toEqual([
+    { type: "routines-error", error: "EACCES" },
+  ]);
+  expect(
+    parseFeedLine(JSON.stringify({ type: "routines-error", error: 123 })),
+  ).toBeNull();
+});

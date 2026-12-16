@@ -142,6 +142,8 @@ export type MachineEvent =
   | { type: "routines-ready"; rows: [string, RoutineFeedRow][] }
   /** One routine row added, changed, or removed on the machine's feed. */
   | { type: "routine"; key: string; row: RoutineFeedRow | null }
+  /** The machine's feed could not start its routines table. */
+  | { type: "routines-error"; error: string }
   /** Periodic OS system metrics sample streamed over the machine's feed. */
   | { type: "metrics"; sample: MachineMetricSample }
   /** The watch ended or did not start. The client tries again at `retryAt`. */

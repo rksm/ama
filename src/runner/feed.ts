@@ -105,6 +105,7 @@ export type FeedLine =
   | { type: "remove"; table: Table; key: string }
   | { type: "closed"; record: AgentRecord }
   | { type: "gone"; id: string }
+  | { type: "routines-error"; error: string }
   | { type: "metrics"; sample: MachineMetricSample };
 
 /** The dashboard's group digests of its copy of each table: the feed's first line of stdin. */
@@ -250,9 +251,9 @@ export async function feed(
   };
 
   // A failed agents look ends the feed, and its tracker stops with it, so no
-  // late read writes while ama exits. The routines table is secondary: its
-  // errors log to stderr and disable routines for this feed without ending
-  // the agents feed.
+  // late read writes while ama exits. The routines table is secondary: an
+  // initial failure logs to stderr, sends `routines-error`, and disables
+  // routines for this feed without ending the agents feed.
   try {
     const look = sessionLook(session, env);
     await look.first();
@@ -292,6 +293,7 @@ export async function feed(
       rLook = null;
       routinesReady = false;
       logRoutinesError(err);
+      if (!ended) print({ type: "routines-error", error: errorMessage(err) });
     };
     if (have.routines !== undefined) {
       try {

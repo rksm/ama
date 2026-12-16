@@ -181,6 +181,8 @@ export function feedCopy() {
           return [{ type: "agent", agent: line.record }];
         case "gone":
           return [{ type: "agent-gone", id: line.id }];
+        case "routines-error":
+          return [{ type: "routines-error", error: line.error }];
         case "metrics":
           return [{ type: "metrics", sample: line.sample }];
       }
@@ -202,6 +204,11 @@ export function parseFeedLine(text: string): FeedLine | null {
   const line: unknown = JSON.parse(text);
   if (!isObject(line) || typeof line.type !== "string") return null;
   if (!FEED_TYPES.includes(line.type)) return null;
+  if (line.type === "routines-error") {
+    return typeof line.error === "string"
+      ? { type: "routines-error", error: line.error }
+      : null;
+  }
   if (line.type === "metrics") {
     const sample = parseMetricSample(line.sample);
     return sample ? { type: "metrics", sample } : null;
@@ -224,5 +231,6 @@ const FEED_TYPES = [
   "remove",
   "closed",
   "gone",
+  "routines-error",
   "metrics",
 ];

@@ -1740,11 +1740,7 @@ function eventStream(
       send(store.snippetsChange());
       send(store.quotaChange());
       if (org) send({ type: "org", ...org.snapshot() });
-      if (routines) {
-        send(routines.change());
-        // The minute's read waits while no page is open: read anew.
-        void routines.load();
-      }
+      if (routines) send(routines.change());
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>
         write(`event: status-issues\ndata: ${JSON.stringify(issues)}\n\n`),

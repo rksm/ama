@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -288,7 +288,7 @@ test("ama agent feed sends routines only when have requests them, and reconciles
   ).toEqual([]);
 });
 
-test("a routines look failure logs to stderr and never ends the agents or facts feed", async () => {
+test("a routines look failure emits routines-error, logs to stderr, and never ends the agents or facts feed", async () => {
   const { session, env } = makeEnv();
   // Drop AMA_ROUTINES_DIR: repoDir refuses an ama-test session without it.
   const { AMA_ROUTINES_DIR: _, ...noRoutinesDir } = env;
@@ -347,7 +347,76 @@ test("a routines look failure logs to stderr and never ends the agents or facts 
   expect(
     out.some((l) => l.type === "ready" && l.tables.includes("routines")),
   ).toBe(false);
+  expect(
+    out.some(
+      (l) =>
+        l.type === "routines-error" && l.error.includes("AMA_ROUTINES_DIR"),
+    ),
+  ).toBe(true);
   expect(stderr).toContain("ama agent feed: the routines:");
+});
+
+test("an unreadable routines folder emits routines-error, while a missing folder reaches ready empty", async () => {
+  const { m, session, env } = makeEnv();
+  // Missing repo and state dir (machine without routines enabled): reaches ready with 0 rows.
+  const emptyLook = routinesLook(session, env);
+  expect((await emptyLook.first()).size).toBe(0);
+
+  // Unreadable repo folder (chmod 000): first() rejects and feed emits routines-error.
+  await mkdir(m.repo, { recursive: true });
+  await chmod(m.repo, 0o000);
+  const child = Bun.spawn([...SELF, "agent", "feed", "--session", session], {
+    env: env as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  child.stdin.write(
+    `${JSON.stringify({
+      feed: 1,
+      groups: {
+        agents: {},
+        workspaces: {},
+        unreadable: {},
+        facts: {},
+        routines: {},
+      },
+    })}\n`,
+  );
+  child.stdin.flush();
+  const out: FeedLine[] = [];
+  const reader = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  try {
+    while (
+      !out.some((l) => l.type === "routines-error") &&
+      !out.some((l) => l.type === "ready" && l.tables.includes("routines"))
+    ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      for (;;) {
+        const nl = buf.indexOf("\n");
+        if (nl === -1) break;
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line) out.push(JSON.parse(line) as FeedLine);
+      }
+    }
+  } finally {
+    child.stdin.end();
+    reader.releaseLock();
+    child.kill();
+    await child.exited;
+    await chmod(m.repo, 0o755);
+  }
+  expect(
+    out.some((l) => l.type === "ready" && l.tables.includes("routines")),
+  ).toBe(false);
+  expect(
+    out.some((l) => l.type === "routines-error" && l.error.length > 0),
+  ).toBe(true);
 });
 
 test("corrupt per-routine JSON emits an error row without killing the table", async () => {

@@ -10,6 +10,7 @@ import {
   readFileSync,
   statSync,
 } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -148,6 +149,10 @@ export function routinesLook(
   return {
     async first(): Promise<Map<string, RoutineFeedRow>> {
       const t = now();
+      await Promise.all([
+        checkReadableDir(m.repo),
+        checkReadableDir(stateRoot),
+      ]);
       // Resolve the machine quota snapshot once before taking lastGlobal so
       // updating stateRoot/quota.json does not trigger a second rebuild.
       const snapshot = await machineSnapshot(session, env).catch(() => null);
@@ -277,6 +282,15 @@ export function routinesLook(
 
 const MAX_STAMP_DEPTH = 6;
 const MAX_STAMP_ENTRIES = 500;
+
+/** Fails on an unreadable routines folder while treating a missing one as empty. */
+async function checkReadableDir(dir: string): Promise<void> {
+  try {
+    await readdir(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+}
 
 function fileStamp(path: string): string {
   try {

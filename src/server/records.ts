@@ -356,10 +356,7 @@ export function followMachine(
       if (stopped) return;
       switch (event.type) {
         case "snapshot":
-          onRoutines?.({
-            type: "snapshot",
-            facts: Boolean(event.facts),
-          });
+          onRoutines?.({ type: "snapshot" });
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
@@ -420,6 +417,9 @@ export function followMachine(
           return;
         case "routine":
           onRoutines?.({ type: "routine", key: event.key, row: event.row });
+          return;
+        case "routines-error":
+          onRoutines?.({ type: "routines-error", error: event.error });
           return;
         case "metrics":
           onMetrics?.(event.sample);
