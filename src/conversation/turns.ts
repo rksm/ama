@@ -13,6 +13,7 @@
 // The reads take the conversation page's own pages, so every offset here is
 // the one that the page shows, over the chain of a harness switch too.
 
+import { canonical, digest } from "../view/table.ts";
 import {
   type ContextUse,
   type Entry,
@@ -194,14 +195,156 @@ export interface HistoryTurns {
   late: boolean;
 }
 
+/** A history that a rewind left, as LineTurns holds it. */
+export type DroppedTurns = HistoryTurns & { at: number; after: number };
+
 /**
  * A conversation's turns as its family needs them (src/server/branches.ts):
  * those of its active history, and those of each history that a rewind
  * left (splitRewinds). The machine that holds the transcript reads them
- * (`ama agent query turns`), so only these cross the network.
+ * (`ama agent query turns` / `turns-since`), so only these cross the network.
  */
 export interface LineTurns extends HistoryTurns {
-  dropped: (HistoryTurns & { at: number; after: number })[];
+  dropped: DroppedTurns[];
+}
+
+/**
+ * Digests of what a dashboard already holds for one member, sent with
+ * `ama agent query turns-since`. `before` covers turns before index
+ * `count - 1`, since the last held turn can still grow with new replies
+ * or context.
+ */
+export interface TurnsHave {
+  count: number;
+  before: string;
+  merges: string;
+  late: string;
+  dropped: string;
+}
+
+/**
+ * The answer of `ama agent query turns-since` for one member: replaces held
+ * turns from `from` on (0 for a whole line), and carries `merges`, `late`,
+ * and `dropped` only when they differ from what the dashboard holds (always
+ * on a whole line).
+ */
+export interface TurnsDelta {
+  from: number;
+  turns: Turn[];
+  merges?: MergeAt[];
+  late?: boolean;
+  dropped?: DroppedTurns[];
+}
+
+/**
+ * Per-turn and part digests that the server keeps with a member's turns so
+ * a growing line hashes only newly settled turns rather than the whole line.
+ */
+export interface TurnsDigests {
+  /** `digest(canonical(turn))` for each turn before the last (`0 .. count - 2`). */
+  turns: string[];
+  have: TurnsHave;
+}
+
+const partDigest = (value: unknown): string => digest(canonical(value));
+
+/** Digest of the first `upto` turns, from each turn's own digest so the server can extend it turn by turn. */
+function turnsPrefixDigest(turns: readonly Turn[], upto: number): string {
+  const tags: string[] = [];
+  for (let i = 0; i < upto; i++) tags.push(partDigest(turns[i]));
+  return partDigest(tags);
+}
+
+/**
+ * The part of `line` that brings a dashboard holding `have` up to date:
+ * only the turns from `have.count - 1` on, and each of `merges`, `late`,
+ * and `dropped` only when its digest differs, provided `line` has at least
+ * `have.count` turns and its turns before `have.count - 1` match
+ * `have.before`. Otherwise the whole line (`from: 0` with every field).
+ */
+export function turnsSince(
+  line: LineTurns,
+  have: TurnsHave | null,
+): TurnsDelta {
+  if (
+    have !== null &&
+    Number.isInteger(have.count) &&
+    have.count > 0 &&
+    line.turns.length >= have.count &&
+    turnsPrefixDigest(line.turns, have.count - 1) === have.before
+  ) {
+    const from = have.count - 1;
+    const delta: TurnsDelta = { from, turns: line.turns.slice(from) };
+    if (partDigest(line.merges) !== have.merges) delta.merges = line.merges;
+    if (partDigest(line.late) !== have.late) delta.late = line.late;
+    if (partDigest(line.dropped) !== have.dropped) delta.dropped = line.dropped;
+    return delta;
+  }
+  return {
+    from: 0,
+    turns: line.turns,
+    merges: line.merges,
+    late: line.late,
+    dropped: line.dropped,
+  };
+}
+
+/**
+ * Merges a `turns-since` answer into what the server held and updates its
+ * stored digests incrementally, so unchanged turns and parts are not hashed
+ * again.
+ */
+export function applyTurnsDelta(
+  kept: { turns: LineTurns; digests: TurnsDigests } | null,
+  delta: TurnsDelta,
+): { turns: LineTurns; digests: TurnsDigests } {
+  const turns =
+    kept && delta.from > 0
+      ? [...kept.turns.turns.slice(0, delta.from), ...delta.turns]
+      : delta.turns;
+  const merges =
+    delta.merges !== undefined ? delta.merges : (kept?.turns.merges ?? []);
+  const late =
+    delta.late !== undefined ? delta.late : (kept?.turns.late ?? false);
+  const dropped =
+    delta.dropped !== undefined ? delta.dropped : (kept?.turns.dropped ?? []);
+
+  const beforeCount = Math.max(0, turns.length - 1);
+  const keepCount = kept
+    ? Math.min(delta.from, beforeCount, kept.digests.turns.length)
+    : 0;
+  const turnTags = kept ? kept.digests.turns.slice(0, keepCount) : [];
+  for (let i = keepCount; i < beforeCount; i++) {
+    turnTags.push(partDigest(turns[i]));
+  }
+  // Reuse the previous prefix digest when the settled turns did not change.
+  const before =
+    kept &&
+    keepCount === beforeCount &&
+    kept.digests.turns.length === beforeCount
+      ? kept.digests.have.before
+      : partDigest(turnTags);
+
+  const have: TurnsHave = {
+    count: turns.length,
+    before,
+    merges:
+      delta.merges !== undefined
+        ? partDigest(delta.merges)
+        : (kept?.digests.have.merges ?? partDigest(merges)),
+    late:
+      delta.late !== undefined
+        ? partDigest(delta.late)
+        : (kept?.digests.have.late ?? partDigest(late)),
+    dropped:
+      delta.dropped !== undefined
+        ? partDigest(delta.dropped)
+        : (kept?.digests.have.dropped ?? partDigest(dropped)),
+  };
+  return {
+    turns: { turns, merges, late, dropped },
+    digests: { turns: turnTags, have },
+  };
 }
 
 /**
