@@ -7,6 +7,7 @@
 
 import { readMergeMarker } from "../conversation/marker.ts";
 import { cameLine, fromLine, waitedLine } from "../view/agent-messages.ts";
+import { readFiredPrompt } from "../view/waits.ts";
 import { isName } from "./paths.ts";
 import type { QueuedPrompt } from "./record.ts";
 
@@ -32,8 +33,11 @@ export function isCommand(text: string): boolean {
  * The prompts of the queue to send next, as one: the first prompt that is
  * not held goes alone when it is a merge, a command, or a prompt with
  * images. Otherwise, every plain prompt up to the next such prompt goes.
- * The prompts without a sender, Robert's, go first, then the agents'
- * messages, each group in the order of the queue.
+ * Robert's prompts go first, then the agents' messages, then the prompts
+ * of fired waits, each group in the order of the queue. The page finds
+ * Robert's text at the batch's start (src/page/sent.ts), and the waits'
+ * prompts at its end (splitFiredPrompts), since a wait's check output may
+ * quote anything, agents' messages too.
  */
 export function nextBatch(queue: QueuedPrompt[]): QueuedPrompt[] {
   const waiting = queue.filter((p) => !p.held);
@@ -42,7 +46,12 @@ export function nextBatch(queue: QueuedPrompt[]): QueuedPrompt[] {
   if (!plain(first)) return [first];
   const end = waiting.findIndex((p) => !plain(p));
   const batch = end === -1 ? waiting : waiting.slice(0, end);
-  return [...batch.filter((p) => !p.from), ...batch.filter((p) => p.from)];
+  const fired = (p: QueuedPrompt) => readFiredPrompt(p.text) !== null;
+  return [
+    ...batch.filter((p) => !p.from && !fired(p)),
+    ...batch.filter((p) => p.from),
+    ...batch.filter((p) => !p.from && fired(p)),
+  ];
 }
 
 function plain(prompt: QueuedPrompt): boolean {
@@ -88,7 +97,7 @@ export function batchText(prompts: QueuedPrompt[], now: number): string {
   const texts = prompts.map((p) => messageText(p, now));
   const first = prompts.findIndex((p) => p.from);
   if (prompts.length > 1 && first !== -1) {
-    texts.splice(first, 0, waitedLine(prompts.length - first));
+    texts.splice(first, 0, waitedLine(prompts.filter((p) => p.from).length));
   }
   return texts.join("\n\n");
 }

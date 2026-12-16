@@ -123,6 +123,7 @@ import {
 import {
   byText,
   readFiredPrompt,
+  splitFiredPrompts,
   type Wait,
   waitLine,
   waitText,
@@ -3408,12 +3409,17 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          const wake = wakeDetails(entry.text);
-          const notice = !wake.length && isNotice(entry.text);
-          const read = wake.length ? null : readAgentMessages(entry.text);
+          // A batch holds Robert's text, then agents' messages, then fired
+          // waits' prompts (src/runner/queue.ts), each part maybe empty.
+          const { mine: rest, fired } = splitFiredPrompts(entry.text);
+          const read = readAgentMessages(rest);
+          const mine = read ? read.mine : rest;
+          const wake = wakeDetails(fired);
+          const onlyWake = wake.length > 0 && !mine && !read;
+          const notice = !fired && isNotice(entry.text);
           const node = el(
             "article",
-            wake.length
+            onlyWake
               ? "prompt wake"
               : notice
                 ? "prompt notice"
@@ -3432,11 +3438,11 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length
+              wake.length && !mine
                 ? "wait"
                 : notice
                   ? "ama"
-                  : read && !read.mine
+                  : read && !mine
                     ? read.messages.length === 1
                       ? "agent"
                       : "agents"
@@ -3448,13 +3454,14 @@ export function openConversation(
             ),
             ...branchStartDetails(entry.branchStart),
             ...viewDetails(entry.view),
-            ...(wake.length
-              ? wake
+            ...(onlyWake
+              ? []
               : [
                   read
-                    ? messagesNode(read.mine, read.messages)
-                    : html("markdown", markdown.prompt(entry.text, machine)),
+                    ? messagesNode(mine, read.messages)
+                    : html("markdown", markdown.prompt(mine, machine)),
                 ]),
+            ...wake,
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
