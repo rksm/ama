@@ -8,7 +8,7 @@ import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
 import { agentOf, type RecordView, type Snapshot } from "./records.ts";
 import { Store } from "./state.ts";
-import { type OtherMessages, otherWords } from "./words.ts";
+import { type OtherWords, otherWords } from "./words.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 const remote: Target = { id: "d8f90e", label: "agent-1", ssh: ["ssh"] };
@@ -100,7 +100,7 @@ function setup() {
         return {
           entries: [
             entry("prompt", 0, `${session} asks`),
-            entry("reply", 1, `${session} answers`),
+            entry("reply", 1, `${session} answers \`${session}_sym\``),
           ],
           before: null,
           end: 2,
@@ -116,23 +116,28 @@ function setup() {
       pane,
     });
     const body = Bun.gunzipSync(await res.arrayBuffer());
-    return (JSON.parse(new TextDecoder().decode(body)) as OtherMessages).texts;
+    return JSON.parse(new TextDecoder().decode(body)) as OtherWords;
   };
   return { store, reads, get, near };
 }
 
-test("the other conversations' messages come with the agent's folder last, each group oldest first", async () => {
+test("the other conversations' words and symbols come with the agent's folder first, each group newest first", async () => {
   const { get, reads } = setup();
   // "far" fails to read, the agent's own conversation and the old closed
   // one stay out, and so does the machine that is offline.
-  expect(await get()).toEqual([
-    "farther asks",
-    "farther answers",
-    "week asks",
-    "week answers",
-    "near asks",
-    "near answers",
-  ]);
+  expect(await get()).toEqual({
+    words: [
+      "near_sym",
+      "answers",
+      "near",
+      "asks",
+      "week_sym",
+      "week",
+      "farther_sym",
+      "farther",
+    ],
+    symbols: ["near_sym", "week_sym", "farther_sym"],
+  });
   expect(reads.toSorted()).toEqual(["far", "farther", "near", "week"]);
 });
 
@@ -145,17 +150,22 @@ test("a conversation is read again only after its agent did something, or after 
   reads.length = 0;
   store.addActivity("local", near, NOW);
   // Another agent's panel shares the reads: only its own conversation differs.
-  const texts = await get("w1:p4");
+  const got = await get("w1:p4");
   expect(reads.toSorted()).toEqual(["far", "near", "own"]);
-  expect(texts.slice(-2)).toEqual(["near asks", "near answers"]);
-  expect(texts).not.toContain("farther asks");
+  expect(got.words.slice(0, 4)).toEqual([
+    "near_sym",
+    "answers",
+    "near",
+    "asks",
+  ]);
+  expect(got.words).not.toContain("farther");
 });
 
 test("other-conversations turns the words off, and closed-days 0 leaves the closed agents out", async () => {
   const { get, reads, store } = setup();
   const completion = { ...DEFAULT_CONFIG.completion, closedDays: 0 };
   store.setConfig({ ...DEFAULT_CONFIG, completion }, null);
-  expect(await get()).not.toContain("week asks");
+  expect((await get()).words).not.toContain("week");
   reads.length = 0;
   store.setConfig(
     {
@@ -164,6 +174,6 @@ test("other-conversations turns the words off, and closed-days 0 leaves the clos
     },
     null,
   );
-  expect(await get()).toEqual([]);
+  expect(await get()).toEqual({ words: [], symbols: [] });
   expect(reads).toEqual([]);
 });

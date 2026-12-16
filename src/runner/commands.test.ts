@@ -18,7 +18,9 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
+import { newestPage } from "../conversation/read.ts";
 import { readTurns } from "../conversation/turns.ts";
+import { distinctWords, recentMessages } from "../conversation/words.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
@@ -2080,6 +2082,27 @@ test("ama agent query excerpt answers what readTranscript reads here", async () 
   expect(res.stderr).toBe("");
   const here = await readTranscript({ id: "", status: "", conversation }, null);
   expect(here.excerpt).not.toBeNull();
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query words answers the distinct words and symbols of the newest messages", async () => {
+  const conversation = {
+    agent: "claude",
+    kind: "path" as const,
+    value: join(
+      import.meta.dir,
+      "../conversation/fixtures/claude/conversation.jsonl",
+    ),
+  };
+  const res = await ama(
+    ["agent", "query", "words"],
+    JSON.stringify({ conversation, messages: 20 }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const page = await newestPage({ conversation }, null);
+  const here = distinctWords(recentMessages(page?.entries ?? [], 20));
+  expect(here.words.length).toBeGreaterThan(0);
   expect(res.json()).toEqual({ answer: here });
 });
 

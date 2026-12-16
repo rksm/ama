@@ -5,8 +5,13 @@
 
 import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
-import type { Agent, ConversationRef } from "../conversation/read.ts";
+import {
+  type Agent,
+  type ConversationRef,
+  newestPage,
+} from "../conversation/read.ts";
 import { readTurns } from "../conversation/turns.ts";
+import { distinctWords, recentMessages } from "../conversation/words.ts";
 
 export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   /** The turns of an agent's conversation, for its family (src/server/branches.ts). */
@@ -19,5 +24,15 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   excerpt(input) {
     const { conversation } = input as { conversation: ConversationRef };
     return readTranscript({ id: "", status: "", conversation }, null);
+  },
+
+  /** Distinct words and symbols of a conversation's newest messages (src/server/words.ts). */
+  async words(input) {
+    const { conversation, messages } = input as {
+      conversation: ConversationRef;
+      messages: number;
+    };
+    const page = await newestPage({ conversation }, null);
+    return distinctWords(recentMessages(page?.entries ?? [], messages));
   },
 };
