@@ -972,7 +972,7 @@ test("clicking a metric chart opens the window-filling view and hovering highlig
     `document.getElementById("chart-expand-overlay")?.hidden === false && document.querySelector("#chart-expand-body svg.m-chart.is-expanded") !== null`,
   );
 
-  // Expanded overlay must fill the window and render a much taller, full-width chart.
+  // Expanded overlay must fill the window and preserve a landscape aspect ratio inside it.
   const expandedRect = await js<{
     width: number;
     height: number;
@@ -1005,7 +1005,10 @@ test("clicking a metric chart opens the window-filling view and hovering highlig
     expandedRect.windowHeight - 2,
   );
   expect(expandedRect.width).toBeGreaterThanOrEqual(gridRect.width);
-  expect(expandedRect.height).toBeGreaterThan(gridRect.height * 2);
+  expect(expandedRect.height).toBeGreaterThan(gridRect.height * 1.5);
+  const expandedRatio = expandedRect.width / expandedRect.height;
+  expect(expandedRatio).toBeGreaterThanOrEqual(1.6);
+  expect(expandedRatio).toBeLessThanOrEqual(2.85);
 
   // Switching to the Network tab inside the overlay works and supports closest-line hover.
   await js(

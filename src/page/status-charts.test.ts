@@ -6,7 +6,9 @@ import type {
 import {
   appendLiveMetricPoint,
   buildMetricCharts,
+  clampExpandedAspect,
   closestLineAt,
+  fitAspectRect,
   formatPct,
   formatRate,
   lineValueAt,
@@ -251,4 +253,21 @@ test("closestLineAt picks the polyline with smallest vertical distance to the cu
   expect(closestLineAt(lines, 1500, 75, yOf, 5000, 2000)).toBe("storm");
   // Far outside any point -> null.
   expect(closestLineAt(lines, 50_000, 50, yOf, 5000, 2000)).toBeNull();
+});
+
+test("clampExpandedAspect and fitAspectRect preserve aspect ratio inside wide and tall containers", () => {
+  expect(clampExpandedAspect(null)).toBe(2.4);
+  expect(clampExpandedAspect(0.8)).toBe(1.6);
+  expect(clampExpandedAspect(2.2)).toBe(2.2);
+  expect(clampExpandedAspect(5.5)).toBe(2.8);
+
+  // Tall / portrait container constrains by width and preserves landscape ratio.
+  const tall = fitAspectRect(700, 900, 2.5);
+  expect(tall).toEqual({ width: 700, height: 280 });
+  expect(tall.width / tall.height).toBeCloseTo(2.5, 2);
+
+  // Ultrawide container constrains by height and preserves ratio without stretching flat.
+  const wide = fitAspectRect(2000, 500, 2.4);
+  expect(wide).toEqual({ width: 1200, height: 500 });
+  expect(wide.width / wide.height).toBeCloseTo(2.4, 2);
 });

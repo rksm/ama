@@ -1393,27 +1393,84 @@ export function renderMetricCharts(
   bindHoverInteraction(mounted, meta, tip, signal, onHoverChange);
 }
 
+export const DEFAULT_EXPANDED_ASPECT = 2.4;
+export const MIN_EXPANDED_ASPECT = 1.6;
+export const MAX_EXPANDED_ASPECT = 2.8;
+
+/** Clamps a source chart aspect ratio (width / height) to a readable landscape range. */
+export function clampExpandedAspect(ratio: number | null | undefined): number {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio <= 0) {
+    return DEFAULT_EXPANDED_ASPECT;
+  }
+  return Math.max(MIN_EXPANDED_ASPECT, Math.min(MAX_EXPANDED_ASPECT, ratio));
+}
+
 /**
- * Renders a single large, container-filling SVG chart inside `containerEl`
- * with the same closest-polyline hover highlighting and tooltip behavior.
+ * Computes the largest rectangle of the requested aspect ratio that fits inside
+ * `availW × availH` without distorting the chart's proportions.
+ */
+export function fitAspectRect(
+  availW: number,
+  availH: number,
+  aspectRatio: number,
+): { width: number; height: number } {
+  const safeW = Math.max(240, Math.floor(availW));
+  const safeH = Math.max(140, Math.floor(availH));
+  const ratio = clampExpandedAspect(aspectRatio);
+  if (safeW / safeH > ratio) {
+    const height = safeH;
+    const width = Math.max(240, Math.min(safeW, Math.round(height * ratio)));
+    return { width, height };
+  }
+  const width = safeW;
+  const height = Math.max(140, Math.min(safeH, Math.round(width / ratio)));
+  return { width, height };
+}
+
+/**
+ * Renders a single large, aspect-ratio-preserving SVG chart centered inside
+ * `containerEl` with the same closest-polyline hover highlighting and tooltip.
  */
 export function renderExpandedMetricChart(
   containerEl: HTMLElement,
   spec: MetricChartSpec,
-  meta: { from: number; to: number; stepMs: number; range: MetricsRange },
+  meta: {
+    from: number;
+    to: number;
+    stepMs: number;
+    range: MetricsRange;
+    aspectRatio?: number;
+  },
   tip: MetricsTooltip,
   signal: AbortSignal,
   onHoverChange?: (hovering: boolean) => void,
 ): void {
-  const W = Math.max(320, containerEl.clientWidth || 900);
-  const H = Math.max(240, containerEl.clientHeight || 460);
+  const cs =
+    typeof getComputedStyle === "function"
+      ? getComputedStyle(containerEl)
+      : null;
+  const padX = cs
+    ? (Number.parseFloat(cs.paddingLeft) || 0) +
+      (Number.parseFloat(cs.paddingRight) || 0)
+    : 0;
+  const padY = cs
+    ? (Number.parseFloat(cs.paddingTop) || 0) +
+      (Number.parseFloat(cs.paddingBottom) || 0)
+    : 0;
+  const availW = (containerEl.clientWidth || 900) - padX;
+  const availH = (containerEl.clientHeight || 460) - padY;
+  const { width: W, height: H } = fitAspectRect(
+    availW,
+    availH,
+    meta.aspectRatio ?? DEFAULT_EXPANDED_ASPECT,
+  );
   const built = buildChartSvg(spec, {
     ...meta,
     width: W,
     height: H,
     expanded: true,
   });
-  containerEl.innerHTML = built.svgHtml;
+  containerEl.innerHTML = `<div class="chart-expand-frame" style="width:${W}px;height:${H}px">${built.svgHtml}</div>`;
   const svgEl = containerEl.querySelector<SVGSVGElement>("svg.m-chart");
   if (!svgEl) return;
   const mounted: MountedChart[] = [

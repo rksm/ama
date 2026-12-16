@@ -57,6 +57,7 @@ import { savedKeys } from "./start.ts";
 import {
   appendLiveMetricPoint,
   buildMetricCharts,
+  clampExpandedAspect,
   createMetricsTooltip,
   formatPct,
   MACHINE_COLORS,
@@ -444,6 +445,7 @@ export function openStatus(
       savedView.expandedChartId.length > 0
         ? savedView.expandedChartId
         : null;
+    let expandedAspectRatio: number | null = null;
     let metricsData: StatusMetricsSnapshot | null = null;
     let metricsLoading = false;
     let metricsError = "";
@@ -620,6 +622,18 @@ export function openStatus(
     }
 
     function openExpandedChart(chartId: string): void {
+      if (expandedChartId === null || expandedAspectRatio === null) {
+        const sourceSvg =
+          metricsGridEl.querySelector<SVGSVGElement>(
+            `.chart-card[data-chart="${CSS.escape(chartId)}"] svg.m-chart`,
+          ) ?? metricsGridEl.querySelector<SVGSVGElement>("svg.m-chart");
+        if (sourceSvg) {
+          const rect = sourceSvg.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            expandedAspectRatio = clampExpandedAspect(rect.width / rect.height);
+          }
+        }
+      }
       expandedChartId = chartId;
       metricsHovering = false;
       metricsDirtyWhileHovering = false;
@@ -631,6 +645,7 @@ export function openStatus(
     function closeExpandedChart(): void {
       if (expandedChartId === null) return;
       expandedChartId = null;
+      expandedAspectRatio = null;
       metricsHovering = false;
       metricsDirtyWhileHovering = false;
       metricsTip.hide();
@@ -797,7 +812,7 @@ export function openStatus(
         renderExpandedMetricChart(
           chartExpandBodyEl,
           expandedSpec,
-          meta,
+          { ...meta, aspectRatio: expandedAspectRatio ?? undefined },
           metricsTip,
           chartSignal,
           onHoverChange,
@@ -2848,7 +2863,13 @@ export function openStatus(
         const toggleBtn = el.closest<HTMLButtonElement>(
           'button[data-act="toggle-load-mode"]',
         );
-        if (toggleBtn) toggleLoadMode(false);
+        if (toggleBtn) {
+          toggleLoadMode(false);
+          return;
+        }
+        if (el === chartExpandBodyEl) {
+          closeExpandedChart();
+        }
       },
       { signal },
     );
