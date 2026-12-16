@@ -1191,8 +1191,11 @@ export class Store {
       syncMapEntry(this.silences, key, meta.silence);
       syncMapEntry(this.pins, key, meta.pins);
     }
+    const prevView = target.agents.get(record.id);
     const view =
-      target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
+      meta !== undefined && !(deferring && isEmptyMeta(meta))
+        ? this.agentView(targetId, record, 0, prevView?.lastActivity ?? null)
+        : (prevView ?? this.agentView(targetId, record, 0, null));
     const labels =
       meta !== undefined && !(deferring && isEmptyMeta(meta))
         ? this.closedLabels(targetId, record, workspaceLabel, meta)

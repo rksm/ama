@@ -359,7 +359,7 @@ export async function feed(
         if (record?.closed) {
           put("unreadable", id, undefined);
           sent.agents.delete(id);
-          if (sendMeta) put("meta", id, undefined);
+          if (sendMeta) sent.meta.delete(id);
           const meta = sendMeta ? (look.meta(id) ?? {}) : undefined;
           print({
             type: "closed",
