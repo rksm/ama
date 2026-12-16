@@ -54,6 +54,7 @@ import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { allowWorktreeEnvrc } from "./environment.ts";
+import { FEED, feed, parseHave } from "./feed.ts";
 import {
   formatInterruptedMarkdown,
   inspectInterrupted,
@@ -274,6 +275,13 @@ export const USAGE = `Usage:
       --once it prints the snapshot only.
   ama agent list
       The same as ama agent watch --once.
+  ama agent feed
+      Reads a dashboard's digests of its copy of this session's tables from
+      the first line of stdin, prints the groups of rows that differ, and
+      then a line for each change, until stdin closes: the open agents, the
+      workspaces, the unreadable records, and each open agent's last
+      activity, model, and tasks from its transcript. src/runner/feed.ts
+      has the lines.
   ama agent closed [--since TIME]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
@@ -967,6 +975,22 @@ const AGENT_COMMANDS: Record<string, Command> = {
     noPositionals(positionals);
     const { session } = sessionOf(values, env);
     await watch(session, env, false);
+    return 0;
+  },
+
+  async feed(args, env) {
+    const { values, positionals } = parse(args, {});
+    noPositionals(positionals);
+    const { session } = sessionOf(values, env);
+    const input = lines(Bun.stdin.stream());
+    const first = await input.next();
+    const have = first.done ? null : parseHave(first.value);
+    if (!have) {
+      throw new UsageError(
+        `ama agent feed reads {"feed":${FEED},"groups":{…}} from its first line of stdin`,
+      );
+    }
+    await feed(session, env, have, input);
     return 0;
   },
 

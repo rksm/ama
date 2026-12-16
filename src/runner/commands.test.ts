@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { groupDigests, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -787,18 +788,20 @@ async function writeScript(file: string, body: string): Promise<void> {
 }
 
 /**
- * Runs `ama agent watch`, which looks every 50 ms here, and reads its lines.
- * A runner can write its record twice for one change, and a look between
- * the writes prints a line for each, so a check skips the lines that it
- * does not wait for.
+ * Runs `ama agent watch`, or with `command` "feed" `ama agent feed` with
+ * `first` as its first line of input, which look every 50 ms here, and reads
+ * its lines. A runner can write its record twice for one change, and a look
+ * between the writes prints a line for each, so a check skips the lines that
+ * it does not wait for.
  */
-function startWatch() {
-  const child = Bun.spawn([process.execPath, MAIN, "agent", "watch"], {
+function startWatch(command = "watch", first?: string) {
+  const child = Bun.spawn([process.execPath, MAIN, "agent", command], {
     env: { ...env, AMA_WATCH_MS: "50" } as Record<string, string>,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",
   });
+  if (first !== undefined) child.stdin.write(`${first}\n`);
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
   /** The next line that fits, after the lines that do not. */
@@ -863,6 +866,92 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   child.stdin.end();
   expect(await child.exited).toBe(0);
 }, 15_000);
+
+test("the feed sends only the groups that the dashboard lacks, and then each change", async () => {
+  await startAgent("a1");
+  const have = (groups: Record<string, Record<string, string>>) =>
+    JSON.stringify({ feed: 1, groups });
+  const first = startWatch("feed", have({}));
+  expect(await first.next(() => true)).toMatchObject({
+    type: "hello",
+    proto: 1,
+    feed: 1,
+    session: env.AMA_SESSION,
+  });
+  // The dashboard has nothing, so every row comes in its group.
+  const tables: Record<string, Record<string, unknown>> = {};
+  const take = (line: WatchLine) => {
+    if (line.type === "group")
+      tables[line.table] = { ...tables[line.table], ...line.rows };
+    return line.type === "ready";
+  };
+  expect(await first.next(take)).toEqual({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable"],
+  });
+  expect(tables.agents?.a1).toMatchObject({ id: "a1", activity: "idle" });
+  expect(tables.agents?.a1).not.toHaveProperty("handled");
+  expect(tables.workspaces?.w1).toMatchObject({ name: "w" });
+  expect(await first.next(take)).toEqual({ type: "ready", tables: ["facts"] });
+  expect(tables.facts?.a1).toMatchObject({ lastActivity: null, tasks: null });
+
+  // A dashboard with all of it gets no group.
+  const digests = Object.fromEntries(
+    Object.entries(tables).map(([table, rows]) => [
+      table,
+      groupDigests(Object.entries(rows).map(([k, v]) => [k, rowTag(v)])),
+    ]),
+  );
+  const second = startWatch("feed", have(digests));
+  const lines: WatchLine[] = [];
+  await second.next((line) => {
+    lines.push(line);
+    return line.type === "ready" && line.tables[0] === "facts";
+  });
+  expect(lines.map((l) => l.type)).toEqual(["hello", "ready", "ready"]);
+  second.child.stdin.end();
+  expect(await second.child.exited).toBe(0);
+
+  // A change sends only the fields that changed.
+  await ama(["agent", "prompt", "a1", "work 1000"]);
+  const working = await first.next(
+    (line) => line.type === "set" && line.fields.activity === "working",
+  );
+  expect(working).toMatchObject({ table: "agents", key: "a1", unset: [] });
+  await first.next(
+    (line) => line.type === "set" && line.fields.activity === "idle",
+  );
+  await ama(["workspace", "rename", "w1", "renamed"]);
+  expect(await first.next((line) => line.table === "workspaces")).toEqual({
+    type: "set",
+    table: "workspaces",
+    key: "w1",
+    fields: { name: "renamed" },
+    unset: [],
+  });
+
+  // A close leaves the open agents and takes the agent's facts along.
+  await ama(["agent", "close", "a1"]);
+  const closed = await first.next((line) => line.type === "closed");
+  expect(closed.record.closed.by).toBe("request");
+  expect(closed.record).toHaveProperty("handled");
+  expect(await first.next((line) => line.type === "remove")).toEqual({
+    type: "remove",
+    table: "facts",
+    key: "a1",
+  });
+  await ama(["agent", "forget", "a1"]);
+  expect(await first.next((line) => line.type === "gone")).toEqual({
+    type: "gone",
+    id: "a1",
+  });
+
+  // A first line that is not the digests is refused.
+  const bad = await ama(["agent", "feed"], "{}\n");
+  expect(bad.code).toBe(2);
+  first.child.stdin.end();
+  expect(await first.child.exited).toBe(0);
+}, 20_000);
 
 test("a pipe gets all of a snapshot over 200 KiB before ama ends", async () => {
   // Process.stdout.write to a pipe ran after process.exit, which cut the

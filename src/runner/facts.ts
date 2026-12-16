@@ -4,25 +4,22 @@
 // and background tasks of a Claude or Antigravity agent.
 //
 // Reads run locally (ssh = null) with a bound on reads at once across agents
-// and at most one read per agent at a time. While an agent works, polls stat
-// the transcript file directly in Node and skip the read when nothing changed.
+// and at most one read per agent at a time. While an agent works, each poll
+// checks the transcript's size and skips the read when nothing changed.
 // Kept task lines stay in memory across turns (up to MAX_KEPT_BYTES) so each
 // poll greps only new bytes and idle agents with a running monitor can re-fold
 // their kept lines against the clock without touching the disk.
 
-import type { Stats } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import {
   readLastActivity,
   type Agent as TranscriptAgent,
 } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import {
-  type ConversationRef,
+  findTranscript,
   parseLines,
   readTasks,
+  runScript,
   type Ssh,
   type TaskLines,
 } from "../conversation/read.ts";
@@ -94,20 +91,17 @@ const MAX_KEPT_BYTES = 1_048_576;
 
 const NO_MODEL: ModelSetting = { model: null, effort: null };
 
-const DEFAULT_DIRS: Record<string, string> = {
-  claude: ".claude",
-  codex: ".codex",
-  pi: ".pi/agent",
-  grok: ".grok",
-  antigravity: ".gemini",
-};
-
 interface Entry {
   record: AgentRecord;
   conversation: string | null;
   seq: number;
-  /** Resolved local transcript path, cached to avoid directory scans on polls. */
-  cachedPath: string | null;
+  /**
+   * When the record's seq last changed in this conversation, or null. A turn
+   * or a request counts as activity with this time only when the transcript
+   * gives no time, as for an agent that has none yet; a first sight counts
+   * nothing.
+   */
+  changedAt: number | null;
   /** Transcript fingerprint taken before the last successful read started. */
   stamp: string | null;
   /** Incremental task lines kept across turns, within MAX_KEPT_BYTES. */
@@ -190,9 +184,7 @@ export function trackFacts(
     if (options.transcriptStamp) {
       return await options.transcriptStamp(entry.record);
     }
-    const found = await localStamp(entry.record.conversation, entry.cachedPath);
-    entry.cachedPath = found?.path ?? null;
-    return found?.stamp ?? null;
+    return transcriptStamp(entry.record);
   }
 
   function pump(): void {
@@ -248,7 +240,11 @@ export function trackFacts(
         entry.kept = undefined;
       }
       facts = {
-        lastActivity,
+        lastActivity:
+          lastActivity ??
+          (entry.changedAt === null
+            ? null
+            : new Date(entry.changedAt).toISOString()),
         model,
         tasks: hasTasks ? (found?.tasks ?? null) : null,
       };
@@ -340,7 +336,7 @@ export function trackFacts(
           record,
           conversation: nextConv,
           seq: record.seq,
-          cachedPath: null,
+          changedAt: null,
           stamp: null,
           kept: undefined,
           facts: null,
@@ -367,12 +363,11 @@ export function trackFacts(
 
       if (convChanged) {
         existing.kept = undefined;
-        existing.cachedPath = null;
         existing.stamp = null;
+        existing.changedAt = null;
         clearSettle(existing);
       } else if (seqChanged) {
-        // Re-resolve on seq changes so a Codex rollout rotation is picked up.
-        existing.cachedPath = null;
+        existing.changedAt = now();
       }
 
       if (nextWorking) {
@@ -447,158 +442,17 @@ function oneLine(text: string): string {
 }
 
 /**
- * Resolves and stats an agent's local transcript without spawning a shell.
- * When `cachedPath` still exists, this is a single stat syscall; otherwise it
- * resolves the newest file using the same layout as `transcriptPaths` in
- * src/conversation/read.ts.
+ * The path and size of the agent's transcript, which change with each write,
+ * or null without one. The script finds the file as every reader does
+ * (findTranscript), so the layout of each harness's folders has one home.
  */
-async function localStamp(
-  session: ConversationRef | null,
-  cachedPath: string | null,
-): Promise<{ path: string; stamp: string } | null> {
-  if (!session) return null;
-  if (session.kind === "path") {
-    if (!session.value.startsWith("/") || !session.value.endsWith(".jsonl")) {
-      return null;
-    }
-    const info = await statFile(session.value);
-    return info
-      ? { path: session.value, stamp: formatStamp(session.value, info) }
-      : null;
-  }
-  if (!session.value || session.value.includes("/")) return null;
-
-  if (cachedPath) {
-    const info = await statFile(cachedPath);
-    if (info) return { path: cachedPath, stamp: formatStamp(cachedPath, info) };
-  }
-
-  const folder = configDirOf(session);
-  const id = session.value;
-  switch (session.agent) {
-    case "claude": {
-      const projects = join(folder, "projects");
-      const dirs = await listDir(projects);
-      return newestByMtime(dirs.map((d) => join(projects, d, `${id}.jsonl`)));
-    }
-    case "antigravity": {
-      const rel = join(
-        "brain",
-        id,
-        ".system_generated",
-        "logs",
-        "transcript_full.jsonl",
-      );
-      return newestByMtime([
-        join(folder, rel),
-        join(folder, "antigravity-cli", rel),
-      ]);
-    }
-    case "grok": {
-      const sessions = join(folder, "sessions");
-      const dirs = await listDir(sessions);
-      return newestByMtime(
-        dirs.map((d) => join(sessions, d, id, "updates.jsonl")),
-      );
-    }
-    case "pi": {
-      const sessions = join(folder, "sessions");
-      const dirs = await listDir(sessions);
-      const suffix = `_${id}.jsonl`;
-      const candidates: string[] = [];
-      for (const d of dirs) {
-        const dir = join(sessions, d);
-        for (const name of await listDir(dir)) {
-          if (name.endsWith(suffix)) candidates.push(join(dir, name));
-        }
-      }
-      return newestByMtime(candidates);
-    }
-    case "codex":
-      return newestCodexRollout(folder, id);
-    default:
-      return null;
-  }
-}
-
-function configDirOf(session: ConversationRef): string {
-  if (session.configDir?.startsWith("/")) return session.configDir;
-  const rel = DEFAULT_DIRS[session.agent];
-  return rel ? join(homedir(), rel) : homedir();
-}
-
-function formatStamp(path: string, info: Stats): string {
-  return `${path}\0${info.ino}:${info.size}:${info.mtimeMs}`;
-}
-
-async function statFile(path: string): Promise<Stats | null> {
-  try {
-    const info = await stat(path);
-    return info.isFile() ? info : null;
-  } catch {
-    return null;
-  }
-}
-
-async function listDir(dir: string): Promise<string[]> {
-  try {
-    return await readdir(dir);
-  } catch {
-    return [];
-  }
-}
-
-async function newestByMtime(
-  paths: string[],
-): Promise<{ path: string; stamp: string } | null> {
-  let best: { path: string; info: Stats } | null = null;
-  const results = await Promise.all(
-    paths.map(async (path) => ({ path, info: await statFile(path) })),
+async function transcriptStamp(record: AgentRecord): Promise<string | null> {
+  const find = record.conversation && findTranscript(record.conversation);
+  if (!find) return null;
+  return runScript(
+    `${find}\nprintf '%s ' "$f"; wc -c < "$f"`,
+    null,
+    undefined,
+    "checking the transcript",
   );
-  for (const { path, info } of results) {
-    if (!info) continue;
-    if (!best || info.mtimeMs > best.info.mtimeMs) best = { path, info };
-  }
-  return best
-    ? { path: best.path, stamp: formatStamp(best.path, best.info) }
-    : null;
-}
-
-/** Matches Codex's `newest(paths, true)`: greatest rollout basename wins. */
-async function newestCodexRollout(
-  folder: string,
-  id: string,
-): Promise<{ path: string; stamp: string } | null> {
-  const exact = `-${id}.jsonl`;
-  const suffixed = `-${id}_`;
-  const matches = (name: string) =>
-    name.startsWith("rollout-") &&
-    (name.endsWith(exact) ||
-      (name.endsWith(".jsonl") && name.includes(suffixed, "rollout-".length)));
-
-  const hits: { name: string; path: string }[] = [];
-  const collect = async (dir: string) => {
-    for (const name of await listDir(dir)) {
-      if (matches(name)) hits.push({ name, path: join(dir, name) });
-    }
-  };
-
-  await collect(join(folder, "archived_sessions"));
-  const sessions = join(folder, "sessions");
-  for (const y of await listDir(sessions)) {
-    const yDir = join(sessions, y);
-    for (const m of await listDir(yDir)) {
-      const mDir = join(yDir, m);
-      for (const d of await listDir(mDir)) {
-        await collect(join(mDir, d));
-      }
-    }
-  }
-
-  hits.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
-  for (const { path } of hits) {
-    const info = await statFile(path);
-    if (info) return { path, stamp: formatStamp(path, info) };
-  }
-  return null;
 }

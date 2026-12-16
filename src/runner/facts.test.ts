@@ -569,17 +569,43 @@ test("onFacts fires after the first read (even when empty) and only when facts c
       tasks: null,
     });
 
-    // seq change with identical facts does not re-emit.
-    tracker.update({ ...base, seq: 2 });
-    await until(() => reads === 2, "second read");
-    await Bun.sleep(15);
-    expect(emitted).toHaveLength(1);
-
     // seq change with a new timestamp emits once.
     time = "2026-12-16T10:05:00.000Z";
-    tracker.update({ ...base, seq: 3 });
-    await until(() => emitted.length === 2, "third read emits change");
+    tracker.update({ ...base, seq: 2 });
+    await until(() => emitted.length === 2, "second read emits change");
     expect(emitted[1]?.lastActivity).toBe("2026-12-16T10:05:00.000Z");
+
+    // seq change with identical facts does not re-emit.
+    tracker.update({ ...base, seq: 3 });
+    await until(() => reads === 3, "third read");
+    await Bun.sleep(15);
+    expect(emitted).toHaveLength(2);
+  } finally {
+    tracker.stop();
+  }
+});
+
+test("a seq change counts as activity at its time only when the transcript gives none", async () => {
+  const emitted: AgentFacts[] = [];
+  let clock = Date.parse("2026-12-16T10:00:00.000Z");
+  const tracker = trackFacts((_id, facts) => emitted.push(facts), {
+    readLastActivity: async () => null,
+    readModel: async () => ({ model: null, effort: null }),
+    readTasks: async () => null,
+    transcriptStamp: () => "v1",
+    now: () => clock,
+    pollMs: 60_000,
+  });
+  try {
+    const base = claudeRecord("a1", { seq: 1 });
+    tracker.update(base);
+    await until(() => emitted.length === 1, "first read");
+    // A first sight counts nothing.
+    expect(emitted[0]?.lastActivity).toBeNull();
+    clock += 5_000;
+    tracker.update({ ...base, seq: 2 });
+    await until(() => emitted.length === 2, "the seq change's read");
+    expect(emitted[1]?.lastActivity).toBe("2026-12-16T10:00:05.000Z");
   } finally {
     tracker.stop();
   }
