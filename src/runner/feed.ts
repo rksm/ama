@@ -172,6 +172,7 @@ export async function feed(
   env: Env,
   have: Have,
   rest: AsyncIterable<string>,
+  makeRoutinesLook: typeof routinesLook = routinesLook,
 ): Promise<void> {
   let ended = false;
   void (async () => {
@@ -271,19 +272,28 @@ export async function feed(
 
     let rLook: ReturnType<typeof routinesLook> | null = null;
     let routinesReady = false;
+    let routinesInFlight = false;
     let lastRoutinesLook = 0;
+    let lastRoutinesError: string | null = null;
+    const logRoutinesError = (err: unknown) => {
+      const msg = errorMessage(err);
+      if (msg === lastRoutinesError) return;
+      lastRoutinesError = msg;
+      console.error(`ama agent feed: the routines: ${msg}`);
+    };
     const failRoutines = (err: unknown) => {
       rLook = null;
       routinesReady = false;
-      console.error(`ama agent feed: the routines: ${errorMessage(err)}`);
+      logRoutinesError(err);
     };
     if (have.routines !== undefined) {
       try {
-        const lookR = routinesLook(session, env);
+        const lookR = makeRoutinesLook(session, env);
         rLook = lookR;
         void lookR.first().then(
           (rows) => {
             if (ended || rLook !== lookR) return;
+            lastRoutinesError = null;
             sync("routines", rows);
             routinesReady = true;
             lastRoutinesLook = Date.now();
@@ -328,15 +338,33 @@ export async function feed(
       }
       for (const w of changes.workspaces) put("workspaces", w.id, w);
       for (const id of changes.workspacesGone) put("workspaces", id, undefined);
-      if (rLook && routinesReady && Date.now() - lastRoutinesLook >= rLookMs) {
+      if (
+        rLook &&
+        routinesReady &&
+        !routinesInFlight &&
+        Date.now() - lastRoutinesLook >= rLookMs
+      ) {
+        const lookR = rLook;
+        routinesInFlight = true;
         lastRoutinesLook = Date.now();
-        try {
-          const rChanges = await rLook.next();
-          for (const [key, row] of rChanges.changed) put("routines", key, row);
-          for (const key of rChanges.gone) put("routines", key, undefined);
-        } catch (err) {
-          failRoutines(err);
-        }
+        void lookR.next().then(
+          (rChanges) => {
+            routinesInFlight = false;
+            if (ended || rLook !== lookR) return;
+            lastRoutinesError = null;
+            for (const [key, row] of rChanges.changed) {
+              put("routines", key, row);
+            }
+            for (const key of rChanges.gone) put("routines", key, undefined);
+            lastRoutinesLook = Date.now();
+          },
+          (err) => {
+            routinesInFlight = false;
+            if (ended || rLook !== lookR) return;
+            logRoutinesError(err);
+            lastRoutinesLook = Date.now();
+          },
+        );
       }
     }
   } finally {
