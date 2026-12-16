@@ -5,6 +5,8 @@
 // This module uses no Node, Bun, Electron, or DOM APIs, so the server, CLI,
 // Electron desktop app, and browser pages can all import it.
 
+import type { TrafficCount } from "./traffic.ts";
+
 /** Severity of one log entry. */
 export type LogLevel = "info" | "warn" | "error";
 
@@ -77,6 +79,81 @@ export interface ProcessMetrics {
   rssBytes: number | null;
 }
 
+/** One point-in-time system resource sample for a machine. */
+export interface MachineMetricSample {
+  /** Sample timestamp in epoch milliseconds. */
+  at: number;
+  /** Overall busy CPU utilization percentage (0..100), or null before first delta. */
+  cpuPct: number | null;
+  /** Logical CPU core count. */
+  cpus: number | null;
+  /** 1-minute Unix load average. */
+  load1: number | null;
+  /** Used RAM in bytes (total - available on Linux; active+wired+compressed on macOS). */
+  memUsedBytes: number | null;
+  /** Total physical RAM in bytes. */
+  memTotalBytes: number | null;
+  /** Used swap in bytes (when swap is configured). */
+  swapUsedBytes: number | null;
+  /** Total swap in bytes. */
+  swapTotalBytes: number | null;
+  /** Network receive throughput across physical interfaces in bytes/sec, or null before first delta. */
+  netRxBytesPerSec: number | null;
+  /** Network transmit throughput across physical interfaces in bytes/sec, or null before first delta. */
+  netTxBytesPerSec: number | null;
+  /** Whole-disk read throughput in bytes/sec, or null if unavailable / before first delta. */
+  diskReadBytesPerSec: number | null;
+  /** Whole-disk write throughput in bytes/sec, or null if unavailable / before first delta. */
+  diskWriteBytesPerSec: number | null;
+  /** Free bytes on the state-dir filesystem. */
+  diskFreeBytes: number | null;
+  /** Total bytes on the state-dir filesystem. */
+  diskTotalBytes: number | null;
+  /** Open agents on this machine at sample time (populated by the dashboard server). */
+  openAgents?: number;
+  /** Currently working agents on this machine at sample time (populated by the dashboard server). */
+  workingAgents?: number;
+}
+
+/** Allowed time range presets for GET /api/status/metrics. */
+export const METRICS_RANGES = ["15m", "1h", "6h", "24h", "7d"] as const;
+export type MetricsRange = (typeof METRICS_RANGES)[number];
+
+/** Downsampled system metrics series for one machine over a requested window. */
+export interface MachineMetricsSeries {
+  id: string;
+  label: string;
+  local: boolean;
+  online: boolean;
+  platform: string | null;
+  cpus: number | null;
+  openAgents: number;
+  workingAgents: number;
+  latest: MachineMetricSample | null;
+  points: MachineMetricSample[];
+}
+
+/** Response returned by GET /api/status/metrics. */
+export interface StatusMetricsSnapshot {
+  generatedAt: number;
+  range: MetricsRange;
+  from: number;
+  to: number;
+  stepMs: number;
+  machines: MachineMetricsSeries[];
+}
+
+/** Incremental SSE event payload for `event: metric` on GET /api/status/events. */
+export interface StatusMetricEvent {
+  machine: string;
+  label: string;
+  online: boolean;
+  platform: string | null;
+  openAgents: number;
+  workingAgents: number;
+  sample: MachineMetricSample;
+}
+
 /** OS service info reported by a local or remote machine probe. */
 export interface MachineServiceProbe {
   unit: string;
@@ -116,6 +193,8 @@ export interface MachineProbe {
   serviceErrors?: number;
   /** The routines' timer, or null where none is set up. A machine with older ama leaves it out. */
   routines?: RoutinesProbe | null;
+  /** Latest point-in-time system resource sample (optional for older ama). */
+  system?: MachineMetricSample | null;
 }
 
 /** Kinds of health issues surfaced in /status and the ambient health badge. */
@@ -187,7 +266,17 @@ export interface StatusMachineInfo {
   ssh: string | null;
   session: string | null;
   platform: string | null;
+  cpus?: number | null;
+  cpuPct?: number | null;
   load: [number, number, number] | null;
+  memUsedBytes?: number | null;
+  memTotalBytes?: number | null;
+  swapUsedBytes?: number | null;
+  swapTotalBytes?: number | null;
+  netRxBytesPerSec?: number | null;
+  netTxBytesPerSec?: number | null;
+  diskReadBytesPerSec?: number | null;
+  diskWriteBytesPerSec?: number | null;
   diskFreeBytes: number | null;
   diskTotalBytes: number | null;
   liveEnabled: boolean;
@@ -274,6 +363,8 @@ export interface StatusSnapshot {
   subsystems: StatusSubsystemInfo[];
   runners: StatusRunnerInfo[];
   totalClosedRunners: number;
+  /** Dashboard traffic counts since server start, largest received bytes first. */
+  traffic: TrafficCount[];
 }
 
 /** Paginated runner list returned by GET /api/status/runners. */

@@ -798,6 +798,42 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "export-results": { mx: "search-export", section: "Search" },
 
   // Status & Logs
+  "all-machines": { mx: "status-all-machines", section: "Status & Logs" },
+  "pick-machine": { mx: "status-pick-machine", section: "Status & Logs" },
+  "toggle-metrics": { mx: "status-toggle-metrics", section: "Status & Logs" },
+  "toggle-load-mode": {
+    mx: "status-toggle-load-mode",
+    section: "Status & Logs",
+  },
+  "metrics-range": { mx: "status-metrics-range", section: "Status & Logs" },
+  "metrics-range-15m": {
+    mx: "status-metrics-range-15m",
+    section: "Status & Logs",
+  },
+  "metrics-range-1h": {
+    mx: "status-metrics-range-1h",
+    section: "Status & Logs",
+  },
+  "metrics-range-6h": {
+    mx: "status-metrics-range-6h",
+    section: "Status & Logs",
+  },
+  "metrics-range-24h": {
+    mx: "status-metrics-range-24h",
+    section: "Status & Logs",
+  },
+  "metrics-range-7d": {
+    mx: "status-metrics-range-7d",
+    section: "Status & Logs",
+  },
+  "metrics-zoom-in": {
+    mx: "status-metrics-zoom-in",
+    section: "Status & Logs",
+  },
+  "metrics-zoom-out": {
+    mx: "status-metrics-zoom-out",
+    section: "Status & Logs",
+  },
   "open-log": { mx: "status-open-log", section: "Status & Logs" },
   "open-log-other-window": {
     mx: "status-open-log-other-window",

@@ -172,7 +172,7 @@ test("ama runs as this code here, and from the PATH on another machine", () => {
   );
 });
 
-test("the watch gives a snapshot and then each change", async () => {
+test("the feed gives a snapshot and then each change", async () => {
   const target = await machine();
   const paths = sessionPaths(target.session as string, env());
   await mkdir(paths.workspaces, { recursive: true });
@@ -189,6 +189,7 @@ test("the watch gives a snapshot and then each change", async () => {
     type: "snapshot",
     proto: PROTO,
     problem: null,
+    facts: true,
     agents: [{ id: "a1", activity: "idle" }],
     workspaces: [{ id: "w1", name: "tests" }],
   });
@@ -292,6 +293,43 @@ test("a machine that cannot run the watch shows why, and the client tries again"
   // The machine gets its ama, and the next try connects.
   await machine(`exec ${process.execPath} ${MAIN} "$@"`);
   await until((e) => e.type === "snapshot");
+});
+
+test("a feed that ends without its snapshot gives way to the watch for one connection", async () => {
+  const snapshot = JSON.stringify({
+    type: "snapshot",
+    proto: PROTO,
+    session: "s",
+    agents: [],
+    workspaces: [],
+  });
+  const hello = JSON.stringify({
+    type: "hello",
+    proto: PROTO,
+    feed: 1,
+    session: "s",
+  });
+  // An ama without the feed, and a feed that fails after its hello. The
+  // watch ends after its snapshot, so the client connects again.
+  for (const feed of [
+    'echo "ama: no command agent feed" >&2; exit 2',
+    `echo '${hello}'; exit 1`,
+  ]) {
+    const calls = join(bin, "calls");
+    await writeFile(calls, "");
+    const target = await machine(`echo "$2" >> ${calls}
+case "$2" in
+  feed) ${feed} ;;
+  watch) echo '${snapshot}'; exit 1 ;;
+esac`);
+    const { events, until, client } = follow(target);
+    const at = await until((e) => e.type === "snapshot");
+    expect(events[at]).toMatchObject({ facts: false, problem: null });
+    await until((e) => e.type === "snapshot", at + 1);
+    client.stop();
+    const seen = (await Bun.file(calls).text()).split("\n").slice(0, 4);
+    expect(seen).toEqual(["feed", "watch", "feed", "watch"]);
+  }
 });
 
 test("a machine whose ama is too old shows that it needs a deploy", async () => {

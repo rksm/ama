@@ -84,20 +84,31 @@ interface Seen {
   dead: boolean;
 }
 
+/** What a look at the session's folder found changed. */
+export interface Changes {
+  /**
+   * The agents whose shown record or unreadable reason may have changed:
+   * a write, a runner that died, or new waits. An agent among them that
+   * went is among `gone` too.
+   */
+  agents: string[];
+  /** The agents whose folder went. */
+  gone: string[];
+  workspaces: Workspace[];
+  workspacesGone: string[];
+}
+
 /**
- * Prints the snapshot, and with `follow` each change after it, until stdin
- * closes. So a watch that an SSH connection started ends with it.
+ * Looks at the session's folder, for the watch and the feed (feed.ts):
+ * `first` reads everything, and each `next` reads what changed since and
+ * says what that was.
  */
-export async function watch(
-  session: string,
-  env: Env,
-  follow: boolean,
-): Promise<void> {
+export function sessionLook(session: string, env: Env) {
   const paths = sessionPaths(session, env);
   const agents = new Map<string, Seen>();
   /** The records that it cannot use, by ID, with the file that it read. */
   const unreadable = new Map<string, { file: string; reason: string }>();
-  const workspaces = new Map<string, string>();
+  const workspaces = new Map<string, Workspace>();
 
   /** Reads the records that changed, and returns the IDs of those and of the agents that went. */
   async function lookAtAgents(): Promise<{
@@ -171,9 +182,9 @@ export async function watch(
   }> {
     const all = await readWorkspaces(paths.workspaces);
     const changed = all.filter(
-      (w) => workspaces.get(w.id) !== JSON.stringify(w),
+      (w) => JSON.stringify(workspaces.get(w.id)) !== JSON.stringify(w),
     );
-    for (const w of changed) workspaces.set(w.id, JSON.stringify(w));
+    for (const w of changed) workspaces.set(w.id, w);
     const gone = [...workspaces.keys()].filter(
       (id) => !all.some((w) => w.id === id),
     );
@@ -181,7 +192,7 @@ export async function watch(
     return { changed, gone };
   }
 
-  /** The waits of each agent that has one, as JSON, and the folder's time when it read them. */
+  /** The waits of each agent that has one, and the folder's time when it read them. */
   let waits = new Map<string, Wait[]>();
   let waitsFolder = "";
   /** Reads the waits when their folder changed, and returns the agents whose waits changed. */
@@ -211,17 +222,80 @@ export async function watch(
       waits,
     );
 
-  await lookAtAgents();
-  await lookAtWaits();
-  await checkLives();
-  const { changed: all } = await lookAtWorkspaces();
+  let checked = 0;
+  return {
+    /** The agent's record as the watch shows it, or null for one that it cannot read or that went. */
+    record(id: string): AgentRecord | null {
+      const seen = agents.get(id);
+      return seen ? shown(seen) : null;
+    },
+    /** Why it cannot use the agent's record, or null. */
+    reason(id: string): string | null {
+      return unreadable.get(id)?.reason ?? null;
+    },
+    /** The open agents, as the watch shows them. */
+    open(): AgentRecord[] {
+      return [...agents.values()].map(shown).filter((r) => !r.closed);
+    },
+    unreadable(): Unreadable[] {
+      return [...unreadable].map(([id, { reason }]) => ({ id, reason }));
+    },
+    workspaces(): Workspace[] {
+      return [...workspaces.values()].toSorted((a, b) => a.order - b.order);
+    },
+    async first(): Promise<void> {
+      await lookAtAgents();
+      await lookAtWaits();
+      await checkLives();
+      checked = Date.now();
+      await lookAtWorkspaces();
+    },
+    async next(): Promise<Changes> {
+      // The check of the runners first: a runner writes its close before it
+      // removes its socket, so the look after it reads that close, and the
+      // agent shows closed with its true reason, not as a runner that died.
+      let died: string[] = [];
+      if (Date.now() - checked >= (Number(env.AMA_LIVES_MS) || LIVES_MS)) {
+        died = await checkLives();
+        checked = Date.now();
+      }
+      // The waits first: the tick resumes an agent before it removes the
+      // wait, so a wait that went never shows with the record of before, as
+      // closed without waits.
+      const waited = await lookAtWaits();
+      const { changed, gone } = await lookAtAgents();
+      const spaces = await lookAtWorkspaces();
+      return {
+        agents: [...new Set([...died, ...changed, ...waited])],
+        gone,
+        workspaces: spaces.changed,
+        workspacesGone: spaces.gone,
+      };
+    },
+  };
+}
+
+/** How long the watch and the feed wait between two looks. */
+export const lookMs = (env: Env) => Number(env.AMA_WATCH_MS) || LOOK_MS;
+
+/**
+ * Prints the snapshot, and with `follow` each change after it, until stdin
+ * closes. So a watch that an SSH connection started ends with it.
+ */
+export async function watch(
+  session: string,
+  env: Env,
+  follow: boolean,
+): Promise<void> {
+  const look = sessionLook(session, env);
+  await look.first();
   print({
     type: "snapshot",
     proto: PROTO,
     session,
-    agents: [...agents.values()].map(shown).filter((r) => !r.closed),
-    workspaces: all.toSorted((a, b) => a.order - b.order),
-    unreadable: [...unreadable].map(([id, { reason }]) => ({ id, reason })),
+    agents: look.open(),
+    workspaces: look.workspaces(),
+    unreadable: look.unreadable(),
   });
   if (!follow) return;
 
@@ -230,34 +304,22 @@ export async function watch(
     for await (const _ of Bun.stdin.stream());
     ended = true;
   })();
-  let checked = Date.now();
   while (!ended) {
-    await Bun.sleep(Number(env.AMA_WATCH_MS) || LOOK_MS);
-    // The check of the runners first: a runner writes its close before it
-    // removes its socket, so the look after it reads that close, and the
-    // agent shows closed with its true reason, not as a runner that died.
-    let died: string[] = [];
-    if (Date.now() - checked >= (Number(env.AMA_LIVES_MS) || LIVES_MS)) {
-      died = await checkLives();
-      checked = Date.now();
+    await Bun.sleep(lookMs(env));
+    const changes = await look.next();
+    for (const id of changes.agents) {
+      const agent = look.record(id);
+      const reason = look.reason(id);
+      if (agent) print({ type: "agent", agent });
+      else if (reason !== null) print({ type: "unreadable", id, reason });
     }
-    // The waits first: the tick resumes an agent before it removes the
-    // wait, so a wait that went never shows with the record of before, as
-    // closed without waits.
-    const waited = await lookAtWaits();
-    const { changed, gone } = await lookAtAgents();
-    for (const id of new Set([...died, ...changed, ...waited])) {
-      const seen = agents.get(id);
-      const bad = unreadable.get(id);
-      if (seen) print({ type: "agent", agent: shown(seen) });
-      else if (bad) print({ type: "unreadable", id, reason: bad.reason });
-    }
-    for (const id of gone) print({ type: "agent-gone", id });
-    const spaces = await lookAtWorkspaces();
-    for (const workspace of spaces.changed) {
+    for (const id of changes.gone) print({ type: "agent-gone", id });
+    for (const workspace of changes.workspaces) {
       print({ type: "workspace", workspace });
     }
-    for (const id of spaces.gone) print({ type: "workspace-gone", id });
+    for (const id of changes.workspacesGone) {
+      print({ type: "workspace-gone", id });
+    }
   }
 }
 

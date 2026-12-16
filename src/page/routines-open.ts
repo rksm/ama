@@ -281,6 +281,11 @@ export function openRoutine(
       }
       find("state").innerHTML =
         `${stateBadge(view)} <span class="dim">· ${esc(view.machine)}</span>`;
+      if (view.indicator) {
+        body.innerHTML = `<p class="empty">Reading ${esc(view.name)}…</p>`;
+        updateSelection();
+        return;
+      }
       const now = Date.now();
       const verb =
         !view.record || view.record.ended

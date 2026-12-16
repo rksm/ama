@@ -47,10 +47,15 @@
 
 import { existsSync } from "node:fs";
 import { newestOffset } from "../conversation/chain.ts";
-import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
+import {
+  EditRefused,
+  tryWriteEditedCopy,
+} from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
 import type { MergeSource } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
+import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -88,7 +93,12 @@ import {
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
-import { type FamilyDeps, lineSplit, readFamily } from "./branches.ts";
+import {
+  type FamilyDeps,
+  type FamilyTurns,
+  lineSplit,
+  readFamily,
+} from "./branches.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
@@ -169,6 +179,7 @@ export async function runnerRoute(
   closed: ClosedList,
   list: SessionLister,
   ask: ProgramAsker,
+  familyTurns: FamilyTurns = new Map(),
 ): Promise<Response> {
   if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
   const found = findAgent(path, store, targets);
@@ -270,7 +281,7 @@ export async function runnerRoute(
     // source a side question, which can take minutes.
     server.timeout(req, 0);
     const source = await mergeSource(
-      { store, closed, reader },
+      { store, closed, reader, turns: familyTurns },
       found.target,
       path.pane,
       new URL(req.url).searchParams.get("source"),
@@ -760,10 +771,23 @@ export async function runnerRoute(
           }
           copy = result.session;
         } else {
-          copy = await writeEditedCopy(record, found.target.ssh, {
-            ...edit,
-            at: place.at,
-          });
+          const edited = await onMachine(
+            found.target.ssh,
+            "edit-copy",
+            {
+              conversation: own,
+              edit: { at: place.at, n: edit.n, text: edit.text },
+            },
+            () =>
+              tryWriteEditedCopy(record, found.target.ssh, {
+                ...edit,
+                at: place.at,
+              }),
+            undefined,
+            4 * READ_TIMEOUT_MS,
+          );
+          if (!edited.ok) throw new EditRefused(edited.error);
+          copy = edited.session;
         }
       } catch (err) {
         return errorResponse(
@@ -916,7 +940,7 @@ export async function runnerRoute(
       // The family's read and the runner's read of the source take a while.
       server.timeout(req, 0);
       const source = await mergeSource(
-        { store, closed, reader },
+        { store, closed, reader, turns: familyTurns },
         found.target,
         pane,
         merge.source,
@@ -1036,7 +1060,8 @@ async function mergeSource(
   if (!id) return errorResponse(400, "source names no agent");
   if (id === targetId)
     return errorResponse(400, "an agent merges nothing of its own");
-  const family = await readFamily(deps, target, targetId, signal);
+  // A merge splits the lines as the transcripts hold them now.
+  const family = await readFamily(deps, target, targetId, signal, true);
   const split = family && lineSplit(family, id, targetId);
   const record = family?.lines.get(id)?.member?.record;
   if (!split || !record)

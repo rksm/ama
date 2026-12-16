@@ -9,8 +9,14 @@
 // come out at their use now. The transcripts do not say which account
 // served a call, so each account takes an even share.
 
+import { onMachine } from "../conversation/query.ts";
 import { NoAnswer } from "../conversation/read.ts";
-import { type Call, readCalls } from "../conversation/usage.ts";
+import {
+  CALL_BUCKET_MS,
+  CALLS_TIMEOUT_MS,
+  type Call,
+  readCalls,
+} from "../conversation/usage.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   forecastAccounts,
@@ -29,7 +35,7 @@ const DAY = 24 * HOUR;
 /** How far back the seed reaches: as long as the history keeps its samples. */
 export const SEED_MS = 35 * DAY;
 /** The buckets in which the seed sums the calls. */
-const BUCKET_MS = 5 * 60_000;
+const BUCKET_MS = CALL_BUCKET_MS;
 /**
  * The seed's version. A history whose estimates came from an older one
  * drops them and seeds again, once. 2: reads the machines side by side,
@@ -54,6 +60,21 @@ export type ReadCalls = (ssh: Target["ssh"], days: number) => Promise<Call[]>;
 
 export { weightOf };
 
+/** Reads a machine's 5-minute token sums on its machine, falling back to readCalls. */
+export function readMachineCalls(
+  ssh: Target["ssh"],
+  days: number,
+): Promise<Call[]> {
+  return onMachine(
+    ssh,
+    "quota-seed",
+    { days },
+    () => readCalls(ssh, days),
+    undefined,
+    CALLS_TIMEOUT_MS,
+  );
+}
+
 /**
  * The spends of the last weeks: each machine's calls, and the stats' turns
  * of the harnesses that the calls do not cover. A machine in `offline`,
@@ -64,7 +85,7 @@ export { weightOf };
 export async function readSpends(
   stats: Stats,
   targets: Target[],
-  read: ReadCalls = readCalls,
+  read: ReadCalls = readMachineCalls,
   offline: ReadonlySet<string> = new Set(),
 ): Promise<Spend[]> {
   await stats.refresh();

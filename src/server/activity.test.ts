@@ -42,7 +42,7 @@ const question: PendingQuestion = {
   ],
 };
 
-function setup() {
+function setup(fed: ReadonlySet<string> = new Set()) {
   const store = new Store([local]);
   const reads: string[] = [];
   const read = async (a: RecordView) => {
@@ -50,11 +50,19 @@ function setup() {
     return "2026-11-02T10:00:00.000Z";
   };
   const model = async () => ({ model: "claude-opus-5-5", effort: "high" });
-  const stop = trackActivity(store, [local], read, undefined, model);
+  const stop = trackActivity(store, [local], fed, read, undefined, model);
   const snapshot = (agents: RecordView[]) =>
     store.applySnapshot("local", { workspaces: [], agents });
   return { store, reads, stop, snapshot };
 }
+
+test("the tracker reads nothing of a machine whose feed derives the facts", async () => {
+  const { reads, stop, snapshot } = setup(new Set(["local"]));
+  snapshot([agent("w1:p1")]);
+  await Bun.sleep(5);
+  expect(reads).toEqual([]);
+  stop();
+});
 
 test("the transcript is read when an agent appears and after a status change only", async () => {
   const { store, reads, stop, snapshot } = setup();
@@ -95,7 +103,7 @@ test("a status change sets the last activity only for an agent whose transcript 
   const store = new Store([local]);
   const message = "2026-11-02T10:00:00.000Z";
   const read = async (a: RecordView) => (a.id === "w1:p1" ? message : null);
-  const stop = trackActivity(store, [local], read);
+  const stop = trackActivity(store, [local], new Set(), read);
   const snapshot = (seq: number) =>
     store.applySnapshot("local", {
       workspaces: [],
@@ -136,7 +144,7 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
     });
     return null;
   };
-  const stop = trackActivity(store, [local], read);
+  const stop = trackActivity(store, [local], new Set(), read);
   const agents = Array.from({ length: 6 }, (_, i) => agent(`w1:p${i}`));
   store.applySnapshot("local", { workspaces: [], agents });
   await Bun.sleep(1);
@@ -179,6 +187,7 @@ test("the tasks of a working Claude agent are read again while it works, from th
   const stop = trackActivity(
     store,
     [local],
+    new Set(),
     read,
     tasks,
     async () => ({ model: null, effort: null }),

@@ -24,6 +24,7 @@
 
 import { basename } from "node:path";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
@@ -320,7 +321,9 @@ async function findSession(
         cwd: result.found.cwd,
         conversation,
         fork: true,
-        model: await readModel({ conversation }, target.ssh),
+        model: await onMachine(target.ssh, "model", { conversation }, () =>
+          readModel({ conversation }, target.ssh),
+        ),
       };
     }
     const variable = CONFIG_VARIABLES[profile.harness];

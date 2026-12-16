@@ -123,6 +123,7 @@ import {
 import {
   byText,
   readFiredPrompt,
+  splitFiredPrompts,
   type Wait,
   waitLine,
   waitText,
@@ -295,6 +296,7 @@ import {
   resumeClosed,
   resumeCommand,
 } from "./resume.ts";
+import { watchRoutinesDetail } from "./routines-actions.ts";
 import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
@@ -2287,7 +2289,9 @@ export function openConversation(
       // A narrow line drops the effort, and then shows the name short (fitBar).
       const modelName = setting?.model ?? (agent ? "model" : null);
       const modelText = el("span", "clip");
-      modelText.title = [modelName, setting?.effort].filter((p) => p).join(" ");
+      const speed = agent?.record.runner.fast ? " · Fast" : "";
+      modelText.title =
+        [modelName, setting?.effort].filter((p) => p).join(" ") + speed;
       modelText.append(
         ...(modelName
           ? [
@@ -2305,6 +2309,7 @@ export function openConversation(
             ]
           : []),
       );
+      modelText.append(speed);
       model.replaceChildren(
         modelText,
         ...(agent ? [el("span", "drop", "▾")] : []),
@@ -3405,12 +3410,17 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          const wake = wakeDetails(entry.text);
-          const notice = !wake.length && isNotice(entry.text);
-          const read = wake.length ? null : readAgentMessages(entry.text);
+          // A batch holds Robert's text, then agents' messages, then fired
+          // waits' prompts (src/runner/queue.ts), each part maybe empty.
+          const { mine: rest, fired } = splitFiredPrompts(entry.text);
+          const read = readAgentMessages(rest);
+          const mine = read ? read.mine : rest;
+          const wake = wakeDetails(fired);
+          const onlyWake = wake.length > 0 && !mine && !read;
+          const notice = !fired && isNotice(entry.text);
           const node = el(
             "article",
-            wake.length
+            onlyWake
               ? "prompt wake"
               : notice
                 ? "prompt notice"
@@ -3429,11 +3439,11 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length
+              wake.length && !mine
                 ? "wait"
                 : notice
                   ? "ama"
-                  : read && !read.mine
+                  : read && !mine
                     ? read.messages.length === 1
                       ? "agent"
                       : "agents"
@@ -3445,13 +3455,14 @@ export function openConversation(
             ),
             ...branchStartDetails(entry.branchStart),
             ...viewDetails(entry.view),
-            ...(wake.length
-              ? wake
+            ...(onlyWake
+              ? []
               : [
                   read
-                    ? messagesNode(read.mine, read.messages)
-                    : html("markdown", markdown.prompt(entry.text, machine)),
+                    ? messagesNode(mine, read.messages)
+                    : html("markdown", markdown.prompt(mine, machine)),
                 ]),
+            ...wake,
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -6667,14 +6678,25 @@ export function openConversation(
       if (!models.length && !profiles.length)
         return echo(`${program} lists no models`);
       // A runner's record names the ID that its switch took.
-      const now = models.findIndex(
-        (m) => m.model === current.model || m.id === current.model,
-      );
-      const items = models.map((m, i) => ({
-        label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
-        current: i === now,
-        run: () => pickEffort(listIn, m, current.effort),
-      }));
+      const items: Choice[] = [];
+      for (const m of models) {
+        const label = m.id === m.model ? m.id : `${m.id} (${m.model})`;
+        const same = m.model === current.model || m.id === current.model;
+        for (const fast of m.fast ? [false, true] : [undefined]) {
+          items.push({
+            label: fast ? `${label} · Fast (increased usage)` : label,
+            current: same && !!fast === !!current.fast,
+            run: () =>
+              pickEffort(
+                listIn,
+                m,
+                current.effort,
+                (e) => void switchModel(m, e, fast),
+              ),
+          });
+        }
+      }
+      const now = items.findIndex((item) => item.current);
       listModelChoices(
         listIn,
         [...items, ...profileChoices(listIn, profiles)],
@@ -6691,7 +6713,7 @@ export function openConversation(
       listIn: ListIn,
       model: ModelChoice,
       effort: string | null,
-      then = (picked: string | null) => void switchModel(model, picked),
+      then: (picked: string | null) => void,
     ): void {
       const { efforts, defaultEffort } = model;
       if (!efforts.length) {
@@ -6713,6 +6735,7 @@ export function openConversation(
     async function switchModel(
       model: ModelChoice,
       effort: string | null,
+      fast: boolean | undefined,
     ): Promise<void> {
       try {
         // A runner's agent switches through its runner, without commands.
@@ -6721,12 +6744,13 @@ export function openConversation(
           {
             model: model.id,
             effort,
+            fast,
           },
         );
         echo(
           commands
             ? `Sent ${commands.join(" and ")}`
-            : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
+            : `Switched to ${model.id}${fast ? " · Fast" : ""}${effort ? ` with ${effort}` : ""}`,
         );
       } catch (err) {
         notice(`Switching the model failed: ${errorMessage(err)}`);
@@ -7675,11 +7699,17 @@ export function openConversation(
       requestAnimationFrame(() => requestAnimationFrame(place));
     }
 
+    let watchingRoutine = false;
     /** The blocks of a routine's run: what woke it, on top, and its verdict, at the end. */
     function renderRun(): void {
+      const link = agentMessage?.agent?.record.runner.routine;
+      if (link && !watchingRoutine) {
+        watchingRoutine = true;
+        watchRoutinesDetail(signal);
+      }
       const blocks = runBlocks(
         shownAgent().machine,
-        agentMessage?.agent?.record.runner.routine,
+        link,
         agentMessage?.agent?.question ?? null,
         () => {
           if (!signal.aborted) renderRun();

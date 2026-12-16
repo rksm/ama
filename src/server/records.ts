@@ -21,11 +21,13 @@
 // which runs at each connect. The overview shows it in its machine segment.
 
 import { syncLive } from "../live/sync.ts";
+import type { FeedFacts, OpenRow } from "../runner/feed.ts";
 import { asksPermission } from "../runner/profiles.ts";
 import {
   type AgentRecord,
   type BranchLink,
   type ConversationRef,
+  isObject,
   type MergeNote,
   type RoutineLink,
   restartReason,
@@ -33,10 +35,13 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import { contextWithin } from "../view/compact-window.ts";
+import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
-import type { ClosedList } from "./closed.ts";
+import type { ClosedEntry, ClosedList } from "./closed.ts";
 import {
+  CommandFailed,
   connectMachine,
   type MachineClient,
   type MachineOptions,
@@ -44,6 +49,7 @@ import {
 } from "./machine.ts";
 import { removeMetaWorktree } from "./meta.ts";
 import { resumeAfterBoot } from "./reboot.ts";
+import type { RoutineFeedEvent } from "./routines.ts";
 import { removeScratchFolder } from "./scratch.ts";
 import type { Store } from "./state.ts";
 
@@ -105,6 +111,7 @@ export interface RunnerFields {
   /** The settings that the runner gave the harness. They win over the transcript's. */
   model: string | null;
   effort: string | null;
+  fast?: boolean;
   permissionMode: string | null;
   /** Whether the permission mode may stop the agent for a permission (asksPermission). */
   asks: boolean;
@@ -164,8 +171,13 @@ export function followMachine(
   store: Store,
   closed: ClosedList,
   options: MachineOptions,
+  fed: Set<string> = new Set(),
+  onRoutines?: (event: RoutineFeedEvent) => void,
+  onMetrics?: (sample: MachineMetricSample) => void,
 ): MachineClient {
-  const records = new Map<string, AgentRecord>();
+  const records = new Map<string, OpenRow>();
+  /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
+  const facts = new Map<string, FeedFacts>();
   const workspaces = new Map<string, Workspace>();
   /** Why the machine's ama is too old, or null. */
   let tooOld: string | null = null;
@@ -196,15 +208,39 @@ export function followMachine(
     ];
     store.setStatus(target.id, "online", problems.join("; ") || null);
   };
+  /**
+   * Gives the store the agent's facts, while they fit its conversation. The
+   * store's setters change nothing for the same facts, so this runs again
+   * for each change of the agent's view, as after a new conversation, or
+   * a hidden agent that shows again.
+   */
+  const applyFacts = (id: string) => {
+    const found = facts.get(id);
+    const agent = store.agent(target.id, id)?.record;
+    if (!found || !agent) return;
+    if (found.conversation !== (agent.conversation?.value ?? null)) return;
+    if (found.lastActivity) {
+      store.addActivity(target.id, agent, Date.parse(found.lastActivity));
+    }
+    store.setModel(target.id, agent, found.model);
+    store.setTasks(target.id, agent, found.tasks);
+  };
+  const unlisten = store.listen((change) => {
+    if (change.type !== "agents" || change.target !== target.id) return;
+    if (!fed.has(target.id)) return;
+    for (const view of change.upsert) applyFacts(view.record.id);
+  });
+
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
   // A meta agent's worktree is on this machine, where the repo is; a scratch
   // agent's folder lives on the agent's machine.
-  const recordClosed = (record: AgentRecord) => {
+  const recordClosed = (record: OpenRow) => {
     store.recordClosedRunner(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
+      rowTag(record),
     );
     // A wait could not resume the agent without its folder, so its waits
     // end first (S28). The folder stays when the agent opened again, or
@@ -245,29 +281,98 @@ export function followMachine(
     liveFailed = failed;
     if (said !== null) store.setLive(target.id, said);
     if (online) showProblems();
+    // The machine's feed or watch still runs the code from before the take.
+    if (said?.endsWith(" is live")) client.reconnect?.();
     return { live: said, error: failed };
   }
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();
 
+  /** The listings of closed agents so far: only the newest one counts. */
+  let closedSyncs = 0;
+
   /** The machine's closed agents are its entries, until forgotten. */
   async function syncClosed(): Promise<void> {
+    // A listing of an earlier connection may end after a newer one, and
+    // miss a forget between the two.
+    const mine = ++closedSyncs;
+    const late = () => stopped || mine !== closedSyncs;
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
     const known = closed.ofMachine(target.id);
     const gone = new Set<string>();
     listings.add(gone);
+    try {
+      const groups = groupDigests(
+        known.map((e) => [e.record.id, e.tag ?? ""] as const),
+      );
+      let output: string;
+      try {
+        output = await client.run(
+          ["agent", "closed", "--groups"],
+          JSON.stringify({ groups }),
+        );
+      } catch (err) {
+        if (
+          err instanceof CommandFailed &&
+          err.message.includes("Unknown option '--groups'")
+        ) {
+          if (late()) return;
+          await syncClosedAll(known, gone, late);
+          return;
+        }
+        // The next connect tries again.
+        console.error(`ama agent closed on ${target.label}: ${err}`);
+        return;
+      }
+      if (late()) return;
+      const answer = parseClosedGroups(output);
+      if (!answer) {
+        console.error(
+          `ama agent closed --groups on ${target.label}: incomplete answer`,
+        );
+        return;
+      }
+      for (const { group, rows } of answer) {
+        const listed = new Set<string>();
+        for (const record of rows) {
+          listed.add(record.id);
+          // An agent that the watch shows open by now was resumed meanwhile,
+          // and one that it reported gone was forgotten.
+          if (!records.has(record.id) && !gone.has(record.id)) {
+            recordClosed(record);
+          }
+        }
+        for (const entry of known) {
+          if (
+            groupOf(entry.record.id) === group &&
+            !listed.has(entry.record.id) &&
+            closed.find(target.id, entry.record.id) === entry
+          ) {
+            closed.forget(target.id, entry.record.id);
+          }
+        }
+      }
+    } finally {
+      listings.delete(gone);
+    }
+  }
+
+  /** Fallback for a machine whose ama predates `ama agent closed --groups`. */
+  async function syncClosedAll(
+    known: ClosedEntry[],
+    gone: Set<string>,
+    late: () => boolean,
+  ): Promise<void> {
     let output: string;
     try {
       output = await client.run(["agent", "closed"]);
-      if (stopped) return;
+      if (late()) return;
     } catch (err) {
       // The next connect tries again.
       console.error(`ama agent closed on ${target.label}: ${err}`);
       return;
-    } finally {
-      listings.delete(gone);
     }
     const listed = new Set<string>();
     for (const line of output.split("\n")) {
@@ -281,8 +386,12 @@ export function followMachine(
       }
     }
     for (const entry of known) {
-      if (!listed.has(entry.record.id))
+      if (
+        !listed.has(entry.record.id) &&
+        closed.find(target.id, entry.record.id) === entry
+      ) {
         closed.forget(target.id, entry.record.id);
+      }
     }
   }
 
@@ -292,6 +401,17 @@ export function followMachine(
       if (stopped) return;
       switch (event.type) {
         case "snapshot":
+          if (event.facts) fed.add(target.id);
+          else {
+            // The tracker reads for a machine on the watch; facts of an
+            // earlier feed would win over its reads once the feed is back.
+            fed.delete(target.id);
+            facts.clear();
+          }
+          onRoutines?.({
+            type: "snapshot",
+            facts: Boolean(event.facts),
+          });
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
@@ -343,9 +463,23 @@ export function followMachine(
         case "workspace-gone":
           workspaces.delete(event.id);
           return apply();
+        case "facts":
+          if (event.facts) facts.set(event.id, event.facts);
+          else facts.delete(event.id);
+          return applyFacts(event.id);
+        case "routines-ready":
+          onRoutines?.({ type: "routines-ready", rows: event.rows });
+          return;
+        case "routine":
+          onRoutines?.({ type: "routine", key: event.key, row: event.row });
+          return;
+        case "metrics":
+          onMetrics?.(event.sample);
+          return;
         case "offline":
           online = false;
           store.setStatus(target.id, "offline", event.reason, event.retryAt);
+          onRoutines?.({ type: "offline", reason: event.reason });
       }
     },
     options,
@@ -353,6 +487,8 @@ export function followMachine(
   const stop = client.stop.bind(client);
   client.stop = () => {
     stopped = true;
+    unlisten();
+    fed.delete(target.id);
     stop();
   };
   client.syncLive = () => sync();
@@ -365,7 +501,7 @@ export function followMachine(
  * workspace shows while it has an open agent.
  */
 export function machineSnapshot(
-  records: Map<string, AgentRecord>,
+  records: Map<string, OpenRow>,
   workspaces: Map<string, Workspace>,
 ): Snapshot {
   const open = [...records.values()].filter((r) => !r.closed);
@@ -392,7 +528,7 @@ export function machineSnapshot(
 }
 
 /** The record as the agent that the view knows. */
-export function agentOf(record: AgentRecord): RecordView {
+export function agentOf(record: OpenRow): RecordView {
   const status = statusOf(record);
   return {
     id: record.id,
@@ -418,6 +554,7 @@ export function agentOf(record: AgentRecord): RecordView {
       closed: record.closed,
       model: record.model,
       effort: record.effort,
+      ...(record.fast && { fast: true }),
       permissionMode: record.permissionMode,
       asks: asksPermission(record.harness, record.permissionMode),
       // Where the harness compacts, also for an agent with a compact window.
@@ -441,10 +578,48 @@ export function agentOf(record: AgentRecord): RecordView {
 }
 
 /** The status of BRIEF.org's "Status and unread". */
-function statusOf(record: AgentRecord): AgentStatus {
+function statusOf(record: OpenRow): AgentStatus {
   if (record.requests.length > 0) return "blocked";
   if (record.activity === "starting" || record.activity === "working") {
     return "working";
   }
   return "idle";
+}
+
+interface ClosedGroup {
+  group: string;
+  rows: AgentRecord[];
+}
+
+/**
+ * Parses the JSON lines of `ama agent closed --groups`, or returns null when
+ * the answer did not reach its `{"end": true}` line or had a bad line.
+ */
+function parseClosedGroups(output: string): ClosedGroup[] | null {
+  const lines = output.split("\n").filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+  const parsed: unknown[] = [];
+  for (const line of lines) {
+    try {
+      parsed.push(JSON.parse(line));
+    } catch {
+      return null;
+    }
+  }
+  const last = parsed.pop();
+  if (!isObject(last) || last.end !== true) return null;
+  const groups: ClosedGroup[] = [];
+  for (const item of parsed) {
+    if (
+      !isObject(item) ||
+      typeof item.group !== "string" ||
+      !isGroup(item.group) ||
+      !Array.isArray(item.rows) ||
+      !item.rows.every((r) => isObject(r) && typeof r.id === "string")
+    ) {
+      return null;
+    }
+    groups.push({ group: item.group, rows: item.rows as AgentRecord[] });
+  }
+  return groups;
 }

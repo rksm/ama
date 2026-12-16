@@ -1234,6 +1234,40 @@ describe("STATUS and STATUS_LOG key tables", () => {
       command: "restart-component",
     });
     expect(feed(STATUS, ["q"], list)).toMatchObject({ command: "close-log" });
+    expect(feed(STATUS, ["←"], list)).toMatchObject({ command: "scroll-left" });
+    expect(feed(STATUS, ["→"], list)).toMatchObject({
+      command: "scroll-right",
+    });
+    expect(feed(STATUS, ["0"], list)).toMatchObject({
+      command: "all-machines",
+    });
+    expect(feed(STATUS, ["m"], list)).toMatchObject({
+      command: "pick-machine",
+    });
+    expect(feed(STATUS, ["TAB"], list)).toMatchObject({
+      command: "toggle-metrics",
+    });
+    expect(feed(STATUS, ["t", "m"], list)).toMatchObject({
+      command: "toggle-metrics",
+    });
+    expect(feed(STATUS, ["t", "l"], list)).toMatchObject({
+      command: "toggle-load-mode",
+    });
+    expect(feed(STATUS, ["t", "r"], list)).toMatchObject({
+      command: "metrics-range",
+    });
+    expect(feed(STATUS, ["1"], list)).toMatchObject({
+      command: "metrics-range-15m",
+    });
+    expect(feed(STATUS, ["5"], list)).toMatchObject({
+      command: "metrics-range-7d",
+    });
+    expect(feed(STATUS, ["+"], list)).toMatchObject({
+      command: "metrics-zoom-in",
+    });
+    expect(feed(STATUS, ["-"], list)).toMatchObject({
+      command: "metrics-zoom-out",
+    });
   });
 
   test("STATUS_LOG keys reach follow, wrap, source, level, editor, copy link, and back", () => {

@@ -51,7 +51,14 @@ export const URGENCY: readonly RoutineState[] = [
 /** What the order reads of a routine. */
 export type Ordered = Pick<
   RoutineView,
-  "name" | "machine" | "state" | "runs" | "events" | "log" | "workspace"
+  | "name"
+  | "machine"
+  | "state"
+  | "runs"
+  | "events"
+  | "log"
+  | "workspace"
+  | "indicator"
 > & {
   record: Pick<RoutineRecordView, "createdAt" | "waiting" | "pending"> | null;
 };
@@ -68,6 +75,7 @@ export interface Workspace<T extends Ordered = RoutineView> {
  * or the triage, which its record holds.
  */
 export function lastActivity(view: Ordered): number {
+  if (view.indicator) return view.indicator.lastActivity;
   return Math.max(
     0,
     ...view.runs.flatMap((r) => [r.startedAt, r.endedAt ?? 0]),

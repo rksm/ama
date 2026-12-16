@@ -1207,6 +1207,360 @@ export interface RoutineView {
    * profile, and absent from a machine whose ama predates the field.
    */
   asks?: { harness: string; asks: boolean } | null;
+  /**
+   * Present when this view was built from a machine's slim feed row
+   * (RoutineRow) rather than a full `ama routine show` / `list`: heavy
+   * fields (log, checks, runs, events, files, form, memory, full changes/unknown,
+   * waiting/pending arrays) are empty and load on demand.
+   */
+  indicator?: RoutineIndicator;
+}
+
+/** Slim settings of a routine's feed row: only what the Ledger and its actions read. */
+export interface RoutineRowSettings {
+  every: number | null;
+  cron: string[] | null;
+  once: boolean;
+  by: number | null;
+  triage: boolean;
+  batch: number;
+  model: string | null;
+}
+
+/** Slim record of a routine's feed row: without waiting/pending arrays or tick-internal fields. */
+export type RoutineRowRecord = Omit<
+  RoutineRecordView,
+  | "nextCheck"
+  | "lastCheck"
+  | "failures"
+  | "waiting"
+  | "pending"
+  | "unseen"
+  | "keeperTold"
+  | "plannedFor"
+  | "triggerOff"
+> & {
+  waitingCount: number;
+  pendingCount: number;
+  firstWaitingAt: number | null;
+  waitingHasDeadline: boolean;
+};
+
+/** Indicator fields derived from heavy files (log, checks, runs, changes, actions, memory). */
+export interface RoutineIndicator {
+  openRun: {
+    n: number;
+    agent: string;
+    verdict: Verdict | null;
+    /** Count of needs-you log entries for this open run (matches counts() on full views). */
+    waits: number;
+  } | null;
+  asking: {
+    changes: number;
+    tidies: number;
+    unknown: number;
+    firstUnknown: string | null;
+  };
+  unread: number;
+  lastActivity: number;
+  funnel: { fresh: number; passed: number; dropped: number; runs: number };
+  hasMemory: boolean;
+  waitingCount: number;
+  pendingCount: number;
+  firstWaitingAt: number | null;
+  waitingHasDeadline: boolean;
+}
+
+/**
+ * A routine's slim indicator row in the machine's feed (DATA-FEED.org,
+ * "Routines"): everything the overview and the Ledger show without opening
+ * the routine. No field moves with the clock alone; the dashboard computes
+ * state (paused/silent expiry, late grace) and relative times from absolute
+ * timestamps here.
+ */
+export interface RoutineRow
+  extends Pick<
+    RoutineIndicator,
+    "openRun" | "asking" | "unread" | "lastActivity" | "funnel" | "hasMemory"
+  > {
+  name: string;
+  folder: string;
+  workspace: string | null;
+  error: string | null;
+  changed: string[];
+  trigger: "none" | "on" | "off";
+  approver: ChosenApprover | null;
+  zone: string | null;
+  settings: RoutineRowSettings | null;
+  record: RoutineRowRecord | null;
+  /** Kept top-level so a quiet check sends only this field on the wire. */
+  nextCheck: number | null;
+  weekCost: { dollars: number; unpriced: string[] };
+}
+
+/** A row of the feed's `routines` table: an active routine or a removed routine. */
+export type RoutineFeedRow = RoutineRow | { removed: RemovedRoutine };
+
+/** Key of a removed routine in the feed's `routines` table (never collides with a routine name). */
+export const removedFeedKey = (r: Pick<RemovedRoutine, "name" | "at">) =>
+  `.removed/${r.name}.${r.at}`;
+
+const FEED_WEEK = 7 * 24 * 60 * 60_000;
+
+/** Computes a routine's state from its feed row and the current time. */
+export function routineRowState(row: RoutineRow, now: number): RoutineState {
+  const r = row.record;
+  if (!r) return row.error ? "broken" : "off";
+  if (r.ended) return "ended";
+  if (r.paused != null && (r.paused.until ?? Infinity) > now) return "paused";
+  if (r.silent != null && (r.silent.until ?? Infinity) > now) return "silent";
+  if (r.broken || !row.settings) return "broken";
+  const asking = row.asking.changes + row.asking.tidies + row.asking.unknown;
+  if (row.openRun?.verdict === "needs-you" || asking > 0) return "asks";
+  if (
+    r.waitingCount + r.pendingCount > 0 &&
+    r.openRun === null &&
+    r.limit !== null
+  )
+    return "waiting";
+  if (row.nextCheck !== null && now - row.nextCheck > LATE_GRACE) return "late";
+  return "on";
+}
+
+/** Extracts the slim feed row from a full RoutineView at `now`. */
+export function routineRowFromView(view: RoutineView, now: number): RoutineRow {
+  const cutoff = now - FEED_WEEK;
+  let fresh = 0;
+  let passed = 0;
+  let dropped = 0;
+  for (const c of view.checks) {
+    if (c.at <= cutoff) continue;
+    fresh += c.events - c.seen;
+    passed += c.passed;
+    dropped += sum(Object.values(c.dropped)) + sum(Object.values(c.triaged));
+  }
+  const r = view.record;
+  const open =
+    r?.openRun == null
+      ? undefined
+      : view.runs.find((run) => run.n === r.openRun);
+  const askingChanges = view.changes.filter((c) => c.state === "asks");
+  const readUntil = r?.readUntil ?? Infinity;
+  let slimRecord: RoutineRowRecord | null = null;
+  if (r) {
+    const {
+      nextCheck: _nc,
+      lastCheck: _lc,
+      failures: _f,
+      waiting,
+      pending,
+      unseen: _u,
+      keeperTold: _kt,
+      plannedFor: _pf,
+      triggerOff: _to,
+      ...base
+    } = r;
+    slimRecord = {
+      ...base,
+      waitingCount: waiting.length,
+      pendingCount: pending.length,
+      firstWaitingAt: waiting[0]?.at ?? null,
+      waitingHasDeadline: waiting.some((e) => e.source === "deadline"),
+    };
+  }
+  return {
+    name: view.name,
+    folder: view.folder,
+    workspace: view.workspace ?? null,
+    error: view.error,
+    changed: view.changed,
+    trigger:
+      view.trigger ??
+      (view.files.some((f) => /\/(trigger|watch|listen)$/.test(f))
+        ? "on"
+        : "none"),
+    approver: view.approver ?? null,
+    zone: view.schedule?.zone ?? null,
+    hasMemory: Boolean(view.memory?.trim()),
+    settings: view.settings
+      ? {
+          every: view.settings.every,
+          cron: view.settings.cron,
+          once: view.settings.once,
+          by: view.settings.by,
+          triage: view.settings.gate.triage !== null,
+          batch: view.settings.gate.batch,
+          model: view.settings.run.model,
+        }
+      : null,
+    record: slimRecord,
+    nextCheck: r?.nextCheck ?? null,
+    openRun: open
+      ? {
+          n: open.n,
+          agent: open.agent,
+          verdict: open.verdict,
+          waits: view.log.filter(
+            (e) =>
+              e.kind === "run" && e.verdict === "needs-you" && e.run === open.n,
+          ).length,
+        }
+      : null,
+    asking: {
+      changes: askingChanges.filter((c) => !c.tidy).length,
+      tidies: askingChanges.filter((c) => Boolean(c.tidy)).length,
+      unknown: view.unknown.length,
+      firstUnknown: view.unknown[0]?.key ?? null,
+    },
+    unread: view.log.filter(
+      (e) =>
+        e.kind === "run" &&
+        (e.verdict === "done" || e.verdict === "failed") &&
+        e.at > readUntil,
+    ).length,
+    lastActivity: Math.max(
+      0,
+      ...view.runs.flatMap((run) => [run.startedAt, run.endedAt ?? 0]),
+      ...view.events.map((e) => e.at),
+      ...(r?.waiting ?? []).map((e) => e.at),
+      ...(r?.pending ?? []).map((e) => e.at),
+      ...view.log.map((e) => e.at),
+    ),
+    funnel: {
+      fresh,
+      passed,
+      dropped,
+      runs: view.runs.filter((run) => run.startedAt > cutoff).length,
+    },
+    weekCost: { dollars: view.cost.week, unpriced: view.cost.weekUnpriced },
+  };
+}
+
+/** Builds a partial RoutineView from a feed RoutineRow for the dashboard's RoutinesJson. */
+export function routineViewFromRow(
+  row: RoutineRow,
+  machine: string,
+  now: number,
+): RoutineView {
+  let record: RoutineRecordView | null = null;
+  if (row.record) {
+    const {
+      waitingCount: _wc,
+      pendingCount: _pc,
+      firstWaitingAt: _fw,
+      waitingHasDeadline: _wd,
+      ...base
+    } = row.record;
+    record = {
+      ...base,
+      nextCheck: row.nextCheck,
+      lastCheck: null,
+      failures: 0,
+      waiting: [],
+      pending: [],
+      unseen: [],
+      keeperTold: null,
+    };
+  }
+  return {
+    name: row.name,
+    machine,
+    folder: row.folder,
+    state: routineRowState(row, now),
+    settings: row.settings
+      ? {
+          every: row.settings.every,
+          cron: row.settings.cron,
+          late: null,
+          tz: null,
+          once: row.settings.once,
+          by: row.settings.by,
+          gate: {
+            triage: row.settings.triage ? { ask: "", wakeOn: [] } : null,
+            batch: row.settings.batch,
+          },
+          run: {
+            profile: "",
+            model: row.settings.model,
+            effort: null,
+            maxMinutes: null,
+          },
+          may: { write: [], run: [], askFirst: [] },
+          tell: { at: "now" },
+          budget: {
+            runsPerDay: null,
+            dollarsPerWeek: null,
+            dollarsPerRun: null,
+          },
+          keep: {},
+        }
+      : null,
+    changed: row.changed,
+    error: row.error,
+    sandbox: DEFAULT_SANDBOX,
+    record,
+    approver: row.approver,
+    ...(row.zone !== null && { schedule: { zone: row.zone, next: [] } }),
+    checks: [],
+    events: [],
+    runs: [],
+    log: [],
+    memory: null,
+    changes: [],
+    unknown: [],
+    cost: {
+      since: null,
+      dollars: { run: 0, triage: 0, approver: 0, tidy: 0 },
+      triageCalls: 0,
+      unpriced: [],
+      week: row.weekCost.dollars,
+      weekUnpriced: row.weekCost.unpriced,
+    },
+    files: [],
+    form: null,
+    workspace: row.workspace,
+    trigger: row.trigger,
+    indicator: {
+      openRun: row.openRun,
+      asking: row.asking,
+      unread: row.unread,
+      lastActivity: row.lastActivity,
+      funnel: row.funnel,
+      hasMemory: row.hasMemory,
+      waitingCount: row.record?.waitingCount ?? 0,
+      pendingCount: row.record?.pendingCount ?? 0,
+      firstWaitingAt: row.record?.firstWaitingAt ?? null,
+      waitingHasDeadline: row.record?.waitingHasDeadline ?? false,
+    },
+  };
+}
+
+/** Builds a broken RoutineRow for a routine whose record or run files could not be read. */
+export function errorRoutineRow(
+  name: string,
+  folder: string,
+  error: string,
+): RoutineRow {
+  return {
+    name,
+    folder,
+    workspace: null,
+    error,
+    changed: [],
+    trigger: "none",
+    approver: null,
+    zone: null,
+    hasMemory: false,
+    settings: null,
+    record: null,
+    nextCheck: null,
+    openRun: null,
+    asking: { changes: 0, tidies: 0, unknown: 0, firstUnknown: null },
+    unread: 0,
+    lastActivity: 0,
+    funnel: { fresh: 0, passed: 0, dropped: 0, runs: 0 },
+    weekCost: { dollars: 0, unpriced: [] },
+  };
 }
 
 /**
@@ -1295,8 +1649,9 @@ export function routineState(
   now: number,
   openVerdict: Verdict | null = null,
   changesAsking = 0,
+  error: string | null = null,
 ): RoutineState {
-  if (!record) return "off";
+  if (!record) return error ? "broken" : "off";
   if (record.ended) return "ended";
   if (isPaused(record, now)) return "paused";
   if (isSilent(record, now)) return "silent";
@@ -1437,7 +1792,10 @@ export function wasNamed(routine: Named, name: string, at: number): boolean {
 export function waitNote(view: RoutineView): string | null {
   const r = view.record;
   if (view.state !== "waiting" || !r) return null;
-  return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+  const count = view.indicator
+    ? view.indicator.waitingCount + view.indicator.pendingCount
+    : r.waiting.length + r.pending.length;
+  return `${count} events wait: ${r.limit}`;
 }
 
 /** The limits that a soft routine passed, such as "over: 3 of 2 runs today", or null. */

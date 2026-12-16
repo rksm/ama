@@ -22,6 +22,7 @@ import type {
   StatusRunnersPage,
   StatusSnapshot,
 } from "../shared/status.ts";
+import { countTraffic, resetTraffic } from "../shared/traffic.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
@@ -483,6 +484,7 @@ test("GET /api/status returns full runtime snapshot and runs ZERO polling withou
   const res = await ctx.get("/api/status");
   expect(res.status).toBe(200);
   const snap = (await res.json()) as StatusSnapshot;
+  expect(Array.isArray(snap.traffic)).toBe(true);
   expect(snap.servers).toHaveLength(1);
   expect(snap.servers[0]).toMatchObject({
     id: "local",
@@ -506,6 +508,32 @@ test("GET /api/status returns full runtime snapshot and runs ZERO polling withou
   // Includes both normal open runner and hidden sub-agent runner.
   expect(snap.runners.map((r) => r.id).sort()).toEqual(["alpha-1", "worker-1"]);
   expect(ctx.probeCount).toBe(0);
+
+  // Traffic counts appear in GET /api/status sorted largest received bytes first.
+  resetTraffic();
+  countTraffic("agent-1", "reading the tasks", 100, 9_000, 12);
+  countTraffic("local", "ama agent call", 50, 200, 3);
+  const withTraffic = (await (
+    await ctx.get("/api/status")
+  ).json()) as StatusSnapshot;
+  expect(withTraffic.traffic).toEqual([
+    {
+      machine: "agent-1",
+      operation: "reading the tasks",
+      calls: 1,
+      sent: 100,
+      received: 9_000,
+      ms: 12,
+    },
+    {
+      machine: "local",
+      operation: "ama agent call",
+      calls: 1,
+      sent: 50,
+      received: 200,
+      ms: 3,
+    },
+  ]);
 
   // Explicit ?probe=1 runs probe once and caches within 3s.
   const probed = (await (
@@ -2523,4 +2551,131 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
     ).json()) as LogChunk;
     expect(note.note).toContain("agent-1 runs older ama");
   }
+});
+
+test("GET /api/status/metrics returns downsampled machine series, validates range, and streams live metric SSE events", async () => {
+  const ctx = setup();
+  const baseAt = 1_700_000_000_000;
+  ctx.status.recordMetric(
+    "local",
+    {
+      at: baseAt,
+      cpuPct: 32.5,
+      cpus: 32,
+      load1: 4.2,
+      memUsedBytes: 24 * 1024 ** 3,
+      memTotalBytes: 96 * 1024 ** 3,
+      swapUsedBytes: 0,
+      swapTotalBytes: 16 * 1024 ** 3,
+      netRxBytesPerSec: 250_000,
+      netTxBytesPerSec: 80_000,
+      diskReadBytesPerSec: 1_000_000,
+      diskWriteBytesPerSec: 500_000,
+      diskFreeBytes: 200 * 1024 ** 3,
+      diskTotalBytes: 1000 * 1024 ** 3,
+    },
+    "feed",
+  );
+  ctx.advanceTime(10_000);
+  ctx.status.recordMetric(
+    "agent-1",
+    {
+      at: baseAt + 10_000,
+      cpuPct: 78.0,
+      cpus: 8,
+      load1: 7.5,
+      memUsedBytes: 28 * 1024 ** 3,
+      memTotalBytes: 32 * 1024 ** 3,
+      swapUsedBytes: 1024 ** 3,
+      swapTotalBytes: 4 * 1024 ** 3,
+      netRxBytesPerSec: 500_000,
+      netTxBytesPerSec: 120_000,
+      diskReadBytesPerSec: 2_000_000,
+      diskWriteBytesPerSec: 800_000,
+      diskFreeBytes: 4 * 1024 ** 3,
+      diskTotalBytes: 245 * 1024 ** 3,
+    },
+    "feed",
+  );
+
+  // Invalid range returns 400
+  const bad = await ctx.get("/api/status/metrics?range=99y");
+  expect(bad.status).toBe(400);
+
+  // Valid range returns both machines with enriched agent counts
+  const res = await ctx.get("/api/status/metrics?range=15m");
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as {
+    range: string;
+    stepMs: number;
+    machines: {
+      id: string;
+      label: string;
+      cpus: number | null;
+      latest: { cpuPct: number | null } | null;
+      points: { cpuPct: number | null }[];
+    }[];
+  };
+  expect(body.range).toBe("15m");
+  expect(body.stepMs).toBe(10_000);
+  const storm = body.machines.find((m) => m.id === "local");
+  const agent1 = body.machines.find((m) => m.id === "agent-1");
+  expect(storm?.cpus).toBe(32);
+  expect(storm?.latest?.cpuPct).toBe(32.5);
+  expect(storm?.points).toHaveLength(1);
+  expect(agent1?.cpus).toBe(8);
+  expect(agent1?.latest?.cpuPct).toBe(78);
+
+  // Machine filter query param narrows machines list
+  const filtered = (await (
+    await ctx.get("/api/status/metrics?range=1h&machine=agent-1")
+  ).json()) as { machines: { label: string }[] };
+  expect(filtered.machines.map((m) => m.label)).toEqual(["agent-1"]);
+
+  // Live SSE stream emits `event: metric` when a new sample arrives
+  const ac = new AbortController();
+  const sseRes = await fetch(`${ctx.base}/api/status/events`, {
+    signal: ac.signal,
+  });
+  expect(sseRes.status).toBe(200);
+  const reader = sseRes.body?.getReader();
+  if (!reader) throw new Error("expected SSE stream body");
+  const dec = new TextDecoder();
+  let buf = "";
+  const readUntil = async (needle: string): Promise<string> => {
+    const deadline = Date.now() + 2_000;
+    while (!buf.includes(needle) && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+    }
+    return buf;
+  };
+  await readUntil("event: issues");
+  ctx.advanceTime(10_000);
+  ctx.status.recordMetric(
+    "local",
+    {
+      at: baseAt + 20_000,
+      cpuPct: 44.0,
+      cpus: 32,
+      load1: 5.0,
+      memUsedBytes: 25 * 1024 ** 3,
+      memTotalBytes: 96 * 1024 ** 3,
+      swapUsedBytes: 0,
+      swapTotalBytes: 16 * 1024 ** 3,
+      netRxBytesPerSec: 300_000,
+      netTxBytesPerSec: 90_000,
+      diskReadBytesPerSec: 900_000,
+      diskWriteBytesPerSec: 400_000,
+      diskFreeBytes: 200 * 1024 ** 3,
+      diskTotalBytes: 1000 * 1024 ** 3,
+    },
+    "feed",
+  );
+  const streamed = await readUntil('"cpuPct":44');
+  expect(streamed).toContain("event: metric");
+  expect(streamed).toContain('"cpuPct":44');
+  ac.abort();
+  await reader.cancel().catch(() => {});
 });

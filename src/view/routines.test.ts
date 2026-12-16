@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixtureEvents, fixtureRoutines } from "./fixtures/routines.ts";
+import { lastActivity, sortRoutines } from "./routine-order.ts";
 import {
   asRoutineChange,
   CHECKS_LISTED,
@@ -7,16 +8,22 @@ import {
   failureWait,
   formChanges,
   formDelta,
+  LATE_GRACE,
   maySays,
   NO_WORKSPACE,
   newRoutineAddress,
   quietDays,
   ROUTINE_STATES,
   recentEvents,
+  removedFeedKey,
+  routineRowFromView,
+  routineRowState,
   routineState,
+  routineViewFromRow,
   runAgentId,
   runMachine,
   scheduleOf,
+  waitNote,
   withChange,
   withShownStderr,
 } from "./routines.ts";
@@ -215,4 +222,56 @@ test("the routine editor's addresses carry the workspace and the property in foc
   expect(editRoutineAddress(routine, "schedule")).toBe(
     "/routines/storm%20one/mail/edit#focus=schedule",
   );
+});
+
+test("routineRowFromView and routineViewFromRow match full fixture routines for state, waitNote, sort, and time transitions", () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0);
+  const full = fixtureRoutines(now);
+  const partial = full.map((v) =>
+    routineViewFromRow(routineRowFromView(v, now), v.machine, now),
+  );
+  for (let i = 0; i < full.length; i++) {
+    const f = full[i] as (typeof full)[number];
+    const p = partial[i] as (typeof partial)[number];
+    const row = routineRowFromView(f, now);
+    expect(routineRowState(row, now)).toBe(f.state);
+    expect(p.state).toBe(f.state);
+    expect(waitNote(p)).toBe(waitNote(f));
+    expect(lastActivity(p)).toBe(lastActivity(f));
+    expect(p.cost.week).toBe(f.cost.week);
+    expect(p.cost.weekUnpriced).toEqual(f.cost.weekUnpriced);
+    expect(p.indicator).toBeDefined();
+  }
+  for (const sort of ["needs-you", "activity", "created", "name"] as const) {
+    expect(sortRoutines(partial, sort).map((r) => r.name)).toEqual(
+      sortRoutines(full, sort).map((r) => r.name),
+    );
+  }
+  // State transitions with clock alone without changing the row: pause expires, and nextCheck goes late.
+  const paused = full.find(
+    (r) => r.state === "paused" && r.record?.paused?.until,
+  );
+  expect(paused).toBeDefined();
+  if (paused?.record?.paused?.until) {
+    const row = routineRowFromView(paused, now);
+    expect(routineRowState(row, paused.record.paused.until - 1)).toBe("paused");
+    expect(routineRowState(row, paused.record.paused.until + 1)).not.toBe(
+      "paused",
+    );
+  }
+  const on = full.find((r) => r.state === "on" && r.record?.nextCheck != null);
+  expect(on).toBeDefined();
+  if (on?.record?.nextCheck != null) {
+    const row = routineRowFromView(on, now);
+    expect(routineRowState(row, on.record.nextCheck + LATE_GRACE)).toBe("on");
+    expect(routineRowState(row, on.record.nextCheck + LATE_GRACE + 1)).toBe(
+      "late",
+    );
+  }
+  expect(removedFeedKey({ name: "old", at: 123 })).toBe(".removed/old.123");
+  // routineState and routineRowState agree: an off routine with an error is "broken".
+  expect(routineState(null, null, now, null, 0, "bad ROUTINE.md")).toBe(
+    "broken",
+  );
+  expect(routineState(null, null, now, null, 0, null)).toBe("off");
 });

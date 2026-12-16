@@ -10,7 +10,7 @@ import {
   test,
 } from "bun:test";
 import { readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
@@ -58,7 +58,19 @@ const PI_FILE = join(
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
-  machine = { id: "local", label: "storm", ssh: ["env", `HOME=${home}`] };
+  const bin = join(home, "bin");
+  await mkdir(bin, { recursive: true });
+  const mainPath = new URL("../main.ts", import.meta.url).pathname;
+  await writeFile(
+    join(bin, "ama"),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(mainPath)} "$@"\n`,
+  );
+  await chmod(join(bin, "ama"), 0o755);
+  machine = {
+    id: "local",
+    label: "storm",
+    ssh: ["env", `HOME=${home}`, `PATH=${bin}:${process.env.PATH}`],
+  };
   await mkdir(join(home, ".claude", "projects", "-tmp"), { recursive: true });
   await writeFile(join(home, ".claude", "projects", "-tmp", "kept.jsonl"), "");
 });
@@ -616,11 +628,25 @@ test("the transcript check finds deleted transcripts with one script per machine
   ];
 
   const signal = AbortSignal.timeout(10_000);
+  const expected = [gone, piGone, workGone]
+    .map((e) => closedEntryKey(e.target, e.record.id))
+    .sort();
   const deleted = await deletedTranscripts(all, [machine], signal);
-  expect([...deleted].sort()).toEqual(
-    [gone, piGone, workGone]
-      .map((e) => closedEntryKey(e.target, e.record.id))
-      .sort(),
+  expect([...deleted].sort()).toEqual(expected);
+
+  // An older machine whose ama knows no closed-transcripts query (exit 2)
+  // falls back to running the batch script over SSH.
+  const olderBin = join(home, "older-bin");
+  await mkdir(olderBin, { recursive: true });
+  await writeFile(join(olderBin, "ama"), "#!/bin/sh\nexit 2\n");
+  await chmod(join(olderBin, "ama"), 0o755);
+  const older: Target = {
+    id: "local",
+    label: "storm",
+    ssh: ["env", `HOME=${home}`, `PATH=${olderBin}:${process.env.PATH}`],
+  };
+  expect([...(await deletedTranscripts(all, [older], signal))].sort()).toEqual(
+    expected,
   );
 
   // A machine that does not answer keeps its entries' actions. SSH exits
@@ -1209,4 +1235,56 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   ]);
   expect((await get("/api/closed/storm/nope/conversation")).status).toBe(404);
   expect((await get(path(kept, "live"))).status).toBe(404);
+});
+
+test("ClosedList.add updates an existing entry's tag when it differs and saves", async () => {
+  let saves = 0;
+  let notified = 0;
+  const at = NOW - 5_000;
+  const first = entry({ closedAt: at, record: closedRunner(at) });
+  const list = new ClosedList([first], () => saves++);
+  list.listen(() => notified++);
+
+  // Missing tag gets filled in and saved without notifying listeners.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-1" }));
+  expect(list.find("local", "a1")?.tag).toBe("tag-1");
+  expect(saves).toBe(1);
+  expect(notified).toBe(0);
+
+  // Same tag again does not save.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-1" }));
+  expect(saves).toBe(1);
+
+  // Changed tag updates and saves.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-2" }));
+  expect(list.find("local", "a1")?.tag).toBe("tag-2");
+  expect(saves).toBe(2);
+
+  // store.recordClosedRunner plumbs tag into the entry.
+  const store = new Store([machine], undefined, list);
+  store.recordClosedRunner(
+    "local",
+    closedRunner(NOW - 1_000, "request", "b1"),
+    "one",
+    "tag-b",
+  );
+  expect(list.find("local", "b1")?.tag).toBe("tag-b");
+
+  // loadClosed keeps string tags and ignores non-string ones.
+  const dir = await mkdtemp(join(tmpdir(), "ama-closed-tag-"));
+  try {
+    const file = join(dir, "closed.json");
+    await writeFile(
+      file,
+      JSON.stringify([
+        entry({ tag: "abcd1234abcd1234" }),
+        { ...entry(), tag: 42 },
+      ]),
+    );
+    const loaded = await loadClosed(file);
+    expect(loaded[0]?.tag).toBe("abcd1234abcd1234");
+    expect(loaded[1]).not.toHaveProperty("tag");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 });

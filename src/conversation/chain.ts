@@ -14,8 +14,12 @@
 // It also reads what a harness switch hands to the next model: the active
 // entries of the chain (activeEntries).
 
+import { lines } from "../runner/lines.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { countTraffic } from "../shared/traffic.ts";
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
 import { branchStartPrefix, sideName } from "./marker.ts";
+import { onMachine } from "./query.ts";
 import {
   type Agent,
   branchReader,
@@ -28,6 +32,7 @@ import {
   newestPage,
   olderPage,
   type Page,
+  readsTranscript,
   runScript,
   type Ssh,
   type Stint,
@@ -105,6 +110,7 @@ async function measure(
     `${sourceScript(file)}\necho "$size"\n${search}`,
     ssh,
     signal,
+    "measuring a stint",
   );
   if (output === null) return null;
   const [size = 0, found] = output.trim().split("\n").map(Number);
@@ -292,6 +298,268 @@ export async function chainPage(
 }
 
 /**
+ * chainPage on the agent's machine (query.ts, src/runner/queries.ts), which
+ * sends the clipped page alone instead of the transcript's bytes and the
+ * seed's.
+ */
+export const machinePage = (
+  agent: ChainAgent,
+  ssh: Ssh,
+  before: number | null,
+  signal?: AbortSignal,
+): Promise<Page | null> =>
+  // An agent without a transcript to read, such as one that starts, needs
+  // no trip to its machine.
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "page",
+        { agent: chainAgent(agent), before },
+        () => chainPage(agent, ssh, before, signal),
+        signal,
+      )
+    : Promise.resolve(null);
+
+/** chainLine on the agent's machine, as machinePage. */
+export const machineLine = (
+  agent: Agent,
+  ssh: Ssh,
+  at: number,
+  signal?: AbortSignal,
+  previous?: number,
+): Promise<Entry[] | null> =>
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "line",
+        { agent: chainAgent(agent), at, previous },
+        () => chainLine(agent, ssh, at, signal, previous),
+        signal,
+      )
+    : Promise.resolve(null);
+
+/** Input line read by `ama agent follow` from stdin. */
+export type FollowRequest = {
+  agent: ChainAgent;
+  from: number;
+  check?: string;
+  chain?: readonly string[];
+  lookEvery?: number;
+};
+
+/** JSON lines printed by `ama agent follow` to stdout. */
+export type FollowMessage =
+  | { type: "hello" }
+  | { type: "entries"; entries: Entry[]; end: number; check?: string }
+  | {
+      type: "end";
+      reason: string;
+      fresh: boolean;
+      restart?: boolean;
+      chain?: string[];
+    };
+
+/** Parses the first JSON line of stdin for `ama agent follow`, or null if malformed. */
+export function parseFollowRequest(line: string): FollowRequest | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const obj = data as { agent?: unknown; from?: unknown } | null;
+  if (
+    typeof obj !== "object" ||
+    obj === null ||
+    Array.isArray(obj) ||
+    typeof obj.agent !== "object" ||
+    obj.agent === null ||
+    Array.isArray(obj.agent) ||
+    typeof obj.from !== "number" ||
+    !Number.isSafeInteger(obj.from) ||
+    obj.from < 0
+  )
+    return null;
+  const { agent, from, check, chain, lookEvery } = data as FollowRequest;
+  return { agent: chainAgent(agent), from, check, chain, lookEvery };
+}
+
+async function* counted(
+  stream: ReadableStream<Uint8Array>,
+  machine: string,
+  operation: string,
+): AsyncIterable<Uint8Array> {
+  for await (const chunk of stream) {
+    countTraffic(machine, operation, 0, chunk.byteLength, 0, 0);
+    yield chunk;
+  }
+}
+
+/**
+ * How often machineFollow writes an empty line to `ama agent follow`, and how
+ * long the command waits for one before it ends: a dashboard that slept or
+ * lost its network without closing the connection leaves no follow behind on
+ * the machine for longer than that.
+ */
+export const FOLLOW_HEARTBEAT_MS = 30_000;
+export const FOLLOW_SILENCE_MS = 120_000;
+
+/**
+ * Follows the agent's transcript on its machine through `ama agent follow`,
+ * so only clipped entries cross the network. Falls back to `chainFollow` for
+ * this machine, for agents whose transcript the dashboard does not read, and
+ * for older machines without `ama agent follow` (exit 2 or 127 before hello).
+ */
+export function machineFollow(
+  agent: ChainAgent,
+  ssh: Ssh,
+  from: number,
+  onEntries: (entries: Entry[], end: number, check?: string) => void,
+  chain?: readonly string[],
+  lookEvery = 3,
+  check?: string,
+): Follower {
+  if (ssh === null || !readsTranscript(agent))
+    return chainFollow(agent, ssh, from, onEntries, chain, lookEvery, check);
+  if (!Number.isSafeInteger(from) || from < 0)
+    throw new Error(`not a byte offset: ${from}`);
+
+  let stopped = false;
+  let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
+  let fallback: Follower | undefined;
+  const stopProc = () => {
+    if (!proc) return;
+    try {
+      Promise.resolve(proc.stdin.end()).catch(() => {});
+    } catch {}
+    proc.kill();
+  };
+
+  const ended = (async (): Promise<Awaited<Follower["ended"]>> => {
+    const machine = ssh.at(-1) ?? "local";
+    const op = "following on the machine";
+    const payload = `${JSON.stringify({
+      agent: chainAgent(agent),
+      from,
+      check,
+      chain,
+      lookEvery: lookEvery === 3 ? undefined : lookEvery,
+    })}\n`;
+    const started = performance.now();
+    let sawHello = false;
+    let end: Awaited<Follower["ended"]> | undefined;
+    let beat: ReturnType<typeof setInterval> | undefined;
+    try {
+      proc = Bun.spawn([...ssh, "ama", "agent", "follow"], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      countTraffic(machine, op, Buffer.byteLength(payload), 0, 0, 1);
+      const send = (text: string) => {
+        try {
+          proc?.stdin.write(text);
+          Promise.resolve(proc?.stdin.flush()).catch(() => {});
+        } catch {}
+      };
+      send(payload);
+      beat = setInterval(() => {
+        countTraffic(machine, op, 1, 0, 0, 0);
+        send("\n");
+      }, FOLLOW_HEARTBEAT_MS);
+      const stderr = new Response(proc.stderr)
+        .text()
+        .then((text) => {
+          const len = Buffer.byteLength(text);
+          if (len > 0) countTraffic(machine, op, 0, len, 0, 0);
+          return text;
+        })
+        .catch(() => "");
+      for await (const line of lines(counted(proc.stdout, machine, op))) {
+        if (!line) continue;
+        const msg = JSON.parse(line) as FollowMessage;
+        if (!sawHello) {
+          if (msg.type !== "hello")
+            throw new Error(`unexpected first line: ${String(msg.type)}`);
+          sawHello = true;
+        } else if (msg.type === "entries") {
+          if (!stopped) onEntries(msg.entries, msg.end, msg.check);
+        } else if (msg.type === "end") {
+          const { type: _, ...result } = msg;
+          end = result;
+        } else {
+          throw new Error(
+            `unexpected line: ${String((msg as { type?: unknown }).type)}`,
+          );
+        }
+        if (stopped) break;
+      }
+      const code = await proc.exited;
+      if (stopped) return { reason: "stopped", fresh: false };
+      if (end) return end;
+      if (sawHello || (code !== 2 && code !== 127)) {
+        const errText = (await stderr).trim();
+        return {
+          reason: `${op} ended (${code})${errText ? `: ${errText}` : ""}`,
+          fresh: false,
+        };
+      }
+    } catch (error) {
+      stopProc();
+      return {
+        reason: stopped ? "stopped" : errorMessage(error),
+        fresh: false,
+      };
+    } finally {
+      clearInterval(beat);
+      try {
+        Promise.resolve(proc?.stdin.end()).catch(() => {});
+      } catch {}
+      countTraffic(
+        machine,
+        op,
+        0,
+        0,
+        Math.round(performance.now() - started),
+        0,
+      );
+    }
+    if (stopped) return { reason: "stopped", fresh: false };
+    fallback = chainFollow(
+      agent,
+      ssh,
+      from,
+      onEntries,
+      chain,
+      lookEvery,
+      check,
+    );
+    return fallback.ended;
+  })();
+
+  return {
+    ended,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      stopProc();
+      fallback?.stop();
+    },
+  };
+}
+
+/** What the machine's read needs of the agent: not the rest of its record, such as its profile's secrets. */
+function chainAgent(agent: ChainAgent): ChainAgent {
+  const { conversation, subagent, own, runner } = agent;
+  return {
+    conversation,
+    subagent,
+    own,
+    runner: runner && { model: runner.model },
+  };
+}
+
+/**
  * The entries of the line at byte `at` of the page's transcript, as
  * lineEntries gives them, with `previous` in the same stint. Null outside
  * the chain's own parts and in a stint whose transcript is gone.
@@ -325,19 +593,21 @@ export async function chainLine(
 /**
  * Follows the newest stint's transcript from byte `from` of the page's
  * transcript, as follow does, with the page's offsets in the entries and
- * their end. A `from` outside the newest stint's own part ends it fresh.
+ * their end, and the newest stint's cursor check. A `from` outside the newest
+ * stint's own part ends it fresh.
  */
 export function chainFollow(
   agent: Agent,
   ssh: Ssh,
   from: number,
-  onEntries: (entries: Entry[], end: number) => void,
+  onEntries: (entries: Entry[], end: number, check?: string) => void,
   chain?: readonly string[],
   lookEvery = 3,
+  check?: string,
 ): Follower {
   const { conversation } = agent;
   if (!conversation || agent.subagent !== undefined || !isChain(conversation))
-    return follow(agent, ssh, from, onEntries, chain, lookEvery);
+    return follow(agent, ssh, from, onEntries, chain, lookEvery, check);
   const controller = new AbortController();
   let following: Follower | undefined;
   const ended = (async (): Promise<Awaited<Follower["ended"]>> => {
@@ -361,10 +631,15 @@ export function chainFollow(
       ownAgent(parts, i),
       ssh,
       found.at,
-      (entries, end) =>
-        onEntries(placed(parts, i, entries), part.at + end - part.start),
+      (entries, end, nextCheck) =>
+        onEntries(
+          placed(parts, i, entries),
+          part.at + end - part.start,
+          nextCheck,
+        ),
       chain,
       lookEvery,
+      check,
     );
     return following.ended;
   })();
@@ -570,6 +845,7 @@ async function ownEntries(
 bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
     ssh,
     signal,
+    "reading a stint for switch",
   );
   if (output === null) return none;
   const reader = await branchReader(file, 0, ssh, signal);

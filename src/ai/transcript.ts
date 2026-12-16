@@ -58,7 +58,9 @@ export async function readTranscript(
   ssh: Ssh,
   signal?: AbortSignal,
 ): Promise<Transcript> {
-  const items = await summaryItems(agent, ssh, signal);
+  const items = await summaryItems(agent, ssh, signal, {
+    what: "reading the summary excerpt",
+  });
   if (!items) return NO_TRANSCRIPT;
   const tailItems = active(items.recent);
   const recent = tailItems.flatMap(message);
@@ -91,11 +93,15 @@ export async function readLastActivity(
   const near = await summaryItems(agent, ssh, signal, {
     tail: NEAR_BYTES,
     head: false,
+    what: "reading the last activity",
   });
   if (!near) return null;
   const time = latestTime(active(near.recent).flatMap(message));
   if (time !== null) return time;
-  const all = await summaryItems(agent, ssh, signal, { head: false });
+  const all = await summaryItems(agent, ssh, signal, {
+    head: false,
+    what: "reading the full activity tail",
+  });
   return all && latestTime(active(all.recent).flatMap(message));
 }
 

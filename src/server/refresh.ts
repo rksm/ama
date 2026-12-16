@@ -28,6 +28,8 @@ import {
   summarizeWorkspace,
 } from "../ai/summary.ts";
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
+import { onMachine } from "../conversation/query.ts";
+import { readsTranscript } from "../conversation/read.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
 import type { LogBuffer } from "./log-buffer.ts";
@@ -63,8 +65,26 @@ export interface RefreshClient {
   summarizeWorkspace: typeof summarizeWorkspace;
 }
 
+/** Reads a transcript's summary excerpt on its machine, falling back to a remote read. */
+export function readExcerpt(
+  agent: Pick<RecordView, "id" | "status" | "conversation">,
+  ssh: Target["ssh"],
+  signal?: AbortSignal,
+): Promise<Transcript> {
+  const { conversation } = agent;
+  return conversation && readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "excerpt",
+        { conversation },
+        () => readTranscript(agent, ssh, signal),
+        signal,
+      )
+    : readTranscript(agent, ssh, signal);
+}
+
 export const realClient: RefreshClient = {
-  readTranscript,
+  readTranscript: readExcerpt,
   summarizeAgent,
   summarizeWorkspace,
 };

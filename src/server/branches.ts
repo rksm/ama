@@ -18,15 +18,18 @@
 // So a branch's parent in the answer is the line that owns its branch point,
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
-import type { Entry } from "../conversation/entries.ts";
-import type { Turn } from "../conversation/turns.ts";
+import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
-  foldTurns,
+  applyTurnsDelta,
+  type LineTurns,
   type MergeAt,
-  readWhole,
+  readTurns,
   sameTurn,
   sameTurns,
-  splitRewinds,
+  type Turn,
+  type TurnsDelta,
+  type TurnsHave,
 } from "../conversation/turns.ts";
 import type { BranchLink, Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -56,7 +59,20 @@ export interface FamilyDeps {
   store: Store;
   closed: ClosedList;
   reader: Pick<ConversationReader, "newestPage" | "olderPage">;
+  /** The members' turns of the last reads, which the server keeps across them. */
+  turns: FamilyTurns;
 }
+
+/** Each member's turns as its family last read them, with their stamp and digests for `turns-since`. */
+export interface KeptTurns {
+  stamp: string;
+  turns: LineTurns | null;
+  /** Digests of `turns` for remote `turns-since` queries; null for local reads. */
+  have: TurnsHave | null;
+}
+
+/** Each member's turns as its family last read them, by machine and agent, with what they were read at. */
+export type FamilyTurns = Map<string, KeptTurns>;
 
 /** An agent of the family, open or closed, as the store or the closed list knows it. */
 interface Member {
@@ -101,15 +117,6 @@ const turnOf = (line: Line, number: number): Turn | undefined =>
 /** How many turns the line holds, with those that its conversation lacks. */
 const turnsOf = (line: Line): number => line.skipped + line.turns.length;
 
-/** Whether a compaction comes before the first of the turns. */
-const startsLate = (entries: readonly Entry[], turns: readonly Turn[]) => {
-  const first = turns[0]?.prompt.at ?? Number.POSITIVE_INFINITY;
-  // Each parser labels a compaction's divider "Compacted".
-  return entries.some(
-    (e) => e.at < first && e.kind === "divider" && e.label === "Compacted",
-  );
-};
-
 /** The turns that the part's rewind dropped. */
 const droppedTurns = (part: Line): Turn[] =>
   part.turns.slice(part.link?.turns ?? 0);
@@ -139,6 +146,7 @@ export async function readFamily(
   target: Target,
   agentId: string,
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<Family | null> {
   const members = membersOf(deps, target);
   if (!members.has(agentId)) return null;
@@ -156,8 +164,43 @@ export async function readFamily(
   const family = [...members.values()].filter(
     (m) => rootOf(m.record.id) === root,
   );
-  const lines = await Promise.all(
-    family.map((m) => readLine(deps, target, m, signal)),
+  // A member keeps the turns of the last read while its conversation, its
+  // rewind, its seq, and its last activity stay the same, unless the ask is
+  // `fresh`: an ask after a change that only the transcript shows (the last
+  // activity follows it seconds later), and a merge. One
+  // query reads the others on the machine, one at a time, each in the time
+  // of one read.
+  const { reader, turns: kept } = deps;
+  const keyOf = (m: Member) => `${target.id} ${m.record.id}`;
+  const stampOf = ({ record }: Member) =>
+    JSON.stringify([
+      record.conversation?.value ?? null,
+      record.runner.rewind,
+      record.seq,
+      deps.store.agent(target.id, record.id)?.lastActivity ?? null,
+    ]);
+  // Stamps are taken before the read, so a change during it reads again.
+  const stamps = family.map(stampOf);
+  const stale = family.filter(
+    (m, i) =>
+      m.record.conversation &&
+      (fresh || kept.get(keyOf(m))?.stamp !== stamps[i]),
+  );
+  const read = stale.length
+    ? await readStaleTurns(stale, target, reader, kept, keyOf, signal)
+    : [];
+  for (const [i, m] of stale.entries()) {
+    const next = read[i] ?? { turns: null, have: null };
+    kept.set(keyOf(m), {
+      stamp: stamps[family.indexOf(m)] ?? "",
+      ...next,
+    });
+  }
+  const lines = family.map((m) =>
+    lineOf(
+      m,
+      m.record.conversation ? (kept.get(keyOf(m))?.turns ?? null) : null,
+    ),
   );
   // A branch's conversation is a copy of its parent's, with the parts that
   // the parent dropped before the fork: those are the parent's alone.
@@ -176,6 +219,76 @@ export async function readFamily(
   }
   for (const line of byId.values()) resolve(line, byId);
   return { target, lines: ordered(byId) };
+}
+
+/**
+ * Reads the turns of stale members: directly for this machine (no digests),
+ * or over SSH via `turns-since` (falling back to `turns`, then remote
+ * `reader` pages for older machines).
+ */
+async function readStaleTurns(
+  stale: readonly Member[],
+  target: Target,
+  reader: FamilyDeps["reader"],
+  kept: FamilyTurns,
+  keyOf: (m: Member) => string,
+  signal?: AbortSignal,
+): Promise<{ turns: LineTurns | null; have: TurnsHave | null }[]> {
+  const readViaReader = () =>
+    Promise.all(
+      stale.map(({ record }) =>
+        readTurns(
+          (before) =>
+            before === null
+              ? reader.newestPage(record, target.ssh, signal)
+              : reader.olderPage(record, target.ssh, before, signal),
+          record.runner.rewind,
+        ),
+      ),
+    );
+  if (target.ssh === null) {
+    return (await readViaReader()).map((turns) => ({ turns, have: null }));
+  }
+  const timeout = READ_TIMEOUT_MS * stale.length;
+  // Snapshot held turns before awaiting so each delta merges into the exact
+  // turns whose digests the machine verified.
+  const held = stale.map((m) => {
+    const prev = kept.get(keyOf(m));
+    return prev?.turns && prev.have
+      ? { turns: prev.turns, have: prev.have }
+      : null;
+  });
+  const deltas = await onMachine<(TurnsDelta | null)[]>(
+    target.ssh,
+    "turns-since",
+    stale.map((m, i) => ({
+      agent: { conversation: m.record.conversation },
+      rewind: m.record.runner.rewind,
+      have: held[i]?.have ?? null,
+    })),
+    async () => {
+      const whole = await onMachine(
+        target.ssh,
+        "turns",
+        stale.map(({ record }) => ({
+          agent: { conversation: record.conversation },
+          rewind: record.runner.rewind,
+        })),
+        readViaReader,
+        signal,
+        timeout,
+      );
+      return whole.map((line) => (line ? { from: 0, ...line } : null));
+    },
+    signal,
+    timeout,
+  );
+  return stale.map((_, i) => {
+    const delta = deltas[i] ?? null;
+    return delta
+      ? applyTurnsDelta(held[i] ?? null, delta)
+      : { turns: null, have: null };
+  });
 }
 
 /** The open agents of the machine, hidden sub-agents too, and its closed ones. */
@@ -198,33 +311,16 @@ function membersOf(deps: FamilyDeps, target: Target): Map<string, Member> {
   return members;
 }
 
-/** Reads an agent's conversation into its line and the lines of its dropped parts. */
-async function readLine(
-  deps: FamilyDeps,
-  target: Target,
-  member: Member,
-  signal?: AbortSignal,
-): Promise<Line> {
+/** The agent's line, with the lines of its dropped parts, from its conversation's turns. */
+function lineOf(member: Member, read: LineTurns | null): Line {
   const { record } = member;
-  const { reader } = deps;
-  const whole = record.conversation
-    ? await readWhole((before) =>
-        before === null
-          ? reader.newestPage(record, target.ssh, signal)
-          : reader.olderPage(record, target.ssh, before, signal),
-      )
-    : null;
-  const { active, dropped } = splitRewinds(
-    whole ?? { entries: [], usage: [] },
-    record.runner.rewind,
-  );
-  const { turns, merges } = foldTurns(active.entries, active.usage);
+  const { turns, merges, late, dropped } = read ?? NO_TURNS;
   const line: Line = {
     id: record.id,
     member,
     conversation: record.id,
     turns,
-    late: startsLate(active.entries, turns),
+    late,
     merges,
     link: record.runner.branch ?? null,
     dropped: [],
@@ -233,19 +329,18 @@ async function readLine(
     shared: 0,
     skipped: 0,
   };
-  line.dropped = dropped.map(({ at, after, history }) => {
-    const own = foldTurns(history.entries, history.usage);
-    const kept = own.turns.filter((t) => t.prompt.at <= after).length;
+  line.dropped = dropped.map((part) => {
+    const kept = part.turns.filter((t) => t.prompt.at <= part.after).length;
     return {
-      id: `${record.id}@${at}`,
+      id: `${record.id}@${part.at}`,
       member: null,
       conversation: record.id,
-      turns: own.turns,
-      late: startsLate(history.entries, own.turns),
-      merges: own.merges,
+      turns: part.turns,
+      late: part.late,
+      merges: part.merges,
       link: { parent: record.id, turns: kept },
       dropped: [],
-      since: Date.parse(own.turns[kept]?.prompt.time ?? "") || 0,
+      since: Date.parse(part.turns[kept]?.prompt.time ?? "") || 0,
       parent: null,
       shared: 0,
       skipped: 0,
@@ -253,6 +348,8 @@ async function readLine(
   });
   return line;
 }
+
+const NO_TURNS: LineTurns = { turns: [], merges: [], late: false, dropped: [] };
 
 /**
  * Finds the line's parent and its shared turns: the record's parent, or the
@@ -455,6 +552,7 @@ export async function answerBranches(
       query.machine,
       query.agentId,
       req.signal,
+      new URL(req.url).searchParams.get("fresh") === "1",
     );
     if (!family) {
       return errorResponse(

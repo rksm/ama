@@ -23,6 +23,11 @@
 // (state.ts).
 //
 // It works from the store's changes, so it never sees hidden sub-agents.
+//
+// A machine whose feed runs derives these facts itself, with the same reads
+// (src/runner/facts.ts), and records.ts gives them to the store, so the
+// tracker reads nothing of the machines in `fed`. It reads only for a
+// machine whose ama has no feed yet.
 
 import { readLastActivity } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
@@ -57,6 +62,8 @@ type Job = {
 export function trackActivity(
   store: Store,
   targets: Target[],
+  /** The machines whose feed derives the facts, of which the tracker reads nothing. */
+  fed: ReadonlySet<string>,
   read: (
     agent: RecordView,
     ssh: Target["ssh"],
@@ -118,10 +125,15 @@ export function trackActivity(
     while (reading < READS_AT_ONCE) {
       const job = queue.shift();
       if (!job) return;
-      // The agent may have left, or been hidden, while its read waited.
+      // The agent may have left, or been hidden, or its machine's feed may
+      // have started, while its read waited.
       const now = store.agent(job.target.id, job.agent.id);
       const key = summaryKey(job.target.id, job.agent);
-      if (!now || summaryKey(job.target.id, now.record) !== key) {
+      if (
+        !now ||
+        summaryKey(job.target.id, now.record) !== key ||
+        fed.has(job.target.id)
+      ) {
         finish(job);
         continue;
       }
@@ -143,7 +155,7 @@ export function trackActivity(
   const unlisten = store.listen((change) => {
     if (change.type !== "agents") return;
     const target = targets.find((t) => t.id === change.target);
-    if (!target) return;
+    if (!target || fed.has(target.id)) return;
     for (const pane of change.remove) {
       seen.delete(`${target.id} ${pane}`);
       taskLines.delete(`${target.id} ${pane}`);
@@ -170,7 +182,7 @@ export function trackActivity(
   const timer = setInterval(() => {
     for (const info of store.state().targets) {
       const target = targets.find((t) => t.id === info.id);
-      if (!target || info.status !== "online") continue;
+      if (!target || info.status !== "online" || fed.has(target.id)) continue;
       for (const { record } of info.agents) {
         const pane = `${target.id} ${record.id}`;
         if (

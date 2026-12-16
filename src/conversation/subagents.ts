@@ -108,6 +108,7 @@ ${format.script(session, each)}
 true`,
     ssh,
     signal,
+    "listing subagents",
   );
   if (output === null) return []; // no transcript yet
 

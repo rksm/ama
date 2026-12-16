@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
+import { NO_WORDS, wordSetOf } from "../conversation/words.ts";
 import {
   completionWord,
   fileEntry,
@@ -265,4 +266,13 @@ test("A pick puts in a word as listed, with a typed capital at its start, and a 
   expect(pickText("words", "brie", "BRIEF.org", undefined, true)).toBe(
     "BRIEF.org",
   );
+});
+
+test("wordSetOf accepts the new words shape and degrades the old texts shape to NO_WORDS", () => {
+  expect(wordSetOf({ words: ["alpha"], symbols: ["beta"] })).toEqual({
+    words: ["alpha"],
+    symbols: ["beta"],
+  });
+  expect(wordSetOf({ texts: ["old server response"] })).toEqual(NO_WORDS);
+  expect(wordSetOf(null)).toEqual(NO_WORDS);
 });

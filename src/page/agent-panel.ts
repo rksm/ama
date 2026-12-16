@@ -40,10 +40,10 @@
 import OverType, { type OverTypeInstance } from "overtype";
 import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { Answer, PendingQuestion } from "../conversation/question.ts";
+import { NO_WORDS, type WordSet, wordSetOf } from "../conversation/words.ts";
 import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
 import type { AgentStatus, RunnerFields } from "../server/records.ts";
-import type { OtherMessages } from "../server/words.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { TodoWords } from "../shared/org.ts";
 import type { StatusSnapshot } from "../shared/status.ts";
@@ -1051,11 +1051,11 @@ export function createTextEditor(options: {
     echo(`Truncate long lines ${truncates ? "enabled" : "disabled"}`);
   });
   /**
-   * The texts of the other conversations' newest prompts and replies, as the
-   * server orders them for the agent (words.ts), and when their load began.
-   * reset() starts over for another agent.
+   * The distinct words and symbols of the other conversations' newest prompts
+   * and replies, as the server orders them for the agent (words.ts), and when
+   * their load began. reset() starts over for another agent.
    */
-  let others: { at: number; texts: readonly string[] } = { at: 0, texts: [] };
+  let others: { at: number; words: WordSet } = { at: 0, words: NO_WORDS };
   /**
    * Loads them when the box gets the focus or shows another agent with the
    * focus, unless the last load is newer than OTHERS_MS. The old ones stay
@@ -1065,12 +1065,12 @@ export function createTextEditor(options: {
   function loadOthers(): void {
     const agent = options.agent();
     if (!agent || Date.now() - others.at < OTHERS_MS) return;
-    const load = { at: Date.now(), texts: others.texts };
+    const load = { at: Date.now(), words: others.words };
     others = load;
-    getJson<OtherMessages>(agentUrl(agent.machine, agent.pane, "words")).then(
-      ({ texts }) => {
+    getJson<unknown>(agentUrl(agent.machine, agent.pane, "words")).then(
+      (body) => {
         // Another agent's load has replaced this one by then, and drops it.
-        load.texts = texts;
+        load.words = wordSetOf(body);
       },
       // Without them, the words come from the agent's own conversation.
       () => {},
@@ -1117,7 +1117,7 @@ export function createTextEditor(options: {
     },
     messages: () =>
       recentMessages(options.entries(), options.completion().messages),
-    others: () => others.texts,
+    others: () => others.words,
     fields,
     mark: () => markInsertion(box),
   });
@@ -1296,7 +1296,7 @@ export function createTextEditor(options: {
       completion.reset();
       copilot.dismiss();
       fields.end();
-      others = { at: 0, texts: [] };
+      others = { at: 0, words: NO_WORDS };
       if (document.activeElement === box) loadOthers();
     },
     newline(arg?: PrefixArg) {

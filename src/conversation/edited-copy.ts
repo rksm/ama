@@ -47,6 +47,25 @@ export const EDITS = ["claude", "codex", "pi", "antigravity"];
 /** Why an edit cannot happen, in words for the page. */
 export class EditRefused extends Error {}
 
+/** JSON-safe result of writeEditedCopy, preserving EditRefused across `ama agent query`. */
+export type EditCopyResult =
+  | { ok: true; session: string }
+  | { ok: false; refused: true; error: string };
+
+/** Runs writeEditedCopy, turning EditRefused into a refusal object. */
+export async function tryWriteEditedCopy(
+  agent: Agent,
+  ssh: Ssh,
+  edit: { at: number; n: number; text: string },
+): Promise<EditCopyResult> {
+  try {
+    return { ok: true, session: await writeEditedCopy(agent, ssh, edit) };
+  } catch (err) {
+    if (!(err instanceof EditRefused)) throw err;
+    return { ok: false, refused: true, error: err.message };
+  }
+}
+
 /**
  * The transcript line `line` with the text `old` of its prompt or reply
  * changed to `text`, or null when the line's message does not hold `old` as
@@ -279,6 +298,8 @@ async function readLines(
     `${sourceScript(file)}
 ${offsets.map((at) => `${startsLine(at)} || exit 1\nbytes ${at} ${ENTRY_BYTES} | head -n 1`).join("\n")}`,
     ssh,
+    undefined,
+    "reading lines to edit",
   );
   const lines = output?.endsWith("\n") ? output.slice(0, -1).split("\n") : [];
   if (lines.length !== offsets.length)
@@ -304,6 +325,8 @@ async function grepOffsets(
       )
       .join("\n"),
     ssh,
+    undefined,
+    "finding Codex twin lines",
   );
   const ranges = copied(file);
   return (output ?? "")

@@ -28,8 +28,16 @@
 // The Start dialog's folder field shows the same list of the folders under
 // the home folder (completeFolders).
 
-import type { Entry as ConversationEntry } from "../conversation/entries.ts";
+import {
+  recentEntries,
+  recentMessages,
+  type Use,
+  type WordSet,
+  wordUses,
+} from "../conversation/words.ts";
 import type { SnippetFields } from "./snippets.ts";
+
+export { recentEntries, recentMessages, type Use, type WordSet, wordUses };
 
 /** An entry of the list, such as "/compact", "src/main.ts", or a word. */
 export interface Entry {
@@ -135,19 +143,10 @@ export function pathAt(
   return { start: cursor - word.length, end: cursor + rest.length, word };
 }
 
-/**
- * A word: letters, digits, and underscores, also joined by single dashes,
- * dots, and slashes, as in "space_membership", "herdr-dashboard", and
- * "src/main.ts". A word ends before a dot or a dash at its end, as at the
- * end of a sentence.
- */
-const WORDS = /[\p{L}\p{N}_]+(?:[-./][\p{L}\p{N}_]+)*/gu;
 /** The part of a word before the cursor. While Robert types, it may end in a dash, a dot, or a slash. */
 const WORD_BEFORE = /[\p{L}\p{N}_][\p{L}\p{N}_\-./]*$/u;
 /** The part of a word after the cursor. It ends as a word does, so a pick keeps a sentence's period. */
 const WORD_AFTER = /^[\p{L}\p{N}_]*(?:[-./][\p{L}\p{N}_]+)*/u;
-/** A symbol: the text of inline code on one line. */
-const SYMBOLS = /`([^`\n]+)`/g;
 
 /** A word or a symbol to complete at the cursor. */
 export interface WordSpot {
@@ -180,57 +179,6 @@ export function wordAt(text: string, cursor: number): WordSpot {
     typed,
     symbol,
   };
-}
-
-/** A word or a symbol in a message or the draft. */
-export interface Use {
-  text: string;
-  symbol: boolean;
-}
-
-/**
- * The words and the symbols of texts, which come oldest first, as a list
- * with the newest first: the last text's last word is first. A symbol's
- * words count as words too.
- */
-export function wordUses(texts: readonly string[]): Use[] {
-  const uses: Use[] = [];
-  for (const text of texts) {
-    const found = [
-      ...[...text.matchAll(WORDS)].map((m) => ({
-        at: m.index,
-        text: m[0],
-        symbol: false,
-      })),
-      ...[...text.matchAll(SYMBOLS)].map((m) => ({
-        at: m.index,
-        text: m[1] ?? "",
-        symbol: true,
-      })),
-    ].sort((a, b) => a.at - b.at);
-    for (const { text: word, symbol } of found)
-      uses.push({ text: word, symbol });
-  }
-  return uses.reverse();
-}
-
-/** The newest prompts and replies among a conversation's entries, oldest first. */
-export function recentEntries(
-  entries: readonly ConversationEntry[],
-  count: number,
-) {
-  const messages = entries
-    .flatMap((e) => (e.kind === "prompt" || e.kind === "reply" ? [e] : []))
-    .sort((a, b) => a.at - b.at);
-  return messages.slice(Math.max(0, messages.length - count));
-}
-
-/** Their texts. */
-export function recentMessages(
-  entries: readonly ConversationEntry[],
-  count: number,
-): string[] {
-  return recentEntries(entries, count).map((e) => e.text);
 }
 
 /**
@@ -374,7 +322,8 @@ export interface Spot {
  * agent.
  * `messages` gives the texts of the conversation's newest prompts and
  * replies, oldest first, and
- * `others` those of the other conversations, the least fitting first.
+ * `others` the distinct words and symbols of the other conversations,
+ * most fitting first.
  * `fields` are the box's snippet fields.
  */
 export function createCompletion(options: {
@@ -382,7 +331,7 @@ export function createCompletion(options: {
   commands: () => Promise<Entry[]> | null;
   files: (folder?: string) => Promise<string[]> | null;
   messages: () => readonly string[];
-  others: () => readonly string[];
+  others: () => WordSet;
   fields: SnippetFields;
   mark?: () => void;
 }): Completion {
@@ -420,7 +369,6 @@ export function createCompletion(options: {
    */
   let opened: { list: "words" | "files"; start: number } | null = null;
   const ownUses = usesOf(options.messages);
-  const otherUses = usesOf(options.others);
 
   function fetchEntries(from: Source): void {
     if (from.entries || from.failure || from.loading) return;
@@ -548,12 +496,14 @@ export function createCompletion(options: {
       note = "";
     } else {
       const symbol = spot.source === "symbols";
+      const other = options.others();
       // The sort of the matches keeps this order among equal ranks.
-      const names = new Set(
-        [...uses(spot), ...otherUses()]
+      const names = new Set([
+        ...uses(spot)
           .filter((use) => use.symbol === symbol)
           .map((use) => use.text),
-      );
+        ...(symbol ? other.symbols : other.words),
+      ]);
       const entries = [...names].map((name) => ({ name, description: "" }));
       all = matching(entries, "", spot.word);
       note = all.length ? "" : `No ${symbol ? "symbol" : "word"} fits`;

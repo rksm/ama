@@ -5,7 +5,12 @@
 import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
-import { chainFollow, chainLine, chainPage } from "../conversation/chain.ts";
+import {
+  chainPage,
+  machineFollow,
+  machineLine,
+  machinePage,
+} from "../conversation/chain.ts";
 import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
@@ -17,6 +22,7 @@ import { dashboardStateDir, type Env } from "../runner/paths.ts";
 import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import {
   type PinEntryJson,
   type PinsJson,
@@ -37,7 +43,7 @@ import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
-import { answerBranches } from "./branches.ts";
+import { answerBranches, type FamilyTurns } from "./branches.ts";
 import {
   checkAction,
   checkHost,
@@ -78,11 +84,17 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
+import { shareFollows } from "./follows.ts";
 import { Switcher } from "./harness.ts";
 import iconSvg from "./icon.svg" with { type: "text" };
 import { openLink } from "./links.ts";
 import { installConsoleCapture, StatusLogs } from "./log-buffer.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
+import {
+  loadMachineMetrics,
+  MachineMetricsHistory,
+  machineMetricsFile,
+} from "./machine-metrics.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerApproverModels, answerModels } from "./models.ts";
@@ -119,7 +131,12 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
-import { machineRoutines, Routines, type RoutinesBackend } from "./routines.ts";
+import {
+  machineRoutines,
+  type RoutineFeedEvent,
+  Routines,
+  type RoutinesBackend,
+} from "./routines.ts";
 import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
@@ -344,8 +361,10 @@ async function startDashboardWithLogs(
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
     staleDaysOverride: saved.staleDaysOverride ?? null,
   });
+  /** The machines whose feed derives the facts that the tracker reads otherwise. */
+  const fed = new Set<string>();
   // Listens before the first snapshot, so it sees every agent arrive.
-  const stopTracking = trackActivity(store, targets);
+  const stopTracking = trackActivity(store, targets, fed);
   const refresher = new Refresher(store, targets, {
     client: realClient,
     concurrency,
@@ -358,12 +377,32 @@ async function startDashboardWithLogs(
     refresher,
     statusLogs.subsystems.auto,
   );
+  let routines: Routines | null = null;
+  let statusService: StatusService | null = null;
+  const earlyRoutineEvents: [Target, RoutineFeedEvent][] = [];
+  const earlyMetrics: [string, MachineMetricSample][] = [];
+  const onRoutineFeed = (target: Target) =>
+    options.routines
+      ? undefined
+      : (event: RoutineFeedEvent) => {
+          if (routines) routines.feedEvent(target, event);
+          else earlyRoutineEvents.push([target, event]);
+        };
+  const onMetricsFeed = (target: Target) => (sample: MachineMetricSample) => {
+    if (statusService) statusService.recordMetric(target.id, sample, "feed");
+    else earlyMetrics.push([target.id, sample]);
+  };
   // The agent routes send their requests to the runners through these (requests.ts).
   const follow = (target: Target) =>
-    followMachine(target, store, closed, {
-      retryMs: 1_000,
-      log: statusLogs.watch(target.id),
-    });
+    followMachine(
+      target,
+      store,
+      closed,
+      { retryMs: 1_000, log: statusLogs.watch(target.id) },
+      fed,
+      onRoutineFeed(target),
+      onMetricsFeed(target),
+    );
   const machines = new Map(
     targets.map((target) => [target.id, follow(target)]),
   );
@@ -515,6 +554,15 @@ async function startDashboardWithLogs(
   const statusIssuesPath = statusIssuesFile(options.stateDir);
   const savedStatusIssues = await loadStatusIssues(statusIssuesPath);
   const statusIssuesSaver = saver(statusIssuesPath, () => status.savedIssues());
+  const machineMetricsPath = machineMetricsFile(options.stateDir);
+  const savedMachineMetrics = await loadMachineMetrics(machineMetricsPath);
+  const machineMetricsSaver = saver(machineMetricsPath, () =>
+    machineMetrics.saved(),
+  );
+  const machineMetrics = new MachineMetricsHistory(
+    savedMachineMetrics,
+    machineMetricsSaver.save,
+  );
   const status = new StatusService({
     store,
     closed,
@@ -535,14 +583,23 @@ async function startDashboardWithLogs(
     syncMachine: options.syncMachine,
     savedIssues: savedStatusIssues,
     saveIssues: statusIssuesSaver.save,
+    metricsHistory: machineMetrics,
   });
-  const routines = new Routines(
+  statusService = status;
+  for (const [targetId, sample] of earlyMetrics.splice(0)) {
+    status.recordMetric(targetId, sample, "feed");
+  }
+  routines = new Routines(
     store,
     targets,
     options.routines ?? machineRoutines(machines),
     // A frame page, not the desktop app's own stream.
     () => pages.list().open.some((page) => page.page !== "app"),
+    !options.routines,
   );
+  for (const [target, event] of earlyRoutineEvents.splice(0)) {
+    routines.feedEvent(target, event);
+  }
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
@@ -556,12 +613,16 @@ async function startDashboardWithLogs(
     switcher,
     conversations: {
       ...transcripts,
-      // The page reads the whole chain of a conversation that switched harnesses.
-      newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+      // The page reads the whole chain of a conversation that switched
+      // harnesses, on the agent's machine.
+      newestPage: (agent, ssh, signal) => machinePage(agent, ssh, null, signal),
       olderPage: (agent, ssh, before, signal) =>
-        chainPage(agent, ssh, before, signal),
-      lineEntries: chainLine,
-      follow: chainFollow,
+        machinePage(agent, ssh, before, signal),
+      lineEntries: machineLine,
+      // One follower per agent for all its pages, on the agent's machine.
+      follow: shareFollows((agent, ssh, from, onEntries, chain, check) =>
+        machineFollow(agent, ssh, from, onEntries, chain, undefined, check),
+      ),
       readModel,
       listSubagents,
       readPromptHistory,
@@ -647,6 +708,7 @@ async function startDashboardWithLogs(
         quotaPolicySaver.flushed(),
         quotaPusher.flushed(),
         statusIssuesSaver.flushed(),
+        machineMetricsSaver.flushed(),
       ]);
     },
   };
@@ -757,7 +819,17 @@ export function serve(options: ServeOptions): Server<undefined> {
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
-  const words = otherWords(store, targets, closed, conversations);
+  // Word completion asks a machine's words in one query (words.ts). Its
+  // read here, and for a machine whose ama has no such query, reads up to 8
+  // newest pages at once over SSH, without a page query each, which would
+  // start 8 ama processes on that machine.
+  // lessismore: the server keeps each family member's turns until it
+  // restarts, also of agents that went. Revisit when its memory grows.
+  const familyTurns: FamilyTurns = new Map();
+  const words = otherWords(store, targets, closed, {
+    ...conversations,
+    newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+  });
   const machines = options.machines ?? new Map();
   /** The route of an agent's action, which its runner takes (requests.ts). */
   const runner = (
@@ -779,6 +851,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       closed,
       list,
       ask,
+      familyTurns,
     );
   /** A start of an agent on a machine (start.ts). */
   const start = (
@@ -901,6 +974,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         status?.statusRoute(req) ??
+        errorResponse(404, "Not found"),
+      "/api/status/metrics": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.metricsRoute(req) ??
         errorResponse(404, "Not found"),
       "/api/status/runners": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -1152,7 +1229,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         server.timeout(req, 0);
         return (
           checkHost(req, server.port, tailnet) ??
-          answerBranches(req, { store, closed, reader: conversations }, targets)
+          answerBranches(
+            req,
+            { store, closed, reader: conversations, turns: familyTurns },
+            targets,
+          )
         );
       },
       "/api/search": (req, server) =>
@@ -1186,6 +1267,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.respond(req) ??
         errorResponse(404, "Not found"),
+      "/api/routines/watch": (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        return options.routines?.watch(req) ?? errorResponse(404, "Not found");
+      },
       "/api/routines/:machine/:name/event": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.routines?.event(req, req.params) ??

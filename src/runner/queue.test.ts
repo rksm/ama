@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { noticeText, readAgentMessages } from "../view/agent-messages.ts";
-import { batchText, midTurnMessages, readSender, steerText } from "./queue.ts";
+import { firedPrompt, splitFiredPrompts, type Wait } from "../view/waits.ts";
+import {
+  batchText,
+  midTurnMessages,
+  nextBatch,
+  readSender,
+  steerText,
+} from "./queue.ts";
 import type { QueuedPrompt } from "./record.ts";
 
 const at = new Date(2026, 11, 15, 11, 48).getTime();
@@ -111,5 +118,37 @@ test("the page reads back what the runner wrote", () => {
     messages: [
       { from: "cc-flow", sent: "11:48", waited: 0, text: "hi", line: 3 },
     ],
+  });
+});
+
+test("a batch puts Robert's text first and fired waits last, and the page reads them back", () => {
+  const wait: Wait = {
+    id: "k7m2x9",
+    agent: "lead",
+    setAt: at,
+    by: at + 3_600_000,
+    check: "gh pr checks 12",
+    every: 120_000,
+    prompt: "CI of PR 12 finished.",
+    fired: { at, why: "" },
+    error: null,
+  };
+  // The check's output quotes a worker's turn, with an agent's message in it.
+  const output = "From [w](ama:w), sent 11:40:\nall green";
+  const fired = firedPrompt(wait, `its check passed.\n\n${output}`);
+  const queue = [prompt(fired), prompt("done", "cc-flow"), prompt("merge it")];
+  const text = batchText(nextBatch(queue), at);
+  expect(text.startsWith("merge it\n\n1 message from another agent")).toBe(
+    true,
+  );
+  const { mine, fired: tail } = splitFiredPrompts(text);
+  expect(tail).toBe(fired);
+  expect(readAgentMessages(mine)).toMatchObject({
+    mine: "merge it",
+    messages: [{ from: "cc-flow", text: "done" }],
+  });
+  expect(splitFiredPrompts("merge it")).toEqual({
+    mine: "merge it",
+    fired: "",
   });
 });

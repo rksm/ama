@@ -1,5 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import type { RoutineView } from "../view/routines.ts";
+import { fixtureRoutines } from "../view/fixtures/routines.ts";
+import {
+  type RemovedRoutine,
+  type RoutineFeedRow,
+  type RoutineRow,
+  type RoutineView,
+  removedFeedKey,
+  routineRowFromView,
+} from "../view/routines.ts";
 import type {
   RoutineStatsJson,
   RoutinesStatsJson,
@@ -927,4 +935,556 @@ test("a move runs move-out, move-in, and move-out --done in turn, and undoes onl
     moveRoutine(runner(`${out} --done`), storm, "mail", agent1),
   ).rejects.toThrow("agent-1 runs mail now");
   expect(calls).toHaveLength(3);
+});
+
+test("fed machines build RoutinesJson without polling list, hold full views only during a watch lease, and refresh actions via list", async () => {
+  const [storm] = targets as [Target, Target];
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  const listCalls: string[] = [];
+  const backend = {
+    ...base,
+    list: async (target: Target) => {
+      listCalls.push(target.label);
+      return base.list(target);
+    },
+  };
+  sent.length = 0;
+  routines = new Routines(store, [storm], backend, () => true, true);
+  // Waiting for feed: zero list calls at start.
+  expect(listCalls).toEqual([]);
+
+  const fixtures = fixtureRoutines(now);
+  const rows: [string, RoutineFeedRow][] = [
+    ...fixtures.map((v): [string, RoutineFeedRow] => [
+      v.name,
+      routineRowFromView(v, now),
+    ]),
+    [
+      removedFeedKey({ name: "old-one", at: now - 1000 }),
+      {
+        removed: {
+          name: "old-one",
+          machine: "s",
+          at: now - 1000,
+          commit: "abcdef1",
+        },
+      },
+    ],
+  ];
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+
+  // load() skips fed machines: still zero list calls.
+  await routines.load();
+  expect(listCalls).toEqual([]);
+  const initial = routines.change().routines;
+  expect(initial.routines.length).toBe(fixtures.length);
+  expect(initial.routines.every((r) => r.indicator !== undefined)).toBe(true);
+  expect(initial.removed).toEqual([
+    { name: "old-one", machine: "storm", at: now - 1000, commit: "abcdef1" },
+  ]);
+
+  // Holding a detail lease calls list once and replaces rows with full RoutineViews.
+  const bad = await routines.watch(post("watch", { id: "", hold: true }));
+  expect(bad.status).toBe(400);
+  const w1 = await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(w1.status).toBe(200);
+  expect(await w1.json()).toEqual({ ok: true, active: true });
+  await Bun.sleep(10);
+  expect(listCalls).toEqual(["storm"]);
+  const leased = routines.change().routines;
+  expect(leased.routines.every((r) => r.indicator === undefined)).toBe(true);
+  expect(
+    leased.routines.find((r) => r.name === "mail-filer")?.log.length,
+  ).toBeGreaterThan(0);
+
+  // While lease is held, a feed row update refreshes via coalesced list.
+  const mailFixture = fixtures.find(
+    (r) => r.name === "mail-filer",
+  ) as RoutineView;
+  const mailRow = routineRowFromView(mailFixture, now);
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 60_000 },
+  });
+  await Bun.sleep(10);
+  expect(listCalls).toEqual(["storm", "storm"]);
+
+  // A second lease keeps full views alive after the first releases.
+  await routines.watch(post("watch", { id: "p2", hold: true }));
+  await routines.watch(post("watch", { id: "p1", hold: false }));
+  expect(routines.change().routines.routines.every((r) => !r.indicator)).toBe(
+    true,
+  );
+
+  // Releasing the last lease drops back to slim indicator rows.
+  const rel = await routines.watch(post("watch", { id: "p2", hold: false }));
+  expect(await rel.json()).toEqual({ ok: true, active: false });
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
+
+  // An action on a fed machine triggers list once to refresh immediately.
+  const beforeAct = listCalls.length;
+  const actRes = await routines.act(
+    post("storm/mail-filer/trial", { on: true }),
+    {
+      machine: "storm",
+      name: "mail-filer",
+      action: "trial",
+    },
+  );
+  expect(actRes.status).toBe(200);
+  expect(listCalls.length).toBe(beforeAct + 1);
+
+  // Offline event keeps last routines and reports error with since; reconnect clears it.
+  routines.feedEvent(storm, { type: "offline", reason: "ssh lost" });
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "ssh lost", since: expect.any(Number) },
+  ]);
+  expect(routines.change().routines.routines.length).toBe(fixtures.length);
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+  expect(routines.change().routines.errors).toEqual([]);
+
+  // Across a reconnect that never sends routines-ready (e.g. routines look failed),
+  // the dashboard falls back to polling list again, keeping last rows if a poll fails.
+  routines.feedEvent(storm, { type: "offline", reason: "drop" });
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  base.fails = "still broken";
+  await routines.load();
+  expect(routines.change().routines.routines.length).toBe(fixtures.length);
+  expect(routines.change().routines.errors[0]?.error).toBe("still broken");
+  base.fails = null;
+  const beforePoll = listCalls.length;
+  await routines.load();
+  expect(listCalls.length).toBe(beforePoll + 1);
+  expect(routines.change().routines.routines.every((r) => !r.indicator)).toBe(
+    true,
+  );
+  // Once a later feed sends routines-ready, polling stops again.
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+  await routines.load();
+  expect(listCalls.length).toBe(beforePoll + 1);
+});
+
+test("machines count as routine-fed only on routines-ready, so older machines and failed routines feeds keep polling", async () => {
+  const [storm, agent1] = targets as [Target, Target];
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  const listCalls: string[] = [];
+  const backend = {
+    ...base,
+    list: async (target: Target) => {
+      listCalls.push(target.label);
+      return base.list(target);
+    },
+  };
+  routines = new Routines(store, [storm, agent1], backend, () => true, true);
+  const fixtures = fixtureRoutines(now);
+  const firstFixture = fixtures[0] as RoutineView;
+
+  // Both connect via feed (facts: true), but only storm sends routines-ready;
+  // agent-1 is an older feed or one whose routines look failed.
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [[firstFixture.name, routineRowFromView(firstFixture, now)]],
+  });
+  routines.feedEvent(agent1, { type: "snapshot", facts: true });
+
+  // load() skips storm and polls agent-1.
+  await routines.load();
+  expect(listCalls).toEqual(["agent-1"]);
+  await routines.load();
+  expect(listCalls).toEqual(["agent-1", "agent-1"]);
+  // storm's routine is indicator-backed; agent-1's comes from polled list.
+  const all = routines.change().routines.routines;
+  expect(all.some((r) => r.machine === "storm" && r.indicator)).toBe(true);
+});
+
+test("fed full list coalesces overlapping changes, keeps last full list during flight and on error, and retries on renewal", async () => {
+  const storm = targets[0] as Target;
+  const now = Date.now();
+  const fixtures = fixtureRoutines(now);
+  const mail = fixtures.find((r) => r.name === "mail-filer") as RoutineView;
+  const mailRow = routineRowFromView(mail, now);
+
+  type Deferred<T> = {
+    promise: Promise<T>;
+    resolve: (v: T) => void;
+    reject: (e: Error) => void;
+  };
+  const defer = <T>(): Deferred<T> => {
+    let resolve!: (v: T) => void;
+    let reject!: (e: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  const listQueue: Deferred<{
+    routines: RoutineView[];
+    removed: RemovedRoutine[];
+  }>[] = [];
+  const base = fixtureRoutinesBackend(now);
+  const backend = {
+    ...base,
+    list: () => {
+      const d = defer<{
+        routines: RoutineView[];
+        removed: RemovedRoutine[];
+      }>();
+      listQueue.push(d);
+      return d.promise;
+    },
+  };
+
+  sent.length = 0;
+  routines = new Routines(store, [storm], backend, () => true, true);
+  const rows: [string, RoutineFeedRow][] = fixtures.map((v) => [
+    v.name,
+    routineRowFromView(v, now),
+  ]);
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+
+  // Initial list fails: rows stay visible, error is reported, renewal retries.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(1);
+  listQueue[0]?.reject(new Error("ssh hiccup"));
+  await Bun.sleep(5);
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "ssh hiccup", since: expect.any(Number) },
+  ]);
+
+  // First renewal starts retry; second renewal while in flight does not stack another list.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(2);
+  listQueue[1]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "list-v1" } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(routines.change().routines.errors).toEqual([]);
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator === undefined),
+  ).toBe(true);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.memory,
+  ).toBe("list-v1");
+
+  // Renewal when full list is healthy and up-to-date runs no extra list.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(2);
+
+  // Multiple row changes while a list is in flight coalesce to at most 1 in-flight + 1 queued.
+  // Meanwhile pages keep seeing list-v1 (no flash to indicator / no scroll wipe).
+  const sentBefore = sent.length;
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 60_000 },
+  });
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 120_000 },
+  });
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 180_000 },
+  });
+  expect(listQueue.length).toBe(3);
+  expect(sent.length).toBe(sentBefore);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.memory,
+  ).toBe("list-v1");
+
+  // Resolving list #3 immediately kicks off the one queued list (#4).
+  listQueue[2]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "list-v2" } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(4);
+  listQueue[3]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "list-v3" } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(4);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.memory,
+  ).toBe("list-v3");
+
+  // A new routine arriving via feed while the next list fails: keeps last full list
+  // for existing routines, serves row-built view for the new routine, sets error, and retries on renewal.
+  const brandNew: RoutineRow = { ...mailRow, name: "brand-new" };
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "brand-new",
+    row: brandNew,
+  });
+  expect(listQueue.length).toBe(5);
+  listQueue[4]?.reject(new Error("list failed"));
+  await Bun.sleep(5);
+  const afterFail = routines.change().routines;
+  expect(afterFail.errors).toEqual([
+    { machine: "storm", error: "list failed", since: expect.any(Number) },
+  ]);
+  expect(afterFail.routines.find((r) => r.name === "mail-filer")?.memory).toBe(
+    "list-v3",
+  );
+  expect(
+    afterFail.routines.find((r) => r.name === "brand-new")?.indicator,
+  ).toBeDefined();
+
+  // Next renewal retries because of the error / missing full view.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(6);
+  listQueue[5]?.resolve({
+    routines: [...fixtures, { ...mail, name: "brand-new" }],
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(routines.change().routines.errors).toEqual([]);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "brand-new")
+      ?.indicator,
+  ).toBeUndefined();
+
+  // L4: a forced caller resolves once the list started after its call finishes,
+  // without waiting on a later unforced follow-up queued during that list.
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 240_000 },
+  });
+  expect(listQueue.length).toBe(7);
+  const getPromise = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  // Finish list #7 -> starts list #8 (the forced run).
+  listQueue[6]?.resolve({ routines: fixtures, removed: [] });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(8);
+  // While list #8 runs (lease still held!), a newer feed row arrives (queues list #9).
+  const newerNext = (mailRow.nextCheck ?? now) + 300_000;
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: newerNext },
+  });
+  // Resolving list #8 kicks off list #9 (unresolved) AND immediately resolves getPromise!
+  listQueue[7]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "forced-8" } : f,
+    ),
+    removed: [],
+  });
+  const getRes = await getPromise;
+  expect(getRes.status).toBe(200);
+  expect(listQueue.length).toBe(9);
+  const getJson = (await getRes.json()) as RoutinesJson;
+  expect(getJson.routines.find((r) => r.name === "mail-filer")?.memory).toBe(
+    "forced-8",
+  );
+  // L2 & M2: while list #9 is in flight, queue a forced GET and release the lease:
+  // dropFull must leave the in-flight/queued forced list running, and list must not overwrite cur.rows.
+  const getAfterDrop = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  await routines.watch(post("watch", { id: "p1", hold: false }));
+  listQueue[8]?.resolve({ routines: fixtures, removed: [] });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(10);
+  listQueue[9]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "forced-10" } : f,
+    ),
+    removed: [],
+  });
+  const afterDropJson = (await (await getAfterDrop).json()) as RoutinesJson;
+  expect(
+    afterDropJson.routines.find((r) => r.name === "mail-filer")?.memory,
+  ).toBe("forced-10");
+  // Only the feed writes cur.rows: newerNext was preserved even after forced lists.
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.record?.nextCheck,
+  ).toBe(newerNext);
+  // L1: unleased list failure does not leave cur.error sticking.
+  const failGet = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  expect(listQueue.length).toBe(11);
+  listQueue[10]?.reject(new Error("transient unleased failure"));
+  await failGet;
+  expect(routines.change().routines.errors).toEqual([]);
+
+  // M1: time-driven state (expired pause) updates under an active lease too,
+  // and dropFull clears a leased list error for a ready machine.
+  const now2 = Date.now();
+  const shortPause: RoutineRow = {
+    ...mailRow,
+    record: mailRow.record
+      ? {
+          ...mailRow.record,
+          paused: { since: now2 - 1000, until: now2 + 40 },
+        }
+      : null,
+    nextCheck: now2 + 60_000,
+  };
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: shortPause,
+  });
+  await routines.watch(post("watch", { id: "p2", hold: true }));
+  expect(listQueue.length).toBe(12);
+  listQueue[11]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, state: "paused" as const } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.state,
+  ).toBe("paused");
+  await Bun.sleep(50);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.state,
+  ).toBe("on");
+
+  // Trigger a leased list error, then release lease: dropFull clears m.error.
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...shortPause, nextCheck: now2 + 120_000 },
+  });
+  expect(listQueue.length).toBe(13);
+  listQueue[12]?.reject(new Error("leased hiccup"));
+  await Bun.sleep(5);
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "leased hiccup", since: expect.any(Number) },
+  ]);
+  await routines.watch(post("watch", { id: "p2", hold: false }));
+  expect(routines.change().routines.errors).toEqual([]);
+
+  // A queued fetchFull waiter resolves cleanly if the fed entry goes away mid-list
+  // (e.g. a watch snapshot + poll replaces the FedMachine while a list is in flight).
+  await routines.watch(post("watch", { id: "p3", hold: true }));
+  expect(listQueue.length).toBe(14);
+  const queuedGet = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  // Watch snapshot clears ready and triggers load(storm), which replaces the fed entry.
+  routines.feedEvent(storm, { type: "snapshot", facts: false });
+  expect(listQueue.length).toBe(15);
+  listQueue[14]?.resolve({ routines: fixtures, removed: [] });
+  listQueue[13]?.resolve({ routines: fixtures, removed: [] });
+  const queuedRes = await queuedGet;
+  expect(queuedRes.status).toBe(200);
+});
+
+test("skips unchanged broadcasts, refreshes fed states on connect, and sets since only for active rows", async () => {
+  const storm = targets[0] as Target;
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  sent.length = 0;
+  routines = new Routines(store, [storm], base, () => true, true);
+
+  // L9.4: machine with only a .removed/ row reports since: null when offline.
+  const remKey = removedFeedKey({ name: "gone", at: now - 1000 });
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [
+      [
+        remKey,
+        {
+          removed: {
+            name: "gone",
+            machine: "s",
+            at: now - 1000,
+            commit: null,
+          },
+        },
+      ],
+    ],
+  });
+  routines.feedEvent(storm, { type: "offline", reason: "gone offline" });
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "gone offline", since: null },
+  ]);
+
+  // L7: identical payload (only `at` moving) sends no duplicate broadcast.
+  const mail = fixtureRoutines(now).find(
+    (r) => r.name === "mail-filer",
+  ) as RoutineView;
+  const pausedRow = routineRowFromView(
+    {
+      ...mail,
+      record: mail.record
+        ? {
+            ...mail.record,
+            paused: { since: now - 1000, until: now + 40 },
+            nextCheck: now + 60_000,
+          }
+        : null,
+    },
+    now,
+  );
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [["mail-filer", pausedRow]],
+  });
+  const countAfterReady = sent.length;
+  // Re-sending the exact same routines-ready produces no extra broadcast.
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [["mail-filer", pausedRow]],
+  });
+  expect(sent.length).toBe(countAfterReady);
+  expect(routines.change().routines.routines[0]?.state).toBe("paused");
+
+  // L9.3: once pause expires, change() (called on SSE connect) refreshes state immediately.
+  await Bun.sleep(55);
+  expect(routines.change().routines.routines[0]?.state).toBe("on");
+
+  // Explicit GET /api/routines refreshes fed rows immediately and answers full views
+  // even when no detail lease is held (while keeping store/overview slim).
+  const res = await routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as RoutinesJson;
+  expect(body.routines.length).toBeGreaterThan(1);
+  expect(body.routines.every((r) => r.indicator === undefined)).toBe(true);
+  // Store still serves slim indicator rows because no detail lease is held.
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
 });

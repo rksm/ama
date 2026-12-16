@@ -38,6 +38,52 @@ import { store } from "./store.ts";
 
 const HOUR = 3_600_000;
 
+/** How often an open Routines page renews its server-side detail lease. */
+const WATCH_RENEW_MS = 45_000;
+
+/**
+ * Tells the server that a Routines page is open and needs full RoutineViews
+ * until `signal` aborts. Renews the lease while open and releases it on abort.
+ */
+export function watchRoutinesDetail(signal: AbortSignal): void {
+  if (signal.aborted) return;
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const send = (hold: boolean) => {
+    void fetch("/api/routines/watch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, hold }),
+      keepalive: !hold,
+    }).catch(() => {
+      // Offline or older server without /watch: ignore; next renewal retries.
+    });
+  };
+  send(true);
+  const timer = setInterval(() => send(true), WATCH_RENEW_MS);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearInterval(timer);
+    send(false);
+  };
+  window.addEventListener(
+    "pagehide",
+    (e) => {
+      if (!e.persisted) release();
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "pageshow",
+    (e) => {
+      if (e.persisted && !released) send(true);
+    },
+    { signal },
+  );
+  signal.addEventListener("abort", release, { once: true });
+}
+
 /**
  * "o": a file or folder of the routine on its machine, opened with
  * config.yaml's file-opener, and the routine's folder last. While
@@ -560,7 +606,10 @@ export async function tidyNow(
   signal: AbortSignal,
 ): Promise<void> {
   if (!isOn(view, signal)) return;
-  if (!view.memory?.trim()) {
+  const hasMemory = view.indicator
+    ? view.indicator.hasMemory
+    : Boolean(view.memory?.trim());
+  if (!hasMemory) {
     echo(`${view.name} has no memory.md to tidy`, false, signal);
     return;
   }

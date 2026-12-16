@@ -348,10 +348,13 @@ export function alignTables(text: string): string {
   const lines = text.split("\n");
   const tables: { map: [number, number]; rows: string[][]; aligns: Align[] }[] =
     [];
+  /** The table whose tokens come now, until its table_close. */
+  let table: (typeof tables)[number] | undefined;
   for (const token of replies.parse(text, {})) {
-    const table = tables.at(-1);
-    if (token.type === "table_open" && token.map)
-      tables.push({ map: token.map, rows: [], aligns: [] });
+    if (token.type === "table_open" && token.map) {
+      table = { map: token.map, rows: [], aligns: [] };
+      tables.push(table);
+    } else if (token.type === "table_close") table = undefined;
     else if (!table) continue;
     else if (token.type === "tr_open") table.rows.push([]);
     else if (token.type === "th_open")

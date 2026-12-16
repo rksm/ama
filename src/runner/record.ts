@@ -39,6 +39,7 @@ export interface AgentRecord {
   createdAt: number;
   model: string | null;
   effort: string | null;
+  fast?: boolean;
   /** Null for Pi, which has no permission modes. */
   permissionMode: string | null;
   /** Null until the harness names it. */
@@ -383,7 +384,9 @@ export interface RunnerInfo {
  * Why an open agent needs a Restart to take a code change, or null. A
  * runner from before the holder can take none.
  */
-export function restartReason(record: AgentRecord): string | null {
+export function restartReason(
+  record: Pick<AgentRecord, "closed" | "run" | "needsRestart">,
+): string | null {
   if (record.closed || !record.run) return null;
   if (!record.run.holder) {
     return "its runner has no holder, so no code change reaches it";
@@ -643,6 +646,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   createdAt: isTime,
   model: orNull(isText),
   effort: orNull(isText),
+  fast: (v) => v === undefined || typeof v === "boolean",
   permissionMode: orNull(isText),
   conversation: orNull(isConversation),
   activity: isOneOf(ACTIVITIES),

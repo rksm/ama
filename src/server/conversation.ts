@@ -26,15 +26,18 @@
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
-import type {
-  PastPrompt,
-  RunnerConversation,
-  readPromptHistory,
+import {
+  mergePromptHistory,
+  type PastPrompt,
+  type PromptHistoryAnswer,
+  type RunnerConversation,
+  type readPromptHistory,
+  splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   type Agent,
-  type follow,
   type lineEntries,
   type newestPage,
   type olderPage,
@@ -52,6 +55,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import type { FollowFn } from "./follows.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { type PageStreams, RETRY } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -62,14 +66,15 @@ export type LiveMessage =
    * First, and after the agent's session changed: the newest page, or null
    * when the agent has no transcript that the dashboard reads. An agent
    * whose transcript has no file yet gets an empty page.
-   * Its SSE ID is "<session> <end>", so a reconnect resumes after it.
+   * Its SSE ID is "<session> <end>", upgraded to "<session> <end> <check>"
+   * once following starts, so a reconnect resumes after it.
    */
   | {
       type: "page";
       session: string | null;
       page: OlderPage | null;
     }
-  /** New entries at the end of the transcript. SSE ID: "<session> <end>". */
+  /** New entries at the end of the transcript. SSE ID: "<session> <end> <check>". */
   | { type: "entries"; entries: Entry[] }
   /**
    * The agent as the overview shows it: once after each connect, then on
@@ -146,7 +151,7 @@ export interface ConversationReader {
   olderPage: typeof olderPage;
   lineEntries: typeof lineEntries;
   promptsWith: typeof promptsWith;
-  follow: typeof follow;
+  follow: FollowFn;
   readsTranscript: typeof readsTranscript;
   listSubagents: typeof listSubagents;
   readPromptHistory: typeof readPromptHistory;
@@ -265,9 +270,20 @@ export async function handleConversationRequest(
     try {
       const harness =
         agent.record.harness ?? agent.record.conversation?.agent ?? "";
-      const subagents = (
-        await reader.listSubagents(agent.record, target.ssh, req.signal)
-      ).map((s) => fillSubagentWindow(s, harness, store));
+      const { conversation } = agent.record;
+      const foundSubagents =
+        conversation && reader.readsTranscript(agent.record)
+          ? await onMachine(
+              target.ssh,
+              "subagents",
+              { conversation },
+              () => reader.listSubagents(agent.record, target.ssh, req.signal),
+              req.signal,
+            )
+          : await reader.listSubagents(agent.record, target.ssh, req.signal);
+      const subagents = foundSubagents.map((s) =>
+        fillSubagentWindow(s, harness, store),
+      );
       const list: SubagentList = {
         machine: target.label,
         ...store.labels(target.id, agent.record),
@@ -285,16 +301,31 @@ export async function handleConversationRequest(
     const runners = store.runnerAgents(target.id);
     const cache = promptCache(store, target.id, runners);
     try {
-      const history: PromptHistory = {
-        folder,
-        prompts: await reader.readPromptHistory(
+      const read = () =>
+        reader.readPromptHistory(
           folder,
           target.ssh,
           req.signal,
           runners,
           cache,
-        ),
-      };
+        );
+      let prompts: PastPrompt[];
+      if (target.ssh === null) {
+        prompts = await read();
+      } else {
+        const { cached, misses } = splitRunnerCache(runners, folder, cache);
+        const result = await onMachine<PromptHistoryAnswer | PastPrompt[]>(
+          target.ssh,
+          "prompt-history",
+          { folder, runners: misses },
+          read,
+          req.signal,
+        );
+        prompts = Array.isArray(result)
+          ? result
+          : mergePromptHistory(folder, result, cached, cache);
+      }
+      const history: PromptHistory = { folder, prompts };
       return Response.json(history, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
@@ -306,14 +337,15 @@ export async function handleConversationRequest(
     const task = agent.tasks?.background.find((t) => t.id === id);
     if (!task) return errorResponse(404, "no such background task");
     try {
-      const answer: TaskOutput = {
-        output: await reader.readTaskOutput(
-          task,
-          target.ssh,
-          req.signal,
-          agent.record.conversation ?? undefined,
-        ),
-      };
+      const session = agent.record.conversation ?? undefined;
+      const output = await onMachine(
+        target.ssh,
+        "task-output",
+        { task: { id: task.id, output: task.output }, session },
+        () => reader.readTaskOutput(task, target.ssh, req.signal, session),
+        req.signal,
+      );
+      const answer: TaskOutput = { output };
       return Response.json(answer, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
@@ -408,7 +440,8 @@ export async function serveTranscript(
  * newest page, and follows that. A reconnect whose Last-Event-ID names the
  * current session follows on from there without a page.
  *
- * The SSE ID is "<session> <end>", with the session URI-encoded, so that it
+ * The SSE ID is "<session> <end> <check>" (or "<session> <end>" before a check
+ * is known, or on an older client), with the session URI-encoded so that it
  * holds no space or line break. Without a session or without a page, the ID
  * is NO_ID: the server cannot tell that a reconnect still reads the same
  * file, so the reconnect gets a fresh page. A page that opens a new stream,
@@ -463,6 +496,14 @@ function liveStream(
       };
       const send = (message: LiveMessage, id?: string) =>
         write(event(message, id));
+      /**
+       * Moves the page's cursor without a message: a named event, so that
+       * src/page/stream.ts keeps the ID for a new stream after a proxy's 502
+       * too, which only the browser's own reconnect would know of an ID-only
+       * block. An older page ignores the event.
+       */
+      const moveCursor = (id: string) =>
+        write(`event: cursor\nid: ${id}\ndata:\n\n`);
 
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null, hidden = false) => {
@@ -495,7 +536,10 @@ function liveStream(
       };
 
       /** Sends the current session's newest page, unless `from` resumes it, and follows on. */
-      const read = async (from: number | null, chain?: readonly string[]) => {
+      const read = async (
+        from: ResumeCursor | null,
+        chain?: readonly string[],
+      ) => {
         reading?.abort();
         const current = new AbortController();
         reading = current;
@@ -528,22 +572,34 @@ function liveStream(
               if (later) end();
               return;
             }
-            from = page.end;
+            from = { offset: page.end };
             cursor = from;
             chain = page.chain;
           }
-          const onEntries = (entries: Entry[], end: number) => {
+          const onEntries = (entries: Entry[], end: number, check?: string) => {
             if (current.signal.aborted) return;
-            cursor = end;
-            send({ type: "entries", entries }, eventId(name, end));
+            cursor = { offset: end, check };
+            const id = eventId(name, end, check);
+            if (entries.length === 0) {
+              // Even a cursor right after a page carries its check.
+              if (id !== NO_ID) moveCursor(id);
+              return;
+            }
+            send({ type: "entries", entries }, id);
           };
           const follower = reader.follow(
             record,
             target.ssh,
-            from,
+            from.offset,
             onEntries,
             chain,
+            from.check,
           );
+          // A shared follower can call onEntries before it returns.
+          if (current.signal.aborted) {
+            follower.stop();
+            return;
+          }
           current.signal.addEventListener("abort", () => follower.stop());
           follower.ended.then(({ reason, fresh, restart, chain }) => {
             if (current.signal.aborted) return;
@@ -551,10 +607,9 @@ function liveStream(
               void read(fresh ? null : cursor, chain);
               return;
             }
-            // An empty ID line without data clears the browser's last event
-            // ID and dispatches no event. After other ends, such as SSH
-            // dropped, the browser resumes with Last-Event-ID.
-            if (fresh) write(`id: ${NO_ID}\n`);
+            // After other ends, such as SSH dropped, the browser resumes
+            // with its Last-Event-ID.
+            if (fresh) moveCursor(NO_ID);
             else send({ type: "error", error: reason });
             end();
           });
@@ -657,9 +712,16 @@ function transcriptPlace(agent: AgentView): string {
   return JSON.stringify(agent.record.conversation ?? null);
 }
 
-/** The SSE ID after the entries that end at byte `end`. See liveStream. */
-function eventId(session: string | null, end: number): string {
-  return session === null ? NO_ID : `${encodeURIComponent(session)} ${end}`;
+/** A parsed SSE resume cursor: byte offset plus optional 16-hex digest check. */
+type ResumeCursor = { offset: number; check?: string };
+
+const CURSOR_CHECK = /^[0-9a-f]{16}$/;
+
+/** The SSE ID after the entries that end at byte `end`, with `check` when known. See liveStream. */
+function eventId(session: string | null, end: number, check?: string): string {
+  if (session === null) return NO_ID;
+  const base = `${encodeURIComponent(session)} ${end}`;
+  return check === undefined ? base : `${base} ${check}`;
 }
 
 /**
@@ -673,16 +735,25 @@ function resumeAfter(req: Request): string | null {
   );
 }
 
-/** The byte offset in a Last-Event-ID that names `session`, or null. */
+/**
+ * The byte offset and optional cursor check in a Last-Event-ID that names
+ * `session`, or null. Accepts both the old two-part ID (`<session> <end>`)
+ * and the three-part ID (`<session> <end> <check>`).
+ */
 function resumeOffset(
   lastId: string | null,
   session: string | null,
-): number | null {
+): ResumeCursor | null {
   if (lastId === null || session === null) return null;
   const prefix = `${encodeURIComponent(session)} `;
-  return lastId.startsWith(prefix)
-    ? byteOffset(lastId.slice(prefix.length))
-    : null;
+  if (!lastId.startsWith(prefix)) return null;
+  const parts = lastId.slice(prefix.length).split(" ");
+  if (parts.length !== 1 && parts.length !== 2) return null;
+  const offset = byteOffset(parts[0] ?? null);
+  if (offset === null) return null;
+  if (parts.length === 1) return { offset };
+  const check = parts[1] ?? "";
+  return CURSOR_CHECK.test(check) ? { offset, check } : null;
 }
 
 /** A byte offset from the client: digits only, and a safe integer. Else null. */

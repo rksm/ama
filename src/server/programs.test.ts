@@ -118,6 +118,18 @@ test("Codex's models carry their efforts and default effort", () => {
   });
 });
 
+test("only Codex models offering priority get a Fast choice", () => {
+  const { models } = codexInfo(
+    [
+      { model: "a", serviceTiers: [{ id: "priority" }] },
+      { model: "b", serviceTiers: [{ id: "ultrafast" }] },
+      { model: "c" },
+    ],
+    [],
+  );
+  expect(models.filter((m) => m.fast).map((m) => m.id)).toEqual(["a"]);
+});
+
 test("Codex's skills are its enabled ones after a dollar sign, and its commands follow", () => {
   const { commands } = codexInfo(
     [],

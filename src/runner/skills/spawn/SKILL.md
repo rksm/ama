@@ -92,7 +92,7 @@ ama agent wait 'ID' --timeout 60
 ama agent read 'ID'
 ```
 
-- `wait` ends with code 3 when the time ran out and the worker still works. Wait again, and tell the user where things stand in between. `read` shows the running turn's progress notes meanwhile.
+- `wait` ends with code 3 when the time ran out and the worker still works. Wait again. `read` shows the running turn's progress notes meanwhile. A wait is no reason to write to the user: tell them of a worker only what your instructions on messages call for, such as a decision that they need to make, a blocker, a finding that changes the plan, or a finished milestone.
 - `wait` ends with code 0 and prints the record when the turn is over (`activity` is `idle`, `queue` is empty, and `background` lists no task), when the worker waits on a request (`requests` holds one), or when it closed (`closed` says why).
 - A worker can leave tasks in the background, such as a shell or an agent of its own. The end of each one starts a turn of its own, so `wait` waits for them too. When `wait` ends with code 3 while `activity` is `idle` and `background` lists tasks, read the reply: the worker may have left a task running for good, such as a server.
 - `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.

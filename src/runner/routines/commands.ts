@@ -30,6 +30,7 @@ import {
   DEFAULT_SANDBOX,
   dayOf,
   type EventLine,
+  errorRoutineRow,
   eventRow,
   formChanges,
   HOST_NAME,
@@ -49,6 +50,7 @@ import {
   routineApprover,
   routineNameError,
   routineState,
+  routineViewFromRow,
   type ScriptChange,
   TIDY_DEFAULT,
   type TidySetting,
@@ -947,7 +949,17 @@ const COMMANDS: Record<string, Command> = {
     for (const error of refused) console.error(`ama routine list: ${error}`);
     const lines: string[] = [];
     for (const name of names) {
-      const view = await routineView(m, name, now);
+      let view: RoutineView;
+      try {
+        view = await routineView(m, name, now);
+      } catch (err) {
+        const { indicator: _, ...broken } = routineViewFromRow(
+          errorRoutineRow(name, join(m.repo, name), errorMessage(err)),
+          m.session,
+          now,
+        );
+        view = broken;
+      }
       if (values.json) {
         lines.push(JSON.stringify(view));
         continue;
@@ -2576,6 +2588,7 @@ export async function routineView(
   m: Machine,
   name: string,
   now: number,
+  prefetchedSnapshot?: Awaited<ReturnType<typeof machineSnapshot>>,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
   const [
@@ -2627,7 +2640,9 @@ export async function routineView(
     readChanges(ctx.state, 5),
     readLines<ActionLine>(ctx.state, ACTIONS),
     readLines<UsageLine>(ctx.state, USAGE_FILE),
-    machineSnapshot(m.session, m.env),
+    prefetchedSnapshot !== undefined
+      ? prefetchedSnapshot
+      : machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
     filesAtHead(m.repo, name, [TRIGGER, LISTEN, OLD_TRIGGER], m.env),
@@ -2648,6 +2663,8 @@ export async function routineView(
   const unknown = Object.values(foldActions(actions)).filter(
     (a) => isUnknown(a) && a.run !== record?.openRun,
   );
+  // A move that a crash cut says what is left, before what it left broken.
+  const error = move ? markText(move) : (read.error ?? sandbox.error);
   return {
     name,
     machine: m.session,
@@ -2658,6 +2675,7 @@ export async function routineView(
       now,
       open?.verdict ?? null,
       changes.filter((c) => c.state === "asks").length + unknown.length,
+      error,
     ),
     settings: read.settings,
     // Each entry is "XY path".
@@ -2665,8 +2683,7 @@ export async function routineView(
       .split("\0")
       .filter(Boolean)
       .map((e) => e.slice(3)),
-    // A move that a crash cut says what is left, before what it left broken.
-    error: move ? markText(move) : (read.error ?? sandbox.error),
+    error,
     sandbox: sandbox.sandbox,
     record: record && {
       ...record,

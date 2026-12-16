@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a branch leaves before or after a merge as a prompt, which is a turn, and keeps a merge of turns with the turn before it"
+
+- File :: =test/units.ts=, in ~just units~: =this test timed out after 5000ms= at 5,448 ms.
+- Seen :: [2026-12-16 Wed], once, in ~just units~ at 9d66b5fd (the data feed, which changes no runner or merge), right after ~just dashboard-units~ and ~just smoke-machine~, at a load of about 26 from other agents' work. It passed alone right after in 3.5 s, at a load of about 9: the test runs close to its 5 s limit.
+
 ** "a click on a Claude agent's context segment sets its window with /autocompact"
 
 - File :: =test/keys-compact-window.ts=, line 88, in ~just keys~.
@@ -68,11 +73,6 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-routine-editor.ts=, in ~just keys~.
 - Seen :: [2026-12-15 Tue], in each of two runs of the file at about 07:30, on =live= at 5c046c31, at a load of 53 to 69. Line 554 expects "1 check a day" for the schedule "Mon to Fri at 7am; Sat and Sun at 10am" and gets "2 checks a day". The count comes from ~perDay~ in =src/page/schedule-rules.ts=: the most due times in one of the 7 spans of 24 hours after now. The spans start at the time of day of the check, so when it runs between 07:00 and 10:00, the span from Sunday to Monday holds Sunday 10:00 and Monday 07:00. So this is the clock, not the load, and the check fails each morning from 07:00 to 10:00. The commits under test changed SSH options and the routine list, not the editor or the schedule rules.
-
-** "the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again"
-
-- File :: =src/runner/routines/messages.test.ts=, in ~just test~.
-- Seen :: [2026-12-09 Wed], once, on =live= at 3b6b0494, while ~just keys~ and ~just smoke~ ran beside ~just test~, at a load of about 4: line 444 expected the order ~["tell bike-watch: Proxy down", "triage"]~ and got one entry less. The file passed alone right after, 13 of 13. The commits under test changed the question form, notes, pins, and quota, not the routines.
 
 ** The four checks of =test/keys-waits.ts=, late in the evening
 
@@ -305,3 +305,8 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 - Load :: under load, the waits of the browser checks, often 3 s and 15 s, run out one after the other, and many checks fail at once. Rerun the first failed check alone.
   - Seen :: [2026-12-07 Mon], in two full ~just keys~ runs on the branch ~routines~ at 3238b5ce, while Rust builds of another project ran on storm. At a load of 8 to 10, 7 checks failed and only 612 of 665 ran: the health badge's check and four "never scrolls sideways" checks among them. At a load that rose from 2.7 to about 15, 6 of 665 failed: the draft check of =keys-cards.ts=, its two notes checks in a narrow window, and two checks of =keys-notes.ts= ("a change of a file on disk shows without a reload…", "a link to a place opens the file at its heading"). Both files passed alone at a load of 2.9, 38 of 38 and 50 of 50. A run that starts at a low load is no proof: look at the load at its end too.
 - An edit during ~just keys~ :: Bun's dev server bundles the pages from the worktree and reloads them at each saved file, so unrelated checks fail in the middle of a run. Commit first, run, and edit only after the run.
+
+** Two tests of =src/runner/claude.test.ts= read a half-written line of the fake Claude's log
+
+- File :: =src/runner/claude.test.ts=, in ~just test~ and alone.
+- Seen :: [2026-12-16 Wed], twice, on the branch ~meta-ama~ (the data feed's steps 5 and 7, which do not touch the Claude adapter or this file): "a resume after a rewind that no turn followed starts at the rewind" in ~just test~ at a high load, and "a fork at a cut, or of a rewind that no turn followed, goes on in a copy that ends before that prompt" in ~just test~ and then in one of four runs of the file alone at a load of about 5. Both failed with =SyntaxError: JSON Parse error: Unterminated string= in ~sent()~ (line 145), which parses each line of the log that the fake Claude still writes. The file passed alone in the other runs, 59 of 59.

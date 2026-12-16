@@ -1749,6 +1749,24 @@ const STATUS_SNAPSHOT: StatusSnapshot = {
     }),
   ],
   totalClosedRunners: 12,
+  traffic: [
+    {
+      machine: "agent-1",
+      operation: "reading the tasks",
+      calls: 42,
+      sent: 18_400,
+      received: 12_300_000,
+      ms: 4_200,
+    },
+    {
+      machine: "local",
+      operation: "ama agent call",
+      calls: 15,
+      sent: 750,
+      received: 4_500,
+      ms: 210,
+    },
+  ],
 };
 
 test("status parses its flags and rejects bad arguments", () => {
@@ -2005,6 +2023,13 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
   expect(md).toContain(
     "1 recent closed of 12 total (use --all-closed for all)",
   );
+  expect(md).toContain("## Traffic");
+  expect(md).toContain(
+    "| agent-1 | reading the tasks | 42 | 18.4 kB | 12.3 MB | 4.2 s |",
+  );
+  expect(md).toContain(
+    "| local | ama agent call | 15 | 750 B | 4.5 kB | 210 ms |",
+  );
   expect(md).toContain("## Log links");
   expect(md).toContain(
     "[server storm · journal](ama:log:server:storm?source=journal)",
@@ -2060,6 +2085,7 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
   expect(remoteOnly.issues.map((i) => i.id)).toEqual(["issue-1"]);
   expect(remoteOnly.clients).toEqual([]);
   expect(remoteOnly.subsystems).toEqual([]);
+  expect(remoteOnly.traffic.map((t) => t.machine)).toEqual(["agent-1"]);
 
   // Filtering by local machine label keeps local clients, subsystems, and null-machine issues.
   const localOnly = filterStatusByMachine(STATUS_SNAPSHOT, "storm");
@@ -2067,6 +2093,25 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
   expect(localOnly.clients.length).toBe(2);
   expect(localOnly.subsystems.length).toBe(2);
   expect(localOnly.issues.map((i) => i.id)).toEqual(["issue-2"]);
+  expect(localOnly.traffic.map((t) => t.machine)).toEqual(["local"]);
+
+  // Traffic section caps at the 15 largest entries by received bytes.
+  const manyTraffic = Array.from({ length: 18 }, (_, i) => ({
+    machine: "agent-1",
+    operation: `op-${i + 1}`,
+    calls: 1,
+    sent: 100,
+    received: (18 - i) * 10_000,
+    ms: 50,
+  }));
+  const cappedMd = statusMarkdown(
+    { ...STATUS_SNAPSHOT, traffic: manyTraffic },
+    new URL("http://127.0.0.1:4781"),
+    STATUS_NOW,
+  );
+  expect(cappedMd).toContain("## Traffic (top 15 of 18)");
+  expect(cappedMd).toContain("| agent-1 | op-15 |");
+  expect(cappedMd).not.toContain("| agent-1 | op-16 |");
 
   // Machine-filtered Markdown omits the global totalClosedRunners count.
   const remoteMd = statusMarkdown(

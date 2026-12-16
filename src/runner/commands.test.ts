@@ -16,6 +16,29 @@ import {
 } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readTranscript } from "../ai/transcript.ts";
+import { chainLine, chainPage } from "../conversation/chain.ts";
+import {
+  mergePromptHistory,
+  type PastPrompt,
+  type PromptHistoryAnswer,
+  readPromptHistory,
+} from "../conversation/history.ts";
+import { readModel } from "../conversation/model.ts";
+import {
+  missingTranscripts,
+  newestPage,
+  readTaskOutput,
+} from "../conversation/read.ts";
+import { listSubagents } from "../conversation/subagents.ts";
+import {
+  applyTurnsDelta,
+  readTurns,
+  type TurnsDelta,
+} from "../conversation/turns.ts";
+import { readCalls, sumCalls } from "../conversation/usage.ts";
+import { distinctWords, recentMessages } from "../conversation/words.ts";
+import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -803,18 +826,20 @@ async function writeScript(file: string, body: string): Promise<void> {
 }
 
 /**
- * Runs `ama agent watch`, which looks every 50 ms here, and reads its lines.
- * A runner can write its record twice for one change, and a look between
- * the writes prints a line for each, so a check skips the lines that it
- * does not wait for.
+ * Runs `ama agent watch`, or with `command` "feed" `ama agent feed` with
+ * `first` as its first line of input, which look every 50 ms here, and reads
+ * its lines. A runner can write its record twice for one change, and a look
+ * between the writes prints a line for each, so a check skips the lines that
+ * it does not wait for.
  */
-function startWatch() {
-  const child = Bun.spawn([process.execPath, MAIN, "agent", "watch"], {
+function startWatch(command = "watch", first?: string) {
+  const child = Bun.spawn([process.execPath, MAIN, "agent", command], {
     env: { ...env, AMA_WATCH_MS: "50" } as Record<string, string>,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",
   });
+  if (first !== undefined) child.stdin.write(`${first}\n`);
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
   /** The next line that fits, after the lines that do not. */
@@ -879,6 +904,92 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   child.stdin.end();
   expect(await child.exited).toBe(0);
 }, 15_000);
+
+test("the feed sends only the groups that the dashboard lacks, and then each change", async () => {
+  await startAgent("a1");
+  const have = (groups: Record<string, Record<string, string>>) =>
+    JSON.stringify({ feed: 1, groups });
+  const first = startWatch("feed", have({}));
+  expect(await first.next(() => true)).toMatchObject({
+    type: "hello",
+    proto: 1,
+    feed: 1,
+    session: env.AMA_SESSION,
+  });
+  // The dashboard has nothing, so every row comes in its group.
+  const tables: Record<string, Record<string, unknown>> = {};
+  const take = (line: WatchLine) => {
+    if (line.type === "group")
+      tables[line.table] = { ...tables[line.table], ...line.rows };
+    return line.type === "ready";
+  };
+  expect(await first.next(take)).toEqual({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable"],
+  });
+  expect(tables.agents?.a1).toMatchObject({ id: "a1", activity: "idle" });
+  expect(tables.agents?.a1).not.toHaveProperty("handled");
+  expect(tables.workspaces?.w1).toMatchObject({ name: "w" });
+  expect(await first.next(take)).toEqual({ type: "ready", tables: ["facts"] });
+  expect(tables.facts?.a1).toMatchObject({ lastActivity: null, tasks: null });
+
+  // A dashboard with all of it gets no group.
+  const digests = Object.fromEntries(
+    Object.entries(tables).map(([table, rows]) => [
+      table,
+      groupDigests(Object.entries(rows).map(([k, v]) => [k, rowTag(v)])),
+    ]),
+  );
+  const second = startWatch("feed", have(digests));
+  const lines: WatchLine[] = [];
+  await second.next((line) => {
+    lines.push(line);
+    return line.type === "ready" && line.tables[0] === "facts";
+  });
+  expect(lines.map((l) => l.type)).toEqual(["hello", "ready", "ready"]);
+  second.child.stdin.end();
+  expect(await second.child.exited).toBe(0);
+
+  // A change sends only the fields that changed.
+  await ama(["agent", "prompt", "a1", "work 1000"]);
+  const working = await first.next(
+    (line) => line.type === "set" && line.fields.activity === "working",
+  );
+  expect(working).toMatchObject({ table: "agents", key: "a1", unset: [] });
+  await first.next(
+    (line) => line.type === "set" && line.fields.activity === "idle",
+  );
+  await ama(["workspace", "rename", "w1", "renamed"]);
+  expect(await first.next((line) => line.table === "workspaces")).toEqual({
+    type: "set",
+    table: "workspaces",
+    key: "w1",
+    fields: { name: "renamed" },
+    unset: [],
+  });
+
+  // A close leaves the open agents and takes the agent's facts along.
+  await ama(["agent", "close", "a1"]);
+  const closed = await first.next((line) => line.type === "closed");
+  expect(closed.record.closed.by).toBe("request");
+  expect(closed.record).toHaveProperty("handled");
+  expect(await first.next((line) => line.type === "remove")).toEqual({
+    type: "remove",
+    table: "facts",
+    key: "a1",
+  });
+  await ama(["agent", "forget", "a1"]);
+  expect(await first.next((line) => line.type === "gone")).toEqual({
+    type: "gone",
+    id: "a1",
+  });
+
+  // A first line that is not the digests is refused.
+  const bad = await ama(["agent", "feed"], "{}\n");
+  expect(bad.code).toBe(2);
+  first.child.stdin.end();
+  expect(await first.child.exited).toBe(0);
+}, 20_000);
 
 test("a pipe gets all of a snapshot over 200 KiB before ama ends", async () => {
   // Process.stdout.write to a pipe ran after process.exit, which cut the
@@ -1941,4 +2052,764 @@ if (process.env.FAIL_SYSTEMD_RUN) {
   );
   expect(badDetach.code).toBe(1);
   expect(badDetach.stderr).toContain("could not schedule restart");
+});
+
+test("ama agent query answers what the family and the conversation page read here, and an unknown query is a usage error", async () => {
+  const agent = {
+    conversation: {
+      agent: "claude",
+      kind: "path",
+      value: join(
+        import.meta.dir,
+        "../conversation/fixtures/claude/edit.jsonl",
+      ),
+    },
+  };
+  // The reader runs its script in sh.
+  const res = await ama(
+    ["agent", "query", "turns"],
+    JSON.stringify([
+      { agent, rewind: null },
+      { agent: { conversation: null }, rewind: null },
+    ]),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTurns(
+    (before) => chainPage(agent, null, before),
+    null,
+  );
+  expect(here?.turns.length).toBeGreaterThan(0);
+  expect(res.json()).toEqual({
+    answer: [JSON.parse(JSON.stringify(here)), null],
+  });
+  // The conversation page's newest page and a line, as the machine sends them.
+  for (const [kind, input, read] of [
+    ["page", { agent, before: null }, chainPage(agent, null, null)],
+    ["line", { agent, at: 0 }, chainLine(agent, null, 0)],
+  ] as const) {
+    const answer = await ama(["agent", "query", kind], JSON.stringify(input), {
+      PATH: process.env.PATH,
+    });
+    expect(answer.json()).toEqual({
+      answer: JSON.parse(JSON.stringify(await read)),
+    });
+  }
+  expect((await ama(["agent", "query", "nope"], "{}")).code).toBe(2);
+  expect((await ama(["agent", "query", "turns"], "not json")).code).toBe(2);
+});
+
+test("ama agent query turns-since sends only the tail when earlier turns match, and whole lines otherwise", async () => {
+  const userLine = (uuid: string, text: string, time: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      timestamp: time,
+      message: { role: "user", content: text },
+    });
+  const replyLine = (uuid: string, text: string, time: string) =>
+    JSON.stringify({
+      type: "assistant",
+      uuid,
+      timestamp: time,
+      message: {
+        role: "assistant",
+        id: `msg_${uuid}`,
+        content: [{ type: "text", text }],
+      },
+    });
+  const pathA = join(root, "a.jsonl");
+  const pathB = join(root, "b.jsonl");
+  await writeFile(
+    pathA,
+    `${[
+      userLine("u1", "one", "2026-12-16T10:00:00.000Z"),
+      replyLine("r1", "first reply", "2026-12-16T10:00:01.000Z"),
+      userLine("u2", "two", "2026-12-16T10:01:00.000Z"),
+      replyLine("r2", "second reply", "2026-12-16T10:01:01.000Z"),
+      userLine("u3", "three", "2026-12-16T10:02:00.000Z"),
+      replyLine("r3a", "third reply", "2026-12-16T10:02:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  await writeFile(
+    pathB,
+    `${[
+      userLine("b1", "beta one", "2026-12-16T10:00:00.000Z"),
+      replyLine("br1", "beta reply", "2026-12-16T10:00:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  const agentA = {
+    conversation: {
+      agent: "claude" as const,
+      kind: "path" as const,
+      value: pathA,
+    },
+  };
+  const agentB = {
+    conversation: {
+      agent: "claude" as const,
+      kind: "path" as const,
+      value: pathB,
+    },
+  };
+  const query = async (
+    members: {
+      agent: { conversation: unknown };
+      rewind: string | null;
+      have: unknown;
+    }[],
+  ) => {
+    const res = await ama(
+      ["agent", "query", "turns-since"],
+      JSON.stringify(members),
+      { PATH: process.env.PATH },
+    );
+    expect(res.stderr).toBe("");
+    expect(res.code).toBe(0);
+    return (res.json() as { answer: (TurnsDelta | null)[] }).answer;
+  };
+
+  // First read: nothing held -> whole line for a, null for missing conversation.
+  const [firstA, missing] = await query([
+    { agent: agentA, rewind: null, have: null },
+    { agent: { conversation: null }, rewind: null, have: null },
+  ]);
+  expect(missing).toBeNull();
+  if (!firstA) throw new Error("expected first delta");
+  expect(firstA.from).toBe(0);
+  expect(firstA.turns).toHaveLength(3);
+  let keptA = applyTurnsDelta(null, firstA);
+  const wholeFirstA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    null,
+  );
+  expect(keptA.turns).toEqual(JSON.parse(JSON.stringify(wholeFirstA)));
+
+  // Append a reply to turn 3 and a new turn 4; query a (with `have`) and b (without `have`) together.
+  await appendFile(
+    pathA,
+    `${[
+      replyLine("r3b", "more third reply", "2026-12-16T10:02:05.000Z"),
+      userLine("u4", "four", "2026-12-16T10:03:00.000Z"),
+      replyLine("r4", "fourth reply", "2026-12-16T10:03:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  const [grownA, firstB] = await query([
+    { agent: agentA, rewind: null, have: keptA.have },
+    { agent: agentB, rewind: null, have: null },
+  ]);
+  if (!grownA || !firstB) throw new Error("expected deltas");
+  expect(grownA.from).toBe(2);
+  expect(grownA.turns.map((t) => t.prompt.text)).toEqual(["three", "four"]);
+  expect(grownA.merges).toBeUndefined();
+  expect(grownA.late).toBeUndefined();
+  expect(grownA.dropped).toBeUndefined();
+  keptA = applyTurnsDelta(keptA, grownA);
+  const wholeGrownA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    null,
+  );
+  expect(keptA.turns).toEqual(JSON.parse(JSON.stringify(wholeGrownA)));
+  expect(firstB.from).toBe(0);
+  const wholeB = await readTurns(
+    (before) => chainPage(agentB, null, before),
+    null,
+  );
+  expect(applyTurnsDelta(null, firstB).turns).toEqual(
+    JSON.parse(JSON.stringify(wholeB)),
+  );
+
+  // Pending rewind to u2 drops turns 2..4 -> server holds more turns than machine has -> whole line.
+  const [rewoundA] = await query([
+    { agent: agentA, rewind: "u2", have: keptA.have },
+  ]);
+  if (!rewoundA) throw new Error("expected rewound delta");
+  expect(rewoundA.from).toBe(0);
+  expect(rewoundA.turns.map((t) => t.prompt.text)).toEqual(["one"]);
+  expect(rewoundA.dropped).toHaveLength(1);
+  const wholeRewoundA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    "u2",
+  );
+  expect(applyTurnsDelta(keptA, rewoundA).turns).toEqual(
+    JSON.parse(JSON.stringify(wholeRewoundA)),
+  );
+});
+
+test("ama agent query excerpt answers what readTranscript reads here", async () => {
+  const conversation = {
+    agent: "claude",
+    kind: "path" as const,
+    value: join(
+      import.meta.dir,
+      "../conversation/fixtures/claude/conversation.jsonl",
+    ),
+  };
+  const res = await ama(
+    ["agent", "query", "excerpt"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTranscript({ id: "", status: "", conversation }, null);
+  expect(here.excerpt).not.toBeNull();
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query words answers the distinct words and symbols of each conversation in one batch", async () => {
+  const conversation = {
+    agent: "claude",
+    kind: "path" as const,
+    value: join(
+      import.meta.dir,
+      "../conversation/fixtures/claude/conversation.jsonl",
+    ),
+  };
+  const res = await ama(
+    ["agent", "query", "words"],
+    JSON.stringify({ conversations: [conversation, null], messages: 20 }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const page = await newestPage({ conversation }, null);
+  const here = distinctWords(recentMessages(page?.entries ?? [], 20));
+  expect(here.words.length).toBeGreaterThan(0);
+  expect(res.json()).toEqual({ answer: [here, null] });
+});
+
+test("ama agent query prompt-history matches readPromptHistory and returns per-runner cache buckets", async () => {
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(
+    join(root, ".claude/history.jsonl"),
+    `${JSON.stringify({ display: "history prompt", timestamp: 1000, project: "/p/app" })}\n${JSON.stringify({ display: "other folder", timestamp: 2000, project: "/p/other" })}\n`,
+  );
+  const runnerPath = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/edit.jsonl",
+  );
+  const runners = [
+    {
+      conversation: {
+        agent: "claude",
+        kind: "path" as const,
+        value: runnerPath,
+      },
+      cwd: "/p/app",
+      cacheKey: "m1\0closed-1",
+    },
+  ];
+  const res = await ama(
+    ["agent", "query", "prompt-history"],
+    JSON.stringify({ folder: "/p/app", runners }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const answer = res.json().answer as PromptHistoryAnswer;
+  const queryCache = new Map<string, PastPrompt[]>();
+  const merged = mergePromptHistory("/p/app", answer, [], queryCache);
+  const hereCache = new Map<string, PastPrompt[]>();
+  const here = await readPromptHistory(
+    "/p/app",
+    ["env", `HOME=${root}`],
+    undefined,
+    runners,
+    hereCache,
+  );
+  expect(merged).toEqual(here);
+  expect(queryCache.get("m1\0closed-1")).toEqual(hereCache.get("m1\0closed-1"));
+  expect(merged.some((p) => p.text === "history prompt")).toBe(true);
+});
+
+test("ama agent query quota-seed sums calls by harness, model, and 5-minute interval", async () => {
+  const claudeDir = join(root, ".claude/projects/-tmp-demo");
+  await mkdir(claudeDir, { recursive: true });
+  const bucket = Math.floor((Date.now() - 10 * 60_000) / 300_000) * 300_000;
+  const t1 = new Date(bucket + 10_000).toISOString();
+  const t2 = new Date(bucket + 40_000).toISOString();
+  const rows = [
+    JSON.stringify({
+      type: "assistant",
+      timestamp: t1,
+      message: {
+        id: "m1",
+        model: "claude-opus-5-5",
+        usage: {
+          input_tokens: 100,
+          cache_read_input_tokens: 500,
+          cache_creation_input_tokens: 50,
+          output_tokens: 20,
+        },
+      },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      timestamp: t2,
+      message: {
+        id: "m2",
+        model: "claude-opus-5-5",
+        usage: {
+          input_tokens: 200,
+          cache_read_input_tokens: 300,
+          cache_creation_input_tokens: 10,
+          output_tokens: 40,
+        },
+      },
+    }),
+  ];
+  await writeFile(join(claudeDir, "s1.jsonl"), `${rows.join("\n")}\n`);
+  const res = await ama(
+    ["agent", "query", "quota-seed"],
+    JSON.stringify({ days: 35 }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = sumCalls(
+    await readCalls(
+      ["env", `HOME=${root}`, `AMA_STATE_DIR=${env.AMA_STATE_DIR}`],
+      35,
+    ),
+  );
+  expect(here).toEqual([
+    {
+      harness: "claude",
+      at: bucket,
+      model: "claude-opus-5-5",
+      input: 300,
+      cacheRead: 800,
+      cacheWrite: 60,
+      output: 60,
+    },
+  ]);
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query subagents matches listSubagents", async () => {
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.claude",
+  );
+  const conversation = {
+    agent: "claude",
+    kind: "id" as const,
+    value: "55555555-5555-4555-8555-555555555555",
+    configDir,
+  };
+  const res = await ama(
+    ["agent", "query", "subagents"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await listSubagents({ conversation }, null);
+  expect(here.length).toBeGreaterThan(0);
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query model matches readModel", async () => {
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.gemini/antigravity-cli",
+  );
+  const conversation = {
+    agent: "antigravity",
+    kind: "id" as const,
+    value: "62b864ba-0e74-4077-899d-e460e46a54ed",
+    configDir,
+  };
+  const res = await ama(
+    ["agent", "query", "model"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readModel({ conversation }, null);
+  expect(here.model).not.toBeNull();
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query task-output matches readTaskOutput", async () => {
+  const dir = join(root, "claude-0/demo/tasks");
+  await mkdir(dir, { recursive: true });
+  const outputPath = join(dir, "bjchmya29.output");
+  await writeFile(outputPath, "line 1\nline 2\n");
+  const task = { id: "bjchmya29", output: outputPath };
+  const res = await ama(
+    ["agent", "query", "task-output"],
+    JSON.stringify({ task }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTaskOutput(task, null);
+  expect(here).toBe("line 1\nline 2\n");
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query edit-copy writes an edited copy and reports EditRefused as JSON", async () => {
+  const projDir = join(root, ".claude/projects/-tmp-edit");
+  await mkdir(projDir, { recursive: true });
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const src = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/edit.jsonl",
+  );
+  await writeFile(join(projDir, `${id}.jsonl`), await readFile(src));
+  const conversation = { agent: "claude", kind: "id" as const, value: id };
+  const ok = await ama(
+    ["agent", "query", "edit-copy"],
+    JSON.stringify({
+      conversation,
+      edit: { at: 0, n: 0, text: "Edited prompt" },
+    }),
+    { PATH: process.env.PATH },
+  );
+  expect(ok.stderr).toBe("");
+  const ans = ok.json().answer as { ok: true; session: string };
+  expect(ans.ok).toBe(true);
+  const copied = await readFile(join(projDir, `${ans.session}.jsonl`), "utf8");
+  expect(copied).toContain("Edited prompt");
+
+  const refused = await ama(
+    ["agent", "query", "edit-copy"],
+    JSON.stringify({ conversation, edit: { at: 0, n: 99, text: "nope" } }),
+    { PATH: process.env.PATH },
+  );
+  expect(refused.code).toBe(0);
+  expect(refused.json().answer).toMatchObject({ ok: false, refused: true });
+});
+
+test("ama agent query closed-transcripts checks a batch and matches missingTranscripts", async () => {
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.claude",
+  );
+  const checks = [
+    {
+      key: "kept",
+      conversation: {
+        agent: "claude",
+        kind: "id" as const,
+        value: "55555555-5555-4555-8555-555555555555",
+        configDir,
+      },
+    },
+    {
+      key: "gone",
+      conversation: {
+        agent: "claude",
+        kind: "id" as const,
+        value: "00000000-0000-4000-8000-000000000000",
+        configDir,
+      },
+    },
+  ];
+  const res = await ama(
+    ["agent", "query", "closed-transcripts"],
+    JSON.stringify({ checks }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await missingTranscripts(checks, null);
+  expect(here).toEqual(["gone"]);
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent closed --groups sends only differing groups and ends with end", async () => {
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const base: AgentRecord = {
+    proto: PROTO,
+    rev: 2,
+    id: "base",
+    session: env.AMA_SESSION as string,
+    harness: "fake",
+    profile: {
+      name: "fake",
+      command: "fake",
+      args: [],
+      env: { KEY: "secret" },
+    },
+    cwd: folder,
+    name: "base",
+    workspace: { id: "w1", name: "w", folder },
+    parent: null,
+    createdAt: 1_000,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: null,
+    activity: "closed",
+    requests: [],
+    turns: 1,
+    readTurns: 1,
+    seq: 2,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: {
+      at: 2_000,
+      by: "request",
+      reason: "done",
+      turn: false,
+      call: null,
+    },
+  };
+  const writeClosed = async (id: string, closedAt: number) => {
+    const dir = agentDir(paths, id);
+    await mkdir(dir, { recursive: true });
+    await writeRecord(dir, {
+      ...base,
+      id,
+      name: `agent ${id}`,
+      closed: {
+        at: closedAt,
+        by: "request",
+        reason: "done",
+        turn: false,
+        call: null,
+      },
+    });
+  };
+  // Pick three IDs in distinct groups so each change isolates one group.
+  const pickDistinct = (count: number): string[] => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 1; ids.length < count; i++) {
+      const id = `closed-${i}`;
+      const g = groupOf(id);
+      if (seen.has(g)) continue;
+      seen.add(g);
+      ids.push(id);
+    }
+    return ids;
+  };
+  const [a, b, c] = pickDistinct(3) as [string, string, string];
+  await writeClosed(a, 2_000);
+  await writeClosed(b, 3_000);
+
+  const runGroups = async (groups: Record<string, string>) => {
+    const res = await ama(
+      ["agent", "closed", "--groups"],
+      JSON.stringify({ groups }),
+    );
+    expect(res.code).toBe(0);
+    return res.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  };
+
+  // First call with no groups prints every group and ends with {"end": true}.
+  const plain = (await ama(["agent", "closed"])).stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as AgentRecord);
+  const first = await runGroups({});
+  expect(first.at(-1)).toEqual({ end: true });
+  const firstGroups = first.slice(0, -1) as {
+    group: string;
+    rows: AgentRecord[];
+  }[];
+  expect(firstGroups.map((g) => g.group)).toEqual(
+    [groupOf(a), groupOf(b)].sort(),
+  );
+  const rows = firstGroups.flatMap((g) => g.rows);
+  expect(rows.toSorted((x, y) => x.id.localeCompare(y.id))).toEqual(
+    plain.toSorted((x, y) => x.id.localeCompare(y.id)),
+  );
+  // Secrets stay stripped, just like plain `ama agent closed`.
+  expect(rows[0]?.profile.env).toEqual({ KEY: "" });
+
+  // Second call with the printed rows' digests prints only {"end": true}.
+  const digests = groupDigests(rows.map((r) => [r.id, rowTag(r)]));
+  expect(await runGroups(digests)).toEqual([{ end: true }]);
+
+  // Forgetting an agent prints only its group, now empty.
+  expect((await ama(["agent", "forget", a])).code).toBe(0);
+  expect(await runGroups(digests)).toEqual([
+    { group: groupOf(a), rows: [] },
+    { end: true },
+  ]);
+
+  // A new close prints only the new agent's group.
+  const afterForget = groupDigests(
+    rows.filter((r) => r.id !== a).map((r) => [r.id, rowTag(r)]),
+  );
+  await writeClosed(c, 4_000);
+  const added = await runGroups(afterForget);
+  expect(added).toHaveLength(2);
+  expect(added[0]).toMatchObject({
+    group: groupOf(c),
+    rows: [expect.objectContaining({ id: c })],
+  });
+  expect(added[1]).toEqual({ end: true });
+
+  // Bad input and conflicting flags are refused with usage error (exit 2).
+  for (const stdin of [
+    "",
+    "{not json",
+    "[]",
+    "{}",
+    JSON.stringify({ groups: {}, extra: 1 }),
+    JSON.stringify({ groups: [] }),
+    JSON.stringify({ groups: { "3G": "abc" } }),
+    JSON.stringify({ groups: { "3": "abc" } }),
+    '{"groups":{"__proto__":"abc"}}',
+    JSON.stringify({ groups: { "0a": 123 } }),
+  ]) {
+    const bad = await ama(["agent", "closed", "--groups"], stdin);
+    expect(bad.code).toBe(2);
+  }
+  const combined = await ama(
+    ["agent", "closed", "--groups", "--since", "0"],
+    JSON.stringify({ groups: {} }),
+  );
+  expect(combined.code).toBe(2);
+  const positional = await ama(
+    ["agent", "closed", "--groups", "extra"],
+    JSON.stringify({ groups: {} }),
+  );
+  expect(positional.code).toBe(2);
+});
+
+test("ama agent follow streams hello, batches with checks, and ends cleanly with no child left when stdin closes", async () => {
+  // Bad first lines and extra arguments are UsageError (exit 2).
+  for (const stdin of [
+    "",
+    "{bad",
+    "[]",
+    "{}",
+    JSON.stringify({ agent: "not-an-object", from: 0 }),
+    JSON.stringify({ agent: {}, from: -1 }),
+    JSON.stringify({ agent: {}, from: 1.5 }),
+  ]) {
+    const bad = await ama(["agent", "follow"], stdin);
+    expect(bad.code).toBe(2);
+  }
+  const extra = await ama(
+    ["agent", "follow", "extra"],
+    `${JSON.stringify({ agent: {}, from: 0 })}\n`,
+  );
+  expect(extra.code).toBe(2);
+
+  // Write a Pi transcript and follow it while keeping stdin open.
+  const file = join(root, "follow-cmd.jsonl");
+  const line1 = JSON.stringify({
+    type: "message",
+    id: "e0",
+    parentId: null,
+    timestamp: "2026-11-02T10:00:00.000Z",
+    message: { role: "user", content: [{ type: "text", text: "first" }] },
+  });
+  const line2 = JSON.stringify({
+    type: "message",
+    id: "e1",
+    parentId: "e0",
+    timestamp: "2026-11-02T10:00:01.000Z",
+    message: { role: "user", content: [{ type: "text", text: "second" }] },
+  });
+  await writeFile(file, `${line1}\n`);
+  const end1 = Buffer.byteLength(line1) + 1;
+
+  const child = Bun.spawn([process.execPath, MAIN, "agent", "follow"], {
+    env: { ...env, PATH: process.env.PATH } as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const received: Record<string, unknown>[] = [];
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    let buf = "";
+    for await (const chunk of child.stdout) {
+      buf += decoder.decode(chunk, { stream: true });
+      let nl = buf.indexOf("\n");
+      while (nl >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line) received.push(JSON.parse(line) as Record<string, unknown>);
+        nl = buf.indexOf("\n");
+      }
+    }
+  })();
+
+  const req = {
+    agent: { conversation: { agent: "pi", kind: "path", value: file } },
+    from: end1,
+  };
+  child.stdin.write(`${JSON.stringify(req)}\n`);
+  await child.stdin.flush();
+
+  const waitFor = async (cond: () => boolean) => {
+    for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(20);
+    expect(cond()).toBe(true);
+  };
+  await waitFor(() => received.length >= 2);
+  expect(received[0]).toEqual({ type: "hello" });
+  expect(received[1]).toMatchObject({
+    type: "entries",
+    entries: [],
+    end: end1,
+  });
+  expect(received[1]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  await appendFile(file, `${line2}\n`);
+  await waitFor(() => received.length >= 3);
+  expect(received[2]).toMatchObject({
+    type: "entries",
+    end: end1 + Buffer.byteLength(line2) + 1,
+    entries: [{ kind: "prompt", text: "second", at: end1 }],
+  });
+  expect(received[2]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  // Closing stdin stops the follower, exits 0, and leaves no tail/sh child behind.
+  await child.stdin.end();
+  await reading;
+  expect(await child.exited).toBe(0);
+  expect(received.at(-1)).toEqual({
+    type: "end",
+    reason: "stopped",
+    fresh: false,
+  });
+  await waitFor(() => Bun.spawnSync(["pgrep", "-f", file]).exitCode === 1);
+});
+
+test("ama agent follow ends when the dashboard's heartbeat stops, with stdin still open", async () => {
+  const file = join(root, "follow-silent.jsonl");
+  await writeFile(
+    file,
+    `${JSON.stringify({ type: "message", id: "e0", parentId: null, timestamp: "2026-11-02T10:00:00.000Z", message: { role: "user", content: [{ type: "text", text: "first" }] } })}\n`,
+  );
+  const child = Bun.spawn([process.execPath, MAIN, "agent", "follow"], {
+    env: {
+      ...env,
+      PATH: process.env.PATH,
+      AMA_FOLLOW_SILENCE_MS: "300",
+    } as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const req = {
+    agent: { conversation: { agent: "pi", kind: "path", value: file } },
+    from: 0,
+  };
+  child.stdin.write(`${JSON.stringify(req)}\n`);
+  await child.stdin.flush();
+  // Heartbeats every 100 ms keep it going for over three silences.
+  for (let i = 0; i < 10; i++) {
+    await Bun.sleep(100);
+    child.stdin.write("\n");
+    await child.stdin.flush();
+  }
+  expect(child.exitCode).toBeNull();
+  // Then the dashboard falls silent without closing stdin.
+  const out = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  expect(JSON.parse(out.trimEnd().split("\n").at(-1) ?? "{}")).toEqual({
+    type: "end",
+    reason: "the dashboard's heartbeat stopped",
+    fresh: false,
+  });
+  child.stdin.end();
 });

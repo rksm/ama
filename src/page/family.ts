@@ -44,6 +44,13 @@ interface Family extends FamilyState {
   asked: number;
   /** The timer of the next ask, or undefined. */
   timer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Whether the next ask reads every member's transcript again, as after a
+   * change that the store may not show (askFamilyOf). The server otherwise
+   * keeps the turns of a member whose record and last activity did not
+   * change; the last activity follows a transcript within seconds.
+   */
+  fresh: boolean;
 }
 
 /** The least time between two asks of a family, in ms. */
@@ -99,12 +106,13 @@ function ask(family: Family): void {
   family.asking = asking;
   family.asked = Date.now();
   family.digest = digestOf(family);
+  const fresh = family.fresh;
+  family.fresh = false;
   const [asked = ""] = family.agents;
   void (async () => {
     try {
-      const res = await fetch(branchesApiPath(`${family.machine}:${asked}`), {
-        signal: asking.signal,
-      });
+      const path = branchesApiPath(`${family.machine}:${asked}`, fresh);
+      const res = await fetch(path, { signal: asking.signal });
       const body = (await res.json().catch(() => ({}))) as FamilyJson & {
         error?: string;
         errors?: string[];
@@ -134,6 +142,7 @@ function ask(family: Family): void {
             drop(other);
           }
     } catch (err) {
+      if (fresh) family.fresh = true;
       // Another ask took this one's place (askFamilyWithout).
       if (family.asking !== asking) return;
       family.error = errorMessage(err);
@@ -186,6 +195,7 @@ export function watchFamily(
       asking: null,
       asked: 0,
       timer: undefined,
+      fresh: false,
     };
     families.add(family);
     ask(family);
@@ -211,6 +221,7 @@ export function askFamilyOf(machine: string, agent: string): void {
     if (family.machine === label && family.agents.has(agent)) {
       // No digest of an open agent is empty, so an ask that runs asks again.
       family.digest = "";
+      family.fresh = true;
       if (!family.asking) ask(family);
     }
 }
@@ -228,6 +239,7 @@ export function askFamilyWithout(machine: string, agent: string): void {
       if (family.agents.size > 1) family.agents.delete(agent);
       family.asking?.abort();
       family.asking = null;
+      family.fresh = true;
       ask(family);
     }
 }

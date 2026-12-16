@@ -49,6 +49,7 @@ import {
 import { agentFolder, type Env, isName } from "../runner/paths.ts";
 import type { Closed } from "../runner/record.ts";
 import { LOG } from "../runner/runner.ts";
+import { parseMetricSample } from "../runner/sys-metrics.ts";
 import {
   checkUnitName,
   DEFAULT_SERVICE_UNIT,
@@ -64,7 +65,11 @@ import {
   type LogChunk,
   type LogEntry,
   type LogLevel,
+  type MachineMetricSample,
+  type MachineMetricsSeries,
   type MachineProbe,
+  METRICS_RANGES,
+  type MetricsRange,
   type PageLogBatchItem,
   type ProcessMetrics,
   type RoutinesProbe,
@@ -72,6 +77,8 @@ import {
   type ServerLogSource,
   type StatusClientInfo,
   type StatusMachineInfo,
+  type StatusMetricEvent,
+  type StatusMetricsSnapshot,
   type StatusRoutinesInfo,
   type StatusRunnerInfo,
   type StatusRunnersPage,
@@ -81,6 +88,7 @@ import {
   type StatusSubsystemName,
   SUBSYSTEM_NAMES,
 } from "../shared/status.ts";
+import { trafficCounts } from "../shared/traffic.ts";
 import { blockLink, logLink } from "../view/agent-links.ts";
 import type { QuotaPolicyEvent } from "../view/quota-policy.ts";
 import { findMachine } from "../view/view.ts";
@@ -95,6 +103,11 @@ import {
   sshTarget,
   type Target,
 } from "./machine.ts";
+import {
+  isMetricsRange,
+  MachineMetricsHistory,
+  RANGE_SPECS,
+} from "./machine-metrics.ts";
 import type { McpManager } from "./mcp.ts";
 import { CLIENT_ID, PAGE_PATH, type PageStreams } from "./page-streams.ts";
 import type { Quota } from "./quota.ts";
@@ -753,6 +766,8 @@ export interface StatusServiceOptions {
   savedIssues?: SavedStatusIssues;
   /** Called whenever ackedAt or dismissed issues change, to persist `status-issues.json`. */
   saveIssues?: () => void;
+  /** Persistent time-series history for per-machine OS system metrics. */
+  metricsHistory?: MachineMetricsHistory;
 }
 
 interface ProbeState {
@@ -814,6 +829,8 @@ export class StatusService {
   private readonly issueListeners = new Set<(issues: HealthIssue[]) => void>();
   private readonly activeStreamClosers = new Set<() => void>();
   private readonly dismissed = new Map<string, DismissedIssue>();
+  private readonly metricsHistory: MachineMetricsHistory;
+  private readonly lastFeedMetricAt = new Map<string, number>();
   private lastIssues: HealthIssue[] = [];
   private lastAckedAt = 0;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -833,6 +850,11 @@ export class StatusService {
     this.remoteProbeIntervalMs =
       opts.remoteProbeIntervalMs ?? DEFAULT_REMOTE_PROBE_MS;
     this.issueDebounceMs = opts.issueDebounceMs ?? DEFAULT_ISSUE_DEBOUNCE_MS;
+    this.metricsHistory =
+      opts.metricsHistory ??
+      new MachineMetricsHistory({ v: 1, machines: {} }, undefined, {
+        now: this.now,
+      });
     if (opts.savedIssues) {
       if (opts.savedIssues.ackedAt > 0) {
         opts.logs.ack(opts.savedIssues.ackedAt);
@@ -913,6 +935,7 @@ export class StatusService {
     if (this.stopped) return;
     this.stopped = true;
     this.stopPolling();
+    this.metricsHistory.flush();
     if (this.issueTimer !== null) {
       clearTimeout(this.issueTimer);
       this.issueTimer = null;
@@ -996,12 +1019,141 @@ export class StatusService {
       subsystems,
       runners,
       totalClosedRunners: allClosed.length,
+      traffic: trafficCounts(),
     };
   }
 
   // -------------------------------------------------------------------------
   // HTTP / SSE Routes
   // -------------------------------------------------------------------------
+
+  /** Records a system metrics sample for `machineId` (from feed or probe fallback). */
+  recordMetric(
+    machineId: string,
+    raw: MachineMetricSample,
+    source: "feed" | "probe" = "feed",
+  ): void {
+    if (this.stopped) return;
+    const now = this.now();
+    if (source === "feed") {
+      this.lastFeedMetricAt.set(machineId, now);
+    } else {
+      const lastFeed = this.lastFeedMetricAt.get(machineId) ?? 0;
+      if (now - lastFeed < 30_000) return;
+    }
+    const counts = this.machineAgentCounts(machineId);
+    // Stamp with the server's clock so all machines share one aligned time axis.
+    const sample: MachineMetricSample = {
+      ...raw,
+      at: now,
+      openAgents: counts.openAgents,
+      workingAgents: counts.workingAgents,
+    };
+    this.metricsHistory.add(machineId, sample);
+    if (this.statusSubs.size > 0) {
+      const target = this.opts.targets.find((t) => t.id === machineId);
+      const stateTarget = this.opts.store
+        .state()
+        .targets.find((t) => t.id === machineId);
+      const probe = this.probes.get(machineId)?.probe ?? null;
+      const payload: StatusMetricEvent = {
+        machine: machineId,
+        label: target?.label ?? machineId,
+        online: stateTarget?.status === "online",
+        platform:
+          probe?.platform ?? (target?.ssh === null ? process.platform : null),
+        openAgents: counts.openAgents,
+        workingAgents: counts.workingAgents,
+        sample,
+      };
+      const frame = `event: metric\ndata: ${JSON.stringify(payload)}\n\n`;
+      for (const sub of [...this.statusSubs]) sub.write(frame);
+    }
+  }
+
+  private machineAgentCounts(machineId: string): {
+    openAgents: number;
+    workingAgents: number;
+  } {
+    const open = this.opts.store.openRecords(machineId);
+    let workingAgents = 0;
+    for (const rec of open) {
+      if (rec.status === "working") workingAgents++;
+    }
+    return { openAgents: open.length, workingAgents };
+  }
+
+  /** Builds a downsampled `StatusMetricsSnapshot` for `GET /api/status/metrics`. */
+  metricsSnapshot(
+    range: MetricsRange = "1h",
+    machineParam = "all",
+  ): StatusMetricsSnapshot {
+    const now = this.now();
+    const spec = RANGE_SPECS[range];
+    const from = now - spec.spanMs;
+    const stateById = new Map(
+      this.opts.store.state().targets.map((t) => [t.id, t]),
+    );
+    const wanted =
+      machineParam && machineParam !== "all"
+        ? findMachine(this.opts.targets, machineParam)
+        : null;
+    const filteredTargets =
+      machineParam && machineParam !== "all"
+        ? this.opts.targets.filter((t) =>
+            wanted
+              ? t.id === wanted.id
+              : t.id === machineParam || t.label === machineParam,
+          )
+        : this.opts.targets;
+
+    const machines: MachineMetricsSeries[] = filteredTargets.map((target) => {
+      const local = target.ssh === null;
+      const info = stateById.get(target.id);
+      const online = info?.status === "online";
+      const probe = this.probes.get(target.id)?.probe ?? null;
+      const counts = this.machineAgentCounts(target.id);
+      const latest =
+        this.metricsHistory.latest(target.id) ?? probe?.system ?? null;
+      const q = this.metricsHistory.points(target.id, range, now);
+      return {
+        id: target.id,
+        label: target.label,
+        local,
+        online,
+        platform: probe?.platform ?? (local ? process.platform : null),
+        cpus: latest?.cpus ?? null,
+        openAgents: counts.openAgents,
+        workingAgents: counts.workingAgents,
+        latest,
+        points: q.points,
+      };
+    });
+
+    return {
+      generatedAt: now,
+      range,
+      from,
+      to: now,
+      stepMs: spec.stepMs,
+      machines,
+    };
+  }
+
+  /** `GET /api/status/metrics?range=15m|1h|6h|24h|7d[&machine=...]` */
+  metricsRoute(req: Request): Response {
+    if (req.method !== "GET") return errorResponse(405, "use GET");
+    const params = new URL(req.url).searchParams;
+    const rawRange = params.get("range")?.trim() || "1h";
+    if (!isMetricsRange(rawRange)) {
+      return errorResponse(
+        400,
+        `range must be one of ${METRICS_RANGES.join(", ")}`,
+      );
+    }
+    const machineParam = params.get("machine")?.trim() || "all";
+    return Response.json(this.metricsSnapshot(rawRange, machineParam));
+  }
 
   /** `GET /api/status[?probe=1]` */
   async statusRoute(req: Request): Promise<Response> {
@@ -2665,6 +2817,7 @@ export class StatusService {
         backoffUntil: 0,
         unitErrorsAt,
       });
+      this.recordProbeMetrics(target.id, probe);
     } catch {
       // Keep any previous probe on transient failure.
     }
@@ -2740,6 +2893,7 @@ export class StatusService {
         backoffUntil: 0,
         unitErrorsAt: now,
       });
+      this.recordProbeMetrics(target.id, parsed);
     } catch (err) {
       if (!stillCurrent()) return;
       const now = this.now();
@@ -2761,6 +2915,26 @@ export class StatusService {
         });
       }
     }
+  }
+
+  private recordProbeMetrics(machineId: string, probe: MachineProbe): void {
+    const sample: MachineMetricSample = probe.system ?? {
+      at: this.now(),
+      cpuPct: null,
+      cpus: null,
+      load1: probe.load?.[0] ?? null,
+      memUsedBytes: null,
+      memTotalBytes: null,
+      swapUsedBytes: null,
+      swapTotalBytes: null,
+      netRxBytesPerSec: null,
+      netTxBytesPerSec: null,
+      diskReadBytesPerSec: null,
+      diskWriteBytesPerSec: null,
+      diskFreeBytes: probe.diskFreeBytes,
+      diskTotalBytes: probe.diskTotalBytes,
+    };
+    this.recordMetric(machineId, sample, "probe");
   }
 
   // -------------------------------------------------------------------------
@@ -2809,6 +2983,13 @@ export class StatusService {
         this.liveSyncErrorSince.delete(target.id);
       }
 
+      const latest =
+        this.metricsHistory.latest(target.id) ?? probe?.system ?? null;
+      const diskFreeBytes =
+        probe?.diskFreeBytes ?? latest?.diskFreeBytes ?? null;
+      const diskTotalBytes =
+        probe?.diskTotalBytes ?? latest?.diskTotalBytes ?? null;
+
       return {
         id: target.id,
         label: target.label,
@@ -2820,9 +3001,23 @@ export class StatusService {
         ssh: sshTarget(target),
         session: target.session ?? null,
         platform: probe?.platform ?? (local ? process.platform : null),
-        load: probe?.load ?? null,
-        diskFreeBytes: probe?.diskFreeBytes ?? null,
-        diskTotalBytes: probe?.diskTotalBytes ?? null,
+        cpus: latest?.cpus ?? null,
+        cpuPct: latest?.cpuPct ?? null,
+        load:
+          probe?.load ??
+          (latest?.load1 !== null && latest?.load1 !== undefined
+            ? [latest.load1, latest.load1, latest.load1]
+            : null),
+        memUsedBytes: latest?.memUsedBytes ?? null,
+        memTotalBytes: latest?.memTotalBytes ?? null,
+        swapUsedBytes: latest?.swapUsedBytes ?? null,
+        swapTotalBytes: latest?.swapTotalBytes ?? null,
+        netRxBytesPerSec: latest?.netRxBytesPerSec ?? null,
+        netTxBytesPerSec: latest?.netTxBytesPerSec ?? null,
+        diskReadBytesPerSec: latest?.diskReadBytesPerSec ?? null,
+        diskWriteBytesPerSec: latest?.diskWriteBytesPerSec ?? null,
+        diskFreeBytes,
+        diskTotalBytes,
         liveEnabled: local ? true : Boolean(target.live),
         liveCurrent: probe?.liveCurrent ?? (local ? localLiveCurrent : null),
         liveLastGood: probe?.liveLastGood ?? (local ? localLiveLastGood : null),
@@ -4222,6 +4417,11 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
             }
           : undefined;
 
+    const system =
+      parsed.system !== undefined && parsed.system !== null
+        ? parseMetricSample(parsed.system)
+        : undefined;
+
     return {
       platform: parsed.platform,
       load,
@@ -4235,6 +4435,7 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
       ...(runnerUnitErrorAt ? { runnerUnitErrorAt } : {}),
       ...(serviceErrors !== undefined ? { serviceErrors } : {}),
       ...(routines !== undefined ? { routines } : {}),
+      ...(system ? { system } : {}),
     };
   } catch {
     return null;

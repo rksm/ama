@@ -1,16 +1,26 @@
-// GET /api/agents/<machine>/<pane>/words: the newest prompts and replies of
-// the other conversations, whose words the prompt box's completion offers
-// besides those of the agent's own conversation (BRIEF.org, "Agent actions").
-// The other conversations are those of the open agents and of the agents
-// that closed in the last days, on every machine that is online.
+// GET /api/agents/<machine>/<pane>/words: the distinct words and inline-code
+// symbols of the other conversations' newest prompts and replies, which the
+// prompt box's completion offers besides those of the agent's own conversation
+// (BRIEF.org, "Agent actions"). The other conversations are those of the open
+// agents and of the agents that closed in the last days, on every machine that
+// is online.
 //
-// A read of a transcript takes a while, over SSH more, so the server keeps
-// each conversation's messages, and reads them again only after the agent
-// did something. A closed agent's conversation is read once.
+// Each remote machine's uncached conversations are read in one batched
+// `ama agent query words` process (one conversation at a time on the machine),
+// falling back to reading newest pages over SSH on an older machine. The
+// server keeps each conversation's words, and reads them again only after the
+// agent did something. A closed agent's conversation is read once.
 
 import type { Server } from "bun";
 import { newestStint } from "../conversation/chain.ts";
-import { recentMessages } from "../page/completion.ts";
+import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
+import {
+  distinctWords,
+  NO_WORDS,
+  recentMessages,
+  type WordSet,
+} from "../conversation/words.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
@@ -19,18 +29,14 @@ import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import type { Store } from "./state.ts";
 
-/** The answer of GET words. */
-export interface OtherMessages {
-  /**
-   * The texts of the other conversations' newest prompts and replies, the
-   * least fitting first, as the completion takes its own messages oldest
-   * first: the conversations in other working directories before those in
-   * the agent's own, and each group by its last activity, oldest first.
-   */
-  texts: string[];
-}
+/**
+ * The answer of GET words: the other conversations' distinct words and
+ * inline-code symbols, most fitting first (conversations in the agent's own
+ * working directory before others, each group newest first).
+ */
+export type OtherWords = WordSet;
 
-/** How many transcripts the server reads at once. */
+/** How many transcripts the local/fallback reader reads at once. */
 const READS = 8;
 const DAY_MS = 86_400_000;
 
@@ -49,7 +55,7 @@ export type WordsReader = Pick<
   "newestPage" | "readsTranscript"
 >;
 
-/** Returns the handler of GET words, which keeps the messages it read. */
+/** Returns the handler of GET words, which keeps the words it read. */
 export function otherWords(
   store: Store,
   targets: Target[],
@@ -57,28 +63,79 @@ export function otherWords(
   reader: WordsReader,
   now: () => number = Date.now,
 ) {
-  /** By conversation key: the messages, and what they were read for. */
-  const kept = new Map<string, { stamp: string; texts: Promise<string[]> }>();
+  /** By conversation key: the words, and what they were read for. */
+  const kept = new Map<string, { stamp: string; words: Promise<WordSet> }>();
   let reading = 0;
   const waiting: (() => void)[] = [];
 
-  /** The conversation's newest messages, read when one of READS slots is free. Empty when the read fails. */
-  async function read(c: Conversation, count: number): Promise<string[]> {
+  /** Fallback/local read of one conversation, when one of READS slots is free. Null when the read fails. */
+  async function readOne(
+    c: Conversation,
+    count: number,
+  ): Promise<WordSet | null> {
     if (reading >= READS) await new Promise<void>((go) => waiting.push(go));
     else reading++;
     try {
       // The newest stint only, as before a harness switch.
       const page = await reader.newestPage(newestStint(c.record), c.target.ssh);
-      return recentMessages(page?.entries ?? [], count);
+      return distinctWords(recentMessages(page?.entries ?? [], count));
     } catch {
-      // The next request reads again.
-      kept.delete(c.key);
-      return [];
+      return null;
     } finally {
       // A waiting read takes the slot over.
       const next = waiting.shift();
       if (next) next();
       else reading--;
+    }
+  }
+
+  /**
+   * Starts one batched `words` query per machine for `misses` (or the local
+   * fallback for this machine / an older ama) and records each conversation's
+   * promise in `kept`.
+   */
+  function startBatches(misses: Conversation[], count: number): void {
+    const byTarget = new Map<
+      string,
+      { target: Target; list: Conversation[] }
+    >();
+    for (const c of misses) {
+      let group = byTarget.get(c.target.id);
+      if (!group) {
+        group = { target: c.target, list: [] };
+        byTarget.set(c.target.id, group);
+      }
+      group.list.push(c);
+    }
+    for (const { target, list } of byTarget.values()) {
+      const batch = onMachine<(WordSet | null)[]>(
+        target.ssh,
+        "words",
+        {
+          conversations: list.map(
+            (c) => newestStint(c.record).conversation ?? null,
+          ),
+          messages: count,
+        },
+        () => Promise.all(list.map((c) => readOne(c, count))),
+        undefined,
+        READ_TIMEOUT_MS * list.length,
+      ).catch(() => list.map(() => null));
+      list.forEach((c, i) => {
+        const entry = {
+          stamp: `${c.at} ${count}`,
+          words: batch.then((results) => {
+            const got = results[i] ?? null;
+            if (got === null) {
+              // The next request reads again.
+              if (kept.get(c.key) === entry) kept.delete(c.key);
+              return NO_WORDS;
+            }
+            return got;
+          }),
+        };
+        kept.set(c.key, entry);
+      });
     }
   }
 
@@ -121,16 +178,16 @@ export function otherWords(
     if (!own) return errorResponse(404, "no such agent");
     const { otherConversations, closedDays, messages } =
       store.getConfig().completion;
-    const answer = (texts: string[]) =>
+    const answer = (body: OtherWords) =>
       // Transcripts hold secrets, so the browser keeps no copy on disk.
-      new Response(Bun.gzipSync(JSON.stringify({ texts })), {
+      new Response(Bun.gzipSync(JSON.stringify(body)), {
         headers: {
           "Content-Type": "application/json",
           "Content-Encoding": "gzip",
           "Cache-Control": "no-store",
         },
       });
-    if (!otherConversations) return answer([]);
+    if (!otherConversations || messages <= 0) return answer(NO_WORDS);
     // The first answer reads every transcript, which can take longer than
     // Bun's 10 s without traffic.
     server.timeout(req, 0);
@@ -143,18 +200,20 @@ export function otherWords(
       cwd !== undefined && c.record.cwd === cwd ? 1 : 0;
     const others = all
       .filter((c) => c.key !== `${own.target.id} ${ownSession}`)
-      .sort((a, b) => near(a) - near(b) || a.at - b.at);
-    const texts = await Promise.all(
-      others.map((c) => {
-        const stamp = `${c.at} ${messages}`;
-        let entry = kept.get(c.key);
-        if (entry?.stamp !== stamp) {
-          entry = { stamp, texts: read(c, messages) };
-          kept.set(c.key, entry);
-        }
-        return entry.texts;
-      }),
+      .sort((a, b) => near(b) - near(a) || b.at - a.at);
+    const misses = others.filter(
+      (c) => kept.get(c.key)?.stamp !== `${c.at} ${messages}`,
     );
-    return answer(texts.flat());
+    if (misses.length) startBatches(misses, messages);
+    const sets = await Promise.all(
+      others.map((c) => kept.get(c.key)?.words ?? Promise.resolve(NO_WORDS)),
+    );
+    const words = new Set<string>();
+    const symbols = new Set<string>();
+    for (const set of sets) {
+      for (const w of set.words) words.add(w);
+      for (const s of set.symbols) symbols.add(s);
+    }
+    return answer({ words: [...words], symbols: [...symbols] });
   };
 }

@@ -13,11 +13,12 @@
 import { basename, dirname, join } from "node:path";
 import type { Server } from "bun";
 import type { ModelSetting } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
+  missingTranscripts,
   readsTranscript,
-  runScript,
   shellQuote,
 } from "../conversation/read.ts";
 import { AGENT_FOLDERS } from "../runner/antigravity.ts";
@@ -77,6 +78,12 @@ export interface ClosedEntry {
    * from before 2026-11-29 lacks it, and shows its record's.
    */
   model?: ModelSetting | null;
+  /**
+   * The row tag (rowTag in src/view/table.ts) of the machine's closed record
+   * that this entry came from. Absent in entries from before 2026-12-16,
+   * which makes their group differ once on connect.
+   */
+  tag?: string;
 }
 
 /** The stable key of a closed entry within ClosedList and cursors. */
@@ -127,8 +134,8 @@ export class ClosedList {
 
   /**
    * Adds the entry. An agent has one entry: a later close of it replaces the
-   * entry, and the same close again changes nothing but the agent's waits,
-   * which change while it is closed.
+   * entry, and the same close again changes nothing but the agent's waits
+   * (which change while it is closed) and row tag.
    */
   add(entry: ClosedEntry): void {
     const same = (e: ClosedEntry) =>
@@ -137,12 +144,18 @@ export class ClosedList {
       (e) => same(e) && e.closedAt === entry.closedAt,
     );
     if (existing) {
+      let saved = false;
+      let notified = false;
       if (
         existing.record.createdAt === undefined &&
         entry.record.createdAt !== undefined
       ) {
         existing.record.createdAt = entry.record.createdAt;
-        this.save();
+        saved = true;
+      }
+      if (entry.tag !== undefined && existing.tag !== entry.tag) {
+        existing.tag = entry.tag;
+        saved = true;
       }
       const { waits } = entry.record.runner;
       if (
@@ -150,9 +163,11 @@ export class ClosedList {
       ) {
         existing.record.runner = { ...existing.record.runner, waits };
         if (!waits) delete existing.record.runner.waits;
-        this.save();
-        this.notify();
+        saved = true;
+        notified = true;
       }
+      if (saved) this.save();
+      if (notified) this.notify();
       return;
     }
     this.entries = this.entries.filter((e) => !same(e));
@@ -319,9 +334,10 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
     // As in summaries.json, a status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => {
-      const { id: _legacy, ...rest } = e as ClosedEntry & { id?: unknown };
+      const { id: _legacy, tag, ...rest } = e as ClosedEntry & { id?: unknown };
       return {
         ...rest,
+        ...(typeof tag === "string" && { tag }),
         manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
         labels: Array.isArray(e.labels)
           ? e.labels.filter((l) => labelError(l) === null)
@@ -556,22 +572,25 @@ export async function deletedTranscripts(
     targets.map(async (target) => {
       const checks = entries.flatMap((e) => {
         const session = e.record.conversation;
-        const find =
-          e.target === target.id && session && findTranscript(session);
-        return find
-          ? [{ key: closedEntryKey(e.target, e.record.id), find }]
+        return e.target === target.id && session && findTranscript(session)
+          ? [
+              {
+                key: closedEntryKey(e.target, e.record.id),
+                conversation: session,
+              },
+            ]
           : [];
       });
       if (!checks.length) return;
-      // Each lookup runs in a subshell, which exits with 1 when it finds no
-      // file, and the script prints that exit code.
-      const script = checks.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
       try {
-        const output = await runScript(script, target.ssh, signal);
-        const codes = output?.split("\n") ?? [];
-        checks.forEach((c, i) => {
-          if (codes[i] === "1") deleted.add(c.key);
-        });
+        const missing = await onMachine(
+          target.ssh,
+          "closed-transcripts",
+          { checks },
+          () => missingTranscripts(checks, target.ssh, signal),
+          signal,
+        );
+        for (const key of missing) deleted.add(key);
       } catch {
         // The machine did not answer.
       }

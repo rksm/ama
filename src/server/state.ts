@@ -982,6 +982,7 @@ export class Store {
     targetId: string,
     record: RecordView,
     workspaceLabel: string,
+    tag?: string,
   ): void {
     this.learnWindow(record, true);
     const runner = record.runner;
@@ -1001,6 +1002,7 @@ export class Store {
       lastActivity: view.lastActivity,
       outdated: view.outdated,
       model: view.model,
+      ...(tag !== undefined && { tag }),
     });
   }
 

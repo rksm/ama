@@ -28,11 +28,18 @@ import {
   removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
-import { chainPage } from "../conversation/chain.ts";
+import {
+  chainFollow,
+  chainPage,
+  FOLLOW_SILENCE_MS,
+  type FollowMessage,
+  parseFollowRequest,
+} from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
 import type { Answer } from "../conversation/question.ts";
+import type { Follower } from "../conversation/read.ts";
 import {
   SearchQueryError,
   type SearchRecord,
@@ -54,10 +61,18 @@ import {
 } from "../view/compact-window.ts";
 import { parseKeepWarmUntil } from "../view/keep-warm.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
+import {
+  differingGroups,
+  groupDigests,
+  groupOf,
+  isDigests,
+  rowTag,
+} from "../view/table.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { allowWorktreeEnvrc } from "./environment.ts";
+import { FEED, feed, parseHave } from "./feed.ts";
 import {
   formatInterruptedMarkdown,
   inspectInterrupted,
@@ -95,6 +110,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { withRoutineProfile } from "./profiles.ts";
+import { QUERIES } from "./queries.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -296,9 +312,36 @@ export const USAGE = `Usage:
       --once it prints the snapshot only.
   ama agent list
       The same as ama agent watch --once.
-  ama agent closed [--since TIME]
+  ama agent feed
+      Reads a dashboard's digests of its copy of this session's tables from
+      the first line of stdin, prints the groups of rows that differ, and
+      then a line for each change, until stdin closes: the open agents, the
+      workspaces, the unreadable records, and each open agent's last
+      activity, model, and tasks from its transcript. src/runner/feed.ts
+      has the lines.
+  ama agent query KIND
+      Reads a dashboard's JSON input from stdin, runs the reader KIND on
+      this machine's files, and prints {"answer": …} as one line: turns and
+      turns-since (family), page and line (conversation page), excerpt, words
+      (batched per machine), prompt-history, quota-seed, subagents, model,
+      task-output, edit-copy, and closed-transcripts (batched per machine).
+      src/runner/queries.ts has the queries.
+  ama agent follow
+      Reads one JSON line from stdin with agent, from (page byte offset),
+      and optional check and Codex chain, keeps stdin open until it closes,
+      follows the transcript locally with chainFollow, and prints JSON lines:
+      first {"type":"hello"}, then {"type":"entries","entries":…,"end":…,
+      "check":…} per batch, and finally {"type":"end","reason":…,"fresh":…,
+      "restart":…,"chain":…}. Ends and stops its follower when stdin closes,
+      or when no line came for 2 minutes: the dashboard writes an empty line
+      every 30 s.
+  ama agent closed [--since TIME | --groups]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
+      With --groups, reads {"groups": {"3f": "<digest>", ...}} from stdin,
+      prints one line {"group": "3f", "rows": [...]} for each group whose
+      digest differs (with empty rows for a group that this machine no longer
+      has), and ends with {"end": true}.
   ama agent interrupted [--since TIME] [--format md|json]
       Read-only post-reboot audit of this machine's session (including
       subagents): boot health, /tmp persistence, failed user units, unreadable
@@ -1047,10 +1090,149 @@ const AGENT_COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async closed(args, env) {
-    const { values, positionals } = parse(args, { since: { type: "string" } });
+  async feed(args, env) {
+    const { values, positionals } = parse(args, {});
     noPositionals(positionals);
     const { session } = sessionOf(values, env);
+    const input = lines(Bun.stdin.stream());
+    const first = await input.next();
+    const have = first.done ? null : parseHave(first.value);
+    if (!have) {
+      throw new UsageError(
+        `ama agent feed reads {"feed":${FEED},"groups":{…}} from its first line of stdin`,
+      );
+    }
+    await feed(session, env, have, input);
+    return 0;
+  },
+
+  async query(args) {
+    const { positionals } = parse(args, {});
+    const [kind, ...more] = positionals;
+    const query =
+      kind !== undefined && Object.hasOwn(QUERIES, kind)
+        ? QUERIES[kind]
+        : undefined;
+    if (!query || more.length > 0)
+      throw new UsageError(`no query ${kind ?? ""}`);
+    let input: unknown;
+    try {
+      input = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError(
+        "ama agent query reads its input as JSON from stdin",
+      );
+    }
+    console.log(JSON.stringify({ answer: await query(input) }));
+    return 0;
+  },
+
+  async follow(args, env) {
+    const { positionals } = parse(args, {});
+    noPositionals(positionals);
+    const input = lines(Bun.stdin.stream());
+    const first = await input.next();
+    const request = first.done ? null : parseFollowRequest(first.value);
+    if (!request) {
+      throw new UsageError(
+        'ama agent follow reads {"agent":{…},"from":N,"check":…,"chain":…} from its first line of stdin',
+      );
+    }
+    let done = false;
+    let silent = false;
+    let follower: Follower | undefined;
+    const write = (line: FollowMessage) => {
+      if (done || process.stdout.writableEnded) return;
+      try {
+        process.stdout.write(`${JSON.stringify(line)}\n`);
+      } catch {
+        follower?.stop();
+      }
+    };
+    const stop = () => follower?.stop();
+    process.stdout.on("error", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      write({ type: "hello" });
+      follower = chainFollow(
+        request.agent,
+        null,
+        request.from,
+        (entries, end, check) => {
+          write({
+            type: "entries",
+            entries,
+            end,
+            ...(check !== undefined && { check }),
+          });
+        },
+        request.chain,
+        request.lookEvery,
+        request.check,
+      );
+      void (async () => {
+        // The dashboard writes a line every FOLLOW_HEARTBEAT_MS; silence ends
+        // the follow, as EOF does. AMA_FOLLOW_SILENCE_MS shortens it for a test.
+        const silence = Number(env.AMA_FOLLOW_SILENCE_MS) || FOLLOW_SILENCE_MS;
+        const fallSilent = () => {
+          silent = true;
+          stop();
+        };
+        let quiet = setTimeout(fallSilent, silence);
+        try {
+          for await (const _ of input) {
+            clearTimeout(quiet);
+            quiet = setTimeout(fallSilent, silence);
+          }
+        } catch {
+          // A broken stdin ends the follow as EOF does.
+        }
+        clearTimeout(quiet);
+        follower?.stop();
+      })();
+      const result = await follower.ended;
+      const reason = silent ? "the dashboard's heartbeat stopped" : undefined;
+      write({ type: "end", ...result, ...(reason && { reason }) });
+      done = true;
+      return 0;
+    } finally {
+      done = true;
+      follower?.stop();
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      process.stdout.off("error", stop);
+    }
+  },
+
+  async closed(args, env) {
+    const { values, positionals } = parse(args, {
+      since: { type: "string" },
+      groups: { type: "boolean" },
+    });
+    noPositionals(positionals);
+    const { session } = sessionOf(values, env);
+    if (values.groups) {
+      if (values.since !== undefined) {
+        throw new UsageError("--groups and --since do not go together");
+      }
+      const given = await readClosedGroups();
+      const byGroup = new Map<string, AgentRecord[]>();
+      const rows: [string, string][] = [];
+      for (const record of await closedAgents(session, 0, env)) {
+        const group = groupOf(record.id);
+        const list = byGroup.get(group);
+        if (list) list.push(record);
+        else byGroup.set(group, [record]);
+        rows.push([record.id, rowTag(record)]);
+      }
+      const mine = groupDigests(rows);
+      for (const group of differingGroups(given, mine)) {
+        console.log(JSON.stringify({ group, rows: byGroup.get(group) ?? [] }));
+      }
+      console.log(JSON.stringify({ end: true }));
+      return 0;
+    }
     const since = values.since === undefined ? 0 : timeOf(values.since);
     for (const record of await closedAgents(session, since, env)) {
       console.log(JSON.stringify(record));
@@ -1478,6 +1660,26 @@ async function searchFromStdin(
 
 function isTimeout(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+/** Reads the dashboard's closed-agent group digests from stdin for `ama agent closed --groups`. */
+async function readClosedGroups(): Promise<Record<string, string>> {
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("closed --groups needs a JSON object on stdin");
+  }
+  if (
+    !isObject(data) ||
+    !isDigests(data.groups) ||
+    Object.keys(data).some((key) => key !== "groups")
+  ) {
+    throw new UsageError(
+      'closed --groups needs {"groups": {...}} on stdin, which maps two-digit hex groups to digests',
+    );
+  }
+  return data.groups;
 }
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
