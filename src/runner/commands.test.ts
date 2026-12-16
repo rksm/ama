@@ -2048,7 +2048,10 @@ test("ama agent query answers what the family and the conversation page read her
   // The reader runs its script in sh.
   const res = await ama(
     ["agent", "query", "turns"],
-    JSON.stringify({ agent, rewind: null }),
+    JSON.stringify([
+      { agent, rewind: null },
+      { agent: { conversation: null }, rewind: null },
+    ]),
     { PATH: process.env.PATH },
   );
   expect(res.stderr).toBe("");
@@ -2057,7 +2060,9 @@ test("ama agent query answers what the family and the conversation page read her
     null,
   );
   expect(here?.turns.length).toBeGreaterThan(0);
-  expect(res.json()).toEqual({ answer: JSON.parse(JSON.stringify(here)) });
+  expect(res.json()).toEqual({
+    answer: [JSON.parse(JSON.stringify(here)), null],
+  });
   // The conversation page's newest page and a line, as the machine sends them.
   for (const [kind, input, read] of [
     ["page", { agent, before: null }, chainPage(agent, null, null)],
