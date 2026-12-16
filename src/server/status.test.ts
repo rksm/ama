@@ -22,6 +22,7 @@ import type {
   StatusRunnersPage,
   StatusSnapshot,
 } from "../shared/status.ts";
+import { countTraffic, resetTraffic } from "../shared/traffic.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
@@ -483,6 +484,7 @@ test("GET /api/status returns full runtime snapshot and runs ZERO polling withou
   const res = await ctx.get("/api/status");
   expect(res.status).toBe(200);
   const snap = (await res.json()) as StatusSnapshot;
+  expect(Array.isArray(snap.traffic)).toBe(true);
   expect(snap.servers).toHaveLength(1);
   expect(snap.servers[0]).toMatchObject({
     id: "local",
@@ -506,6 +508,32 @@ test("GET /api/status returns full runtime snapshot and runs ZERO polling withou
   // Includes both normal open runner and hidden sub-agent runner.
   expect(snap.runners.map((r) => r.id).sort()).toEqual(["alpha-1", "worker-1"]);
   expect(ctx.probeCount).toBe(0);
+
+  // Traffic counts appear in GET /api/status sorted largest received bytes first.
+  resetTraffic();
+  countTraffic("agent-1", "reading the tasks", 100, 9_000, 12);
+  countTraffic("local", "ama agent call", 50, 200, 3);
+  const withTraffic = (await (
+    await ctx.get("/api/status")
+  ).json()) as StatusSnapshot;
+  expect(withTraffic.traffic).toEqual([
+    {
+      machine: "agent-1",
+      operation: "reading the tasks",
+      calls: 1,
+      sent: 100,
+      received: 9_000,
+      ms: 12,
+    },
+    {
+      machine: "local",
+      operation: "ama agent call",
+      calls: 1,
+      sent: 50,
+      received: 200,
+      ms: 3,
+    },
+  ]);
 
   // Explicit ?probe=1 runs probe once and caches within 3s.
   const probed = (await (

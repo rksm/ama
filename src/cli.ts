@@ -37,6 +37,7 @@ import {
   type StatusSubsystemName,
   SUBSYSTEM_NAMES,
 } from "./shared/status.ts";
+import type { TrafficCount } from "./shared/traffic.ts";
 import {
   agentName,
   agentParts,
@@ -1630,6 +1631,8 @@ export function codeSpan(text: string): string {
 /** Safety limit on paginated `/api/status/runners` requests for `--all-closed`. */
 const MAX_RUNNER_PAGES = 200;
 const RUNNERS_PAGE_LIMIT = 50;
+/** How many rows `ama status` prints in its Traffic table (largest by received bytes). */
+const TRAFFIC_LIMIT = 15;
 
 /** Runs `ama status` against GET /api/status (and optionally GET /api/status/runners). */
 async function runStatus(command: Command, req: StatusRequest): Promise<void> {
@@ -1742,6 +1745,11 @@ export function filterStatusByMachine(
   const issues = snapshot.issues.filter((i) =>
     i.machine === null ? isLocal : ids.has(i.machine),
   );
+  const trafficMachines = new Set<string>(ids);
+  if (isLocal) trafficMachines.add("local");
+  for (const m of matchedMachines) {
+    if (m.ssh) trafficMachines.add(m.ssh);
+  }
   return {
     ...snapshot,
     issues,
@@ -1752,6 +1760,9 @@ export function filterStatusByMachine(
     clients: isLocal ? snapshot.clients : [],
     subsystems: isLocal ? snapshot.subsystems : [],
     runners,
+    traffic: (snapshot.traffic ?? []).filter((t) =>
+      trafficMachines.has(t.machine),
+    ),
   };
 }
 
@@ -1878,6 +1889,25 @@ export function statusMarkdown(
     );
     for (const r of snapshot.runners) {
       lines.push(formatRunnerRow(r, now));
+    }
+  }
+
+  const traffic = snapshot.traffic ?? [];
+  if (traffic.length > 0) {
+    const shown = traffic.slice(0, TRAFFIC_LIMIT);
+    const heading =
+      traffic.length > TRAFFIC_LIMIT
+        ? `## Traffic (top ${TRAFFIC_LIMIT} of ${traffic.length})`
+        : "## Traffic";
+    lines.push(
+      "",
+      heading,
+      "",
+      "| Machine | Operation | Calls | Sent | Received | Time |",
+      "|---|---|---|---|---|---|",
+    );
+    for (const t of shown) {
+      lines.push(formatTrafficRow(t));
     }
   }
 
@@ -2094,6 +2124,39 @@ function formatMetrics(m: ProcessMetrics | null): string {
     m.rssBytes !== null ? formatBytes(m.rssBytes) : "",
   ].filter(Boolean);
   return parts.join(" · ") || "—";
+}
+
+function formatTrafficRow(t: TrafficCount): string {
+  const row = [
+    t.machine,
+    t.operation,
+    String(t.calls),
+    formatTrafficBytes(t.sent),
+    formatTrafficBytes(t.received),
+    formatTrafficMs(t.ms),
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatTrafficBytes(bytes: number): string {
+  if (bytes < 1_000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${(bytes / 1_000).toFixed(1)} kB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+}
+
+function formatTrafficMs(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`;
+  const totalSec = Math.round(ms / 1_000);
+  if (totalSec < 3_600) {
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return s ? `${m}m ${s}s` : `${m}m`;
+  }
+  const h = Math.floor(totalSec / 3_600);
+  const m = Math.floor((totalSec % 3_600) / 60);
+  return m ? `${h}h ${m}m` : `${h}h`;
 }
 
 function formatBytes(bytes: number): string {
