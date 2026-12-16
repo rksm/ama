@@ -16,6 +16,7 @@ import {
 import type { Workspace } from "../runner/record.ts";
 import { isObject } from "../runner/record.ts";
 import { parseMetricSample } from "../runner/sys-metrics.ts";
+import type { AgentMeta } from "../view/meta.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import type { MachineEvent } from "./machine.ts";
@@ -27,6 +28,7 @@ export function feedCopy() {
     unreadable: new Map(),
     facts: new Map(),
     routines: new Map(),
+    meta: new Map(),
   };
   /** The groups of this connection that wait for their table's ready line. */
   let staged = new Map<Table, Map<string, Record<string, unknown>>>();
@@ -70,6 +72,14 @@ export function feedCopy() {
             type: "routine",
             key,
             row: (value as RoutineFeedRow | undefined) ?? null,
+          },
+        ];
+      case "meta":
+        return [
+          {
+            type: "meta",
+            id: key,
+            meta: (value as AgentMeta | undefined) ?? null,
           },
         ];
     }
@@ -138,6 +148,14 @@ export function feedCopy() {
                 id,
                 reason: (row as { reason: string }).reason,
               })),
+              ...(line.tables.includes("meta")
+                ? {
+                    meta: Object.fromEntries(tables.meta) as Record<
+                      string,
+                      AgentMeta
+                    >,
+                  }
+                : {}),
             });
           }
           if (line.tables.includes("facts")) {
@@ -178,7 +196,14 @@ export function feedCopy() {
           return events(line.table, line.key, undefined);
         case "closed":
           tables.agents.delete(line.record.id);
-          return [{ type: "agent", agent: line.record }];
+          tables.meta.delete(line.record.id);
+          return [
+            {
+              type: "agent",
+              agent: line.record,
+              ...(line.meta !== undefined ? { meta: line.meta } : {}),
+            },
+          ];
         case "gone":
           return [{ type: "agent-gone", id: line.id }];
         case "metrics":

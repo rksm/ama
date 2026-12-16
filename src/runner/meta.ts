@@ -7,7 +7,7 @@
 // live beside it in `meta.json`, written atomically under `meta.lock`, so open
 // and closed agents work identically without touching or restarting runners.
 
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AgentMeta,
@@ -40,7 +40,71 @@ import {
   writeWhole,
   writeWorkspace,
 } from "./record.ts";
-import { withLock } from "./routines/store.ts";
+
+/** Stale lock threshold for crashed processes on another PID space. */
+const LOCK_STALE_MS = 30_000;
+const LOCK_TIMEOUT_MS = 10_000;
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as { code?: string }).code !== "ESRCH";
+  }
+}
+
+/**
+ * Atomic POSIX `O_CREAT | O_EXCL` file lock in `dir` without spawning `flock`.
+ * Fast for bulk operations (rename-label, backfill) and independent of PATH.
+ */
+async function withLock<T>(
+  dir: string,
+  work: () => Promise<T>,
+  lock = "meta.lock",
+): Promise<T> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, lock);
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const handle = await open(file, "wx");
+      try {
+        await handle.writeFile(
+          JSON.stringify({ pid: process.pid, at: Date.now() }),
+        );
+      } finally {
+        await handle.close();
+      }
+      acquired = true;
+    } catch (err) {
+      if ((err as { code?: string }).code !== "EEXIST") throw err;
+      const info = await readFile(file, "utf8")
+        .then((t) => JSON.parse(t) as { pid?: unknown; at?: unknown })
+        .catch(() => null);
+      const st = await stat(file).catch(() => null);
+      const staleByTime = st ? Date.now() - st.mtimeMs > LOCK_STALE_MS : false;
+      const staleByPid =
+        typeof info?.pid === "number" &&
+        Number.isInteger(info.pid) &&
+        !pidAlive(info.pid);
+      if (staleByPid || staleByTime) {
+        await rm(file, { force: true }).catch(() => {});
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out waiting for lock ${file}`);
+      }
+      await Bun.sleep(10 + Math.floor(Math.random() * 15));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(file, { force: true }).catch(() => {});
+  }
+}
 
 export const META = "meta.json";
 export const META_STAMP = "meta.seq";

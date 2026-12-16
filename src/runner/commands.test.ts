@@ -2813,3 +2813,116 @@ test("ama agent follow ends when the dashboard's heartbeat stops, with stdin sti
   });
   child.stdin.end();
 });
+
+test("agent/workspace labels, agent meta RPCs, and closed --groups carry metadata", async () => {
+  const ws = (
+    await ama([
+      "workspace",
+      "create",
+      "--id",
+      "w1",
+      "--name",
+      "Main",
+      "--folder",
+      folder,
+      "--label",
+      "infra",
+    ])
+  ).json();
+  expect(ws.labels).toEqual(["infra"]);
+
+  // Seed an open agent and a closed agent
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const makeRec = (id: string, closed: boolean): AgentRecord => ({
+    proto: PROTO,
+    rev: 0,
+    id,
+    session: env.AMA_SESSION as string,
+    harness: "fake",
+    profile: { name: "fake", command: "fake", args: [], env: {} },
+    cwd: folder,
+    name: id,
+    workspace: { id: "w1", name: "Main", folder },
+    parent: null,
+    createdAt: 1000,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: null,
+    activity: closed ? "closed" : "idle",
+    requests: [],
+    turns: 1,
+    readTurns: 1,
+    seq: 2,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: closed
+      ? { at: 2000, by: "request", reason: "done", turn: false, call: null }
+      : null,
+  });
+  for (const [id, closed] of [
+    ["a1", false],
+    ["a2", true],
+  ] as const) {
+    const dir = agentDir(paths, id);
+    await mkdir(dir, { recursive: true });
+    await writeRecord(dir, makeRec(id, closed));
+  }
+
+  // `ama agent label`
+  const added = (
+    await ama(["agent", "label", "a1", "--add", "Urgent", "--add", "ama"])
+  ).json();
+  expect(added.labels).toEqual(["ama", "urgent"]);
+
+  // `ama workspace label` removes from workspace and open agents
+  const wsRemoved = (
+    await ama(["workspace", "label", "w1", "--remove", "infra"])
+  ).json();
+  expect(wsRemoved.labels).toEqual([]);
+
+  // `ama agent meta set` + `get` on closed agent a2
+  const pinned = (
+    await ama(
+      ["agent", "meta", "set", "a2"],
+      JSON.stringify({
+        action: "pins",
+        change: { action: "pin", block: "10.0.abc1", title: "Note" },
+      }),
+    )
+  ).json();
+  expect(pinned.pins).toEqual([
+    { block: "10.0.abc1", name: null, title: "Note" },
+  ]);
+  expect((await ama(["agent", "meta", "get", "a2"])).json()).toEqual(pinned);
+
+  // `ama agent closed --groups` includes meta on closed agent rows
+  const closedOut = await ama(
+    ["agent", "closed", "--groups"],
+    JSON.stringify({ groups: {} }),
+  );
+  const closedLines = closedOut.stdout
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  const rowA2 = closedLines
+    .flatMap((l) => l.rows ?? [])
+    .find((r: { id: string }) => r.id === "a2");
+  expect(rowA2?.meta).toEqual(pinned);
+
+  // `ama agent meta rename-label` updates open agent
+  const renamed = (
+    await ama(
+      ["agent", "meta", "rename-label"],
+      JSON.stringify({ from: "urgent", to: "p0" }),
+    )
+  ).json();
+  expect(renamed).toEqual({ changed: 1 });
+  expect((await ama(["agent", "label", "a1"])).json().labels).toEqual([
+    "ama",
+    "p0",
+  ]);
+});
