@@ -74,7 +74,7 @@ services.all-my-agents = {
    Remember to update **every** dashboard you use (for example both `~/configs/all-my-agents/config.linux.yaml` and `~/configs/all-my-agents/config.macos.yaml`, if the Mac has SSH access to the host).
 3. **Live sync:** once a host has been deployed with a package that supports `ama live take`, connecting dashboards push the live commit automatically to `~/.local/state/all-my-agents/code/` and reload runners.
    - Changes to `nix/module.nix`, `nix/launcher.sh`, `src/runner/holder.ts`, Bun, or package dependencies are **not** carried by live sync — they require a Nix deploy (`just deploy HOST`, `just agent-fleet-deploy`, or `just switch-remote HOST`).
-   - Note that `~/.local/state/all-my-agents/code/` keeps past live snapshots (~15 MB each) without automatic pruning; keep an eye on disk space on long-lived hosts.
+   - Old live snapshots under `~/.local/state/all-my-agents/code/` (and unreferenced `code/modules/<hash>/` folders) are pruned automatically after `live.snapshot-days` days (default `5`; `0` keeps only active and pointer-referenced snapshots). Pruning runs under `code/lock` after `ama live apply`/`undo`/`take` and periodically via `ama routine tick` (including `--waits-only` hosts); hosts without a `config.yaml` use the 5-day default.
 
 ## Post-deploy verification checklist
 
