@@ -160,6 +160,94 @@ function inFolder(
   );
 }
 
+/** What the `prompt-history` query returns from a machine. */
+export interface PromptHistoryAnswer {
+  /** Prompts from history files and open runners, filtered by folder, newest first, each text once. */
+  prompts: PastPrompt[];
+  /** Prompts per closed runner cacheKey (for misses that named a cacheKey), each text once. */
+  cached: Record<string, PastPrompt[]>;
+}
+
+/** Splits the runners in `folder` into already-cached prompts and runners still to scan. */
+export function splitRunnerCache(
+  runners: RunnerConversation[],
+  folder: string | null,
+  cache?: Map<string, PastPrompt[]>,
+): { cached: PastPrompt[]; misses: RunnerConversation[] } {
+  const wanted = runners.filter((r) => inFolder(r.cwd, folder));
+  const cached: PastPrompt[] = [];
+  const misses: RunnerConversation[] = [];
+  for (const runner of wanted) {
+    const hit = runner.cacheKey ? cache?.get(runner.cacheKey) : undefined;
+    if (hit) cached.push(...hit);
+    else misses.push(runner);
+  }
+  return { cached, misses };
+}
+
+/** Filters prompts to `folder`, orders newest first, and keeps each text once. */
+function dedupPrompts(
+  prompts: PastPrompt[],
+  folder: string | null,
+): PastPrompt[] {
+  const seen = new Set<string>();
+  return prompts
+    .filter((p) => inFolder(p.folder, folder))
+    .sort((a, b) => b.time - a.time)
+    .filter((p) => !seen.has(p.text) && !!seen.add(p.text));
+}
+
+/** Updates `cache` with `answer.cached` and merges all prompts newest first. */
+export function mergePromptHistory(
+  folder: string | null,
+  answer: PromptHistoryAnswer,
+  cached: PastPrompt[],
+  cache?: Map<string, PastPrompt[]>,
+): PastPrompt[] {
+  if (cache) {
+    for (const [key, list] of Object.entries(answer.cached))
+      cache.set(key, list);
+  }
+  return dedupPrompts(
+    [...answer.prompts, ...Object.values(answer.cached).flat(), ...cached],
+    folder,
+  );
+}
+
+/**
+ * Runs the history read on a machine for `folder` and `misses`, returning
+ * deduplicated uncached prompts and per-`cacheKey` lists for closed runners.
+ */
+export async function readPromptHistoryParts(
+  folder: string | null,
+  ssh: Ssh,
+  signal?: AbortSignal,
+  misses: RunnerConversation[] = [],
+  collectCache = true,
+): Promise<PromptHistoryAnswer> {
+  const runnersPart = runnerScript(misses);
+  const output = await runScript(
+    runnersPart ? `${SCRIPT}\n${runnersPart}\ntrue` : `${SCRIPT}\ntrue`,
+    ssh,
+    signal,
+    "reading the prompt history",
+  );
+  if (output === null) return { prompts: [], cached: {} };
+  const collected = collectCache ? new Map<string, PastPrompt[]>() : undefined;
+  if (collected) {
+    for (const runner of misses) {
+      if (runner.cacheKey) collected.set(runner.cacheKey, []);
+    }
+  }
+  const own = parseHistory(output, misses, collected);
+  const cached: Record<string, PastPrompt[]> = {};
+  if (collected) {
+    for (const [key, list] of collected)
+      cached[key] = dedupPrompts(list, folder);
+  }
+  return { prompts: dedupPrompts(own, folder), cached };
+}
+
 /**
  * The prompts sent in `folder` or below it, or with `folder` null in any
  * folder, newest first, also those of the machine's `runners`. A text sent
@@ -173,37 +261,15 @@ export async function readPromptHistory(
   runners: RunnerConversation[] = [],
   cache?: Map<string, PastPrompt[]>,
 ): Promise<PastPrompt[]> {
-  const wanted = runners.filter((r) => inFolder(r.cwd, folder));
-  const cached: PastPrompt[] = [];
-  const misses: RunnerConversation[] = [];
-  for (const runner of wanted) {
-    const hit = runner.cacheKey ? cache?.get(runner.cacheKey) : undefined;
-    if (hit) cached.push(...hit);
-    else misses.push(runner);
-  }
-  const runnersPart = runnerScript(misses);
-  const output = await runScript(
-    runnersPart ? `${SCRIPT}\n${runnersPart}\ntrue` : `${SCRIPT}\ntrue`,
+  const { cached, misses } = splitRunnerCache(runners, folder, cache);
+  const answer = await readPromptHistoryParts(
+    folder,
     ssh,
     signal,
-    "reading the prompt history",
+    misses,
+    Boolean(cache),
   );
-  const collected =
-    output !== null && cache ? new Map<string, PastPrompt[]>() : undefined;
-  if (collected) {
-    for (const runner of misses) {
-      if (runner.cacheKey) collected.set(runner.cacheKey, []);
-    }
-  }
-  const seen = new Set<string>();
-  const prompts = [...parseHistory(output ?? "", misses, collected), ...cached]
-    .filter((p) => inFolder(p.folder, folder))
-    .sort((a, b) => b.time - a.time)
-    .filter((p) => !seen.has(p.text) && !!seen.add(p.text));
-  if (collected && cache) {
-    for (const [key, list] of collected) cache.set(key, list);
-  }
-  return prompts;
+  return mergePromptHistory(folder, answer, cached, cache);
 }
 
 type ClaudeLine = {
@@ -366,8 +432,8 @@ function parseHistory(
       harness,
       folder: folder ?? null,
     };
-    prompts.push(prompt);
-    bucket?.push(prompt);
+    if (bucket) bucket.push(prompt);
+    else prompts.push(prompt);
   };
   // The prompts of a transcript line, as its parser reads it.
   const promptsOf = (

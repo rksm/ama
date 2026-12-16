@@ -18,6 +18,12 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
+import {
+  mergePromptHistory,
+  type PastPrompt,
+  type PromptHistoryAnswer,
+  readPromptHistory,
+} from "../conversation/history.ts";
 import { newestPage } from "../conversation/read.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
@@ -2104,6 +2110,49 @@ test("ama agent query words answers the distinct words and symbols of the newest
   const here = distinctWords(recentMessages(page?.entries ?? [], 20));
   expect(here.words.length).toBeGreaterThan(0);
   expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query prompt-history matches readPromptHistory and returns per-runner cache buckets", async () => {
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(
+    join(root, ".claude/history.jsonl"),
+    `${JSON.stringify({ display: "history prompt", timestamp: 1000, project: "/p/app" })}\n${JSON.stringify({ display: "other folder", timestamp: 2000, project: "/p/other" })}\n`,
+  );
+  const runnerPath = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/edit.jsonl",
+  );
+  const runners = [
+    {
+      conversation: {
+        agent: "claude",
+        kind: "path" as const,
+        value: runnerPath,
+      },
+      cwd: "/p/app",
+      cacheKey: "m1\0closed-1",
+    },
+  ];
+  const res = await ama(
+    ["agent", "query", "prompt-history"],
+    JSON.stringify({ folder: "/p/app", runners }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const answer = res.json().answer as PromptHistoryAnswer;
+  const queryCache = new Map<string, PastPrompt[]>();
+  const merged = mergePromptHistory("/p/app", answer, [], queryCache);
+  const hereCache = new Map<string, PastPrompt[]>();
+  const here = await readPromptHistory(
+    "/p/app",
+    ["env", `HOME=${root}`],
+    undefined,
+    runners,
+    hereCache,
+  );
+  expect(merged).toEqual(here);
+  expect(queryCache.get("m1\0closed-1")).toEqual(hereCache.get("m1\0closed-1"));
+  expect(merged.some((p) => p.text === "history prompt")).toBe(true);
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {

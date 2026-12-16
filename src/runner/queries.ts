@@ -6,6 +6,10 @@
 import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
 import {
+  type RunnerConversation,
+  readPromptHistoryParts,
+} from "../conversation/history.ts";
+import {
   type Agent,
   type ConversationRef,
   newestPage,
@@ -34,5 +38,14 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
     };
     const page = await newestPage({ conversation }, null);
     return distinctWords(recentMessages(page?.entries ?? [], messages));
+  },
+
+  /** Past prompts of a machine's harnesses and uncached runners (src/server/conversation.ts). */
+  "prompt-history"(input) {
+    const { folder, runners } = input as {
+      folder: string | null;
+      runners?: RunnerConversation[];
+    };
+    return readPromptHistoryParts(folder, null, undefined, runners ?? [], true);
   },
 };

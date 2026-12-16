@@ -26,12 +26,16 @@
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
-import type {
-  PastPrompt,
-  RunnerConversation,
-  readPromptHistory,
+import {
+  mergePromptHistory,
+  type PastPrompt,
+  type PromptHistoryAnswer,
+  type RunnerConversation,
+  type readPromptHistory,
+  splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   type Agent,
   type follow,
@@ -285,15 +289,35 @@ export async function handleConversationRequest(
     const runners = store.runnerAgents(target.id);
     const cache = promptCache(store, target.id, runners);
     try {
+      const { cached, misses } = splitRunnerCache(runners, folder, cache);
+      const result =
+        target.ssh === null
+          ? await reader.readPromptHistory(
+              folder,
+              target.ssh,
+              req.signal,
+              runners,
+              cache,
+            )
+          : await onMachine<PromptHistoryAnswer | PastPrompt[]>(
+              target.ssh,
+              "prompt-history",
+              { folder, runners: misses },
+              () =>
+                reader.readPromptHistory(
+                  folder,
+                  target.ssh,
+                  req.signal,
+                  runners,
+                  cache,
+                ),
+              req.signal,
+            );
       const history: PromptHistory = {
         folder,
-        prompts: await reader.readPromptHistory(
-          folder,
-          target.ssh,
-          req.signal,
-          runners,
-          cache,
-        ),
+        prompts: Array.isArray(result)
+          ? result
+          : mergePromptHistory(folder, result, cached, cache),
       };
       return Response.json(history, { headers: NO_STORE });
     } catch (err) {
