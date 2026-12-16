@@ -55,7 +55,8 @@ import {
 } from "./state.ts";
 
 export interface RefreshRequest {
-  scope: "all" | "workspace" | "agent";
+  /** Only a manual single-agent refresh forces a call. Auto uses the machine lease. */
+  scope: "all" | "workspace" | "agent" | "auto";
   machine?: string;
   workspaceId?: string;
   paneId?: string;

@@ -131,6 +131,17 @@ export function isWorking({ record }: AgentView) {
   );
 }
 
+/** Visible continuations, including workers that are hidden on the overview. */
+export function hasOngoingWork(agent: AgentView) {
+  const { runner } = agent.record;
+  return (
+    !!agent.workers ||
+    runner.background.length > 0 ||
+    !!agent.tasks?.background.some((task) => task.status === "running") ||
+    runner.queue.some((prompt) => !prompt.held)
+  );
+}
+
 /** Never label a newer reply or prompt with an older tool action. */
 export function latestAction(agent: AgentView) {
   const action = agent.observed?.actions?.at(-1);

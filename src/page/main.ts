@@ -985,8 +985,13 @@ export function openOverview(
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
       const source = attentionOf(row.agent);
       const forRobert = source !== null;
+      const prompt = row.agent.observed?.lastPrompt;
+      const recheck =
+        source === "inferred" &&
+        prompt?.origin === "user" &&
+        prompt.at > (stored?.lastActivity ?? stored?.ranAt ?? 0);
       const attention = source
-        ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}</strong>`
+        ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}${recheck ? " · awaiting recheck" : ""}</strong>`
         : "";
       const questionBlock =
         source === "inferred" ? summary?.questionBlock : undefined;

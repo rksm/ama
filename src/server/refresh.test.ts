@@ -993,6 +993,13 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   expect(ai.inputs).toHaveLength(0);
   expect(calls.some((c) => c.args.join(" ") === "agent meta claim")).toBe(true);
 
+  await refresher.refresh({
+    scope: "auto",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  }).done;
+  expect(ai.inputs).toHaveLength(0);
   // Manual force refresh bypasses the lease and persists via `agent meta set`
   calls.length = 0;
   const forced = refresher.refresh({
