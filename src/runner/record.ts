@@ -15,6 +15,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { KeepWarm } from "../view/keep-warm.ts";
+import { isLabels, isStoredLine, type StoredLine } from "../view/meta.ts";
 import type { Wait } from "../view/waits.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
@@ -258,6 +259,10 @@ export interface WorkspaceRef {
 export interface Workspace extends WorkspaceRef {
   /** The place in the order. A move picks a number between the neighbors'. */
   order: number;
+  /** Hand-set labels on this workspace, inherited by its agents. */
+  labels?: string[];
+  /** Latest AI summary line for this workspace. */
+  line?: StoredLine;
 }
 
 /** The harness's conversation: the harness's own ID of it, or the path of its file. */
@@ -629,7 +634,11 @@ export const isGuard = hasFields({
 }) as (v: unknown) => v is Guard;
 
 const isWorkspace = (v: unknown): v is Workspace =>
-  isWorkspaceRef(v) && isNumber((v as Workspace).order);
+  isWorkspaceRef(v) &&
+  isNumber((v as Workspace).order) &&
+  ((v as Workspace).labels === undefined ||
+    isLabels((v as Workspace).labels)) &&
+  ((v as Workspace).line === undefined || isStoredLine((v as Workspace).line));
 
 // One check per field, so that a new field cannot go without one.
 const CHECKS: Record<keyof AgentRecord, Check> = {
