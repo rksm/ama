@@ -35,6 +35,7 @@ import {
   STATS_VERSION,
 } from "../conversation/stats.ts";
 import { readTurns } from "../conversation/turns.ts";
+import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
@@ -2230,6 +2231,69 @@ test("ama agent query stats folds fresh, incremental, and version-mismatched sca
   const rescanned = emptyFold();
   applyFoldDelta(rescanned, deltaStale);
   expect(rescanned).toEqual(JSON.parse(JSON.stringify(here)));
+});
+
+test("ama agent query quota-seed sums calls by harness, model, and 5-minute interval", async () => {
+  const claudeDir = join(root, ".claude/projects/-tmp-demo");
+  await mkdir(claudeDir, { recursive: true });
+  const bucket = Math.floor((Date.now() - 10 * 60_000) / 300_000) * 300_000;
+  const t1 = new Date(bucket + 10_000).toISOString();
+  const t2 = new Date(bucket + 40_000).toISOString();
+  const rows = [
+    JSON.stringify({
+      type: "assistant",
+      timestamp: t1,
+      message: {
+        id: "m1",
+        model: "claude-opus-5-5",
+        usage: {
+          input_tokens: 100,
+          cache_read_input_tokens: 500,
+          cache_creation_input_tokens: 50,
+          output_tokens: 20,
+        },
+      },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      timestamp: t2,
+      message: {
+        id: "m2",
+        model: "claude-opus-5-5",
+        usage: {
+          input_tokens: 200,
+          cache_read_input_tokens: 300,
+          cache_creation_input_tokens: 10,
+          output_tokens: 40,
+        },
+      },
+    }),
+  ];
+  await writeFile(join(claudeDir, "s1.jsonl"), `${rows.join("\n")}\n`);
+  const res = await ama(
+    ["agent", "query", "quota-seed"],
+    JSON.stringify({ days: 35 }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = sumCalls(
+    await readCalls(
+      ["env", `HOME=${root}`, `AMA_STATE_DIR=${env.AMA_STATE_DIR}`],
+      35,
+    ),
+  );
+  expect(here).toEqual([
+    {
+      harness: "claude",
+      at: bucket,
+      model: "claude-opus-5-5",
+      input: 300,
+      cacheRead: 800,
+      cacheWrite: 60,
+      output: 60,
+    },
+  ]);
+  expect(res.json()).toEqual({ answer: here });
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {

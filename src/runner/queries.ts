@@ -16,6 +16,7 @@ import {
 } from "../conversation/read.ts";
 import { type FoldSeed, scanTurns } from "../conversation/stats.ts";
 import { readTurns } from "../conversation/turns.ts";
+import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 
 export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
@@ -60,5 +61,11 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       whole?: boolean;
     };
     return scanTurns(agent, from, version, seed, whole ?? false, null);
+  },
+
+  /** Token sums by harness, model, and 5-minute interval for the quota seed (src/server/quota-seed.ts). */
+  async "quota-seed"(input) {
+    const { days } = input as { days: number };
+    return sumCalls(await readCalls(null, days));
   },
 };

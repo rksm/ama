@@ -19,6 +19,7 @@ export async function onMachine<T>(
   input: unknown,
   read: () => Promise<T>,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<T> {
   if (ssh === null) return read();
   // The input is one line of JSON, so it never reads as the heredoc's end.
@@ -29,7 +30,7 @@ ${JSON.stringify(input)}
 AMA_QUERY
 case $? in 0) ;; 2|127) echo ${NO_QUERY} ;; *) exit 3 ;; esac
 `;
-  const out = await runScript(script, ssh, signal, `query ${kind}`);
+  const out = await runScript(script, ssh, signal, `query ${kind}`, timeoutMs);
   if (out === null || out.trim() === NO_QUERY) return read();
   return (JSON.parse(out) as { answer: T }).answer;
 }
