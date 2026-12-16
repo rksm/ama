@@ -3,7 +3,13 @@
 // Pure data shapes, validators, and state transitions — no Bun, Node, or DOM
 // APIs, so the runner, server, feed, and view all share it.
 
-import { changePins, isPins, type Pin, type PinChange } from "./pins.ts";
+import {
+  changePins,
+  isPins,
+  type Pin,
+  type PinChange,
+  pinBlockError,
+} from "./pins.ts";
 import { labelError } from "./view.ts";
 
 export const SUMMARY_STATUSES = ["needs_you", "in_progress", "done"] as const;
@@ -23,9 +29,26 @@ export interface AgentSummary {
   labels?: string[];
 }
 
+export interface Milestone {
+  at: number;
+  text: string;
+  block: string;
+}
+
+export function isMilestone(value: unknown): value is Milestone {
+  return (
+    isRecord(value) &&
+    isTime(value.at) &&
+    typeof value.text === "string" &&
+    value.text.trim().length > 0 &&
+    pinBlockError(value.block) === null
+  );
+}
+
 /** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
 export interface StoredSummary {
   summary: AgentSummary;
+  milestone?: Milestone;
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -126,6 +149,9 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
   if (!isRecord(v) || !isRecord(v.summary)) return false;
   return (
     isTime(v.ranAt) &&
+    (v.conversation == null || typeof v.conversation === "string") &&
+    (v.milestone === undefined ||
+      (!!v.conversation && isMilestone(v.milestone))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     SUMMARY_STATUSES.includes(v.summary.status) &&

@@ -165,6 +165,7 @@ export const CONVERSATION_ACTIONS = new Set([
   "subagents",
   "prompts",
   "background",
+  "progress",
 ]);
 
 // Transcripts hold secrets from tool output, so the browser keeps no copy on disk.
@@ -213,6 +214,25 @@ function promptCache(
   return cache;
 }
 
+/** Open and closed pages read only the conversation named by the agent's record. */
+export async function serveProgress(
+  record: AgentView["record"],
+  machine: MachineClient | undefined,
+): Promise<Response> {
+  if (!machine) return errorResponse(404, "no such machine");
+  const conversation = record.conversation?.value;
+  if (!conversation) return errorResponse(404, "no conversation");
+  try {
+    const history = await machine.run(
+      ["agent", "meta", "progress", record.id],
+      JSON.stringify({ conversation }),
+    );
+    return Response.json(JSON.parse(history), { headers: NO_STORE });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+}
+
 /** Handles one request for an action in CONVERSATION_ACTIONS. The caller has checked its Host header. */
 export async function handleConversationRequest(
   req: Request,
@@ -253,6 +273,8 @@ export async function handleConversationRequest(
   }
   if (!found) return errorResponse(404, "no such agent");
   const { target, agent } = found;
+  if (path.action === "progress")
+    return serveProgress(agent.record, machines?.get(target.id));
   if (path.action === "live") {
     const machine = machines?.get(target.id) ?? null;
     return liveStream(

@@ -42,7 +42,11 @@ import {
 } from "../view/view.ts";
 import { cancelWait, findFolder, isFolder } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
-import { type ConversationReader, serveTranscript } from "./conversation.ts";
+import {
+  type ConversationReader,
+  serveProgress,
+  serveTranscript,
+} from "./conversation.ts";
 import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
@@ -805,7 +809,12 @@ export async function handleClosedRequest(
       await req.json().catch(() => null),
     );
   }
-  if (action !== undefined && action !== "conversation" && action !== "entry")
+  if (
+    action !== undefined &&
+    action !== "progress" &&
+    action !== "conversation" &&
+    action !== "entry"
+  )
     return errorResponse(404, "no such action");
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const entry = closed.findByName(machineName, pane, targets);
@@ -823,6 +832,8 @@ export async function handleClosedRequest(
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
+  if (action === "progress")
+    return serveProgress(entry.record, machines.get(target.id));
   return serveTranscript(req, action, entry.record, target.ssh, reader);
 }
 
@@ -902,6 +913,7 @@ async function entriesJson(
       links: webLinks(summary?.summary.links ?? []),
       files: summary?.summary.files ?? [],
       summarizedAt: iso(summary?.ranAt ?? null),
+      milestone: summary?.milestone,
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),
       model: e.model ?? (model || effort ? { model, effort } : null),

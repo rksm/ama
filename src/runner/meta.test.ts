@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { StoredLine, StoredSummary } from "../view/meta.ts";
+import {
+  isStoredSummary,
+  type StoredLine,
+  type StoredSummary,
+} from "../view/meta.ts";
 import {
   changeAgentLabels,
   changeAgentPins,
@@ -10,6 +14,7 @@ import {
   claimAgentSummary,
   claimWorkspaceLine,
   readAgentMeta,
+  readProgress,
   readWorkspace,
   releaseSummaryLease,
   renameSessionLabel,
@@ -154,6 +159,33 @@ describe("runner/meta", () => {
     const afterSummary = await readAgentMeta(dir);
     expect(afterSummary.manualStatus).toBeUndefined();
     expect(afterSummary.summary?.summary.work).toBe("Build meta");
+  });
+
+  test("progress stays with its conversation and repeated summaries keep its time", async () => {
+    const dir = await seedAgent("a1");
+    const summary = sampleSummary();
+    const first = { at: 1000, text: "Built", block: "12.0.abc" };
+    const next = { at: 2000, text: "Tested", block: "34.1.def" };
+    const save = (value: StoredSummary) => setAgentSummary(paths, "a1", value);
+    expect(isStoredSummary({ ...summary, milestone: first })).toBe(true);
+    for (const bad of [{ at: 1.5 }, { block: "bad" }, { text: " " }])
+      expect(
+        isStoredSummary({ ...summary, milestone: { ...first, ...bad } }),
+      ).toBe(false);
+    await save(summary);
+    expect(await readProgress(dir, "conv-a1")).toEqual([]);
+    await save({ ...summary, milestone: first });
+    await save({ ...summary, milestone: { ...next, text: first.text } });
+    expect((await save(summary)).summary?.milestone).toEqual(first);
+    await save({ ...summary, milestone: next });
+    await save({ ...summary, milestone: first });
+    expect((await readAgentMeta(dir)).summary?.milestone).toEqual(next);
+    const other = { ...summary, conversation: "/other/session" };
+    expect((await save(other)).summary?.milestone).toBeUndefined();
+    await save({ ...other, milestone: first });
+    expect(await readProgress(dir, other.conversation)).toEqual([first]);
+    expect((await save(summary)).summary?.milestone).toEqual(next);
+    expect(await readProgress(dir, "conv-a1")).toEqual([next, first]);
   });
 
   test("workspace label removal also removes from open agents in that workspace", async () => {
