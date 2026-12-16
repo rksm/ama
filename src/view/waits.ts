@@ -191,6 +191,25 @@ export function firedPrompt(wait: Wait, why: string): string {
 
 const FIRED =
   /^Your wait ([a-z0-9]+), which you set at [^\n]+? with ama wait, fired: ([^\n]*)/;
+/** FIRED at the start of a paragraph. */
+const FIRED_PARAGRAPH = new RegExp(`(?:^|\n\n)${FIRED.source.slice(1)}`);
+
+/**
+ * A prompt's text before the prompts of its fired waits, and those prompts,
+ * or "" when it has none. In a batch, the waits' prompts come last
+ * (src/runner/queue.ts's nextBatch). The first fired wait marks the split:
+ * a later one may be a quote in its check's output.
+ * lessismore: an agent's message that quotes a fired wait's first line
+ * splits there. Revisit when agents forward waits' prompts.
+ */
+export function splitFiredPrompts(text: string): {
+  mine: string;
+  fired: string;
+} {
+  const at = text.search(FIRED_PARAGRAPH);
+  if (at === -1) return { mine: text, fired: "" };
+  return { mine: text.slice(0, at).trimEnd(), fired: text.slice(at).trim() };
+}
 
 /**
  * A fired wait's prompt (firedPrompt) as the wait's ID, the first line of
