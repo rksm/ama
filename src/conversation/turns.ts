@@ -186,6 +186,79 @@ export function foldTurns(
   return { turns, merges };
 }
 
+/** The turns and merges of a history, and whether it starts late. */
+export interface HistoryTurns {
+  turns: Turn[];
+  merges: MergeAt[];
+  /** Whether a compaction comes before its first turn, so the conversation starts in the middle of its line. */
+  late: boolean;
+}
+
+/**
+ * A conversation's turns as its family needs them (src/server/branches.ts):
+ * those of its active history, and those of each history that a rewind
+ * left (splitRewinds). The machine that holds the transcript reads them
+ * (`ama agent query turns`), so only these cross the network.
+ */
+export interface LineTurns extends HistoryTurns {
+  dropped: (HistoryTurns & { at: number; after: number })[];
+}
+
+/**
+ * Reads the conversation's turns through `page`, as readWhole does, with
+ * `pending` as splitRewinds takes it. Null without a transcript.
+ */
+export async function readTurns(
+  page: (before: number | null) => Promise<Page | null>,
+  pending: string | null,
+): Promise<LineTurns | null> {
+  const whole = await readWhole(page);
+  if (!whole) return null;
+  const { active, dropped } = splitRewinds(whole, pending);
+  return {
+    ...historyTurns(active),
+    dropped: dropped.map(({ at, after, history }) => ({
+      at,
+      after,
+      ...historyTurns(history),
+    })),
+  };
+}
+
+function historyTurns(history: Whole): HistoryTurns {
+  const { turns, merges } = foldTurns(history.entries, history.usage);
+  const first = turns[0]?.prompt.at ?? Number.POSITIVE_INFINITY;
+  return {
+    turns: turns.map(slim),
+    merges,
+    // Each parser labels a compaction's divider "Compacted".
+    late: history.entries.some(
+      (e) => e.at < first && e.kind === "divider" && e.label === "Compacted",
+    ),
+  };
+}
+
+/**
+ * The turn without what its family never shows: the prompt's images, and
+ * each reply's text after the 200 characters that follow its leading
+ * space, of which the reply's stamp (agent-links.ts) and first line read
+ * no more. The prompt's text stays whole, since sameTurn compares it.
+ */
+function slim(turn: Turn): Turn {
+  const { prompt } = turn;
+  return {
+    ...turn,
+    prompt:
+      prompt.kind === "prompt"
+        ? { ...prompt, images: [], imageLine: undefined }
+        : prompt,
+    replies: turn.replies.map((r) => ({
+      ...r,
+      text: r.text.slice(0, r.text.search(/\S|$/) + 200),
+    })),
+  };
+}
+
 /** The merge that an entry opens, or null (B's opening divider). */
 export function mergeOf(entry: Entry): Merge | null {
   return entry.kind === "divider" ? (entry.merge ?? null) : null;
