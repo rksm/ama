@@ -17,6 +17,7 @@ import type {
   TaskOutput,
 } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
+import { shareFollows } from "./follows.ts";
 import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { PageStreams } from "./page-streams.ts";
@@ -786,6 +787,52 @@ test("the follower stops when the client leaves or the server stops", async () =
   server.stop(true);
   await Bun.sleep(20);
   expect(followers[1]?.stopped).toBe(true);
+});
+
+test("shared followers serve two live streams from one follower and stop on server shutdown", async () => {
+  const { get, followers, reader, server } = setup();
+  reader.follow = shareFollows(reader.follow);
+
+  const leave1 = new AbortController();
+  const next1 = events(
+    await get("storm/w1:p1/live", { signal: leave1.signal }),
+  );
+  await next1(); // agent
+  await next1(); // page (end 100)
+  expect(followers).toHaveLength(1);
+
+  followers[0]?.send([reply(100, "first")], 150);
+  expect(await next1()).toEqual({
+    id: "s1 150",
+    message: { type: "entries", entries: [reply(100, "first")] },
+  });
+
+  // Second stream resumes from 100, shares the follower, and replays 100->150.
+  const next2 = events(
+    await get("storm/w1:p1/live", { headers: { "Last-Event-ID": "s1 100" } }),
+  );
+  await next2(); // agent
+  expect(followers).toHaveLength(1);
+  expect(await next2()).toEqual({
+    id: "s1 150",
+    message: { type: "entries", entries: [reply(100, "first")] },
+  });
+
+  // First client leaves; follower stays open for the second client.
+  leave1.abort();
+  await Bun.sleep(20);
+  expect(followers[0]?.stopped).toBe(false);
+
+  followers[0]?.send([reply(150, "second")], 200);
+  expect(await next2()).toEqual({
+    id: "s1 200",
+    message: { type: "entries", entries: [reply(150, "second")] },
+  });
+
+  // Server shutdown closes the remaining stream and stops the underlying follower.
+  server.stop(true);
+  await Bun.sleep(20);
+  expect(followers[0]?.stopped).toBe(true);
 });
 
 test("GET subagents lists the agent's subagents with the agent's names", async () => {

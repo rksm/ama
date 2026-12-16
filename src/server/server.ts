@@ -83,6 +83,7 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
+import { shareFollows } from "./follows.ts";
 import { Switcher } from "./harness.ts";
 import iconSvg from "./icon.svg" with { type: "text" };
 import { openLink } from "./links.ts";
@@ -591,7 +592,10 @@ async function startDashboardWithLogs(
       olderPage: (agent, ssh, before, signal) =>
         machinePage(agent, ssh, before, signal),
       lineEntries: machineLine,
-      follow: chainFollow,
+      // Wrap chainFollow without forwarding check until machineFollow replaces it.
+      follow: shareFollows((agent, ssh, from, onEntries, chain) =>
+        chainFollow(agent, ssh, from, onEntries, chain),
+      ),
       readModel,
       listSubagents,
       readPromptHistory,

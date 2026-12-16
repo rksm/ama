@@ -38,7 +38,6 @@ import type { readModel } from "../conversation/model.ts";
 import { onMachine } from "../conversation/query.ts";
 import {
   type Agent,
-  type follow,
   type lineEntries,
   type newestPage,
   type olderPage,
@@ -56,6 +55,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import type { FollowFn } from "./follows.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { type PageStreams, RETRY } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -150,7 +150,7 @@ export interface ConversationReader {
   olderPage: typeof olderPage;
   lineEntries: typeof lineEntries;
   promptsWith: typeof promptsWith;
-  follow: typeof follow;
+  follow: FollowFn;
   readsTranscript: typeof readsTranscript;
   listSubagents: typeof listSubagents;
   readPromptHistory: typeof readPromptHistory;
