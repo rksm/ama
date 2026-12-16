@@ -1,7 +1,9 @@
 // The queries that `ama agent query KIND` answers for a dashboard
 // (src/conversation/query.ts): each runs a reader on this machine's own
 // files, with the JSON input that the dashboard sent, and returns its
-// answer.
+// answer. A dashboard and a machine can run different code for a while,
+// so a query keeps the shape of its input and answer once it is live: a
+// new shape takes a new kind.
 
 import { chainLine, chainPage } from "../conversation/chain.ts";
 import type { Agent } from "../conversation/read.ts";

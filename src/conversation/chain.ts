@@ -29,6 +29,7 @@ import {
   newestPage,
   olderPage,
   type Page,
+  readsTranscript,
   runScript,
   type Ssh,
   type Stint,
@@ -304,13 +305,17 @@ export const machinePage = (
   before: number | null,
   signal?: AbortSignal,
 ): Promise<Page | null> =>
-  onMachine(
-    ssh,
-    "page",
-    { agent: chainAgent(agent), before },
-    () => chainPage(agent, ssh, before, signal),
-    signal,
-  );
+  // An agent without a transcript to read, such as one that starts, needs
+  // no trip to its machine.
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "page",
+        { agent: chainAgent(agent), before },
+        () => chainPage(agent, ssh, before, signal),
+        signal,
+      )
+    : Promise.resolve(null);
 
 /** chainLine on the agent's machine, as machinePage. */
 export const machineLine = (
@@ -320,13 +325,15 @@ export const machineLine = (
   signal?: AbortSignal,
   previous?: number,
 ): Promise<Entry[] | null> =>
-  onMachine(
-    ssh,
-    "line",
-    { agent: chainAgent(agent), at, previous },
-    () => chainLine(agent, ssh, at, signal, previous),
-    signal,
-  );
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "line",
+        { agent: chainAgent(agent), at, previous },
+        () => chainLine(agent, ssh, at, signal, previous),
+        signal,
+      )
+    : Promise.resolve(null);
 
 /** What the machine's read needs of the agent: not the rest of its record, such as its profile's secrets. */
 function chainAgent(agent: ChainAgent): ChainAgent {
