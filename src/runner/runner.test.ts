@@ -3070,6 +3070,14 @@ for (const [usage, expected] of [
   });
 }
 
+test("Fast stays with the selected Codex model", async () => {
+  const { agent } = await idleAgent(codexReplay("new-thread"));
+  await call(agent, { type: "set", model: "gpt-6.3-astra", fast: true });
+  expect((await call(agent, { type: "get" })).record?.fast).toBe(true);
+  await call(agent, { type: "set", model: "gpt-6-luna" });
+  expect((await call(agent, { type: "get" })).record?.fast).toBeUndefined();
+});
+
 test("Codex enforces the Astra cap and clears its cache on reset to Luna", async () => {
   const { agent } = await idleAgent(codexReplay("new-thread"));
   const warm = (until: number) => call(agent, { type: "keep-warm", until });

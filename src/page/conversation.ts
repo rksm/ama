@@ -2288,7 +2288,9 @@ export function openConversation(
       // A narrow line drops the effort, and then shows the name short (fitBar).
       const modelName = setting?.model ?? (agent ? "model" : null);
       const modelText = el("span", "clip");
-      modelText.title = [modelName, setting?.effort].filter((p) => p).join(" ");
+      const speed = agent?.record.runner.fast ? " · Fast" : "";
+      modelText.title =
+        [modelName, setting?.effort].filter((p) => p).join(" ") + speed;
       modelText.append(
         ...(modelName
           ? [
@@ -2306,6 +2308,7 @@ export function openConversation(
             ]
           : []),
       );
+      modelText.append(speed);
       model.replaceChildren(
         modelText,
         ...(agent ? [el("span", "drop", "▾")] : []),
@@ -6668,14 +6671,25 @@ export function openConversation(
       if (!models.length && !profiles.length)
         return echo(`${program} lists no models`);
       // A runner's record names the ID that its switch took.
-      const now = models.findIndex(
-        (m) => m.model === current.model || m.id === current.model,
-      );
-      const items = models.map((m, i) => ({
-        label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
-        current: i === now,
-        run: () => pickEffort(listIn, m, current.effort),
-      }));
+      const items: Choice[] = [];
+      for (const m of models) {
+        const label = m.id === m.model ? m.id : `${m.id} (${m.model})`;
+        const same = m.model === current.model || m.id === current.model;
+        for (const fast of m.fast ? [false, true] : [undefined]) {
+          items.push({
+            label: fast ? `${label} · Fast (increased usage)` : label,
+            current: same && !!fast === !!current.fast,
+            run: () =>
+              pickEffort(
+                listIn,
+                m,
+                current.effort,
+                (e) => void switchModel(m, e, fast),
+              ),
+          });
+        }
+      }
+      const now = items.findIndex((item) => item.current);
       listModelChoices(
         listIn,
         [...items, ...profileChoices(listIn, profiles)],
@@ -6692,7 +6706,7 @@ export function openConversation(
       listIn: ListIn,
       model: ModelChoice,
       effort: string | null,
-      then = (picked: string | null) => void switchModel(model, picked),
+      then: (picked: string | null) => void,
     ): void {
       const { efforts, defaultEffort } = model;
       if (!efforts.length) {
@@ -6714,6 +6728,7 @@ export function openConversation(
     async function switchModel(
       model: ModelChoice,
       effort: string | null,
+      fast: boolean | undefined,
     ): Promise<void> {
       try {
         // A runner's agent switches through its runner, without commands.
@@ -6722,12 +6737,13 @@ export function openConversation(
           {
             model: model.id,
             effort,
+            fast,
           },
         );
         echo(
           commands
             ? `Sent ${commands.join(" and ")}`
-            : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
+            : `Switched to ${model.id}${fast ? " · Fast" : ""}${effort ? ` with ${effort}` : ""}`,
         );
       } catch (err) {
         notice(`Switching the model failed: ${errorMessage(err)}`);

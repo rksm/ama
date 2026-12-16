@@ -7,6 +7,7 @@ import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import {
   chainFollow,
+  chainPage,
   machineLine,
   machinePage,
 } from "../conversation/chain.ts";
@@ -786,7 +787,14 @@ export function serve(options: ServeOptions): Server<undefined> {
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
-  const words = otherWords(store, targets, closed, conversations);
+  // lessismore: word completion reads each conversation's newest page over
+  // SSH as before, since it reads up to 8 at once, and a query each would
+  // start 8 ama processes on the machine. Revisit when the query words,
+  // one per machine, lands (DATA-FEED.org, step 5).
+  const words = otherWords(store, targets, closed, {
+    ...conversations,
+    newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+  });
   const machines = options.machines ?? new Map();
   /** The route of an agent's action, which its runner takes (requests.ts). */
   const runner = (

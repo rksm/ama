@@ -39,6 +39,7 @@ export interface AgentRecord {
   createdAt: number;
   model: string | null;
   effort: string | null;
+  fast?: boolean;
   /** Null for Pi, which has no permission modes. */
   permissionMode: string | null;
   /** Null until the harness names it. */
@@ -645,6 +646,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   createdAt: isTime,
   model: orNull(isText),
   effort: orNull(isText),
+  fast: (v) => v === undefined || typeof v === "boolean",
   permissionMode: orNull(isText),
   conversation: orNull(isConversation),
   activity: isOneOf(ACTIVITIES),

@@ -51,7 +51,7 @@ export interface ProfileModels {
 
 /** The answer of GET models. */
 export interface ModelsAnswer extends ProfileModels {
-  current: ModelSetting;
+  current: ModelSetting & { fast?: boolean };
   /**
    * Each profile of config.yaml but the agent's own on its side of D18:
    * the meta profiles for a meta agent, the others for any other agent
@@ -109,7 +109,7 @@ export async function answerModels(
       .map(([name, { harness }]) => ({ name, harness }));
     return Response.json({
       program,
-      current,
+      current: { ...current, ...(agent.record.runner.fast && { fast: true }) },
       models: windows(program, models),
       profiles,
     } satisfies ModelsAnswer);
@@ -180,13 +180,15 @@ export async function answerApproverModels(
  * are one word each.
  */
 export async function pickedModel(
-  body: { model?: unknown; effort?: unknown } | undefined,
+  body: { model?: unknown; effort?: unknown; fast?: unknown } | undefined,
   program: Harness,
   target: Target,
   agent: AgentView,
   store: Store,
   ask: ProgramAsker,
-): Promise<{ model: string; effort: string | null } | Response> {
+): Promise<
+  { model: string; effort: string | null; fast?: boolean } | Response
+> {
   if (typeof body?.model !== "string") {
     return errorResponse(400, "model must be the ID of a model");
   }
@@ -196,7 +198,19 @@ export async function pickedModel(
     agent.record.cwd,
     programRun(agent.record, store.getConfig().profiles),
   );
-  return listed(body.model, body.effort ?? null, program, models);
+  const picked = listed(body.model, body.effort ?? null, program, models);
+  if (picked instanceof Response || body.fast === undefined) return picked;
+  if (
+    typeof body.fast !== "boolean" ||
+    program !== "codex" ||
+    !models.some((m) => m.id === picked.model && m.fast)
+  ) {
+    return errorResponse(
+      400,
+      "fast requires a boolean and a Codex model that offers Fast mode",
+    );
+  }
+  return { ...picked, fast: body.fast };
 }
 
 /**

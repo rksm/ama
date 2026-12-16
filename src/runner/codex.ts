@@ -157,7 +157,7 @@ export async function startCodex(
    */
   let compaction: string | null = null;
   /** The model and effort of the next turn. */
-  let { model, effort } = options;
+  let { model, effort, fast } = options;
   /** The agent's auto-compact window, or null for Codex's own (limit). */
   let compactWindow = options.compactWindow ?? null;
   /**
@@ -1078,6 +1078,10 @@ export async function startCodex(
       input: await input(prompt),
       model: settings.model,
       effort: settings.reasoning_effort,
+      // Leave the thread default intact for other clients and side questions.
+      ...(fast !== undefined && {
+        serviceTierForTurn: fast ? "priority" : "default",
+      }),
       approvalPolicy: policy.approvalPolicy,
       sandboxPolicy: policy.sandboxPolicy,
       // Each turn names its collaboration mode, since a turn's mode stays.
@@ -1195,6 +1199,7 @@ export async function startCodex(
         permissionMode = settings.permissionMode;
       }
       if (settings.model !== undefined) model = settings.model;
+      if ("fast" in settings) fast = settings.fast;
       if (settings.effort !== undefined) effort = settings.effort;
       if (settings.model === null && own.model) {
         onEvent({ type: "settings", settings: { model: own.model } });
