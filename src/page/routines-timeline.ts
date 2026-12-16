@@ -830,6 +830,13 @@ export function mountTimeline(
 
   function renderLanes(ticks: RulerTick[]): void {
     const container = find("lanes");
+    const shown = kept.machine
+      ? store.routines.routines.filter((r) => r.machine === kept.machine)
+      : store.routines.routines;
+    if (shown.length > 0 && shown.every((v) => v.indicator)) {
+      container.innerHTML = `<p class="empty">Reading the timeline…</p>`;
+      return;
+    }
     if (!currentLanes.length) {
       const msg = !store.routines.at
         ? "Reading the routines…"

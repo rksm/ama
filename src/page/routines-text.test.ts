@@ -428,4 +428,65 @@ test("indicator-backed feed views match full views for overview counts, runNeeds
       );
     }
   }
+
+  // Older runs (outside the newest 20 in view.runs) and past runs with needs-you
+  // must return identical results in full and indicator modes.
+  const withRuns = full.find((v) => v.record && v.runs.length > 0);
+  expect(withRuns).toBeDefined();
+  if (withRuns?.record) {
+    const pastRun = withRuns.runs[0] as (typeof withRuns.runs)[number];
+    const syntheticFull: RoutineView = {
+      ...withRuns,
+      record: { ...withRuns.record, runs: 50, openRun: null },
+      runs: [
+        {
+          ...pastRun,
+          n: 49,
+          agent: `${withRuns.name}-r49`,
+          verdict: "needs-you",
+        },
+      ],
+    };
+    const syntheticPartial = routineViewFromRow(
+      routineRowFromView(syntheticFull, now),
+      syntheticFull.machine,
+      now,
+    );
+    // Past run (not openRun) with needs-you: both return { needsYou: false }.
+    expect(
+      runNeedsYou(json([syntheticPartial]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 49,
+      }),
+    ).toEqual(
+      runNeedsYou(json([syntheticFull]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 49,
+      }),
+    );
+    expect(
+      runNeedsYou(json([syntheticFull]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 49,
+      }),
+    ).toEqual({ needsYou: false });
+    // Older run (#1, not in view.runs): both return { needsYou: false }.
+    expect(
+      runNeedsYou(json([syntheticPartial]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 1,
+      }),
+    ).toEqual(
+      runNeedsYou(json([syntheticFull]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 1,
+      }),
+    );
+    expect(
+      runNeedsYou(json([syntheticFull]), syntheticFull.machine, {
+        name: withRuns.name,
+        run: 1,
+      }),
+    ).toEqual({ needsYou: false });
+  }
 });

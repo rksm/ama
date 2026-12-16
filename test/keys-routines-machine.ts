@@ -171,7 +171,9 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
   await until(
     `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
   );
-  expect(await text(`${LOG} #rows`)).toContain("Turned errand on, on trial.");
+  await until(
+    `document.querySelector("${LOG} #rows")?.textContent.includes("Turned errand on, on trial.")`,
+  );
   expect(await text(`${LOG} #rows`)).toContain("1 check");
 
   // P pauses it for an hour on the machine.
