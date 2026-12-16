@@ -29,6 +29,6 @@ test("a bad query names each error", () => {
     errors: ['no machine "nowhere"; the machines are storm, agent-1'],
   });
   expect(parse("agent=storm:x&agent=storm:y&level=2")).toEqual({
-    errors: ['give "agent" only once', 'unknown parameter "level"; use agent'],
+    errors: ['give "agent" only once', 'unknown parameter "level"; use agent, fresh'],
   });
 });
