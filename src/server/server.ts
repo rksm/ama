@@ -787,10 +787,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
-  // lessismore: word completion reads each conversation's newest page over
-  // SSH as before, since it reads up to 8 at once, and a query each would
-  // start 8 ama processes on the machine. Revisit when the query words,
-  // one per machine, lands (DATA-FEED.org, step 5).
+  // Word completion asks a machine's words in one query (words.ts). Its
+  // read here, and for a machine whose ama has no such query, reads up to 8
+  // newest pages at once over SSH, without a page query each, which would
+  // start 8 ama processes on that machine.
   const words = otherWords(store, targets, closed, {
     ...conversations,
     newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
