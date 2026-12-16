@@ -9,6 +9,7 @@ import {
   type RunnerConversation,
   readPromptHistoryParts,
 } from "../conversation/history.ts";
+import { readModel } from "../conversation/model.ts";
 import {
   type Agent,
   type ConversationRef,
@@ -74,5 +75,11 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   subagents(input) {
     const { conversation } = input as { conversation: ConversationRef };
     return listSubagents({ conversation }, null);
+  },
+
+  /** The newest model and effort named in a transcript (src/server/start.ts). */
+  model(input) {
+    const { conversation } = input as { conversation: ConversationRef };
+    return readModel({ conversation }, null);
   },
 };

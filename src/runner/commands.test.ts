@@ -24,6 +24,7 @@ import {
   type PromptHistoryAnswer,
   readPromptHistory,
 } from "../conversation/history.ts";
+import { readModel } from "../conversation/model.ts";
 import { newestPage } from "../conversation/read.ts";
 import {
   applyFoldDelta,
@@ -2315,6 +2316,27 @@ test("ama agent query subagents matches listSubagents", async () => {
     `HOME=${fixtureHome}`,
   ]);
   expect(here.length).toBeGreaterThan(0);
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query model matches readModel", async () => {
+  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const conversation = {
+    agent: "antigravity",
+    kind: "id" as const,
+    value: "62b864ba-0e74-4077-899d-e460e46a54ed",
+  };
+  const res = await ama(
+    ["agent", "query", "model"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH, HOME: fixtureHome },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readModel({ conversation }, [
+    "env",
+    `HOME=${fixtureHome}`,
+  ]);
+  expect(here.model).not.toBeNull();
   expect(res.json()).toEqual({ answer: here });
 });
 
