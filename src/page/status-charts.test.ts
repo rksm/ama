@@ -6,8 +6,10 @@ import type {
 import {
   appendLiveMetricPoint,
   buildMetricCharts,
+  closestLineAt,
   formatPct,
   formatRate,
+  lineValueAt,
   machineCapacity,
   nearestPoint,
   niceByteRateMax,
@@ -199,4 +201,54 @@ test("stepMetricsRange zooms in and out clamped at preset bounds", () => {
   expect(stepMetricsRange("15m", -1)).toBe("15m");
   expect(stepMetricsRange("1h", 1)).toBe("6h");
   expect(stepMetricsRange("7d", 1)).toBe("7d");
+});
+
+test("lineValueAt interpolates continuous segments and respects gaps", () => {
+  const pts = [
+    { at: 1000, value: 10 },
+    { at: 2000, value: 30 },
+    { at: 10_000, value: 80 },
+  ];
+  // Midpoint between 1000 and 2000 interpolates to 20.
+  expect(lineValueAt(pts, 1500, 3000, 1500)).toBe(20);
+  // Inside a wide gap (2000..10000 > 3000), does not interpolate across the gap;
+  // snaps only if within maxSnapDist.
+  expect(lineValueAt(pts, 6000, 3000, 1500)).toBeNull();
+  expect(lineValueAt(pts, 2500, 3000, 1500)).toBe(30);
+});
+
+test("closestLineAt picks the polyline with smallest vertical distance to the cursor", () => {
+  const yOf = (v: number) => 100 - v; // 0 -> y=100, 100 -> y=0
+  const lines = [
+    {
+      id: "storm",
+      label: "storm",
+      color: "var(--m1)",
+      points: [
+        { at: 1000, value: 20 },
+        { at: 2000, value: 20 },
+      ],
+    },
+    {
+      id: "agent-1",
+      label: "agent-1",
+      color: "var(--m2)",
+      points: [
+        { at: 1000, value: 80 },
+        { at: 2000, value: 80 },
+      ],
+    },
+    {
+      id: "offline",
+      label: "offline",
+      color: "var(--m3)",
+      points: [{ at: 1000, value: null }],
+    },
+  ];
+  // Cursor near y=22 (value ~78) -> agent-1 (y=20) is closest.
+  expect(closestLineAt(lines, 1500, 22, yOf, 5000, 2000)).toBe("agent-1");
+  // Cursor near y=75 (value ~25) -> storm (y=80) is closest.
+  expect(closestLineAt(lines, 1500, 75, yOf, 5000, 2000)).toBe("storm");
+  // Far outside any point -> null.
+  expect(closestLineAt(lines, 50_000, 50, yOf, 5000, 2000)).toBeNull();
 });

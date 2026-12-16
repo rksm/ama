@@ -905,3 +905,159 @@ test("/status renders system metrics capacity cards, 6 SVG charts, and interacti
   );
   expect(afterLiveTick).toBe(beforeScroll);
 });
+
+test("clicking a metric chart opens the window-filling view and hovering highlights the closest polyline", async () => {
+  await statusPage();
+  await until(
+    `document.querySelectorAll("#metrics-grid svg.m-chart path.line").length >= 6`,
+  );
+
+  // Hover over the Network chart (which has 2 lines: RX and TX in single-machine mode)
+  // near the rightmost plotted sample, and verify tooltip + closest-line highlight appear.
+  const hoverState = await js<{
+    tipHidden: boolean;
+    hasHighlight: boolean;
+    highlightedLines: number;
+    closestTipRows: number;
+  }>(`(() => {
+    const svg = document.querySelector('#metrics-grid .chart-card[data-chart="net"] svg.m-chart');
+    const r = svg.getBoundingClientRect();
+    svg.dispatchEvent(new PointerEvent("pointermove", {
+      bubbles: true,
+      clientX: r.right - 12,
+      clientY: r.top + r.height * 0.5,
+    }));
+    const tip = document.querySelector(".metrics-tip");
+    return {
+      tipHidden: tip ? tip.hidden : true,
+      hasHighlight: svg.classList.contains("has-highlight"),
+      highlightedLines: svg.querySelectorAll(".line.is-highlighted").length,
+      closestTipRows: document.querySelectorAll(".metrics-tip .row.is-closest").length,
+    };
+  })()`);
+  expect(hoverState.tipHidden).toBe(false);
+  expect(hoverState.hasHighlight).toBe(true);
+  expect(hoverState.highlightedLines).toBe(1);
+  expect(hoverState.closestTipRows).toBe(1);
+
+  // Moving pointer out clears highlight and hides tooltip.
+  const leaveState = await js<{
+    tipHidden: boolean;
+    hasHighlight: boolean;
+    highlightedLines: number;
+  }>(`(() => {
+    const svg = document.querySelector('#metrics-grid .chart-card[data-chart="net"] svg.m-chart');
+    svg.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+    const tip = document.querySelector(".metrics-tip");
+    return {
+      tipHidden: tip ? tip.hidden : true,
+      hasHighlight: svg.classList.contains("has-highlight"),
+      highlightedLines: svg.querySelectorAll(".line.is-highlighted").length,
+    };
+  })()`);
+  expect(leaveState.tipHidden).toBe(true);
+  expect(leaveState.hasHighlight).toBe(false);
+  expect(leaveState.highlightedLines).toBe(0);
+
+  // Measure the grid chart size, then click the CPU chart card to expand it.
+  const gridRect = await js<{ width: number; height: number }>(`(() => {
+    const r = document.querySelector('#metrics-grid .chart-card[data-chart="cpu"] svg.m-chart').getBoundingClientRect();
+    return { width: r.width, height: r.height };
+  })()`);
+
+  await js(
+    `document.querySelector('#metrics-grid .chart-card[data-chart="cpu"]').click()`,
+  );
+  await until(
+    `document.getElementById("chart-expand-overlay")?.hidden === false && document.querySelector("#chart-expand-body svg.m-chart.is-expanded") !== null`,
+  );
+
+  // Expanded overlay must fill the window and render a much taller, full-width chart.
+  const expandedRect = await js<{
+    width: number;
+    height: number;
+    overlayWidth: number;
+    overlayHeight: number;
+    windowWidth: number;
+    windowHeight: number;
+    selectedTab: string;
+  }>(`(() => {
+    const svg = document.querySelector("#chart-expand-body svg.m-chart.is-expanded");
+    const r = svg.getBoundingClientRect();
+    const ov = document.getElementById("chart-expand-overlay").getBoundingClientRect();
+    const win = document.querySelector(".status-page").closest(".window").getBoundingClientRect();
+    const tab = document.querySelector('#chart-expand-tabs .expand-tab[aria-selected="true"]');
+    return {
+      width: r.width,
+      height: r.height,
+      overlayWidth: ov.width,
+      overlayHeight: ov.height,
+      windowWidth: win.width,
+      windowHeight: win.height,
+      selectedTab: tab?.dataset.chart ?? "",
+    };
+  })()`);
+  expect(expandedRect.selectedTab).toBe("cpu");
+  expect(expandedRect.overlayWidth).toBeGreaterThanOrEqual(
+    expandedRect.windowWidth - 2,
+  );
+  expect(expandedRect.overlayHeight).toBeGreaterThanOrEqual(
+    expandedRect.windowHeight - 2,
+  );
+  expect(expandedRect.width).toBeGreaterThanOrEqual(gridRect.width);
+  expect(expandedRect.height).toBeGreaterThan(gridRect.height * 2);
+
+  // Switching to the Network tab inside the overlay works and supports closest-line hover.
+  await js(
+    `document.querySelector('#chart-expand-tabs .expand-tab[data-chart="net"]').click()`,
+  );
+  await until(
+    `document.querySelector('#chart-expand-tabs .expand-tab[aria-selected="true"]')?.dataset.chart === "net"`,
+  );
+  const expandedHover = await js<{
+    tipHidden: boolean;
+    highlightedLines: number;
+    closestTipRows: number;
+  }>(`(() => {
+    const svg = document.querySelector("#chart-expand-body svg.m-chart.is-expanded");
+    const r = svg.getBoundingClientRect();
+    svg.dispatchEvent(new PointerEvent("pointermove", {
+      bubbles: true,
+      clientX: r.right - 20,
+      clientY: r.top + r.height * 0.5,
+    }));
+    const tip = document.querySelector(".metrics-tip");
+    return {
+      tipHidden: tip ? tip.hidden : true,
+      highlightedLines: svg.querySelectorAll(".line.is-highlighted").length,
+      closestTipRows: document.querySelectorAll(".metrics-tip .row.is-closest").length,
+    };
+  })()`);
+  expect(expandedHover.tipHidden).toBe(false);
+  expect(expandedHover.highlightedLines).toBe(1);
+  expect(expandedHover.closestTipRows).toBe(1);
+
+  // Keyboard time-range shortcuts still work while expanded.
+  await press("3");
+  await until(
+    `document.querySelector('#chart-expand-ranges button[data-range="6h"]')?.getAttribute("aria-pressed") === "true"`,
+  );
+
+  // ESC closes the expanded view cleanly.
+  await press("ESC");
+  await until(
+    `document.getElementById("chart-expand-overlay")?.hidden === true`,
+  );
+
+  // Re-open via the expand button and verify q also closes it.
+  await js(
+    `document.querySelector('#metrics-grid button[data-act="expand-chart"][data-chart="mem"]').click()`,
+  );
+  await until(
+    `document.getElementById("chart-expand-overlay")?.hidden === false`,
+  );
+  await press("q");
+  await until(
+    `document.getElementById("chart-expand-overlay")?.hidden === true`,
+  );
+});

@@ -62,6 +62,7 @@ import {
   MACHINE_COLORS,
   machineCapacity,
   renderCapacityCardHtml,
+  renderExpandedMetricChart,
   renderMetricCharts,
   sortMachinesOnlineFirst,
   stepMachineFilter,
@@ -118,6 +119,7 @@ interface SavedStatusView {
   metricsRange?: MetricsRange;
   metricsCollapsed?: boolean;
   loadPerCore?: boolean;
+  expandedChartId?: string | null;
 }
 
 interface ConfirmSpec {
@@ -208,6 +210,25 @@ const MARKUP = `
   <div class="status-splitter" id="status-splitter" role="separator" aria-orientation="vertical" aria-label="Resize log pane" hidden></div>
   <aside class="status-detail" id="status-detail" aria-label="Log viewer" hidden></aside>
 </div>
+<section class="chart-expand-overlay" id="chart-expand-overlay" role="dialog" aria-modal="true" aria-label="Expanded system metric chart" hidden>
+  <header class="chart-expand-head">
+    <div class="chart-expand-tabs" id="chart-expand-tabs" role="tablist" aria-label="Metric charts"></div>
+    <span class="chart-expand-sub" id="chart-expand-sub"></span>
+    <div class="chart-expand-actions">
+      <button type="button" class="chart-toggle" id="chart-expand-load-toggle" data-act="toggle-load-mode" aria-pressed="true" hidden>Per core</button>
+      <div class="metrics-ranges" id="chart-expand-ranges" role="group" aria-label="Time range">
+        <button type="button" class="range-btn" data-range="15m" aria-pressed="false" title="Last 15 minutes (1)">15m</button>
+        <button type="button" class="range-btn" data-range="1h" aria-pressed="true" title="Last 1 hour (2)">1h</button>
+        <button type="button" class="range-btn" data-range="6h" aria-pressed="false" title="Last 6 hours (3)">6h</button>
+        <button type="button" class="range-btn" data-range="24h" aria-pressed="false" title="Last 24 hours (4)">24h</button>
+        <button type="button" class="range-btn" data-range="7d" aria-pressed="false" title="Last 7 days (5)">7d</button>
+      </div>
+      <button type="button" class="status-btn chart-expand-close" id="chart-expand-close" data-act="close-expand" title="Close expanded chart (ESC or q)" aria-label="Close expanded chart">×</button>
+    </div>
+  </header>
+  <div class="metrics-legend chart-expand-legend" id="chart-expand-legend" hidden></div>
+  <div class="chart-expand-body" id="chart-expand-body"></div>
+</section>
 <dialog class="modal confirm" id="status-confirm" aria-labelledby="confirm-title">
   <form method="dialog">
     <strong id="confirm-title"></strong>
@@ -418,6 +439,11 @@ export function openStatus(
       : "1h";
     let metricsCollapsed = Boolean(savedView.metricsCollapsed);
     let loadPerCore = savedView.loadPerCore !== false;
+    let expandedChartId: string | null =
+      typeof savedView.expandedChartId === "string" &&
+      savedView.expandedChartId.length > 0
+        ? savedView.expandedChartId
+        : null;
     let metricsData: StatusMetricsSnapshot | null = null;
     let metricsLoading = false;
     let metricsError = "";
@@ -452,6 +478,15 @@ export function openStatus(
     const metricsCardsEl = find<HTMLElement>("metrics-cards");
     const metricsLegendEl = find<HTMLElement>("metrics-legend");
     const metricsGridEl = find<HTMLElement>("metrics-grid");
+    const chartExpandOverlayEl = find<HTMLElement>("chart-expand-overlay");
+    const chartExpandTabsEl = find<HTMLElement>("chart-expand-tabs");
+    const chartExpandSubEl = find<HTMLElement>("chart-expand-sub");
+    const chartExpandLoadToggle = find<HTMLButtonElement>(
+      "chart-expand-load-toggle",
+    );
+    const chartExpandRangesEl = find<HTMLElement>("chart-expand-ranges");
+    const chartExpandLegendEl = find<HTMLElement>("chart-expand-legend");
+    const chartExpandBodyEl = find<HTMLElement>("chart-expand-body");
     const sectionsEl = find<HTMLElement>("status-sections");
     const splitterEl = find<HTMLElement>("status-splitter");
     const detailEl = find<HTMLElement>("status-detail");
@@ -584,19 +619,42 @@ export function openStatus(
       scheduleMetricsRender();
     }
 
+    function openExpandedChart(chartId: string): void {
+      expandedChartId = chartId;
+      metricsHovering = false;
+      metricsDirtyWhileHovering = false;
+      metricsTip.hide();
+      persistView();
+      renderMetrics();
+    }
+
+    function closeExpandedChart(): void {
+      if (expandedChartId === null) return;
+      expandedChartId = null;
+      metricsHovering = false;
+      metricsDirtyWhileHovering = false;
+      metricsTip.hide();
+      chartExpandOverlayEl.hidden = true;
+      chartExpandBodyEl.replaceChildren();
+      persistView();
+      renderMetrics();
+    }
+
     function renderMetrics(): void {
       const prevScrollTop = ledgerEl.scrollTop;
       metricsFoldBtn.setAttribute("aria-expanded", String(!metricsCollapsed));
       metricsFoldBtn.textContent = `${metricsCollapsed ? "▸" : "▾"} System Metrics`;
       metricsBodyEl.hidden = metricsCollapsed;
 
-      for (const btn of metricsRangesEl.querySelectorAll<HTMLButtonElement>(
-        "button[data-range]",
-      )) {
-        btn.setAttribute(
-          "aria-pressed",
-          String(btn.dataset.range === metricsRange),
-        );
+      for (const container of [metricsRangesEl, chartExpandRangesEl]) {
+        for (const btn of container.querySelectorAll<HTMLButtonElement>(
+          "button[data-range]",
+        )) {
+          btn.setAttribute(
+            "aria-pressed",
+            String(btn.dataset.range === metricsRange),
+          );
+        }
       }
 
       if (!metricsData) {
@@ -611,6 +669,14 @@ export function openStatus(
           metricsGridEl.innerHTML = metricsError
             ? `<p class="empty-sec">Could not load system metrics: ${esc(metricsError)}</p>`
             : `<p class="empty-sec">Loading machine metrics…</p>`;
+        }
+        if (expandedChartId !== null) {
+          chartExpandOverlayEl.hidden = false;
+          chartExpandBodyEl.innerHTML = metricsError
+            ? `<p class="empty-sec">Could not load system metrics: ${esc(metricsError)}</p>`
+            : `<p class="empty-sec">Loading machine metrics…</p>`;
+        } else {
+          chartExpandOverlayEl.hidden = true;
         }
         return;
       }
@@ -627,8 +693,6 @@ export function openStatus(
       );
       metricsSummaryEl.textContent = `${onlineCount}/${allMachines.length} online · ${totalWorking}/${totalOpen} agents working`;
 
-      if (metricsCollapsed) return;
-
       // Stable color per machine across filter changes.
       const colorById = new Map<string, string>();
       allMachines.forEach((m, idx) => {
@@ -638,6 +702,115 @@ export function openStatus(
         );
       });
       const colorOf = (id: string) => colorById.get(id) ?? MACHINE_COLORS[0];
+
+      const visibleMachines =
+        machineFilter === "all"
+          ? allMachines.filter((m) => m.online || m.points.length > 0)
+          : allMachines.filter(
+              (m) => m.label === machineFilter || m.id === machineFilter,
+            );
+
+      const renderLegendHtml = (): { hidden: boolean; html: string } => {
+        if (visibleMachines.length > 1) {
+          return {
+            hidden: false,
+            html: visibleMachines
+              .map(
+                (m) => `
+            <button type="button" class="m-leg-btn${!m.online ? " is-off" : ""}" data-act="filter-machine" data-machine="${esc(m.label)}" title="Filter charts to ${esc(m.label)}">
+              <i class="swatch" style="--c:${colorOf(m.id)}"></i>
+              <span>${esc(m.label)}</span>
+            </button>`,
+              )
+              .join(""),
+          };
+        }
+        if (machineFilter !== "all") {
+          const singleLabel = visibleMachines[0]?.label ?? machineFilter;
+          return {
+            hidden: false,
+            html: `
+          <span class="m-leg-single">Showing <strong>${esc(singleLabel)}</strong></span>
+          <button type="button" class="status-btn" data-act="filter-machine" data-machine="all">Show all machines</button>`,
+          };
+        }
+        return { hidden: true, html: "" };
+      };
+
+      const legend = renderLegendHtml();
+      const specs = buildMetricCharts(visibleMachines, colorOf, {
+        loadPerCore,
+      });
+      const meta = {
+        from: metricsData.from,
+        to: metricsData.to,
+        stepMs: metricsData.stepMs,
+        range: metricsData.range,
+      };
+      const onHoverChange = (hovering: boolean) => {
+        metricsHovering = hovering;
+        if (!hovering && metricsDirtyWhileHovering) {
+          metricsDirtyWhileHovering = false;
+          scheduleMetricsRender();
+        }
+      };
+
+      metricsChartAbort?.abort();
+      metricsChartAbort = new AbortController();
+      const chartSignal = AbortSignal.any([signal, metricsChartAbort.signal]);
+
+      // Window-filling expanded chart view
+      const expandedSpec =
+        expandedChartId !== null
+          ? (specs.find((s) => s.id === expandedChartId) ?? null)
+          : null;
+      if (expandedSpec) {
+        const shortTitles: Record<string, string> = {
+          cpu: "CPU",
+          load: "Load",
+          mem: "Memory",
+          net: "Network",
+          "disk-io": "Disk I/O",
+          disk: "Disk",
+        };
+        chartExpandTabsEl.innerHTML = specs
+          .map(
+            (s) =>
+              `<button type="button" class="expand-tab" role="tab" data-act="expand-chart" data-chart="${esc(s.id)}" aria-selected="${s.id === expandedSpec.id}">${esc(shortTitles[s.id] ?? s.title)}</button>`,
+          )
+          .join("");
+        chartExpandSubEl.textContent = expandedSpec.subtitle ?? "";
+        if (expandedSpec.toggle) {
+          chartExpandLoadToggle.hidden = false;
+          chartExpandLoadToggle.textContent = expandedSpec.toggle.label;
+          chartExpandLoadToggle.setAttribute(
+            "aria-pressed",
+            String(expandedSpec.toggle.active),
+          );
+        } else {
+          chartExpandLoadToggle.hidden = true;
+        }
+        chartExpandLegendEl.hidden = legend.hidden;
+        chartExpandLegendEl.innerHTML = legend.html;
+        // Reveal overlay before measuring body width & height.
+        chartExpandOverlayEl.hidden = false;
+        renderExpandedMetricChart(
+          chartExpandBodyEl,
+          expandedSpec,
+          meta,
+          metricsTip,
+          chartSignal,
+          onHoverChange,
+        );
+        return;
+      }
+
+      if (expandedChartId !== null) {
+        expandedChartId = null;
+      }
+      chartExpandOverlayEl.hidden = true;
+
+      if (metricsCollapsed) return;
 
       // Capacity cards: online machines first (matching machine chips & ←/→ stepping).
       const sortedForCards = sortMachinesOnlineFirst(allMachines);
@@ -652,59 +825,16 @@ export function openStatus(
         )
         .join("");
 
-      const visibleMachines =
-        machineFilter === "all"
-          ? allMachines.filter((m) => m.online || m.points.length > 0)
-          : allMachines.filter(
-              (m) => m.label === machineFilter || m.id === machineFilter,
-            );
+      metricsLegendEl.hidden = legend.hidden;
+      metricsLegendEl.innerHTML = legend.html;
 
-      // Legend (shown in multi-machine mode)
-      if (visibleMachines.length > 1) {
-        metricsLegendEl.hidden = false;
-        metricsLegendEl.innerHTML = visibleMachines
-          .map(
-            (m) => `
-            <button type="button" class="m-leg-btn${!m.online ? " is-off" : ""}" data-act="filter-machine" data-machine="${esc(m.label)}" title="Filter charts to ${esc(m.label)}">
-              <i class="swatch" style="--c:${colorOf(m.id)}"></i>
-              <span>${esc(m.label)}</span>
-            </button>`,
-          )
-          .join("");
-      } else if (machineFilter !== "all") {
-        metricsLegendEl.hidden = false;
-        const singleLabel = visibleMachines[0]?.label ?? machineFilter;
-        metricsLegendEl.innerHTML = `
-          <span class="m-leg-single">Showing <strong>${esc(singleLabel)}</strong></span>
-          <button type="button" class="status-btn" data-act="filter-machine" data-machine="all">Show all machines</button>`;
-      } else {
-        metricsLegendEl.hidden = true;
-      }
-
-      metricsChartAbort?.abort();
-      metricsChartAbort = new AbortController();
-      const chartSignal = AbortSignal.any([signal, metricsChartAbort.signal]);
-      const specs = buildMetricCharts(visibleMachines, colorOf, {
-        loadPerCore,
-      });
       renderMetricCharts(
         metricsGridEl,
         specs,
-        {
-          from: metricsData.from,
-          to: metricsData.to,
-          stepMs: metricsData.stepMs,
-          range: metricsData.range,
-        },
+        meta,
         metricsTip,
         chartSignal,
-        (hovering) => {
-          metricsHovering = hovering;
-          if (!hovering && metricsDirtyWhileHovering) {
-            metricsDirtyWhileHovering = false;
-            scheduleMetricsRender();
-          }
-        },
+        onHoverChange,
       );
       if (pendingScrollTop === null && ledgerEl.scrollTop !== prevScrollTop) {
         ledgerEl.scrollTop = prevScrollTop;
@@ -819,6 +949,7 @@ export function openStatus(
         metricsRange,
         metricsCollapsed,
         loadPerCore,
+        expandedChartId,
       };
     }
 
@@ -2441,7 +2572,8 @@ export function openStatus(
         }
       },
       "close-log": () => {
-        if (viewer) closeInlineLog();
+        if (expandedChartId !== null) closeExpandedChart();
+        else if (viewer) closeInlineLog();
         else {
           persistView();
           go(root, "/");
@@ -2538,6 +2670,10 @@ export function openStatus(
         scrollTarget: () =>
           logFocused() ? (viewer?.scrollElement() ?? ledgerEl) : ledgerEl,
         closePanel: () => {
+          if (expandedChartId !== null) {
+            closeExpandedChart();
+            return true;
+          }
           if (viewer?.isFilterFocused()) {
             viewer.focus();
             return true;
@@ -2654,6 +2790,64 @@ export function openStatus(
         const toggleBtn = el.closest<HTMLButtonElement>(
           'button[data-act="toggle-load-mode"]',
         );
+        if (toggleBtn) {
+          toggleLoadMode(false);
+          return;
+        }
+        const expandBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="expand-chart"]',
+        );
+        if (expandBtn?.dataset.chart) {
+          openExpandedChart(expandBtn.dataset.chart);
+          return;
+        }
+        const chartCard = el.closest<HTMLElement>(".chart-card[data-chart]");
+        if (chartCard?.dataset.chart) {
+          openExpandedChart(chartCard.dataset.chart);
+        }
+      },
+      { signal },
+    );
+
+    chartExpandOverlayEl.addEventListener(
+      "click",
+      (e) => {
+        const el = e.target as Element;
+        const closeBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="close-expand"]',
+        );
+        if (closeBtn) {
+          closeExpandedChart();
+          return;
+        }
+        const tabBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="expand-chart"]',
+        );
+        if (tabBtn?.dataset.chart && tabBtn.dataset.chart !== expandedChartId) {
+          openExpandedChart(tabBtn.dataset.chart);
+          return;
+        }
+        const rangeBtn = el.closest<HTMLButtonElement>("button[data-range]");
+        if (rangeBtn?.dataset.range) {
+          const next = rangeBtn.dataset.range;
+          if (isValidMetricsRange(next) && next !== metricsRange) {
+            setMetricsRange(next, false);
+          }
+          return;
+        }
+        const filterBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="filter-machine"]',
+        );
+        if (filterBtn?.dataset.machine) {
+          const picked = filterBtn.dataset.machine;
+          setMachineFilter(
+            picked !== "all" && machineFilter === picked ? "all" : picked,
+          );
+          return;
+        }
+        const toggleBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="toggle-load-mode"]',
+        );
         if (toggleBtn) toggleLoadMode(false);
       },
       { signal },
@@ -2661,7 +2855,23 @@ export function openStatus(
 
     if (typeof ResizeObserver !== "undefined") {
       let lastGridWidth = 0;
+      let lastExpandW = 0;
+      let lastExpandH = 0;
       const ro = new ResizeObserver(() => {
+        if (expandedChartId !== null) {
+          const w = chartExpandBodyEl.clientWidth;
+          const h = chartExpandBodyEl.clientHeight;
+          if (
+            w > 0 &&
+            h > 0 &&
+            (Math.abs(w - lastExpandW) >= 8 || Math.abs(h - lastExpandH) >= 8)
+          ) {
+            lastExpandW = w;
+            lastExpandH = h;
+            if (metricsData) scheduleMetricsRender();
+          }
+          return;
+        }
         const w = metricsGridEl.clientWidth;
         if (w > 0 && Math.abs(w - lastGridWidth) >= 8) {
           lastGridWidth = w;
@@ -2669,6 +2879,7 @@ export function openStatus(
         }
       });
       ro.observe(metricsGridEl);
+      ro.observe(chartExpandBodyEl);
       signal.addEventListener("abort", () => ro.disconnect(), { once: true });
     }
 
