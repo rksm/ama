@@ -347,15 +347,7 @@ async function startDashboardWithLogs(
   /** The machines whose feed derives the facts that the tracker reads otherwise. */
   const fed = new Set<string>();
   // Listens before the first snapshot, so it sees every agent arrive.
-  const stopTracking = trackActivity(
-    store,
-    targets,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    fed,
-  );
+  const stopTracking = trackActivity(store, targets, fed);
   const refresher = new Refresher(store, targets, {
     client: realClient,
     concurrency,

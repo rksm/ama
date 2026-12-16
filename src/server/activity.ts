@@ -62,6 +62,8 @@ type Job = {
 export function trackActivity(
   store: Store,
   targets: Target[],
+  /** The machines whose feed derives the facts, of which the tracker reads nothing. */
+  fed: ReadonlySet<string>,
   read: (
     agent: RecordView,
     ssh: Target["ssh"],
@@ -76,7 +78,6 @@ export function trackActivity(
     ssh: Target["ssh"],
   ) => Promise<ModelSetting> = readModel,
   pollMs = TASKS_POLL_MS,
-  fed: ReadonlySet<string> = new Set(),
 ): () => void {
   /** The key, conversation, and status count of each agent at its last read. */
   const seen = new Map<
