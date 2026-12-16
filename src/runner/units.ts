@@ -305,6 +305,8 @@ function unitVars(env: Env): Record<string, string> {
     [
       "AMA_STATE_DIR",
       "AMA_RUNTIME_DIR",
+      // The runner reads config.yaml too, such as its message-hold.
+      "AMA_CONFIG",
       "AMA_BOOT_ID",
       "AMA_BUILD",
       "AMA_BUN",

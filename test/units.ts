@@ -72,11 +72,13 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
     AMA_SESSION: name(),
-    // No file: the default profiles, never Robert's config.
+    // The default profiles, never Robert's config.
     AMA_CONFIG: join(root, "config.yaml"),
     // A wait's settle: no check here waits for a background task's turn.
     AMA_SETTLE_MS: "200",
   };
+  // No hold: a check that prompts an agent from another waits for its turn.
+  await writeFile(env.AMA_CONFIG as string, "message-hold: 0\n");
   await ama([
     "workspace",
     "create",
