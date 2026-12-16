@@ -171,7 +171,6 @@ export function followMachine(
   store: Store,
   closed: ClosedList,
   options: MachineOptions,
-  fed: Set<string> = new Set(),
   onRoutines?: (event: RoutineFeedEvent) => void,
   onMetrics?: (sample: MachineMetricSample) => void,
 ): MachineClient {
@@ -227,7 +226,6 @@ export function followMachine(
   };
   const unlisten = store.listen((change) => {
     if (change.type !== "agents" || change.target !== target.id) return;
-    if (!fed.has(target.id)) return;
     for (const view of change.upsert) applyFacts(view.record.id);
   });
 
@@ -401,13 +399,6 @@ export function followMachine(
       if (stopped) return;
       switch (event.type) {
         case "snapshot":
-          if (event.facts) fed.add(target.id);
-          else {
-            // The tracker reads for a machine on the watch; facts of an
-            // earlier feed would win over its reads once the feed is back.
-            fed.delete(target.id);
-            facts.clear();
-          }
           onRoutines?.({
             type: "snapshot",
             facts: Boolean(event.facts),
@@ -488,7 +479,6 @@ export function followMachine(
   client.stop = () => {
     stopped = true;
     unlisten();
-    fed.delete(target.id);
     stop();
   };
   client.syncLive = () => sync();

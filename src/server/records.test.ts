@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PendingQuestion } from "../conversation/question.ts";
 import {
   type AgentRecord,
   type AgentRequest,
@@ -769,11 +770,9 @@ esac
     session: "s1",
     ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
   };
-  const fed = new Set<string>();
-  const client = followMachine(target, store, list, { retryMs: 1_000 }, fed);
+  const client = followMachine(target, store, list, { retryMs: 1_000 });
   const view = () => store.agent("box", "a1");
   for (let i = 0; i < 100 && !view()?.lastActivity; i++) await Bun.sleep(20);
-  expect(fed.has("box")).toBe(true);
   expect(view()).toMatchObject({
     lastActivity: Date.parse("2026-12-16T10:00:00.000Z"),
     tasks: { list: [], background: [] },
@@ -781,6 +780,66 @@ esac
   await Bun.sleep(500);
   expect(view()?.lastActivity).toBe(Date.parse("2026-12-16T10:05:00.000Z"));
   client.stop();
-  expect(fed.has("box")).toBe(false);
   await rm(dir, { recursive: true });
+});
+
+test("a runner's agent takes its request, context, and model from its record", () => {
+  const question: PendingQuestion = {
+    agent: "claude",
+    callId: "toolu_1",
+    tool: "AskUserQuestion",
+    questions: [
+      {
+        id: "Ship it?",
+        header: "Ship",
+        question: "Ship it?",
+        options: [{ label: "Yes", description: "", preview: "" }],
+        multiSelect: false,
+        other: true,
+      },
+    ],
+  };
+  const make = (seq: number, requests: AgentRequest[]) =>
+    record("a1", {
+      harness: "claude",
+      activity: "working",
+      seq,
+      requests,
+      model: "claude-haiku-5-5",
+      effort: null,
+      context: { tokens: 1_000, window: 200_000 },
+    });
+  const store = storeWith([
+    make(1, [
+      {
+        id: "r1",
+        harnessId: "h1",
+        kind: "choice",
+        question,
+        endsAt: null,
+        endsWithPrompt: false,
+      },
+    ]),
+  ]);
+  const a1 = store.agent("box", "a1")?.record;
+  if (!a1) throw new Error("no agent");
+  store.setModel("box", a1, { model: "claude-opus-5-5", effort: "high" });
+  const view = store.agent("box", "a1");
+  expect(view?.question).toEqual({
+    ...question,
+    agent: "claude",
+    callId: "r1",
+    kind: "choice",
+    endsAt: null,
+  });
+  expect(view?.context).toEqual({ tokens: 1_000, window: 200_000 });
+  // The record's model wins, and the feed's model fact names the effort.
+  expect(view?.model).toEqual({ model: "claude-haiku-5-5", effort: "high" });
+
+  // The question goes with the request.
+  store.applySnapshot(
+    "box",
+    machineSnapshot(byId([make(2, [])]), byId([workspace("w1", 1)])),
+  );
+  expect(store.agent("box", "a1")?.question).toBeNull();
 });

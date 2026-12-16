@@ -39,7 +39,6 @@ import {
   viewJson,
 } from "../view/view.ts";
 import { agentAddress, locateAgent } from "./actions.ts";
-import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
@@ -361,10 +360,6 @@ async function startDashboardWithLogs(
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
     staleDaysOverride: saved.staleDaysOverride ?? null,
   });
-  /** The machines whose feed derives the facts that the tracker reads otherwise. */
-  const fed = new Set<string>();
-  // Listens before the first snapshot, so it sees every agent arrive.
-  const stopTracking = trackActivity(store, targets, fed);
   const refresher = new Refresher(store, targets, {
     client: realClient,
     concurrency,
@@ -399,7 +394,6 @@ async function startDashboardWithLogs(
       store,
       closed,
       { retryMs: 1_000, log: statusLogs.watch(target.id) },
-      fed,
       onRoutineFeed(target),
       onMetricsFeed(target),
     );
@@ -694,7 +688,6 @@ async function startDashboardWithLogs(
       cleaner.stop();
       switcher.stop();
       mcp.stop();
-      stopTracking();
       stopConfig();
       stopSnippets();
       org.stop();

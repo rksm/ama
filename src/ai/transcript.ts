@@ -80,10 +80,9 @@ export async function readTranscript(
 
 /**
  * The time of the newest real message, as readTranscript's lastActivity,
- * for the activity tracker (src/server/activity.ts), which needs nothing
- * else. It reads the last NEAR_BYTES first: the whole tail sent up to 2 MB
- * over SSH, at each start and end of a turn. Only a stretch of tool output
- * longer than that needs the whole tail.
+ * for the feed's facts tracker (src/runner/facts.ts), which needs nothing
+ * else. It reads the last NEAR_BYTES first, and the whole tail only when
+ * those hold no message (such as after a long stretch of tool output).
  */
 export async function readLastActivity(
   agent: Agent,

@@ -1113,8 +1113,8 @@ export class Store {
         continue;
       }
       // Another conversation of the agent starts without a last activity.
-      // A status change alone sets none: the activity tracker reads the
-      // transcript after it (activity.ts).
+      // A status change alone sets none: the machine's feed reads the
+      // transcript after it (src/runner/facts.ts).
       const same =
         old !== undefined && sameConversation(id, old.record, record);
       const lastActivity = same ? old.lastActivity : null;
