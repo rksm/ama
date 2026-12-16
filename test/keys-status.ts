@@ -884,4 +884,24 @@ test("/status renders system metrics capacity cards, 6 SVG charts, and interacti
   await until(`document.querySelector("dialog.palette[open]") !== null`);
   await press("ESC");
   await until(`document.querySelector("dialog.palette[open]") === null`);
+
+  // Scrolling down #status-ledger must stay put across live snapshot & metrics redraws.
+  const beforeScroll = await js<number>(`(() => {
+    const el = document.getElementById("status-ledger");
+    el.scrollTop = Math.max(200, el.scrollHeight - el.clientHeight);
+    return el.scrollTop;
+  })()`);
+  expect(beforeScroll).toBeGreaterThan(100);
+  // Trigger both a manual refresh (g) and a live SSE poll tick (~3s) and verify zero upward jump.
+  await press("g");
+  await Bun.sleep(600);
+  const afterRefresh = await js<number>(
+    `document.getElementById("status-ledger").scrollTop`,
+  );
+  expect(afterRefresh).toBe(beforeScroll);
+  await Bun.sleep(3200);
+  const afterLiveTick = await js<number>(
+    `document.getElementById("status-ledger").scrollTop`,
+  );
+  expect(afterLiveTick).toBe(beforeScroll);
 });

@@ -585,6 +585,7 @@ export function openStatus(
     }
 
     function renderMetrics(): void {
+      const prevScrollTop = ledgerEl.scrollTop;
       metricsFoldBtn.setAttribute("aria-expanded", String(!metricsCollapsed));
       metricsFoldBtn.textContent = `${metricsCollapsed ? "▸" : "▾"} System Metrics`;
       metricsBodyEl.hidden = metricsCollapsed;
@@ -705,6 +706,9 @@ export function openStatus(
           }
         },
       );
+      if (pendingScrollTop === null && ledgerEl.scrollTop !== prevScrollTop) {
+        ledgerEl.scrollTop = prevScrollTop;
+      }
     }
 
     async function fetchClosedRunners(append = false): Promise<void> {
@@ -1999,6 +2003,7 @@ export function openStatus(
           ${closedFooter}
         </section>`);
 
+      const prevScrollTop = ledgerEl.scrollTop;
       sectionsEl.innerHTML = sections.join("");
       updateSelection();
       if (pendingSelectedKey !== null) {
@@ -2015,6 +2020,11 @@ export function openStatus(
       ) {
         ledgerEl.scrollTop = pendingScrollTop;
         pendingScrollTop = null;
+      } else if (
+        pendingScrollTop === null &&
+        ledgerEl.scrollTop !== prevScrollTop
+      ) {
+        ledgerEl.scrollTop = prevScrollTop;
       }
       if (viewer && openLogLink) {
         const opened = logOfLink(openLogLink);

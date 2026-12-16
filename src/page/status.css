@@ -261,6 +261,7 @@
     max-width: none;
     margin: 0;
     overflow: auto;
+    overflow-anchor: none;
     padding: 0 0 36px;
   }
 
@@ -1118,6 +1119,7 @@
   .chart-body {
     width: 100%;
     min-width: 0;
+    min-height: 148px;
   }
 
   .m-chart {

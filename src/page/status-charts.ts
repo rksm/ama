@@ -926,33 +926,31 @@ export function renderMetricCharts(
   const rightPad = 8;
   const plot = H - head - bottom;
 
-  gridEl.innerHTML = specs
-    .map(
-      (spec) => `
-      <div class="chart-card" data-chart="${esc(spec.id)}">
-        <div class="chart-head">
-          <span class="chart-title">${esc(spec.title)}</span>
-          ${spec.subtitle ? `<span class="chart-sub">${esc(spec.subtitle)}</span>` : ""}
-          ${
-            spec.toggle
-              ? `<button type="button" class="chart-toggle" data-act="${esc(spec.toggle.action)}" aria-pressed="${spec.toggle.active}">${esc(spec.toggle.label)}</button>`
-              : ""
-          }
-        </div>
-        <div class="chart-body"></div>
-      </div>`,
-    )
-    .join("");
+  // Measure chart width BEFORE mutating the DOM so we never force a layout
+  // reflow while chart bodies are empty (which would collapse height and clamp
+  // the parent scroll container's scrollTop upward).
+  const existingBody = gridEl.querySelector<HTMLElement>(".chart-body");
+  let chartW = existingBody?.clientWidth ?? 0;
+  if (chartW <= 0) {
+    const gridW = gridEl.clientWidth || 780;
+    const cols =
+      typeof getComputedStyle === "function"
+        ? getComputedStyle(gridEl).gridTemplateColumns.trim().split(/\s+/)
+            .length || 1
+        : 2;
+    chartW = Math.floor((gridW - (cols - 1) * 10) / Math.max(1, cols)) - 22;
+  }
+  const W = Math.max(240, chartW || 380);
 
-  const mounted: MountedChart[] = [];
+  const builtMeta: {
+    spec: MetricChartSpec;
+    left: number;
+    right: number;
+    max: number;
+    cardHtml: string;
+  }[] = [];
 
   for (const spec of specs) {
-    const body = gridEl.querySelector<HTMLElement>(
-      `.chart-card[data-chart="${CSS.escape(spec.id)}"] .chart-body`,
-    );
-    if (!body) continue;
-
-    const W = Math.max(240, body.clientWidth || 380);
     let dataMax = 0;
     let totalPoints = 0;
     for (const line of spec.lines) {
@@ -1066,20 +1064,44 @@ export function renderMetricCharts(
     svg += `<line class="crosshair" x1="0" x2="0" y1="${head}" y2="${H - bottom}" hidden/>`;
     svg += `<g class="hover-dots"></g>`;
 
-    body.innerHTML = `<svg class="m-chart" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(spec.title)}">${svg}</svg>`;
-    const svgEl = body.firstElementChild as SVGSVGElement;
+    const cardHtml = `
+      <div class="chart-card" data-chart="${esc(spec.id)}">
+        <div class="chart-head">
+          <span class="chart-title">${esc(spec.title)}</span>
+          ${spec.subtitle ? `<span class="chart-sub">${esc(spec.subtitle)}</span>` : ""}
+          ${
+            spec.toggle
+              ? `<button type="button" class="chart-toggle" data-act="${esc(spec.toggle.action)}" aria-pressed="${spec.toggle.active}">${esc(spec.toggle.label)}</button>`
+              : ""
+          }
+        </div>
+        <div class="chart-body"><svg class="m-chart" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(spec.title)}">${svg}</svg></div>
+      </div>`;
+
+    builtMeta.push({ spec, left, right, max, cardHtml });
+  }
+
+  // Write all complete cards + SVGs in a single atomic DOM update.
+  gridEl.innerHTML = builtMeta.map((b) => b.cardHtml).join("");
+
+  const mounted: MountedChart[] = [];
+  for (const item of builtMeta) {
+    const svgEl = gridEl.querySelector<SVGSVGElement>(
+      `.chart-card[data-chart="${CSS.escape(item.spec.id)}"] svg.m-chart`,
+    );
+    if (!svgEl) continue;
     const crosshair = svgEl.querySelector(".crosshair") as SVGLineElement;
     const dotsGroup = svgEl.querySelector(".hover-dots") as SVGGElement;
     mounted.push({
-      spec,
+      spec: item.spec,
       svg: svgEl,
       crosshair,
       dotsGroup,
-      left,
-      right,
+      left: item.left,
+      right: item.right,
       head,
       plot,
-      max,
+      max: item.max,
       from,
       to,
     });
