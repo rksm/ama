@@ -281,7 +281,7 @@ test("turnsSince sends only the tail when a member grows, and merges to the whol
       { at: 50, tokens: 250, window: 1000 },
     ],
   );
-  const replyDelta = wire(turnsSince(grownReply, kept.digests.have));
+  const replyDelta = wire(turnsSince(grownReply, kept.have));
   expect(replyDelta.from).toBe(1);
   expect(replyDelta.turns).toHaveLength(1);
   expect(replyDelta.merges).toBeUndefined();
@@ -305,7 +305,7 @@ test("turnsSince sends only the tail when a member grows, and merges to the whol
       { at: 70, tokens: 400, window: 1000 },
     ],
   );
-  const turnsDelta = wire(turnsSince(grownTurns, kept.digests.have));
+  const turnsDelta = wire(turnsSince(grownTurns, kept.have));
   expect(turnsDelta.from).toBe(1);
   expect(turnsDelta.turns.map((t) => t.prompt.text)).toEqual([
     "two",
@@ -319,7 +319,7 @@ test("turnsSince sends only the tail when a member grows, and merges to the whol
   expect(kept.turns).toEqual(wire(grownTurns));
   // Incremental digests equal digests computed from scratch.
   const freshKept = applyTurnsDelta(null, wire(turnsSince(grownTurns, null)));
-  expect(kept.digests).toEqual(freshKept.digests);
+  expect(kept.have).toEqual(freshKept.have);
 });
 
 test("turnsSince sends changed merges, late, or dropped, and a whole line when earlier turns or count shrink", async () => {
@@ -351,7 +351,7 @@ test("turnsSince sends changed merges, late, or dropped, and a whole line when e
 
   // A merge adds a merge entry after the last turn -> tail + merges only.
   const withMerge = await lineFrom([...entries, mergeDivider("bm-1", 60)]);
-  const mergeDelta = wire(turnsSince(withMerge, kept.digests.have));
+  const mergeDelta = wire(turnsSince(withMerge, kept.have));
   expect(mergeDelta.from).toBe(2);
   expect(mergeDelta.merges).toHaveLength(1);
   expect(mergeDelta.late).toBeUndefined();
@@ -360,7 +360,7 @@ test("turnsSince sends changed merges, late, or dropped, and a whole line when e
 
   // A `late` compaction entry changes only `late` when earlier turns match -> tail + late.
   const withLate: LineTurns = { ...initial, late: true };
-  const lateDelta = wire(turnsSince(withLate, kept.digests.have));
+  const lateDelta = wire(turnsSince(withLate, kept.have));
   expect(lateDelta.from).toBe(2);
   expect(lateDelta.late).toBe(true);
   expect(lateDelta.merges).toBeUndefined();
@@ -373,7 +373,7 @@ test("turnsSince sends changed merges, late, or dropped, and a whole line when e
     { kind: "rewind", after: 40, time: null, at: 60, n: 0 },
     prompt(70, "three-b"),
   ]);
-  const droppedDelta = wire(turnsSince(rewoundLast, kept.digests.have));
+  const droppedDelta = wire(turnsSince(rewoundLast, kept.have));
   expect(droppedDelta.from).toBe(2);
   expect(droppedDelta.turns.map((t) => t.prompt.text)).toEqual(["three-b"]);
   expect(droppedDelta.dropped).toHaveLength(1);
@@ -384,7 +384,7 @@ test("turnsSince sends changed merges, late, or dropped, and a whole line when e
   // A rewind that drops earlier turns (more held turns than machine now has) -> whole line.
   const rewoundFewer = await lineFrom(entries, [], "p30");
   expect(rewoundFewer.turns).toHaveLength(1);
-  const fewerDelta = wire(turnsSince(rewoundFewer, kept.digests.have));
+  const fewerDelta = wire(turnsSince(rewoundFewer, kept.have));
   expect(fewerDelta.from).toBe(0);
   expect(fewerDelta.turns).toHaveLength(1);
   expect(fewerDelta.dropped).toHaveLength(1);
@@ -400,7 +400,7 @@ test("turnsSince sends changed merges, late, or dropped, and a whole line when e
     prompt(80, "three-b"),
   ]);
   expect(rewoundRegrown.turns).toHaveLength(3);
-  const regrownDelta = wire(turnsSince(rewoundRegrown, kept.digests.have));
+  const regrownDelta = wire(turnsSince(rewoundRegrown, kept.have));
   expect(regrownDelta.from).toBe(0);
   expect(regrownDelta.turns.map((t) => t.prompt.text)).toEqual([
     "one",
@@ -431,7 +431,7 @@ test("turnsSince handles copies (fork or edit), single-turn lines, and zero held
     reply(40, "r2"),
     prompt(50, "three"),
   ]);
-  const editDelta = wire(turnsSince(editedEarlier, kept.digests.have));
+  const editDelta = wire(turnsSince(editedEarlier, kept.have));
   expect(editDelta.from).toBe(0);
   expect(applyTurnsDelta(kept, editDelta).turns).toEqual(wire(editedEarlier));
 
@@ -444,7 +444,7 @@ test("turnsSince handles copies (fork or edit), single-turn lines, and zero held
     prompt(50, "three-fork"),
     prompt(60, "four-fork"),
   ]);
-  const forkDelta = wire(turnsSince(forkedTail, kept.digests.have));
+  const forkDelta = wire(turnsSince(forkedTail, kept.have));
   expect(forkDelta.from).toBe(2);
   expect(forkDelta.turns.map((t) => t.prompt.text)).toEqual([
     "three-fork",
@@ -464,7 +464,7 @@ test("turnsSince handles copies (fork or edit), single-turn lines, and zero held
     reply(20, "r1"),
     prompt(30, "two"),
   ]);
-  const singleDelta = wire(turnsSince(singleGrown, keptSingle.digests.have));
+  const singleDelta = wire(turnsSince(singleGrown, keptSingle.have));
   expect(singleDelta.from).toBe(0);
   expect(singleDelta.late).toBeUndefined();
   expect(applyTurnsDelta(keptSingle, singleDelta).turns).toEqual(
@@ -474,7 +474,7 @@ test("turnsSince handles copies (fork or edit), single-turn lines, and zero held
   // Zero held turns -> whole line.
   const empty = await lineFrom([]);
   const keptEmpty = applyTurnsDelta(null, wire(turnsSince(empty, null)));
-  const fromEmpty = wire(turnsSince(single, keptEmpty.digests.have));
+  const fromEmpty = wire(turnsSince(single, keptEmpty.have));
   expect(fromEmpty.from).toBe(0);
   expect(fromEmpty.late).toBe(true);
   expect(applyTurnsDelta(keptEmpty, fromEmpty).turns).toEqual(wire(single));

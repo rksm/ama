@@ -295,7 +295,7 @@ test("a second read skips the members that did not change since the last", async
   expect(again).toEqual([]);
   expect(familyJson(second, "deep")).toEqual(familyJson(found, "deep"));
   // Local reads need no digests.
-  for (const entry of turns.values()) expect(entry.digests).toBeNull();
+  for (const entry of turns.values()) expect(entry.have).toBeNull();
 });
 
 const MAIN = new URL("../main.ts", import.meta.url).pathname;
@@ -741,7 +741,7 @@ test("remote readFamily falls back to turns, then remote reader, with identical 
       })),
       calls: calls(),
       readerReads,
-      digests: [...turns.values()].map((t) => t.digests),
+      have: [...turns.values()].map((t) => t.have),
     };
   };
 
@@ -751,15 +751,15 @@ test("remote readFamily falls back to turns, then remote reader, with identical 
 
   expect(current.calls.map((c) => c.kind)).toEqual(["turns-since"]);
   expect(current.readerReads).toEqual([]);
-  expect(current.digests.every((d) => d !== null)).toBe(true);
+  expect(current.have.every((h) => h !== null)).toBe(true);
 
   expect(turnsOnly.calls.map((c) => c.kind)).toEqual(["turns"]);
   expect(turnsOnly.readerReads).toEqual([]);
-  expect(turnsOnly.digests.every((d) => d === null)).toBe(true);
+  expect(turnsOnly.have).toEqual(current.have);
   expect(turnsOnly.branches).toEqual(current.branches);
 
   expect(noQueries.calls).toEqual([]);
   expect(noQueries.readerReads.sort()).toEqual([childPath, rootPath].sort());
-  expect(noQueries.digests.every((d) => d === null)).toBe(true);
+  expect(noQueries.have).toEqual(current.have);
   expect(noQueries.branches).toEqual(current.branches);
 });

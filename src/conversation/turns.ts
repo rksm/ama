@@ -236,23 +236,21 @@ export interface TurnsDelta {
   dropped?: DroppedTurns[];
 }
 
-/**
- * Per-turn and part digests that the server keeps with a member's turns so
- * a growing line hashes only newly settled turns rather than the whole line.
- */
-export interface TurnsDigests {
-  /** `digest(canonical(turn))` for each turn before the last (`0 .. count - 2`). */
-  turns: string[];
-  have: TurnsHave;
-}
-
+const EMPTY_BEFORE = digest("");
 const partDigest = (value: unknown): string => digest(canonical(value));
 
-/** Digest of the first `upto` turns, from each turn's own digest so the server can extend it turn by turn. */
-function turnsPrefixDigest(turns: readonly Turn[], upto: number): string {
-  const tags: string[] = [];
-  for (let i = 0; i < upto; i++) tags.push(partDigest(turns[i]));
-  return partDigest(tags);
+/** Extends the running prefix digest over `turns[from .. upto - 1]`. */
+function chainBefore(
+  start: string,
+  turns: readonly Turn[],
+  from: number,
+  upto: number,
+): string {
+  let before = start;
+  for (let i = from; i < upto; i++) {
+    before = digest(before + partDigest(turns[i]));
+  }
+  return before;
 }
 
 /**
@@ -271,7 +269,7 @@ export function turnsSince(
     Number.isInteger(have.count) &&
     have.count > 0 &&
     line.turns.length >= have.count &&
-    turnsPrefixDigest(line.turns, have.count - 1) === have.before
+    chainBefore(EMPTY_BEFORE, line.turns, 0, have.count - 1) === have.before
   ) {
     const from = have.count - 1;
     const delta: TurnsDelta = { from, turns: line.turns.slice(from) };
@@ -291,13 +289,13 @@ export function turnsSince(
 
 /**
  * Merges a `turns-since` answer into what the server held and updates its
- * stored digests incrementally, so unchanged turns and parts are not hashed
- * again.
+ * digests incrementally: extends `have.before` over newly settled turns
+ * after a delta from `count - 1`, or recomputes it after a whole line.
  */
 export function applyTurnsDelta(
-  kept: { turns: LineTurns; digests: TurnsDigests } | null,
+  kept: { turns: LineTurns; have: TurnsHave } | null,
   delta: TurnsDelta,
-): { turns: LineTurns; digests: TurnsDigests } {
+): { turns: LineTurns; have: TurnsHave } {
   const turns =
     kept && delta.from > 0
       ? [...kept.turns.turns.slice(0, delta.from), ...delta.turns]
@@ -308,43 +306,30 @@ export function applyTurnsDelta(
     delta.late !== undefined ? delta.late : (kept?.turns.late ?? false);
   const dropped =
     delta.dropped !== undefined ? delta.dropped : (kept?.turns.dropped ?? []);
-
-  const beforeCount = Math.max(0, turns.length - 1);
-  const keepCount = kept
-    ? Math.min(delta.from, beforeCount, kept.digests.turns.length)
-    : 0;
-  const turnTags = kept ? kept.digests.turns.slice(0, keepCount) : [];
-  for (let i = keepCount; i < beforeCount; i++) {
-    turnTags.push(partDigest(turns[i]));
-  }
-  // Reuse the previous prefix digest when the settled turns did not change.
   const before =
     kept &&
-    keepCount === beforeCount &&
-    kept.digests.turns.length === beforeCount
-      ? kept.digests.have.before
-      : partDigest(turnTags);
-
+    delta.from > 0 &&
+    delta.from === kept.have.count - 1 &&
+    turns.length > delta.from
+      ? chainBefore(kept.have.before, turns, delta.from, turns.length - 1)
+      : chainBefore(EMPTY_BEFORE, turns, 0, Math.max(0, turns.length - 1));
   const have: TurnsHave = {
     count: turns.length,
     before,
     merges:
       delta.merges !== undefined
         ? partDigest(delta.merges)
-        : (kept?.digests.have.merges ?? partDigest(merges)),
+        : (kept?.have.merges ?? partDigest(merges)),
     late:
       delta.late !== undefined
         ? partDigest(delta.late)
-        : (kept?.digests.have.late ?? partDigest(late)),
+        : (kept?.have.late ?? partDigest(late)),
     dropped:
       delta.dropped !== undefined
         ? partDigest(delta.dropped)
-        : (kept?.digests.have.dropped ?? partDigest(dropped)),
+        : (kept?.have.dropped ?? partDigest(dropped)),
   };
-  return {
-    turns: { turns, merges, late, dropped },
-    digests: { turns: turnTags, have },
-  };
+  return { turns: { turns, merges, late, dropped }, have };
 }
 
 /**

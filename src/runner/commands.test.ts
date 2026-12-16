@@ -2195,7 +2195,7 @@ test("ama agent query turns-since sends only the tail when earlier turns match, 
     ].join("\n")}\n`,
   );
   const [grownA, firstB] = await query([
-    { agent: agentA, rewind: null, have: keptA.digests.have },
+    { agent: agentA, rewind: null, have: keptA.have },
     { agent: agentB, rewind: null, have: null },
   ]);
   if (!grownA || !firstB) throw new Error("expected deltas");
@@ -2221,7 +2221,7 @@ test("ama agent query turns-since sends only the tail when earlier turns match, 
 
   // Pending rewind to u2 drops turns 2..4 -> server holds more turns than machine has -> whole line.
   const [rewoundA] = await query([
-    { agent: agentA, rewind: "u2", have: keptA.digests.have },
+    { agent: agentA, rewind: "u2", have: keptA.have },
   ]);
   if (!rewoundA) throw new Error("expected rewound delta");
   expect(rewoundA.from).toBe(0);

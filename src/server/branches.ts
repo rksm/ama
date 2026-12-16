@@ -29,7 +29,7 @@ import {
   sameTurns,
   type Turn,
   type TurnsDelta,
-  type TurnsDigests,
+  type TurnsHave,
 } from "../conversation/turns.ts";
 import type { BranchLink, Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -67,8 +67,8 @@ export interface FamilyDeps {
 export interface KeptTurns {
   stamp: string;
   turns: LineTurns | null;
-  /** Digests of `turns` for remote `turns-since` queries; null for local or fallback reads. */
-  digests: TurnsDigests | null;
+  /** Digests of `turns` for remote `turns-since` queries; null for local reads. */
+  have: TurnsHave | null;
 }
 
 /** Each member's turns as its family last read them, by machine and agent, with what they were read at. */
@@ -184,7 +184,7 @@ export async function readFamily(
     ? await readStaleTurns(stale, target, reader, kept, keyOf, signal)
     : [];
   for (const [i, m] of stale.entries()) {
-    const next = read[i] ?? { turns: null, digests: null };
+    const next = read[i] ?? { turns: null, have: null };
     kept.set(keyOf(m), {
       stamp: stamps[family.indexOf(m)] ?? "",
       ...next,
@@ -227,7 +227,7 @@ async function readStaleTurns(
   kept: FamilyTurns,
   keyOf: (m: Member) => string,
   signal?: AbortSignal,
-): Promise<{ turns: LineTurns | null; digests: TurnsDigests | null }[]> {
+): Promise<{ turns: LineTurns | null; have: TurnsHave | null }[]> {
   const readViaReader = () =>
     Promise.all(
       stale.map(({ record }) =>
@@ -241,28 +241,27 @@ async function readStaleTurns(
       ),
     );
   if (target.ssh === null) {
-    return (await readViaReader()).map((turns) => ({ turns, digests: null }));
+    return (await readViaReader()).map((turns) => ({ turns, have: null }));
   }
   const timeout = READ_TIMEOUT_MS * stale.length;
   // Snapshot held turns before awaiting so each delta merges into the exact
   // turns whose digests the machine verified.
   const held = stale.map((m) => {
     const prev = kept.get(keyOf(m));
-    return prev?.turns && prev.digests
-      ? { turns: prev.turns, digests: prev.digests }
+    return prev?.turns && prev.have
+      ? { turns: prev.turns, have: prev.have }
       : null;
   });
-  let fallback: (LineTurns | null)[] | null = null;
   const deltas = await onMachine<(TurnsDelta | null)[]>(
     target.ssh,
     "turns-since",
     stale.map((m, i) => ({
       agent: { conversation: m.record.conversation },
       rewind: m.record.runner.rewind,
-      have: held[i]?.digests.have ?? null,
+      have: held[i]?.have ?? null,
     })),
     async () => {
-      fallback = await onMachine(
+      const whole = await onMachine(
         target.ssh,
         "turns",
         stale.map(({ record }) => ({
@@ -273,22 +272,16 @@ async function readStaleTurns(
         signal,
         timeout,
       );
-      return [];
+      return whole.map((line) => (line ? { from: 0, ...line } : null));
     },
     signal,
     timeout,
   );
-  if (fallback !== null) {
-    return (fallback as (LineTurns | null)[]).map((turns) => ({
-      turns,
-      digests: null,
-    }));
-  }
   return stale.map((_, i) => {
     const delta = deltas[i] ?? null;
     return delta
       ? applyTurnsDelta(held[i] ?? null, delta)
-      : { turns: null, digests: null };
+      : { turns: null, have: null };
   });
 }
 
