@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import { pruneSummary, tryPruneSnapshots } from "../../live/prune.ts";
 import {
   approverChoice,
   type Config,
@@ -181,6 +182,7 @@ import {
   type Machine,
   routineContext,
   routineNames,
+  say,
   tick,
   tickRoutine,
 } from "./tick.ts";
@@ -1763,10 +1765,24 @@ const COMMANDS: Record<string, Command> = {
         ? tickWaits(m.session, m.env)
         : tickWaitsToMinute(m.session, m.env, until),
       values["waits-only"] ? [] : tick(m),
+      tickPruneSnapshots(m.env),
     ]);
     return started.flat().length > 0 ? 1 : 0;
   },
 };
+
+/** Prunes old live code snapshots during the tick (including --waits-only hosts). */
+async function tickPruneSnapshots(env: Env): Promise<string[]> {
+  try {
+    const result = await tryPruneSnapshots(env);
+    if (result && (result.snapshots.length > 0 || result.modules.length > 0)) {
+      say(env, `live snapshots: ${pruneSummary(result)}`);
+    }
+  } catch (err) {
+    say(env, `live snapshots: ${errorMessage(err)}`, true);
+  }
+  return [];
+}
 
 /** `ama routine tell KEY TEXT...|--file FILE`: a run's message to Robert, into its outbox. */
 async function tellRequest(

@@ -9,7 +9,14 @@
 // live sync (BRIEF.org, "Live sync").
 
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
-import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { type Env, stateDir } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -24,6 +31,11 @@ const SNAPSHOT_PATHS = ["src", "package.json", "tsconfig.json"];
 
 export function codeDir(env: Env): string {
   return join(stateDir(env), "code");
+}
+
+/** The lock file serializing apply, undo, take, and snapshot pruning on this machine. */
+export function lockFile(env: Env): string {
+  return join(codeDir(env), "lock");
 }
 
 /**
@@ -118,7 +130,12 @@ export async function snapshot(
   env: Env,
 ): Promise<string> {
   const dir = join(codeDir(env), commit);
-  if (existsSync(dir)) return dir;
+  if (existsSync(dir)) {
+    // Refresh the snapshot's timestamp when reused so retention counts from its last use.
+    const now = new Date();
+    await utimes(dir, now, now).catch(() => {});
+    return dir;
+  }
   const modules = await installModules(repo, commit, env);
   const next = `${dir}.${process.pid}.new`;
   await rm(next, { recursive: true, force: true });
