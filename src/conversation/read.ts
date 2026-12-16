@@ -1523,10 +1523,6 @@ export function follow(
       // `tail -f` follow the newest file descriptor (not `-F`, which would
       // reopen a replaced file by name and stream from byte 0). The watch loop
       // checks for a newer file, a replaced inode, or a shrunk file.
-      // lessismore: over SSH without `ama agent follow` (older machines only;
-      // step 8 removes that path), a truncation between looks can stream
-      // rewound bytes from `tail -f` before the watch loop sees the shrink.
-      // Revisit only if older machines stay past step 8.
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
       const liveSize = last ? String(last.size) : "$((size + 0))";
@@ -1602,8 +1598,6 @@ ${watch}`;
       let kept: Uint8Array[] = [];
       let bytes = 0;
       try {
-        // lessismore: tail sends all bytes of a large line, though the server
-        // keeps only 1 MB. Revisit when screenshots slow a remote connection.
         for await (const chunk of running.stdout) {
           countTraffic(
             machine,

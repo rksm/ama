@@ -1766,10 +1766,11 @@ test("machineFollow stops cleanly before and after hello with no orphan processe
   await until(() => Bun.spawnSync(["pgrep", "-f", dummyFile]).exitCode === 1);
 });
 
-test("machineFollow falls back on missing command and ends non-fresh on SSH failure", async () => {
+test("machineFollow ends non-fresh when ama lacks agent follow or SSH fails", async () => {
   const l0 = piPrompt("e0", null, "first");
   const dummyFile = join(home, "mf-fb-base.jsonl");
   await writeFile(dummyFile, `${l0}\n`);
+  const end0 = Buffer.byteLength(l0) + 1;
   const dummyAgent: Agent = {
     conversation: { agent: "pi", kind: "path", value: dummyFile },
   };
@@ -1783,42 +1784,31 @@ test("machineFollow falls back on missing command and ends non-fresh on SSH fail
     .join(":");
   const missingSsh = ["env", `HOME=${home}`, `PATH=${noAmaPath}`];
 
-  for (const [label, fallbackSsh] of [
-    ["older", olderSsh],
-    ["missing", missingSsh],
-  ] as const) {
-    const fPath = join(home, `mf-fallback-${label}.jsonl`);
-    await writeFile(fPath, `${l0}\n`);
-    const end0 = Buffer.byteLength(l0) + 1;
-    const batches: { entries: Entry[]; end: number; check?: string }[] = [];
-    let fbStarted = false;
-    const fb = machineFollow(
-      { conversation: { agent: "pi", kind: "path", value: fPath } },
-      fallbackSsh,
-      end0,
-      (entries, end, check) => {
-        if (!entries.length) fbStarted = true;
-        else batches.push({ entries, end, check });
-      },
-    );
-    try {
-      await until(() => fbStarted);
-      await appendFile(fPath, `${piPrompt("e1", "e0", `via ${label}`)}\n`);
-      await until(() => batches.length === 1);
-      expect(batches[0]?.entries).toMatchObject([
-        { kind: "prompt", text: `via ${label}`, at: end0 },
-      ]);
-      expect(batches[0]?.check).toMatch(/^[0-9a-f]{16}$/);
-    } finally {
-      fb.stop();
-      await fb.ended;
-    }
+  // Exit 2 or 127 before hello ends non-fresh without falling back to a remote follow.
+  for (const ssh of [
+    olderSsh,
+    missingSsh,
+    ["sh", "-c", "exit 2", "agent-3"],
+    ["sh", "-c", "exit 127", "agent-4"],
+  ]) {
+    let called = 0;
+    const ended = await machineFollow(dummyAgent, ssh, end0, () => {
+      called++;
+    }).ended;
+    expect(ended).toEqual({
+      reason: `${ssh.at(-1)}'s ama has no agent follow; the next live sync brings it`,
+      fresh: false,
+    });
+    expect(called).toBe(0);
   }
 
   expect(
     await machineFollow(dummyAgent, ["sh", "-c", "exit 255"], 0, () => {})
       .ended,
-  ).toMatchObject({ fresh: false });
+  ).toMatchObject({
+    reason: expect.stringContaining("(255)"),
+    fresh: false,
+  });
 
   const brokenSsh = await fakeMachine("broken", 'echo "boom" >&2; exit 1');
   expect(
@@ -1831,10 +1821,29 @@ test("machineFollow falls back on missing command and ends non-fresh on SSH fail
   );
   expect(
     await machineFollow(dummyAgent, dropSsh, 0, () => {}).ended,
-  ).toMatchObject({ fresh: false });
-
-  expect(await machineFollow({}, brokenSsh, 0, () => {}).ended).toEqual({
-    reason: "no transcript",
-    fresh: true,
+  ).toMatchObject({
+    reason: expect.stringContaining("(255)"),
+    fresh: false,
   });
+
+  const exit2AfterHello = await fakeMachine(
+    "after-hello",
+    'read _line; printf \'{"type":"hello"}\\n\'; exit 2',
+  );
+  expect(
+    await machineFollow(dummyAgent, exit2AfterHello, 0, () => {}).ended,
+  ).toEqual({
+    reason: "following on the machine ended (2)",
+    fresh: false,
+  });
+
+  for (const unread of [
+    {},
+    { conversation: { agent: "unknown", kind: "id", value: "x" } },
+  ]) {
+    expect(await machineFollow(unread, brokenSsh, 0, () => {}).ended).toEqual({
+      reason: "no transcript",
+      fresh: true,
+    });
+  }
 });
