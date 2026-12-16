@@ -14,9 +14,11 @@ import {
   type Agent,
   type ConversationRef,
   newestPage,
+  readTaskOutput,
 } from "../conversation/read.ts";
 import { type FoldSeed, scanTurns } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
+import type { BackgroundTask } from "../conversation/tasks.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
@@ -81,5 +83,14 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   model(input) {
     const { conversation } = input as { conversation: ConversationRef };
     return readModel({ conversation }, null);
+  },
+
+  /** The tail of a background task's output file on its machine (src/server/conversation.ts). */
+  "task-output"(input) {
+    const { task, session } = input as {
+      task: Pick<BackgroundTask, "id" | "output">;
+      session?: ConversationRef;
+    };
+    return readTaskOutput(task, null, undefined, session);
   },
 };

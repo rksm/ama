@@ -25,7 +25,7 @@ import {
   readPromptHistory,
 } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
-import { newestPage } from "../conversation/read.ts";
+import { newestPage, readTaskOutput } from "../conversation/read.ts";
 import {
   applyFoldDelta,
   emptyFold,
@@ -2337,6 +2337,23 @@ test("ama agent query model matches readModel", async () => {
     `HOME=${fixtureHome}`,
   ]);
   expect(here.model).not.toBeNull();
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query task-output matches readTaskOutput", async () => {
+  const dir = join(root, "claude-0/demo/tasks");
+  await mkdir(dir, { recursive: true });
+  const outputPath = join(dir, "bjchmya29.output");
+  await writeFile(outputPath, "line 1\nline 2\n");
+  const task = { id: "bjchmya29", output: outputPath };
+  const res = await ama(
+    ["agent", "query", "task-output"],
+    JSON.stringify({ task }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTaskOutput(task, null);
+  expect(here).toBe("line 1\nline 2\n");
   expect(res.json()).toEqual({ answer: here });
 });
 

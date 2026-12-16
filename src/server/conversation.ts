@@ -340,14 +340,15 @@ export async function handleConversationRequest(
     const task = agent.tasks?.background.find((t) => t.id === id);
     if (!task) return errorResponse(404, "no such background task");
     try {
-      const answer: TaskOutput = {
-        output: await reader.readTaskOutput(
-          task,
-          target.ssh,
-          req.signal,
-          agent.record.conversation ?? undefined,
-        ),
-      };
+      const session = agent.record.conversation ?? undefined;
+      const output = await onMachine(
+        target.ssh,
+        "task-output",
+        { task: { id: task.id, output: task.output }, session },
+        () => reader.readTaskOutput(task, target.ssh, req.signal, session),
+        req.signal,
+      );
+      const answer: TaskOutput = { output };
       return Response.json(answer, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
