@@ -78,6 +78,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =src/runner/routines/messages.test.ts=, in ~just test~.
 - Seen :: [2026-12-09 Wed], once, on =live= at 3b6b0494, while ~just keys~ and ~just smoke~ ran beside ~just test~, at a load of about 4: line 444 expected the order ~["tell bike-watch: Proxy down", "triage"]~ and got one entry less. The file passed alone right after, 13 of 13. The commits under test changed the question form, notes, pins, and quota, not the routines.
+- Seen :: [2026-12-16 Wed] at about 14:08, in ~just test~ at a load of 13, and then alone on every commit tried: =live= at adab069a, fbf58e1a, and 2a2b9f92 (12 of 13 each), the same line 444 with one entry less. So it depends on the clock or the environment, not on the code: the data feed's commits under test do not touch the tick.
 
 ** The four checks of =test/keys-waits.ts=, late in the evening
 
