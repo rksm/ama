@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
 import {
+  type RemovedRoutine,
   type RoutineFeedRow,
+  type RoutineRow,
   type RoutineView,
   removedFeedKey,
   routineRowFromView,
@@ -1109,4 +1111,226 @@ test("machines count as routine-fed only on routines-ready, so older machines an
   // storm's routine is indicator-backed; agent-1's comes from polled list.
   const all = routines.change().routines.routines;
   expect(all.some((r) => r.machine === "storm" && r.indicator)).toBe(true);
+});
+
+test("fed full-view cache avoids stale hybrids, guards per-routine show/list races, and retries loadFull on renewal", async () => {
+  const storm = targets[0] as Target;
+  const now = Date.now();
+  const fixtures = fixtureRoutines(now);
+  const mail = fixtures.find((r) => r.name === "mail-filer") as RoutineView;
+  const mailRow = routineRowFromView(mail, now);
+
+  type Deferred<T> = {
+    promise: Promise<T>;
+    resolve: (v: T) => void;
+    reject: (e: Error) => void;
+  };
+  const defer = <T>(): Deferred<T> => {
+    let resolve!: (v: T) => void;
+    let reject!: (e: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  const listQueue: Deferred<{
+    routines: RoutineView[];
+    removed: RemovedRoutine[];
+  }>[] = [];
+  const showQueue: Deferred<RoutineView>[] = [];
+  const base = fixtureRoutinesBackend(now);
+  const backend = {
+    ...base,
+    list: () => {
+      const d = defer<{
+        routines: RoutineView[];
+        removed: RemovedRoutine[];
+      }>();
+      listQueue.push(d);
+      return d.promise;
+    },
+    show: () => {
+      const d = defer<RoutineView>();
+      showQueue.push(d);
+      return d.promise;
+    },
+  };
+
+  sent.length = 0;
+  routines = new Routines(store, [storm], backend, () => true, true);
+  const rows: [string, RoutineFeedRow][] = fixtures.map((v) => [
+    v.name,
+    routineRowFromView(v, now),
+  ]);
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+
+  // M4: initial loadFull fails; lease renewal retries with an in-flight guard.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(1);
+  listQueue[0]?.reject(new Error("ssh hiccup"));
+  await Bun.sleep(5);
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
+
+  // First renewal triggers retry; overlapping second renewal does not stack another list.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(2);
+
+  // M3: while loadFull is in flight, a row update + fast show for mail-filer must NOT
+  // be clobbered when the older loadFull finishes later.
+  const rowV2: RoutineRow = {
+    ...mailRow,
+    nextCheck: (mailRow.nextCheck ?? now) + 60_000,
+  };
+  routines.feedEvent(storm, { type: "routine", key: "mail-filer", row: rowV2 });
+  // While show is in flight, mail-filer is served as a row-built view (no stale hybrid).
+  const duringShow = routines
+    .change()
+    .routines.routines.find((r) => r.name === "mail-filer");
+  expect(duringShow?.indicator).toBeDefined();
+  expect(duringShow?.record?.nextCheck).toBe(rowV2.nextCheck);
+  expect(showQueue.length).toBe(1);
+
+  const newerFull: RoutineView = {
+    ...mail,
+    memory: "from-newer-show",
+    record: mail.record ? { ...mail.record, nextCheck: rowV2.nextCheck } : null,
+  };
+  showQueue[0]?.resolve(newerFull);
+  await Bun.sleep(5);
+  // Resolve the older loadFull with stale memory text for mail-filer.
+  listQueue[1]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "from-older-list" } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+
+  const afterList = routines.change().routines.routines;
+  expect(afterList.find((r) => r.name === "mail-filer")?.memory).toBe(
+    "from-newer-show",
+  );
+  // Other routines were filled by loadFull.
+  expect(
+    afterList.filter((r) => r.name !== "mail-filer").every((r) => !r.indicator),
+  ).toBe(true);
+
+  // Renewal after fullLoaded does not call list again.
+  await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(listQueue.length).toBe(2);
+
+  // M3: two overlapping show calls — older answer finishing last must not overwrite newer.
+  const rowV3: RoutineRow = {
+    ...rowV2,
+    nextCheck: (rowV2.nextCheck ?? now) + 60_000,
+  };
+  const rowV4: RoutineRow = {
+    ...rowV3,
+    nextCheck: (rowV3.nextCheck ?? now) + 60_000,
+  };
+  routines.feedEvent(storm, { type: "routine", key: "mail-filer", row: rowV3 });
+  routines.feedEvent(storm, { type: "routine", key: "mail-filer", row: rowV4 });
+  expect(showQueue.length).toBe(3);
+  // Immediately after row update, no stale hybrid from rowV2's full view.
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.indicator,
+  ).toBeDefined();
+
+  // Resolve newer show (index 2) first, then older show (index 1).
+  showQueue[2]?.resolve({ ...mail, memory: "v4-show" });
+  await Bun.sleep(5);
+  showQueue[1]?.resolve({ ...mail, memory: "v3-stale-show" });
+  await Bun.sleep(5);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.memory,
+  ).toBe("v4-show");
+
+  // M3: show failure leaves the indicator row shown, not a stale full view.
+  const rowV5: RoutineRow = {
+    ...rowV4,
+    nextCheck: (rowV4.nextCheck ?? now) + 60_000,
+  };
+  routines.feedEvent(storm, { type: "routine", key: "mail-filer", row: rowV5 });
+  expect(showQueue.length).toBe(4);
+  showQueue[3]?.reject(new Error("show failed"));
+  await Bun.sleep(5);
+  const afterFail = routines
+    .change()
+    .routines.routines.find((r) => r.name === "mail-filer");
+  expect(afterFail?.indicator).toBeDefined();
+  expect(afterFail?.record?.nextCheck).toBe(rowV5.nextCheck);
+});
+
+test("skips unchanged broadcasts, refreshes fed states on connect, and sets since only for active rows", async () => {
+  const storm = targets[0] as Target;
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  sent.length = 0;
+  routines = new Routines(store, [storm], base, () => true, true);
+
+  // L9.4: machine with only a .removed/ row reports since: null when offline.
+  const remKey = removedFeedKey({ name: "gone", at: now - 1000 });
+  routines.feedEvent(storm, { type: "snapshot", facts: true });
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [
+      [
+        remKey,
+        {
+          removed: {
+            name: "gone",
+            machine: "s",
+            at: now - 1000,
+            commit: null,
+          },
+        },
+      ],
+    ],
+  });
+  routines.feedEvent(storm, { type: "offline", reason: "gone offline" });
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "gone offline", since: null },
+  ]);
+
+  // L7: identical payload (only `at` moving) sends no duplicate broadcast.
+  const mail = fixtureRoutines(now).find(
+    (r) => r.name === "mail-filer",
+  ) as RoutineView;
+  const pausedRow = routineRowFromView(
+    {
+      ...mail,
+      record: mail.record
+        ? {
+            ...mail.record,
+            paused: { since: now - 1000, until: now + 40 },
+            nextCheck: now + 60_000,
+          }
+        : null,
+    },
+    now,
+  );
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [["mail-filer", pausedRow]],
+  });
+  const countAfterReady = sent.length;
+  // Re-sending the exact same routines-ready produces no extra broadcast.
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [["mail-filer", pausedRow]],
+  });
+  expect(sent.length).toBe(countAfterReady);
+  expect(routines.change().routines.routines[0]?.state).toBe("paused");
+
+  // L9.3: once pause expires, change() (called on SSE connect) refreshes state immediately.
+  await Bun.sleep(55);
+  expect(routines.change().routines.routines[0]?.state).toBe("on");
 });
