@@ -365,6 +365,9 @@ export function trackFacts(
         existing.kept = undefined;
         existing.stamp = null;
         existing.changedAt = null;
+        // The feed names the conversation beside the facts, so the new
+        // conversation's first facts go out even when they are the same.
+        existing.reported = null;
         clearSettle(existing);
       } else if (seqChanged) {
         existing.changedAt = now();

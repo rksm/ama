@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type FeedLine, rowChange } from "../runner/feed.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
-import { feedCopy } from "./feed.ts";
+import { feedCopy, parseFeedLine } from "./feed.ts";
 
 const agent = (id: string, fields: Record<string, unknown> = {}) => ({
   id,
@@ -109,4 +109,55 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
   take({ type: "group", table: "agents", group: groupOf("a1"), rows: {} });
   const [again] = take({ type: "ready", tables: ["agents"] });
   expect(again).toMatchObject({ type: "snapshot", agents: [] });
+});
+
+test("a field that goes from absent to null is a change, so the copy's digests stay the machine's", () => {
+  expect(rowChange("agents", "a1", { rev: 1 }, { rev: 2, x: null })).toEqual({
+    type: "set",
+    table: "agents",
+    key: "a1",
+    fields: { rev: 2, x: null },
+    unset: [],
+  });
+  expect(rowChange("agents", "a1", { x: null }, { x: null })).toBeNull();
+});
+
+test("a ready line keeps the tables that this dashboard knows, and a reconnect drops the facts that went", () => {
+  const ready = (tables: unknown) =>
+    parseFeedLine(JSON.stringify({ type: "ready", tables }));
+  expect(ready(["agents", "routines"])).toEqual({
+    type: "ready",
+    tables: ["agents"],
+  });
+  expect(ready(["routines"])).toBeNull();
+  expect(ready("agents")).toBeNull();
+  expect(
+    parseFeedLine(JSON.stringify({ type: "row", table: "routines" })),
+  ).toBeNull();
+
+  const copy = feedCopy();
+  const take = (line: FeedLine): unknown[] => copy.take(line);
+  const facts = {
+    lastActivity: null,
+    model: { model: null, effort: null },
+    tasks: null,
+    conversation: null,
+  };
+  take(hello);
+  take({ type: "ready", tables: ["agents", "workspaces", "unreadable"] });
+  take({
+    type: "group",
+    table: "facts",
+    group: groupOf("a1"),
+    rows: { a1: facts },
+  });
+  take({ type: "ready", tables: ["facts"] });
+  // The agent closed while the dashboard was away: its facts' group comes empty.
+  copy.have();
+  take(hello);
+  take({ type: "ready", tables: ["agents", "workspaces", "unreadable"] });
+  take({ type: "group", table: "facts", group: groupOf("a1"), rows: {} });
+  expect(take({ type: "ready", tables: ["facts"] })).toEqual([
+    { type: "facts", id: "a1", facts: null },
+  ]);
 });

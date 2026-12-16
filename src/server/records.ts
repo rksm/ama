@@ -280,8 +280,15 @@ export function followMachine(
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();
 
+  /** The listings of closed agents so far: only the newest one counts. */
+  let closedSyncs = 0;
+
   /** The machine's closed agents are its entries, until forgotten. */
   async function syncClosed(): Promise<void> {
+    // A listing of an earlier connection may end after a newer one, and
+    // miss a forget between the two.
+    const mine = ++closedSyncs;
+    const late = () => stopped || mine !== closedSyncs;
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
     const known = closed.ofMachine(target.id);
@@ -302,15 +309,15 @@ export function followMachine(
           err instanceof CommandFailed &&
           err.message.includes("Unknown option '--groups'")
         ) {
-          if (stopped) return;
-          await syncClosedAll(known, gone);
+          if (late()) return;
+          await syncClosedAll(known, gone, late);
           return;
         }
         // The next connect tries again.
         console.error(`ama agent closed on ${target.label}: ${err}`);
         return;
       }
-      if (stopped) return;
+      if (late()) return;
       const answer = parseClosedGroups(output);
       if (!answer) {
         console.error(
@@ -347,11 +354,12 @@ export function followMachine(
   async function syncClosedAll(
     known: ClosedEntry[],
     gone: Set<string>,
+    late: () => boolean,
   ): Promise<void> {
     let output: string;
     try {
       output = await client.run(["agent", "closed"]);
-      if (stopped) return;
+      if (late()) return;
     } catch (err) {
       // The next connect tries again.
       console.error(`ama agent closed on ${target.label}: ${err}`);

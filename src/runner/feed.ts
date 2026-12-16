@@ -127,7 +127,11 @@ export function rowChange(
   for (const field of new Set([...Object.keys(old), ...Object.keys(value)])) {
     if (value[field] === undefined) {
       if (old[field] !== undefined) unset.push(field);
-    } else if (canonical(old[field]) !== canonical(value[field])) {
+    } else if (
+      // canonical() writes an absent field as null, as a field of null.
+      old[field] === undefined ||
+      canonical(old[field]) !== canonical(value[field])
+    ) {
       fields[field] = value[field];
     }
   }
@@ -244,6 +248,7 @@ export async function feed(
       const record = look.record(id);
       const reason = look.reason(id);
       if (record?.closed) {
+        put("unreadable", id, undefined);
         sent.agents.delete(id);
         print({ type: "closed", record });
         forget(id);

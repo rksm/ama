@@ -166,7 +166,8 @@ export async function removeScratchFolder(
       `${folder}[ -d "$folder" ] && echo yes\n`,
       ssh,
       undefined,
-      `looking at ${record.cwd}`,
+      // A fixed name: it is also the operation that ama status counts.
+      "looking at a scratch folder",
     );
     if (there?.trim() !== "yes") return;
     await endWaits();
@@ -174,7 +175,7 @@ export async function removeScratchFolder(
       `${folder}rm -rf -- "$folder"\n`,
       ssh,
       undefined,
-      `removing ${record.cwd}`,
+      "removing a scratch folder",
     );
   } catch (err) {
     console.error(`removing ${record.cwd}: ${errorMessage(err)}`);

@@ -80,11 +80,6 @@ export function feedCopy() {
       return JSON.stringify({ feed: FEED, groups });
     },
 
-    /** Whether this connection got its hello. */
-    started(): boolean {
-      return hello !== null;
-    },
-
     /**
      * Takes the line into the copy and returns its events. Throws for a
      * line that does not fit the copy, which ends the connection.
@@ -103,10 +98,14 @@ export function feedCopy() {
           return [];
         }
         case "ready": {
+          /** The facts rows that the groups replaced without a row in their place. */
+          const goneFacts: string[] = [];
           for (const table of line.tables) {
             for (const [group, rows] of staged.get(table) ?? []) {
               for (const key of tables[table].keys()) {
-                if (groupOf(key) === group) tables[table].delete(key);
+                if (groupOf(key) !== group) continue;
+                tables[table].delete(key);
+                if (table === "facts" && !(key in rows)) goneFacts.push(key);
               }
               for (const [key, row] of Object.entries(rows)) {
                 tables[table].set(key, row);
@@ -129,6 +128,8 @@ export function feedCopy() {
             });
           }
           if (line.tables.includes("facts")) {
+            for (const id of goneFacts)
+              out.push({ type: "facts", id, facts: null });
             for (const [id, facts] of tables.facts) {
               out.push({ type: "facts", id, facts: facts as FeedFacts });
             }
@@ -168,17 +169,20 @@ export type FeedEvent =
   | Omit<Extract<MachineEvent, { type: "snapshot" }>, "problem">
   | Exclude<MachineEvent, { type: "snapshot" | "offline" }>;
 
-/** A feed line, or null for a line of a kind or table that this dashboard does not know, as from a newer ama. */
+/**
+ * A feed line, or null for a line of a kind or table that this dashboard
+ * does not know, as from a newer ama. A ready line keeps the tables that it
+ * knows.
+ */
 export function parseFeedLine(text: string): FeedLine | null {
   const line: unknown = JSON.parse(text);
   if (!isObject(line) || typeof line.type !== "string") return null;
   if (!FEED_TYPES.includes(line.type)) return null;
   if ("table" in line && !TABLES.includes(line.table as Table)) return null;
-  if (
-    line.type === "ready" &&
-    !(line.tables as unknown[]).every((t) => TABLES.includes(t as Table))
-  ) {
-    return null;
+  if (line.type === "ready") {
+    if (!Array.isArray(line.tables)) return null;
+    const known = line.tables.filter((t) => TABLES.includes(t as Table));
+    return known.length ? { type: "ready", tables: known } : null;
   }
   return line as FeedLine;
 }

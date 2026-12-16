@@ -261,10 +261,13 @@ export function connectMachine(
   let wake = () => {};
   const copy = feedCopy();
   /**
-   * The machine's ama has no feed, so the client follows its watch, until a
-   * refresh, as after a live sync's take, or a connect that fails.
+   * The last feed ended without its snapshot, as on a machine whose ama has
+   * no feed, so the next connection runs the watch. Each connection after
+   * that tries the feed first again, so a machine leaves the watch once its
+   * ama has the feed, and the watch's snapshot runs the live sync, which
+   * may bring the fix of a feed that fails.
    */
-  let watchOnly = false;
+  let watchNext = false;
 
   const log = options.log ?? null;
 
@@ -278,17 +281,15 @@ export function connectMachine(
       }
       if (refreshing) {
         refreshing = false;
-        watchOnly = false;
         failures = 0;
         log?.info("watch", `Refreshing watch for ${target.label}`);
         continue;
       }
       if (noFeed) {
-        watchOnly = true;
-        log?.info("watch", `${target.label} has no feed: ${reason}`);
+        watchNext = true;
+        log?.info("watch", `The feed of ${target.label} failed: ${reason}`);
         continue;
       }
-      if (!online) watchOnly = false;
       // A watch that got its snapshot starts the backoff over.
       failures = online ? 1 : failures + 1;
       const delay = Math.min(
@@ -319,9 +320,10 @@ export function connectMachine(
     online: boolean;
     noFeed?: boolean;
   }> {
-    const feeding = !watchOnly;
+    const feeding = !watchNext;
+    watchNext = false;
     const command = feeding ? "feed" : "watch";
-    let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+    let child: Bun.Subprocess<"pipe", "pipe", "pipe"> | null = null;
     log?.info("watch", `Connecting ${command} for ${target.label}`);
     const machine = sshTarget(target) ?? "local";
     const operation = `ama agent ${command}`;
@@ -339,6 +341,7 @@ export function connectMachine(
       child.stdin.flush();
       countTraffic(machine, operation, Buffer.byteLength(have), 0, 0);
     } catch (err) {
+      child?.kill();
       const reason = errorMessage(err);
       log?.error(
         "watch",
@@ -392,7 +395,8 @@ export function connectMachine(
       }
     } catch (err) {
       child.kill();
-      return { reason: errorMessage(err), online };
+      // A line that the copy cannot take is a feed that fails too.
+      return { reason: errorMessage(err), online, noFeed: feeding && !online };
     } finally {
       watch = null;
       countTraffic(
@@ -410,9 +414,10 @@ export function connectMachine(
     return {
       reason: text || `the ${command} ended with the code ${code}`,
       online,
-      // An ama without the feed refuses the command; SSH ends with 255 when
-      // it cannot reach the machine.
-      noFeed: feeding && !copy.started() && code !== 255,
+      // An ama without the feed refuses the command, and a feed may fail
+      // before its snapshot. SSH ends with 255 when it cannot reach the
+      // machine: then the watch could not run either.
+      noFeed: feeding && !online && code !== 255,
     };
   }
 

@@ -904,3 +904,24 @@ test("firstReads resolves once every agent named so far read, failed, or was rem
     tracker.stop();
   }
 });
+
+test("a new conversation's first facts go out even when they equal the last ones", async () => {
+  const emitted: AgentFacts[] = [];
+  const tracker = trackFacts((_id, facts) => emitted.push(facts), {
+    readLastActivity: async () => "2026-12-16T10:00:00.000Z",
+    readModel: async () => ({ model: null, effort: null }),
+    readTasks: async () => null,
+    transcriptStamp: () => "v1",
+    pollMs: 60_000,
+  });
+  try {
+    const base = claudeRecord("a1");
+    tracker.update(base);
+    await until(() => emitted.length === 1, "first read");
+    tracker.update({ ...base, conversation: conv("claude", "sess-other") });
+    await until(() => emitted.length === 2, "the new conversation's read");
+    expect(emitted[1]).toEqual(emitted[0] as AgentFacts);
+  } finally {
+    tracker.stop();
+  }
+});

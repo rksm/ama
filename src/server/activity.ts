@@ -125,10 +125,15 @@ export function trackActivity(
     while (reading < READS_AT_ONCE) {
       const job = queue.shift();
       if (!job) return;
-      // The agent may have left, or been hidden, while its read waited.
+      // The agent may have left, or been hidden, or its machine's feed may
+      // have started, while its read waited.
       const now = store.agent(job.target.id, job.agent.id);
       const key = summaryKey(job.target.id, job.agent);
-      if (!now || summaryKey(job.target.id, now.record) !== key) {
+      if (
+        !now ||
+        summaryKey(job.target.id, now.record) !== key ||
+        fed.has(job.target.id)
+      ) {
         finish(job);
         continue;
       }
