@@ -895,6 +895,8 @@ keys:
     status-needs_you: [S y]
     status-in_progress: [S i]
     status-done: [S d]
+    hide-agent: [h]
+    hide-agent-forever: [H]
     status-silenced: [S s]
     mark-unread: [S u]
     new-agent: [a]
