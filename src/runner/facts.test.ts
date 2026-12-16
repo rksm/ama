@@ -771,7 +771,7 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
       actions: [
         {
           at: Date.parse("2026-11-10T13:02:00.000Z"),
-          text: "Tool returned",
+          text: "Task update returned",
           block: expect.any(String),
         },
       ],
@@ -878,7 +878,7 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
     expect(emitted[2]?.lastPrompt).toEqual(emitted[1]?.lastPrompt);
     expect(emitted[2]?.lastMessage).toEqual(emitted[1]?.lastMessage);
     expect(emitted[2]?.actions?.slice(0, -1)).toEqual(emitted[1]?.actions);
-    expect(emitted[2]?.actions?.at(-1)?.text).toBe("Tool requested");
+    expect(emitted[2]?.actions?.at(-1)?.text).toBe("Script requested");
   } finally {
     tracker.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -1076,6 +1076,17 @@ test("actions link results to calls, omit private data and dropped history, and 
     block: "1.0.1",
   });
   expect(JSON.stringify(facts)).not.toMatch(/secret|private/);
+  const script = (input: string) =>
+    observations([{ ...call(14), tool: "exec", input }]).actions?.[0]?.text;
+  expect(
+    script(
+      'const r = await tools.exec_command({cmd: "just test --token private"});',
+    ),
+  ).toBe("Test command requested");
+  expect(script("await tools.exec_command({cmd: secret})")).toBe(
+    "Script requested",
+  );
+  expect(script('text("secret")')).toBe("Script requested");
   const edit = {
     ...call(15),
     tool: "Edit",

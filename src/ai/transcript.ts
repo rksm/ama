@@ -19,7 +19,12 @@ import {
 import { blockPart } from "../view/agent-links.ts";
 
 /** A message's character offset in the excerpt and its stable transcript address. */
-export type MessageSource = { offset: number; at: number; block: string };
+export type MessageSource = {
+  offset: number;
+  at: number;
+  block: string;
+  role: Message["role"];
+};
 
 /** The fields of the agent that the AI module reads, under the view's names. */
 export type Agent = {
@@ -226,7 +231,12 @@ export function buildExcerpt(
     if (i > last + 1) excerpt += "[…]\n\n";
     const at = Date.parse(m.time ?? "");
     if (m.block && Number.isFinite(at))
-      sources?.push({ offset: excerpt.length, at, block: m.block });
+      sources?.push({
+        offset: excerpt.length,
+        at,
+        block: m.block,
+        role: m.role,
+      });
     excerpt += `${m.role === "user" ? "User" : "Agent"}:\n${m.text}`;
     last = i;
   });

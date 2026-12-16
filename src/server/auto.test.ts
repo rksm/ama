@@ -115,6 +115,13 @@ test("an agent whose summary is outdated when the server first sees it gets a su
   expect(off.calls).toEqual([]);
 });
 
+test("first sight of an unsummarized running agent starts its initial summary promptly", () => {
+  const { store, calls } = setup();
+  store.applyAgents("local", [agent("w1:new", "working", 1)]);
+  wait(AGENT_MS);
+  expect(calls).toEqual(["summarize w1:new"]);
+});
+
 test("changes during the delay join one summary", () => {
   const { calls, set } = setup();
   set({ "w1:p1": "working" });

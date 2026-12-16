@@ -88,6 +88,18 @@ function editLabel(args: unknown): string {
     : "File edit";
 }
 
+function commandLabel(command: string): string {
+  if (/[;&|\n]/.test(command)) return "Command";
+  if (/^(?:(?:just|bun|cargo|npm|go) test|pytest)(?:\s|$)/.test(command))
+    return "Test command";
+  if (/^(?:just|bun|cargo|npm run|nix|go) build(?:\s|$)/.test(command))
+    return "Build command";
+  if (/^(?:just|cargo) check(?:\s|$)/.test(command)) return "Code check";
+  if (/^git commit(?:\s|$)/.test(command)) return "Commit command";
+  if (/^(?:rg|grep|git grep)(?:\s|$)/.test(command)) return "Search";
+  return "Command";
+}
+
 function action(call: Call): string {
   switch (call.tool.toLowerCase()) {
     case "edit":
@@ -96,16 +108,30 @@ function action(call: Call): string {
     case "apply_patch":
       return editLabel(call.arguments);
     case "shell":
-    case "bash": {
-      const command = call.input.replace(/^# in [^\n]*\n/, "").trimStart();
-      if (/[;&|\n]/.test(command)) return "Command";
-      if (/^(?:(?:just|bun|cargo|npm|go) test|pytest)(?:\s|$)/.test(command))
-        return "Test command";
-      if (/^(?:just|bun|cargo|npm run|nix|go) build(?:\s|$)/.test(command))
-        return "Build command";
-      if (/^git commit(?:\s|$)/.test(command)) return "Commit command";
-      return "Command";
+    case "bash":
+      return commandLabel(call.input.replace(/^# in [^\n]*\n/, "").trimStart());
+    case "exec": {
+      // Recognize a literal command at the start of a script. Never run or
+      // display the script, or interpret output as the command's exit code.
+      const command = call.input.match(
+        /^\s*(?:(?:const|let) \w+\s*=\s*)?(?:text\()?await tools\.exec_command\(\{\s*cmd:\s*["']([^"'\\\n]+)["']\s*[,}]/,
+      )?.[1];
+      return command ? commandLabel(command) : "Script";
     }
+    case "web_search":
+    case "grep":
+    case "glob":
+      return "Search";
+    case "read":
+      return "File read";
+    case "taskcreate":
+    case "taskupdate":
+    case "update_plan":
+      return "Task update";
+    case "spawn_agent":
+      return "Worker launch";
+    case "wait_agent":
+      return "Worker wait";
     default:
       return "Tool";
   }

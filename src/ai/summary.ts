@@ -187,7 +187,7 @@ function withEvidence(input: SummaryInput) {
   text += input.text.slice(start);
   const recent = actions
     .filter((a) => a.at > since)
-    .map((a) => cite(a) + a.text);
+    .map((a) => `${cite(a)}${a.text} (${new Date(a.at).toISOString()})`);
   const notes = [
     previous &&
       `Earlier summary (${previous.summary.status}): ${previous.summary.work} — ${previous.summary.next}`,
@@ -233,9 +233,18 @@ export async function summarizeAgent(
       ? { milestone: { ...evidence, text: change } }
       : {};
   if (summary.status === "needs_you") {
-    const block =
-      source(questionSource)?.block ?? previous?.summary.questionBlock;
-    if (block) summary.questionBlock = block;
+    // The numbered messages precede the actions. A user's reply or a
+    // tool call cannot be the source of a question addressed to Robert.
+    const message =
+      typeof questionSource === "number"
+        ? input.evidence?.messages[questionSource - 1]
+        : undefined;
+    if (message?.role === "assistant") summary.questionBlock = message.block;
+    else if (
+      previous?.summary.questionBlock &&
+      summary.next === previous.summary.next
+    )
+      summary.questionBlock = previous.summary.questionBlock;
   }
   let files: string[] = [];
   try {

@@ -222,7 +222,9 @@ test("only new, cited findings advance history and a question keeps its own sour
     ssh: null,
     evidence: {
       previous: prior,
-      messages: [{ offset: 0, at: 80, block: "12.0.a" }],
+      messages: [
+        { offset: 0, at: 80, block: "12.0.a", role: "assistant" as const },
+      ],
       actions: [
         { at: 50, text: "Old activity" },
         { at: 140, text: "Test command failed", block: "15.1.b" },
@@ -230,10 +232,10 @@ test("only new, cited findings advance history and a question keeps its own sour
       context: ["Waiting for CI"],
     },
   };
-  const ask = (milestoneSource: number) => {
+  const ask = (milestoneSource: number, questionSource = 1) => {
     process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
       ...summary,
-      questionSource: 1,
+      questionSource,
       milestone: "Tests failed.",
       milestoneSource,
     });
@@ -247,7 +249,9 @@ test("only new, cited findings advance history and a question keeps its own sour
   expect(calls).toContain("[2 new] Test command failed");
   expect(calls).not.toContain("Old activity");
   expect((await ask(1)).milestone).toBeUndefined();
-  expect((await ask(9)).milestone).toBeUndefined();
+  const invalid = await ask(9, 2);
+  expect(invalid.milestone).toBeUndefined();
+  expect(invalid.questionBlock).toBeUndefined();
 });
 
 test("summarizeAgent asks for files and keeps those on the agent's machine, as full paths", async () => {

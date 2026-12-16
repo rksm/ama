@@ -90,7 +90,12 @@ export function startAutoSummaries(
       schedule(targetId, paneId, true);
       return;
     }
-    if (!batch && worker && (isWorking(view) || hasOngoingWork(view))) {
+    if (
+      !batch &&
+      worker &&
+      view.summary &&
+      (isWorking(view) || hasOngoingWork(view))
+    ) {
       if (periodic(view)) schedule(targetId, paneId, true);
       return;
     }
@@ -163,7 +168,7 @@ export function startAutoSummaries(
         hasOngoingWork(before) &&
         !hasOngoingWork(view);
       if (
-        (!before && view.outdated) ||
+        (!before && (view.outdated || (!view.summary && isWorking(view)))) ||
         turn ||
         settled ||
         (reply &&
