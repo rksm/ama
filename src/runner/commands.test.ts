@@ -16,6 +16,8 @@ import {
 } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { chainPage } from "../conversation/chain.ts";
+import { readTurns } from "../conversation/turns.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
@@ -2030,6 +2032,34 @@ if (process.env.FAIL_SYSTEMD_RUN) {
   );
   expect(badDetach.code).toBe(1);
   expect(badDetach.stderr).toContain("could not schedule restart");
+});
+
+test("ama agent query turns answers what the family reads here, and an unknown query is a usage error", async () => {
+  const agent = {
+    conversation: {
+      agent: "claude",
+      kind: "path",
+      value: join(
+        import.meta.dir,
+        "../conversation/fixtures/claude/edit.jsonl",
+      ),
+    },
+  };
+  // The reader runs its script in sh.
+  const res = await ama(
+    ["agent", "query", "turns"],
+    JSON.stringify({ agent, rewind: null }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTurns(
+    (before) => chainPage(agent, null, before),
+    null,
+  );
+  expect(here?.turns.length).toBeGreaterThan(0);
+  expect(res.json()).toEqual({ answer: JSON.parse(JSON.stringify(here)) });
+  expect((await ama(["agent", "query", "nope"], "{}")).code).toBe(2);
+  expect((await ama(["agent", "query", "turns"], "not json")).code).toBe(2);
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {

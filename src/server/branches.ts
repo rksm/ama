@@ -18,15 +18,14 @@
 // So a branch's parent in the answer is the line that owns its branch point,
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
-import type { Entry } from "../conversation/entries.ts";
-import type { Turn } from "../conversation/turns.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
-  foldTurns,
+  type LineTurns,
   type MergeAt,
-  readWhole,
+  readTurns,
   sameTurn,
   sameTurns,
-  splitRewinds,
+  type Turn,
 } from "../conversation/turns.ts";
 import type { BranchLink, Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -100,15 +99,6 @@ const turnOf = (line: Line, number: number): Turn | undefined =>
 
 /** How many turns the line holds, with those that its conversation lacks. */
 const turnsOf = (line: Line): number => line.skipped + line.turns.length;
-
-/** Whether a compaction comes before the first of the turns. */
-const startsLate = (entries: readonly Entry[], turns: readonly Turn[]) => {
-  const first = turns[0]?.prompt.at ?? Number.POSITIVE_INFINITY;
-  // Each parser labels a compaction's divider "Compacted".
-  return entries.some(
-    (e) => e.at < first && e.kind === "divider" && e.label === "Compacted",
-  );
-};
 
 /** The turns that the part's rewind dropped. */
 const droppedTurns = (part: Line): Turn[] =>
@@ -207,24 +197,31 @@ async function readLine(
 ): Promise<Line> {
   const { record } = member;
   const { reader } = deps;
-  const whole = record.conversation
-    ? await readWhole((before) =>
-        before === null
-          ? reader.newestPage(record, target.ssh, signal)
-          : reader.olderPage(record, target.ssh, before, signal),
+  const { conversation } = record;
+  const rewind = record.runner.rewind;
+  const read = conversation
+    ? await onMachine(
+        target.ssh,
+        "turns",
+        { agent: { conversation }, rewind },
+        () =>
+          readTurns(
+            (before) =>
+              before === null
+                ? reader.newestPage(record, target.ssh, signal)
+                : reader.olderPage(record, target.ssh, before, signal),
+            rewind,
+          ),
+        signal,
       )
     : null;
-  const { active, dropped } = splitRewinds(
-    whole ?? { entries: [], usage: [] },
-    record.runner.rewind,
-  );
-  const { turns, merges } = foldTurns(active.entries, active.usage);
+  const { turns, merges, late, dropped } = read ?? NO_TURNS;
   const line: Line = {
     id: record.id,
     member,
     conversation: record.id,
     turns,
-    late: startsLate(active.entries, turns),
+    late,
     merges,
     link: record.runner.branch ?? null,
     dropped: [],
@@ -233,19 +230,18 @@ async function readLine(
     shared: 0,
     skipped: 0,
   };
-  line.dropped = dropped.map(({ at, after, history }) => {
-    const own = foldTurns(history.entries, history.usage);
-    const kept = own.turns.filter((t) => t.prompt.at <= after).length;
+  line.dropped = dropped.map((part) => {
+    const kept = part.turns.filter((t) => t.prompt.at <= part.after).length;
     return {
-      id: `${record.id}@${at}`,
+      id: `${record.id}@${part.at}`,
       member: null,
       conversation: record.id,
-      turns: own.turns,
-      late: startsLate(history.entries, own.turns),
-      merges: own.merges,
+      turns: part.turns,
+      late: part.late,
+      merges: part.merges,
       link: { parent: record.id, turns: kept },
       dropped: [],
-      since: Date.parse(own.turns[kept]?.prompt.time ?? "") || 0,
+      since: Date.parse(part.turns[kept]?.prompt.time ?? "") || 0,
       parent: null,
       shared: 0,
       skipped: 0,
@@ -253,6 +249,8 @@ async function readLine(
   });
   return line;
 }
+
+const NO_TURNS: LineTurns = { turns: [], merges: [], late: false, dropped: [] };
 
 /**
  * Finds the line's parent and its shared turns: the record's parent, or the

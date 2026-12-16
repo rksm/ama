@@ -103,6 +103,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { withRoutineProfile } from "./profiles.ts";
+import { QUERIES } from "./queries.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -311,6 +312,11 @@ export const USAGE = `Usage:
       workspaces, the unreadable records, and each open agent's last
       activity, model, and tasks from its transcript. src/runner/feed.ts
       has the lines.
+  ama agent query KIND
+      Reads a dashboard's JSON input from stdin, runs the reader KIND on
+      this machine's files, and prints {"answer": …} as one line: turns
+      gives the turns of a conversation for its family. src/runner/queries.ts
+      has the queries.
   ama agent closed [--since TIME | --groups]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
@@ -1079,6 +1085,27 @@ const AGENT_COMMANDS: Record<string, Command> = {
       );
     }
     await feed(session, env, have, input);
+    return 0;
+  },
+
+  async query(args) {
+    const { positionals } = parse(args, {});
+    const [kind, ...more] = positionals;
+    const query =
+      kind !== undefined && Object.hasOwn(QUERIES, kind)
+        ? QUERIES[kind]
+        : undefined;
+    if (!query || more.length > 0)
+      throw new UsageError(`no query ${kind ?? ""}`);
+    let input: unknown;
+    try {
+      input = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError(
+        "ama agent query reads its input as JSON from stdin",
+      );
+    }
+    console.log(JSON.stringify({ answer: await query(input) }));
     return 0;
   },
 

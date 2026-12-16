@@ -3,6 +3,7 @@ import type { Entry, Merge } from "./entries.ts";
 import type { Page } from "./read.ts";
 import {
   foldTurns,
+  readTurns,
   readWhole,
   sameTurns,
   splitRewinds,
@@ -197,4 +198,40 @@ test("readWhole keeps the first line of a stint, which the page of the stint bef
       pages[before === null ? "newest" : String(before)] ?? null,
   );
   expect(whole?.entries.map((e) => e.at)).toEqual([10, 100]);
+});
+
+test("readTurns gives the turns without the prompts' images and with each reply's start only", async () => {
+  const long = `  ${"x".repeat(300)}`;
+  const first = `one\n${"y".repeat(300)}`;
+  const page: Page = {
+    entries: [
+      { kind: "divider", label: "Compacted", time: null, at: 0, n: 0 },
+      prompt(10, first, {
+        images: [
+          { mime: "image/png", bytes: 3, data: "data:image/png;base64,AAAA" },
+        ],
+      }),
+      reply(20, long),
+      prompt(30, "two"),
+      { kind: "rewind", after: 20, time: null, at: 40, n: 0 },
+      prompt(50, "three"),
+    ] as Entry[],
+    before: null,
+    usage: [],
+  } as unknown as Page;
+  const line = await readTurns(async () => page, null);
+  expect(line?.late).toBe(true);
+  const [one, three] = line?.turns ?? [];
+  expect(one?.prompt.text).toBe(first);
+  expect(one?.prompt.kind === "prompt" && one.prompt.images).toEqual([]);
+  expect(one?.replies.map((r) => r.text)).toEqual([long.slice(0, 202)]);
+  expect(three?.prompt.text).toBe("three");
+  expect(
+    line?.dropped.map((d) => [
+      d.at,
+      d.after,
+      d.turns.map((t) => t.prompt.text),
+    ]),
+  ).toEqual([[40, 20, [first, "two"]]]);
+  expect(await readTurns(async () => null, null)).toBeNull();
 });
