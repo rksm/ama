@@ -572,13 +572,13 @@ test("a reconnect with the session in Last-Event-ID follows on without a page", 
   expect(followers[1]?.from).toBe(100);
 });
 
-test("SSE IDs carry a cursor check, empty batches send ID-only blocks, and malformed IDs get a fresh page", async () => {
+test("SSE IDs carry a cursor check, empty batches send cursor events, and malformed IDs get a fresh page", async () => {
   const { get, followers } = setup();
   const check1 = "0123456789abcdef";
   const check2 = "fedcba9876543210";
 
-  // An empty initial batch writes an ID-only block (no data event); a non-empty
-  // batch writes the three-part ID with data.
+  // An empty initial batch writes a named cursor event (no message); a
+  // non-empty batch writes the three-part ID with data.
   const res = await get("storm/w1:p1/live");
   const reader = res.body?.getReader();
   const decoder = new TextDecoder();
@@ -592,7 +592,7 @@ test("SSE IDs carry a cursor check, empty batches send ID-only blocks, and malfo
   };
   await readUntil('"type":"page"');
   followers[0]?.send([], 100, check1);
-  await readUntil(`id: s1 100 ${check1}\n\n`);
+  await readUntil(`event: cursor\nid: s1 100 ${check1}\ndata:\n\n`);
   expect(raw).not.toContain('"type":"entries"');
   followers[0]?.send([reply(100, "hi")], 150, check2);
   await readUntil(`id: s1 150 ${check2}\ndata:`);
@@ -621,7 +621,9 @@ test("SSE IDs carry a cursor check, empty batches send ID-only blocks, and malfo
   await Bun.sleep(10);
   expect(followers[2]?.check).toBe(check1);
   followers[2]?.end({ reason: "cursor check failed", fresh: true });
-  expect(await wrong.text()).toEndWith("\n\nid: -\nretry: 2000\n\n");
+  expect(await wrong.text()).toEndWith(
+    "\n\nevent: cursor\nid: -\ndata:\n\nretry: 2000\n\n",
+  );
 
   // An old two-part ID still resumes without a check.
   const legacy = events(
@@ -846,7 +848,9 @@ test("when its follower's cursor can never work again, the stream clears the eve
   });
   // Such as after a sync replaced the file under the same session.
   followers[0]?.end({ reason: "byte 150 does not start a line", fresh: true });
-  expect(await res.text()).toEndWith("\n\nid: -\nretry: 2000\n\n");
+  expect(await res.text()).toEndWith(
+    "\n\nevent: cursor\nid: -\ndata:\n\nretry: 2000\n\n",
+  );
 
   // Without an ID, the reconnect gets a fresh page.
   const next = events(await get("storm/w1:p1/live"));

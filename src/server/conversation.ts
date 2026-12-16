@@ -496,6 +496,14 @@ function liveStream(
       };
       const send = (message: LiveMessage, id?: string) =>
         write(event(message, id));
+      /**
+       * Moves the page's cursor without a message: a named event, so that
+       * src/page/stream.ts keeps the ID for a new stream after a proxy's 502
+       * too, which only the browser's own reconnect would know of an ID-only
+       * block. An older page ignores the event.
+       */
+      const moveCursor = (id: string) =>
+        write(`event: cursor\nid: ${id}\ndata:\n\n`);
 
       /** Null when the agent is gone: the message keeps the last labels. */
       const sendAgent = (view: AgentView | null, hidden = false) => {
@@ -573,10 +581,8 @@ function liveStream(
             cursor = { offset: end, check };
             const id = eventId(name, end, check);
             if (entries.length === 0) {
-              // An ID-only block updates the browser's Last-Event-ID without
-              // dispatching a message event, so even a cursor right after a
-              // page carries its check.
-              if (id !== NO_ID) write(`id: ${id}\n\n`);
+              // Even a cursor right after a page carries its check.
+              if (id !== NO_ID) moveCursor(id);
               return;
             }
             send({ type: "entries", entries }, id);
@@ -589,6 +595,11 @@ function liveStream(
             chain,
             from.check,
           );
+          // A shared follower can call onEntries before it returns.
+          if (current.signal.aborted) {
+            follower.stop();
+            return;
+          }
           current.signal.addEventListener("abort", () => follower.stop());
           follower.ended.then(({ reason, fresh, restart, chain }) => {
             if (current.signal.aborted) return;
@@ -596,10 +607,9 @@ function liveStream(
               void read(fresh ? null : cursor, chain);
               return;
             }
-            // An empty ID line without data clears the browser's last event
-            // ID and dispatches no event. After other ends, such as SSH
-            // dropped, the browser resumes with Last-Event-ID.
-            if (fresh) write(`id: ${NO_ID}\n`);
+            // After other ends, such as SSH dropped, the browser resumes
+            // with its Last-Event-ID.
+            if (fresh) moveCursor(NO_ID);
             else send({ type: "error", error: reason });
             end();
           });

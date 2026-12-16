@@ -69,6 +69,10 @@ export function openStream(
       lastId = event.lastEventId;
       on.message(event);
     };
+    // A conversation's cursor that moved without a message (src/server/conversation.ts).
+    opened.addEventListener("cursor", (event) => {
+      lastId = (event as MessageEvent).lastEventId;
+    });
     opened.addEventListener("code", (event) => {
       void takeCode(
         JSON.parse((event as MessageEvent<string>).data) as PageCode,
