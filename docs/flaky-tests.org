@@ -74,12 +74,6 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-routine-editor.ts=, in ~just keys~.
 - Seen :: [2026-12-15 Tue], in each of two runs of the file at about 07:30, on =live= at 5c046c31, at a load of 53 to 69. Line 554 expects "1 check a day" for the schedule "Mon to Fri at 7am; Sat and Sun at 10am" and gets "2 checks a day". The count comes from ~perDay~ in =src/page/schedule-rules.ts=: the most due times in one of the 7 spans of 24 hours after now. The spans start at the time of day of the check, so when it runs between 07:00 and 10:00, the span from Sunday to Monday holds Sunday 10:00 and Monday 07:00. So this is the clock, not the load, and the check fails each morning from 07:00 to 10:00. The commits under test changed SSH options and the routine list, not the editor or the schedule rules.
 
-** "the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again"
-
-- File :: =src/runner/routines/messages.test.ts=, in ~just test~.
-- Seen :: [2026-12-09 Wed], once, on =live= at 3b6b0494, while ~just keys~ and ~just smoke~ ran beside ~just test~, at a load of about 4: line 444 expected the order ~["tell bike-watch: Proxy down", "triage"]~ and got one entry less. The file passed alone right after, 13 of 13. The commits under test changed the question form, notes, pins, and quota, not the routines.
-- Seen :: [2026-12-16 Wed] at about 14:08, in ~just test~ at a load of 13, and then alone on every commit tried: =live= at adab069a, fbf58e1a, and 2a2b9f92 (12 of 13 each), the same line 444 with one entry less. So it depends on the clock or the environment, not on the code: the data feed's commits under test do not touch the tick.
-
 ** The four checks of =test/keys-waits.ts=, late in the evening
 
 - File :: =test/keys-waits.ts=, in ~just keys~.

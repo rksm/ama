@@ -54,11 +54,22 @@ beforeEach(async () => {
   const env = {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
     AMA_CONFIG: join(dir, "config.yaml"),
   };
   m = { session: env.AMA_SESSION, repo: env.AMA_ROUTINES_DIR, env };
+  // A snapshot without prices of its own, not this machine's: the tick's
+  // limits let the triage ask.
+  await mkdir(join(dir, "run"));
+  await writeFile(
+    join(dir, "run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
   ctx = routineContext(m, "bike-watch");
   sent = [];
   messages = [];
