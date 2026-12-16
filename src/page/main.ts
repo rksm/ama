@@ -44,6 +44,8 @@ import {
   age,
   agentAge,
   aiOnly,
+  attentionLabel,
+  attentionOf,
   buildView,
   cacheClock,
   cacheLeft,
@@ -66,6 +68,7 @@ import {
   type Group,
   hasWaits,
   isUnread,
+  isWorking,
   type LabelChoice,
   labelChoice as labelChoiceOf,
   labelError,
@@ -80,6 +83,7 @@ import {
   type RowGroup,
   readLabelTerm,
   readSort,
+  rowStatuses,
   SORTS,
   type Sort,
   STATUS,
@@ -965,8 +969,15 @@ export function openOverview(
         : row.labels;
       const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
-      const you: readonly Status[] = PRESETS.you;
-      const forRobert = you.includes(row.status);
+      const source = attentionOf(row.agent);
+      const forRobert = source !== null;
+      const attention = source
+        ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}</strong>`
+        : "";
+      const next = asking || summary?.next || "";
+      const lead = forRobert
+        ? attention + (next ? ` · ${fmt(next)}` : "")
+        : waitLead || work;
       const waiting = forRobert ? " data-waiting" : "";
       const status = STATUS[row.status].label;
       const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
@@ -980,7 +991,7 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        const what = at?.node.listed === false ? unlisted : waitLead || work;
+        const what = at?.node.listed === false ? unlisted : lead;
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
@@ -990,7 +1001,9 @@ export function openOverview(
       // turn that nobody has read.
       const harness = unread
         ? `idle, <b class="unread" title="${esc(UNREAD_TITLE)}">unread</b>`
-        : esc(record.status);
+        : isWorking(row.agent)
+          ? "working"
+          : esc(record.status);
       const flags = [
         modeTag,
         row.agent.manualStatus && !row.agent.silenced
@@ -1015,7 +1028,6 @@ export function openOverview(
       // A narrow window shows one text in place of the work and the next step
       // (overview.css): what an agent that waits for Robert asks or needs,
       // else what it waits for, else its work. Its title holds all in full.
-      const next = asking || summary?.next || "";
       const full = [
         summary?.work,
         asking,
@@ -1024,7 +1036,6 @@ export function openOverview(
       ]
         .filter(Boolean)
         .join("\n");
-      const lead = forRobert && next ? fmt(next) : waitLead || work;
       const text = workLink(
         conversationUrl(row),
         `${merges.tag}${goneTag}${foldedInLink}${lead}`,
@@ -1036,7 +1047,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${attention ? `<div>${attention}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${note}${failed}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
@@ -3609,7 +3620,11 @@ export function openOverview(
           if (view.hideStale && workspaceRows.every((r) => r.stale))
             patch.hideStale = false;
           if (view.labels.length) patch.labels = [];
-          if (!workspaceRows.some((r) => view.statuses.includes(r.status))) {
+          if (
+            !workspaceRows.some((r) =>
+              rowStatuses(r).some((s) => view.statuses.includes(s)),
+            )
+          ) {
             const needed = new Set([
               ...view.statuses,
               ...workspaceRows.map((r) => r.status),

@@ -66,6 +66,7 @@ import {
   ALL_STATUSES,
   age,
   askText,
+  attentionLabel,
   contextLabel,
   PARAMS,
   STATUS,
@@ -1405,7 +1406,15 @@ function statusCell(agent: AgentJson): string {
         ? ", queued"
         : "";
   const cleanup = agent.cleanup ? ", cleaning up before close" : "";
-  return `${label}${state}${manual}${progress}${cleanup}`;
+  const source = agent.attention;
+  const attention =
+    source === "inferred" && agent.status === "needs_you"
+      ? ", inferred"
+      : source === "inferred" || source === "request"
+        ? `, ${attentionLabel(source, agent.requestCount ?? 1)}`
+        : "";
+  const working = agent.working && agent.state === "blocked" ? ", working" : "";
+  return `${label}${state}${working}${manual}${attention}${progress}${cleanup}`;
 }
 
 function agentCell(agent: AgentJson): string {

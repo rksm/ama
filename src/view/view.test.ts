@@ -197,6 +197,31 @@ test("a routine's run that waits heads the overview, and another run does not sh
   }
 });
 
+test("attention and work overlap without duplicating an agent or exposing silenced rows", () => {
+  const working = agentOf(record({ activity: "working" }));
+  const pending = agent("w1:p1", working, {
+    summary: summary("needs_you"),
+    outdated: true,
+  });
+  const s = state();
+  s.targets = [target("local", "storm", [pending])];
+  const shown = (statuses: Filters["statuses"]) =>
+    viewJson(s, { ...DEFAULT_FILTERS, statuses }, NOW);
+  expect(shown(["working"]).shown).toBe(1);
+  expect(shown(["needs_you"]).groups[0]?.agents[0]?.attention).toBe("inferred");
+  expect(shown(["working", "needs_you"]).shown).toBe(1);
+  expect(shown(["working"]).counts).toMatchObject({ working: 1, needs_you: 1 });
+  pending.manualStatus = "done";
+  expect(shown(["needs_you"]).shown).toBe(0);
+  pending.record.status = "blocked";
+  expect(shown(["blocked"]).groups[0]?.agents[0]).toMatchObject({
+    working: true,
+    attention: "request",
+  });
+  pending.silenced = true;
+  expect(shown(["working", "blocked", "needs_you"]).shown).toBe(0);
+});
+
 test("Herdr's blocked and working win over the AI status", () => {
   expect(statusOf(agent("w1:p1", { status: "blocked" }))).toBe("blocked");
   expect(

@@ -98,6 +98,51 @@ export function statusOf(agent: AgentView): Status {
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
+/** The badge still groups each agent once. Filters can match both facts. */
+export function attentionOf(agent: AgentView) {
+  if (agent.silenced) return null;
+  if (agent.record.status === "blocked") return "request";
+  if (agent.manualStatus)
+    return agent.manualStatus === "needs_you" ? "manual" : null;
+  return agent.summary?.summary.status === "needs_you" ? "inferred" : null;
+}
+
+export function attentionLabel(
+  source: ReturnType<typeof attentionOf>,
+  count: number,
+) {
+  switch (source) {
+    case "request":
+      return count === 1 ? "1 request" : `${count} requests`;
+    case "inferred":
+      return "Needs you · inferred";
+    case "manual":
+      return "Needs you · set by hand";
+    case null:
+      return "";
+  }
+}
+
+export function isWorking({ record }: AgentView) {
+  return (
+    record.status === "working" ||
+    record.runner.activity === "working" ||
+    record.runner.activity === "starting"
+  );
+}
+
+export function rowStatuses({ agent, status }: Row): Status[] {
+  if (status === "silenced") return [status];
+  const matches: Status[] = [status];
+  if (status !== "working" && isWorking(agent)) matches.push("working");
+  const attention = attentionOf(agent);
+  if (attention) {
+    const tag = attention === "request" ? "blocked" : "needs_you";
+    if (status !== tag) matches.push(tag);
+  }
+  return matches;
+}
+
 /** An idle agent with a turn that nobody has read since. Its conversation page marks it read. */
 export const isUnread = (agent: AgentView) => agent.record.unread;
 
@@ -780,7 +825,7 @@ export function buildView(
   const filtered = rows.filter(
     (row) =>
       isKept(row) ||
-      (filters.statuses.includes(row.status) &&
+      (rowStatuses(row).some((s) => filters.statuses.includes(s)) &&
         // A name that matches nothing (null) shows no agents.
         (machine === undefined || row.target.id === machine?.id) &&
         (workspace === undefined ||
@@ -859,7 +904,8 @@ export function countStatuses(rows: readonly Row[]): Record<Status, number> {
     Status,
     number
   >;
-  for (const row of rows) counts[row.status]++;
+  for (const row of rows)
+    for (const status of rowStatuses(row)) counts[status]++;
   return counts;
 }
 
@@ -950,6 +996,9 @@ export interface AgentJson {
   aiLabels: string[];
   /** The merged status: the status set by hand, else the agent's state while blocked or working, else the AI status. */
   status: Status;
+  attention?: NonNullable<ReturnType<typeof attentionOf>>;
+  requestCount?: number;
+  working?: boolean;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
   /** A close-and-cleanup that waits for the agent's cleanup. */
@@ -1230,6 +1279,7 @@ export function viewJson(
 
 function agentJson(row: Row): AgentJson {
   const { record, summary } = row.agent;
+  const attention = attentionOf(row.agent);
   return {
     id: `${row.target.label}:${record.id}`,
     machine: row.target.label,
@@ -1241,6 +1291,11 @@ function agentJson(row: Row): AgentJson {
     labels: row.labels,
     aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
+    ...(attention && { attention }),
+    ...(attention === "request" && {
+      requestCount: record.runner.requests.length,
+    }),
+    ...(isWorking(row.agent) && { working: true }),
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
     state: record.status,
