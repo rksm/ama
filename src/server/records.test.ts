@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmod,
   mkdtemp,
@@ -640,12 +640,11 @@ esac
   }
 });
 
-test("syncClosed falls back to plain ama agent closed on an older machine", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "ama-sync-fallback-"));
-  const [kept, goneId, missed] = pickDistinctIds(3) as [string, string, string];
+test("syncClosed logs an error and keeps the list when a machine refuses --groups", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-sync-no-groups-"));
+  const [kept, goneId] = pickDistinctIds(2) as [string, string];
   const recKept = closedRecord(kept, 1_000);
   const recGone = closedRecord(goneId, 2_000);
-  const recMissed = closedRecord(missed, 3_000);
   const callsFile = join(dir, "calls.log");
   const doneFile = join(dir, "done");
   await writeFile(
@@ -655,13 +654,9 @@ case "$2" in
   watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
   closed)
     echo "$*" >> '${callsFile}'
-    if [ "$3" = "--groups" ]; then
-      echo "ama: Unknown option '--groups'" >&2
-      exit 2
-    fi
-    echo '${JSON.stringify(recKept)}'
-    echo '${JSON.stringify(recMissed)}'
-    touch '${doneFile}' ;;
+    echo "ama: Unknown option '--groups'" >&2
+    touch '${doneFile}'
+    exit 2 ;;
 esac
 `,
   );
@@ -672,6 +667,10 @@ esac
     closedEntry(recGone, rowTag(recGone)),
   ]);
   const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const errors: string[] = [];
+  const errSpy = spyOn(console, "error").mockImplementation((...args) => {
+    errors.push(args.map(String).join(" "));
+  });
   const client = followMachine(
     {
       id: "box",
@@ -685,24 +684,21 @@ esac
   );
   try {
     await waitForFile(doneFile);
-    for (let i = 0; i < 100 && !list.find("box", missed); i++) {
-      await Bun.sleep(20);
-    }
+    for (let i = 0; i < 100 && errors.length === 0; i++) await Bun.sleep(20);
+    expect(errors.some((e) => e.includes("Unknown option '--groups'"))).toBe(
+      true,
+    );
     expect(
       list
         .ofMachine("box")
         .map((e) => e.record.id)
         .sort(),
-    ).toEqual([kept, missed].sort());
-    expect(list.find("box", goneId)).toBeUndefined();
-    expect(list.find("box", missed)?.tag).toBe(rowTag(recMissed));
+    ).toEqual([kept, goneId].sort());
     const calls = (await readFile(callsFile, "utf8")).trim().split("\n");
-    expect(calls).toEqual([
-      "agent closed --groups --session s1",
-      "agent closed --session s1",
-    ]);
+    expect(calls).toEqual(["agent closed --groups --session s1"]);
   } finally {
     client.stop();
+    errSpy.mockRestore();
     await rm(dir, { recursive: true });
   }
 });

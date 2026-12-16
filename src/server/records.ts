@@ -39,9 +39,8 @@ import type { MachineMetricSample } from "../shared/status.ts";
 import { contextWithin } from "../view/compact-window.ts";
 import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
-import type { ClosedEntry, ClosedList } from "./closed.ts";
+import type { ClosedList } from "./closed.ts";
 import {
-  CommandFailed,
   connectMachine,
   type MachineClient,
   type MachineOptions,
@@ -312,16 +311,10 @@ export function followMachine(
           JSON.stringify({ groups }),
         );
       } catch (err) {
-        if (
-          err instanceof CommandFailed &&
-          err.message.includes("Unknown option '--groups'")
-        ) {
-          if (late()) return;
-          await syncClosedAll(known, gone, late);
-          return;
-        }
         // The next connect tries again.
-        console.error(`ama agent closed on ${target.label}: ${err}`);
+        console.error(
+          `ama agent closed --groups on ${target.label}: ${errorMessage(err)}`,
+        );
         return;
       }
       if (late()) return;
@@ -354,42 +347,6 @@ export function followMachine(
       }
     } finally {
       listings.delete(gone);
-    }
-  }
-
-  /** Fallback for a machine whose ama predates `ama agent closed --groups`. */
-  async function syncClosedAll(
-    known: ClosedEntry[],
-    gone: Set<string>,
-    late: () => boolean,
-  ): Promise<void> {
-    let output: string;
-    try {
-      output = await client.run(["agent", "closed"]);
-      if (late()) return;
-    } catch (err) {
-      // The next connect tries again.
-      console.error(`ama agent closed on ${target.label}: ${err}`);
-      return;
-    }
-    const listed = new Set<string>();
-    for (const line of output.split("\n")) {
-      const record: AgentRecord | null = line ? JSON.parse(line) : null;
-      if (!record) continue;
-      listed.add(record.id);
-      // An agent that the watch shows open by now was resumed meanwhile,
-      // and one that it reported gone was forgotten.
-      if (!records.has(record.id) && !gone.has(record.id)) {
-        recordClosed(record);
-      }
-    }
-    for (const entry of known) {
-      if (
-        !listed.has(entry.record.id) &&
-        closed.find(target.id, entry.record.id) === entry
-      ) {
-        closed.forget(target.id, entry.record.id);
-      }
     }
   }
 
