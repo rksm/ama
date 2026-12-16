@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { groupDigests, rowTag } from "../view/table.ts";
+import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -2014,4 +2014,163 @@ if (process.env.FAIL_SYSTEMD_RUN) {
   );
   expect(badDetach.code).toBe(1);
   expect(badDetach.stderr).toContain("could not schedule restart");
+});
+
+test("ama agent closed --groups sends only differing groups and ends with end", async () => {
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const base: AgentRecord = {
+    proto: PROTO,
+    rev: 2,
+    id: "base",
+    session: env.AMA_SESSION as string,
+    harness: "fake",
+    profile: {
+      name: "fake",
+      command: "fake",
+      args: [],
+      env: { KEY: "secret" },
+    },
+    cwd: folder,
+    name: "base",
+    workspace: { id: "w1", name: "w", folder },
+    parent: null,
+    createdAt: 1_000,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: null,
+    activity: "closed",
+    requests: [],
+    turns: 1,
+    readTurns: 1,
+    seq: 2,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: {
+      at: 2_000,
+      by: "request",
+      reason: "done",
+      turn: false,
+      call: null,
+    },
+  };
+  const writeClosed = async (id: string, closedAt: number) => {
+    const dir = agentDir(paths, id);
+    await mkdir(dir, { recursive: true });
+    await writeRecord(dir, {
+      ...base,
+      id,
+      name: `agent ${id}`,
+      closed: {
+        at: closedAt,
+        by: "request",
+        reason: "done",
+        turn: false,
+        call: null,
+      },
+    });
+  };
+  // Pick three IDs in distinct groups so each change isolates one group.
+  const pickDistinct = (count: number): string[] => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 1; ids.length < count; i++) {
+      const id = `closed-${i}`;
+      const g = groupOf(id);
+      if (seen.has(g)) continue;
+      seen.add(g);
+      ids.push(id);
+    }
+    return ids;
+  };
+  const [a, b, c] = pickDistinct(3) as [string, string, string];
+  await writeClosed(a, 2_000);
+  await writeClosed(b, 3_000);
+
+  const runGroups = async (groups: Record<string, string>) => {
+    const res = await ama(
+      ["agent", "closed", "--groups"],
+      JSON.stringify({ groups }),
+    );
+    expect(res.code).toBe(0);
+    return res.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  };
+
+  // First call with no groups prints every group and ends with {"end": true}.
+  const plain = (await ama(["agent", "closed"])).stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as AgentRecord);
+  const first = await runGroups({});
+  expect(first.at(-1)).toEqual({ end: true });
+  const firstGroups = first.slice(0, -1) as {
+    group: string;
+    rows: AgentRecord[];
+  }[];
+  expect(firstGroups.map((g) => g.group)).toEqual(
+    [groupOf(a), groupOf(b)].sort(),
+  );
+  const rows = firstGroups.flatMap((g) => g.rows);
+  expect(rows.toSorted((x, y) => x.id.localeCompare(y.id))).toEqual(
+    plain.toSorted((x, y) => x.id.localeCompare(y.id)),
+  );
+  // Secrets stay stripped, just like plain `ama agent closed`.
+  expect(rows[0]?.profile.env).toEqual({ KEY: "" });
+
+  // Second call with the printed rows' digests prints only {"end": true}.
+  const digests = groupDigests(rows.map((r) => [r.id, rowTag(r)]));
+  expect(await runGroups(digests)).toEqual([{ end: true }]);
+
+  // Forgetting an agent prints only its group, now empty.
+  expect((await ama(["agent", "forget", a])).code).toBe(0);
+  expect(await runGroups(digests)).toEqual([
+    { group: groupOf(a), rows: [] },
+    { end: true },
+  ]);
+
+  // A new close prints only the new agent's group.
+  const afterForget = groupDigests(
+    rows.filter((r) => r.id !== a).map((r) => [r.id, rowTag(r)]),
+  );
+  await writeClosed(c, 4_000);
+  const added = await runGroups(afterForget);
+  expect(added).toHaveLength(2);
+  expect(added[0]).toMatchObject({
+    group: groupOf(c),
+    rows: [expect.objectContaining({ id: c })],
+  });
+  expect(added[1]).toEqual({ end: true });
+
+  // Bad input and conflicting flags are refused with usage error (exit 2).
+  for (const stdin of [
+    "",
+    "{not json",
+    "[]",
+    "{}",
+    JSON.stringify({ groups: {}, extra: 1 }),
+    JSON.stringify({ groups: [] }),
+    JSON.stringify({ groups: { "3G": "abc" } }),
+    JSON.stringify({ groups: { "3": "abc" } }),
+    '{"groups":{"__proto__":"abc"}}',
+    JSON.stringify({ groups: { "0a": 123 } }),
+  ]) {
+    const bad = await ama(["agent", "closed", "--groups"], stdin);
+    expect(bad.code).toBe(2);
+  }
+  const combined = await ama(
+    ["agent", "closed", "--groups", "--since", "0"],
+    JSON.stringify({ groups: {} }),
+  );
+  expect(combined.code).toBe(2);
+  const positional = await ama(
+    ["agent", "closed", "--groups", "extra"],
+    JSON.stringify({ groups: {} }),
+  );
+  expect(positional.code).toBe(2);
 });

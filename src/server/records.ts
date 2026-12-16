@@ -26,6 +26,7 @@ import {
   type AgentRecord,
   type BranchLink,
   type ConversationRef,
+  isObject,
   type MergeNote,
   type RoutineLink,
   restartReason,
@@ -33,9 +34,11 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
-import type { ClosedList } from "./closed.ts";
+import type { ClosedEntry, ClosedList } from "./closed.ts";
 import {
+  CommandFailed,
   connectMachine,
   type MachineClient,
   type MachineOptions,
@@ -201,6 +204,7 @@ export function followMachine(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
+      rowTag(record),
     );
     // A wait could not resume the agent without its folder, so its waits
     // end first (S28). The folder stays when the agent opened again, or
@@ -254,6 +258,67 @@ export function followMachine(
     const known = closed.ofMachine(target.id);
     const gone = new Set<string>();
     listings.add(gone);
+    try {
+      const groups = groupDigests(
+        known.map((e) => [e.record.id, e.tag ?? ""] as const),
+      );
+      let output: string;
+      try {
+        output = await client.run(
+          ["agent", "closed", "--groups"],
+          JSON.stringify({ groups }),
+        );
+      } catch (err) {
+        if (
+          err instanceof CommandFailed &&
+          err.message.includes("Unknown option '--groups'")
+        ) {
+          if (stopped) return;
+          await syncClosedAll(known, gone);
+          return;
+        }
+        // The next connect tries again.
+        console.error(`ama agent closed on ${target.label}: ${err}`);
+        return;
+      }
+      if (stopped) return;
+      const answer = parseClosedGroups(output);
+      if (!answer) {
+        console.error(
+          `ama agent closed --groups on ${target.label}: incomplete answer`,
+        );
+        return;
+      }
+      for (const { group, rows } of answer) {
+        const listed = new Set<string>();
+        for (const record of rows) {
+          listed.add(record.id);
+          // An agent that the watch shows open by now was resumed meanwhile,
+          // and one that it reported gone was forgotten.
+          if (!records.has(record.id) && !gone.has(record.id)) {
+            recordClosed(record);
+          }
+        }
+        for (const entry of known) {
+          if (
+            groupOf(entry.record.id) === group &&
+            !listed.has(entry.record.id) &&
+            closed.find(target.id, entry.record.id) === entry
+          ) {
+            closed.forget(target.id, entry.record.id);
+          }
+        }
+      }
+    } finally {
+      listings.delete(gone);
+    }
+  }
+
+  /** Fallback for a machine whose ama predates `ama agent closed --groups`. */
+  async function syncClosedAll(
+    known: ClosedEntry[],
+    gone: Set<string>,
+  ): Promise<void> {
     let output: string;
     try {
       output = await client.run(["agent", "closed"]);
@@ -262,8 +327,6 @@ export function followMachine(
       // The next connect tries again.
       console.error(`ama agent closed on ${target.label}: ${err}`);
       return;
-    } finally {
-      listings.delete(gone);
     }
     const listed = new Set<string>();
     for (const line of output.split("\n")) {
@@ -277,8 +340,12 @@ export function followMachine(
       }
     }
     for (const entry of known) {
-      if (!listed.has(entry.record.id))
+      if (
+        !listed.has(entry.record.id) &&
+        closed.find(target.id, entry.record.id) === entry
+      ) {
         closed.forget(target.id, entry.record.id);
+      }
     }
   }
 
@@ -442,4 +509,42 @@ function statusOf(record: AgentRecord): AgentStatus {
     return "working";
   }
   return "idle";
+}
+
+interface ClosedGroup {
+  group: string;
+  rows: AgentRecord[];
+}
+
+/**
+ * Parses the JSON lines of `ama agent closed --groups`, or returns null when
+ * the answer did not reach its `{"end": true}` line or had a bad line.
+ */
+function parseClosedGroups(output: string): ClosedGroup[] | null {
+  const lines = output.split("\n").filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+  const parsed: unknown[] = [];
+  for (const line of lines) {
+    try {
+      parsed.push(JSON.parse(line));
+    } catch {
+      return null;
+    }
+  }
+  const last = parsed.pop();
+  if (!isObject(last) || last.end !== true) return null;
+  const groups: ClosedGroup[] = [];
+  for (const item of parsed) {
+    if (
+      !isObject(item) ||
+      typeof item.group !== "string" ||
+      !isGroup(item.group) ||
+      !Array.isArray(item.rows) ||
+      !item.rows.every((r) => isObject(r) && typeof r.id === "string")
+    ) {
+      return null;
+    }
+    groups.push({ group: item.group, rows: item.rows as AgentRecord[] });
+  }
+  return groups;
 }
