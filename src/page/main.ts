@@ -44,6 +44,8 @@ import {
   age,
   agentAge,
   aiOnly,
+  attentionLabel,
+  attentionOf,
   buildView,
   cacheClock,
   cacheLeft,
@@ -66,9 +68,11 @@ import {
   type Group,
   hasWaits,
   isUnread,
+  isWorking,
   type LabelChoice,
   labelChoice as labelChoiceOf,
   labelError,
+  latestAction,
   MANUAL_STATUSES,
   NEXT_CHOICE,
   NO_LABEL,
@@ -80,6 +84,7 @@ import {
   type RowGroup,
   readLabelTerm,
   readSort,
+  rowStatuses,
   SORTS,
   type Sort,
   STATUS,
@@ -898,6 +903,19 @@ export function openOverview(
         : "";
       // A narrow window shows the age without "ago".
       const now = Date.now();
+      const action = latestAction(row.agent);
+      const milestone = stored?.milestone;
+      const message = row.agent.observed?.lastMessage;
+      const details = [
+        row.date && `Last activity ${when(row.date)}`,
+        message && `Last message ${when(message)}`,
+        milestone && `Last progress ${when(milestone.at)} · ${milestone.text}`,
+        row.agent.workers && `Active workers · ${row.agent.workers}`,
+        record.runner.background.length &&
+          `${record.runner.background.length} background tasks`,
+      ]
+        .filter(Boolean)
+        .join("\n");
       const date =
         row.date === null
           ? `<span class="muted">—</span>`
@@ -965,8 +983,38 @@ export function openOverview(
         : row.labels;
       const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
-      const you: readonly Status[] = PRESETS.you;
-      const forRobert = you.includes(row.status);
+      const source = attentionOf(row.agent);
+      const forRobert = source !== null;
+      const prompt = row.agent.observed?.lastPrompt;
+      const recheck =
+        source === "inferred" &&
+        prompt?.origin === "user" &&
+        prompt.at > (stored?.lastActivity ?? stored?.ranAt ?? 0);
+      const attention = source
+        ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}${recheck ? " · awaiting recheck" : ""}</strong>`
+        : "";
+      const questionBlock =
+        source === "inferred" ? summary?.questionBlock : undefined;
+      const questionUrl =
+        conversationUrl(row) + (questionBlock ? `#block=${questionBlock}` : "");
+      const questionLink = questionBlock
+        ? ` <a href="${esc(questionUrl)}" title="Go to the question">Question ↗</a>`
+        : "";
+      const change = milestone
+        ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
+        : "";
+      const next = asking || summary?.next || "";
+      const advisory =
+        row.target.status !== "online" ? "State unknown" : row.advisory;
+      const warning = advisory
+        ? `<span class="advisory">${esc(advisory)}</span>`
+        : "";
+      const lead = forRobert
+        ? attention + (next ? ` · ${fmt(next)}` : "")
+        : waitLead ||
+          [action && esc(action), milestone ? fmt(milestone.text) : work]
+            .filter(Boolean)
+            .join(" · ");
       const waiting = forRobert ? " data-waiting" : "";
       const status = STATUS[row.status].label;
       const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
@@ -979,18 +1027,23 @@ export function openOverview(
         const ago =
           row.date === null
             ? ""
-            : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        const what = at?.node.listed === false ? unlisted : waitLead || work;
+            : `<span title="${esc(details)}">${shortAge(row.date, Date.now())}</span>`;
+        const what =
+          at?.node.listed === false
+            ? unlisted
+            : [warning, lead].filter(Boolean).join(" · ");
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(questionUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
       const harness = unread
         ? `idle, <b class="unread" title="${esc(UNREAD_TITLE)}">unread</b>`
-        : esc(record.status);
+        : isWorking(row.agent)
+          ? "working"
+          : esc(record.status);
       const flags = [
         modeTag,
         row.agent.manualStatus && !row.agent.silenced
@@ -1015,19 +1068,19 @@ export function openOverview(
       // A narrow window shows one text in place of the work and the next step
       // (overview.css): what an agent that waits for Robert asks or needs,
       // else what it waits for, else its work. Its title holds all in full.
-      const next = asking || summary?.next || "";
       const full = [
         summary?.work,
+        advisory,
+        details,
         asking,
         summary?.next && `Next: ${summary.next}`,
         ...waits.map((w) => waitLine(w, now)),
       ]
         .filter(Boolean)
         .join("\n");
-      const lead = forRobert && next ? fmt(next) : waitLead || work;
       const text = workLink(
-        conversationUrl(row),
-        `${merges.tag}${goneTag}${foldedInLink}${lead}`,
+        questionUrl,
+        `${merges.tag}${goneTag}${foldedInLink}${warning ? `${warning} · ` : ""}${lead}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
@@ -1036,9 +1089,9 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${change}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
     }
@@ -1630,6 +1683,8 @@ export function openOverview(
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
       if (view.cacheOnly)
         chips.push(chipHtml("cache", "warm", { remove: "remove-cache" }));
+      if (view.checkOnly)
+        chips.push(chipHtml("check", "Check on", { remove: "remove-check" }));
       if (view.waitsOnly)
         chips.push(chipHtml("waits", "waits", { remove: "remove-waits" }));
       if (store.settings.showSubAgents)
@@ -2217,6 +2272,8 @@ export function openOverview(
 
     const CACHE_FILTER_LABEL =
       "cache: only the idle agents whose prompt cache holds";
+    const CHECK_FILTER_LABEL =
+      "Check on · quiet turns and unfinished idle work";
     const WAITS_FILTER_LABEL = "waits: only the agents with a wait";
 
     function staleFilterLabel(): string {
@@ -2270,6 +2327,11 @@ export function openOverview(
           label: WAITS_FILTER_LABEL,
           key: keyOf("waits-only"),
           run: () => setView({ waitsOnly: true }),
+        });
+      if (!view.checkOnly)
+        items.push({
+          label: CHECK_FILTER_LABEL,
+          run: () => setView({ checkOnly: true }),
         });
       if (!store.settings.showSubAgents)
         items.push({
@@ -2329,6 +2391,11 @@ export function openOverview(
           run: () => setView({ waitsOnly: !view.waitsOnly }),
         },
         {
+          label: CHECK_FILTER_LABEL,
+          checked: view.checkOnly,
+          run: () => setView({ checkOnly: !view.checkOnly }),
+        },
+        {
           label: "sub-agents: show them",
           checked: store.settings.showSubAgents,
           run: () => setSetting("showSubAgents", !store.settings.showSubAgents),
@@ -2371,6 +2438,7 @@ export function openOverview(
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
       waits: () => setView({ waitsOnly: !view.waitsOnly }),
+      check: () => setView({ checkOnly: !view.checkOnly }),
       routines: () => go(root, "/routines"),
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
@@ -2389,6 +2457,7 @@ export function openOverview(
       "remove-unread": () => setView({ unreadOnly: false }),
       "remove-cache": () => setView({ cacheOnly: false }),
       "remove-waits": () => setView({ waitsOnly: false }),
+      "remove-check": () => setView({ checkOnly: false }),
       "remove-sub-agents": () => setSetting("showSubAgents", false),
       "new-workspace": () => askNewWorkspace(),
       commands: () => runCommand("palette"),
@@ -2430,6 +2499,7 @@ export function openOverview(
       unread: "unreadOnly",
       cache: "cacheOnly",
       waits: "waitsOnly",
+      check: "checkOnly",
       label: "labels",
       sort: "sort",
       group: "group",
@@ -3604,12 +3674,18 @@ export function openOverview(
             !workspaceRows.some((r) => cacheLeft(r.agent, Date.now()) !== null)
           )
             patch.cacheOnly = false;
+          if (view.checkOnly && !workspaceRows.some((r) => r.advisory))
+            patch.checkOnly = false;
           if (view.waitsOnly && !workspaceRows.some((r) => hasWaits(r.agent)))
             patch.waitsOnly = false;
           if (view.hideStale && workspaceRows.every((r) => r.stale))
             patch.hideStale = false;
           if (view.labels.length) patch.labels = [];
-          if (!workspaceRows.some((r) => view.statuses.includes(r.status))) {
+          if (
+            !workspaceRows.some((r) =>
+              rowStatuses(r).some((s) => view.statuses.includes(s)),
+            )
+          ) {
             const needed = new Set([
               ...view.statuses,
               ...workspaceRows.map((r) => r.status),

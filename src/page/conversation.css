@@ -194,6 +194,8 @@
 
   /* The header line: the summary in the column, and when it ran in the gutter. */
   .header-line {
+    position: relative;
+    z-index: 1;
     display: grid;
     grid-template-columns:
       calc(var(--gutter) - var(--gutter-start)) minmax(0, 1fr)
@@ -245,6 +247,47 @@
   }
   #summary > * {
     color: var(--text);
+  }
+  /* History uses the free margin beside the summary. Opening it must not
+     resize the transcript, pin box or prompt under the sticky header. */
+  #progress-history {
+    justify-self: end;
+    padding-right: 1ch;
+    color: var(--dim);
+    font: 13px / 21px var(--prose);
+  }
+  :where(#progress-history) summary {
+    cursor: pointer;
+  }
+  #milestones {
+    position: absolute;
+    inset-inline: max(12px, var(--page-inset));
+    top: 100%;
+    max-height: 30vh;
+    padding: 6px 12px;
+    background: var(--summary);
+    border: 1px solid var(--ml-sep);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  :where(#milestones) button {
+    display: block;
+    padding: 3px 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: 15px / 22px var(--prose);
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  :where(#milestones) time {
+    margin-right: 1ch;
+    color: var(--dim);
+    font: 13px / 21px var(--mono);
+  }
+  :where(#milestones) button:hover {
+    text-decoration: underline;
   }
   .summary .work {
     font-weight: 600;

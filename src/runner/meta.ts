@@ -18,8 +18,10 @@ import {
   applySilence,
   applyWorkspaceLabels,
   clearSilence,
+  isMilestone,
   isSummaryCurrent,
   type ManualStatus,
+  type Milestone,
   normalizeAgentMeta,
   renameLabelInMeta,
   renameLabelInWorkspace,
@@ -153,7 +155,7 @@ async function dirExists(dir: string): Promise<boolean> {
 export async function updateAgentMeta(
   paths: SessionPaths,
   id: string,
-  change: (meta: AgentMeta) => AgentMeta,
+  change: (meta: AgentMeta) => AgentMeta | Promise<AgentMeta>,
   options?: { createDir?: boolean },
 ): Promise<AgentMeta> {
   const dir = agentDir(paths, id);
@@ -166,7 +168,7 @@ export async function updateAgentMeta(
     dir,
     async () => {
       const current = await readAgentMeta(dir);
-      const next = normalizeAgentMeta(change(current));
+      const next = normalizeAgentMeta(await change(current));
       await writeWhole(join(dir, META), next);
       return next;
     },
@@ -553,6 +555,29 @@ export async function releaseSummaryLease(
   );
 }
 
+// A conversation key may itself be a path. Only its digest goes in the filename.
+function progressFile(dir: string, conversation: string): string {
+  const key = new Bun.CryptoHasher("sha256").update(conversation).digest("hex");
+  return join(dir, `progress-${key}.json`);
+}
+
+export async function readProgress(
+  dir: string,
+  conversation: string,
+): Promise<Milestone[]> {
+  try {
+    const history: unknown = JSON.parse(
+      await readFile(progressFile(dir, conversation), "utf8"),
+    );
+    if (!Array.isArray(history) || !history.every(isMilestone))
+      throw new Error("invalid progress history");
+    return history;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
+}
+
 /** Stores a new summary on an agent (clearing `manualStatus`) and releases any lease held by `owner`. */
 export async function setAgentSummary(
   paths: SessionPaths,
@@ -560,9 +585,29 @@ export async function setAgentSummary(
   summary: StoredSummary,
   owner?: string,
 ): Promise<AgentMeta> {
-  const meta = await updateAgentMeta(paths, id, (cur) =>
-    applyAgentSummary(cur, summary),
-  );
+  const meta = await updateAgentMeta(paths, id, async (cur) => {
+    const { conversation, milestone } = summary;
+    if (!conversation) return applyAgentSummary(cur, summary);
+    const dir = agentDir(paths, id);
+    // Write history first under meta.lock. Retrying after a failed meta write
+    // picks up the same milestone without adding it twice.
+    const history = await readProgress(dir, conversation);
+    if (
+      milestone &&
+      milestone.text.trim() !== history[0]?.text.trim() &&
+      !history.some((item) => item.block === milestone.block)
+    ) {
+      history.unshift(milestone);
+      // Forced refreshes on two dashboards can finish out of order.
+      history.sort((a, b) => b.at - a.at);
+      await writeWhole(progressFile(dir, conversation), history);
+    }
+    const latest = history[0];
+    return applyAgentSummary(
+      cur,
+      latest ? { ...summary, milestone: latest } : summary,
+    );
+  });
   if (owner) await releaseSummaryLease(paths, "agent", id, owner);
   return meta;
 }

@@ -88,6 +88,7 @@ import {
   isKeepingWarm,
   nextKeepWarmPingAt,
 } from "../view/keep-warm.ts";
+import type { Milestone } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -391,6 +392,10 @@ const MARKUP = `
   <section class="header-line" id="header-line" aria-label="Summary">
     <button type="button" class="gutter" id="summary-time"></button>
     <div id="summary" class="summary"></div>
+    <details id="progress-history" hidden>
+      <summary>Progress history</summary>
+      <div id="milestones"></div>
+    </details>
   </section>
   <p id="notice" class="notice toast" role="status"></p>
 </header>
@@ -666,6 +671,8 @@ export function openConversation(
   let readFailed = false;
   /** A closed agent's entry, once it loaded. The header then shows it. */
   let closedEntry: ClosedAgentJson | null = null;
+  // Split views share the read, but each opens its own disclosure.
+  let progress: { key: string; request: Promise<Milestone[]> } | undefined;
   /** Whether a resume of the closed agent runs, so a second R waits for it. */
   let resumingClosed = false;
   /** The agent's subagents, as the server last listed them. On a subagent's page, the header shows its own. */
@@ -2198,6 +2205,43 @@ export function openConversation(
     }, 60_000);
     signal.addEventListener("abort", () => clearInterval(quotaTicker));
 
+    const history = byId<HTMLDetailsElement>("progress-history");
+    const milestones = byId("milestones");
+    let progressKey = "";
+    history.addEventListener("toggle", () => void showProgress());
+
+    async function showProgress(): Promise<void> {
+      const key = progressKey;
+      if (!key || !history.open) return;
+      if (progress?.key !== key) {
+        progress = { key, request: getJson<Milestone[]>(api("progress")) };
+      }
+      const pending = progress;
+      milestones.textContent = "Loading…";
+      try {
+        const items = await pending.request;
+        if (signal.aborted || key !== progressKey) return;
+        milestones.replaceChildren(
+          ...items.map(({ at, block, text }) => {
+            const jump = el("button");
+            jump.type = "button";
+            jump.append(el("time", "", when(at)), text);
+            jump.title = `Go to the block from ${when(at)}`;
+            jump.onclick = () => {
+              history.open = false;
+              void goToPinned(block);
+            };
+            return jump;
+          }),
+        );
+        milestones.scrollTop = 0;
+      } catch (err) {
+        if (pending === progress) progress = undefined;
+        if (!signal.aborted && key === progressKey)
+          milestones.textContent = `Could not load progress: ${errorMessage(err)}`;
+      }
+    }
+
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
       if (closed && !closedEntry) return;
@@ -2398,6 +2442,18 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
+      const latest =
+        subagentId === null
+          ? (closedEntry?.milestone ?? agent?.summary?.milestone)
+          : undefined;
+      const conversation = closedEntry?.session ?? agent?.record.conversation;
+      const key = latest ? JSON.stringify([conversation?.value, latest]) : "";
+      if (key !== progressKey) {
+        progressKey = key;
+        history.hidden = !latest;
+        if (!latest) history.open = false;
+        void showProgress();
+      }
 
       const working = !gone && agentMessage?.agent?.record.status === "working";
       const end = byId("end");

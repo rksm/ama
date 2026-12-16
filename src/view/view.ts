@@ -98,6 +98,90 @@ export function statusOf(agent: AgentView): Status {
   return agent.summary?.summary.status ?? "unsummarized";
 }
 
+/** The badge still groups each agent once. Filters can match both facts. */
+export function attentionOf(agent: AgentView) {
+  if (agent.silenced) return null;
+  if (agent.record.status === "blocked") return "request";
+  if (agent.manualStatus)
+    return agent.manualStatus === "needs_you" ? "manual" : null;
+  return agent.summary?.summary.status === "needs_you" ? "inferred" : null;
+}
+
+export function attentionLabel(
+  source: ReturnType<typeof attentionOf>,
+  count: number,
+) {
+  switch (source) {
+    case "request":
+      return count === 1 ? "1 request" : `${count} requests`;
+    case "inferred":
+      return "Needs you · inferred";
+    case "manual":
+      return "Needs you · set by hand";
+    case null:
+      return "";
+  }
+}
+
+export function isWorking({ record }: AgentView) {
+  return (
+    record.status === "working" ||
+    record.runner.activity === "working" ||
+    record.runner.activity === "starting"
+  );
+}
+
+/** Visible continuations, including workers that are hidden on the overview. */
+export function hasOngoingWork(agent: AgentView) {
+  const { runner } = agent.record;
+  return (
+    !!agent.workers ||
+    runner.background.length > 0 ||
+    !!agent.tasks?.background.some((task) => task.status === "running") ||
+    runner.queue.some((prompt) => !prompt.held)
+  );
+}
+
+/** Never label a newer reply or prompt with an older tool action. */
+export function latestAction(agent: AgentView) {
+  const action = agent.observed?.actions?.at(-1);
+  return action && action.at === agent.lastActivity ? action.text : undefined;
+}
+
+/** An advisory describes only what the dashboard can observe. */
+function checkOn(agent: AgentView, now: number): string | undefined {
+  if (
+    agent.silenced ||
+    attentionOf(agent) ||
+    hasWaits(agent) ||
+    hasOngoingWork(agent) ||
+    agent.record.runner.closed
+  )
+    return;
+  const since = Math.max(agent.lastActivity ?? 0, agent.phaseSince ?? 0);
+  if (!since || now - since < 15 * 60_000) return;
+  if (isWorking(agent))
+    return `Working · no activity observed for ${shortAge(since, now)}`;
+  if (
+    !agent.outdated &&
+    agent.summary?.summary.status === "in_progress" &&
+    agent.manualStatus !== "done"
+  )
+    return `Idle ${shortAge(since, now)} · unfinished work · no worker, background task or wait visible`;
+}
+
+export function rowStatuses({ agent, status }: Row): Status[] {
+  if (status === "silenced") return [status];
+  const matches: Status[] = [status];
+  if (status !== "working" && isWorking(agent)) matches.push("working");
+  const attention = attentionOf(agent);
+  if (attention) {
+    const tag = attention === "request" ? "blocked" : "needs_you";
+    if (status !== tag) matches.push(tag);
+  }
+  return matches;
+}
+
 /** An idle agent with a turn that nobody has read since. Its conversation page marks it read. */
 export const isUnread = (agent: AgentView) => agent.record.unread;
 
@@ -307,6 +391,7 @@ export interface Filters {
   cacheOnly: boolean;
   /** Only the agents with a wait (BRIEF.org, "Agent waits"). */
   waitsOnly: boolean;
+  checkOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
    * EXCLUDE, as in ["herdr", "!urgent"]. NO_LABEL: it has no label, and
@@ -326,6 +411,7 @@ export const DEFAULT_FILTERS: Filters = {
   unreadOnly: false,
   cacheOnly: false,
   waitsOnly: false,
+  checkOnly: false,
   labels: [],
   sort: "date-desc",
   group: "workspace",
@@ -429,6 +515,7 @@ export const PARAMS = [
   "unread",
   "cache",
   "waits",
+  "check",
   "label",
   "sort",
   "group",
@@ -481,6 +568,8 @@ export function parseFilters(params: URLSearchParams): {
   if (cache) filters.cacheOnly = cache === "warm";
   const waits = choose("waits", ["all", "only"]);
   if (waits) filters.waitsOnly = waits === "only";
+  const check = choose("check", ["all", "only"]);
+  if (check) filters.checkOnly = check === "only";
   const labels = readLabelFilter(params.get("label"));
   if (typeof labels === "string") errors.push(labels);
   else filters.labels = labels;
@@ -553,6 +642,7 @@ export function filtersQuery(filters: Filters): string {
   if (filters.unreadOnly) params.set("unread", "only");
   if (filters.cacheOnly) params.set("cache", "warm");
   if (filters.waitsOnly) params.set("waits", "only");
+  if (filters.checkOnly) params.set("check", "only");
   if (filters.labels.length) params.set("label", filters.labels.join(","));
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
@@ -566,6 +656,7 @@ export function filtersQuery(filters: Filters): string {
 export interface Row {
   target: TargetInfo;
   agent: AgentView;
+  advisory?: string;
   status: Status;
   workspace: WorkspaceView | undefined;
   /** The workspace's label, or its ID when the snapshot has no such workspace. */
@@ -730,6 +821,7 @@ export function buildView(
       target,
       agent,
       status: statusOf(agent),
+      advisory: target.status === "online" ? checkOn(agent, now) : undefined,
       workspace,
       workspaceLabel: workspace?.label ?? agent.record.workspaceId,
       labels: labelsOf(agent, workspace),
@@ -780,7 +872,7 @@ export function buildView(
   const filtered = rows.filter(
     (row) =>
       isKept(row) ||
-      (filters.statuses.includes(row.status) &&
+      (rowStatuses(row).some((s) => filters.statuses.includes(s)) &&
         // A name that matches nothing (null) shows no agents.
         (machine === undefined || row.target.id === machine?.id) &&
         (workspace === undefined ||
@@ -790,6 +882,7 @@ export function buildView(
         (!filters.unreadOnly || isUnread(row.agent)) &&
         (!filters.cacheOnly || cacheLeft(row.agent, now) !== null) &&
         (!filters.waitsOnly || hasWaits(row.agent)) &&
+        (!filters.checkOnly || row.advisory) &&
         matchesLabels(row.labels, filters.labels) &&
         (!search || searchText(row).includes(search))),
   );
@@ -859,7 +952,8 @@ export function countStatuses(rows: readonly Row[]): Record<Status, number> {
     Status,
     number
   >;
-  for (const row of rows) counts[row.status]++;
+  for (const row of rows)
+    for (const status of rowStatuses(row)) counts[status]++;
   return counts;
 }
 
@@ -950,6 +1044,17 @@ export interface AgentJson {
   aiLabels: string[];
   /** The merged status: the status set by hand, else the agent's state while blocked or working, else the AI status. */
   status: Status;
+  attention?: NonNullable<ReturnType<typeof attentionOf>>;
+  requestCount?: number;
+  lastAction?: string;
+  lastMessage?: string;
+  lastProgress?: string;
+  milestone?: string;
+  workers?: number;
+  questionBlock?: string;
+  advisory?: string;
+  stateUnknown?: boolean;
+  working?: boolean;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
   /** A close-and-cleanup that waits for the agent's cleanup. */
@@ -1230,6 +1335,7 @@ export function viewJson(
 
 function agentJson(row: Row): AgentJson {
   const { record, summary } = row.agent;
+  const attention = attentionOf(row.agent);
   return {
     id: `${row.target.label}:${record.id}`,
     machine: row.target.label,
@@ -1241,6 +1347,26 @@ function agentJson(row: Row): AgentJson {
     labels: row.labels,
     aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
+    ...(row.advisory && { advisory: row.advisory }),
+    ...(row.target.status !== "online" && { stateUnknown: true }),
+    ...(attention && { attention }),
+    ...(attention === "request" && {
+      requestCount: record.runner.requests.length,
+    }),
+    ...(isWorking(row.agent) && { working: true }),
+    ...(latestAction(row.agent) && { lastAction: latestAction(row.agent) }),
+    ...(row.agent.observed?.lastMessage && {
+      lastMessage: new Date(row.agent.observed.lastMessage).toISOString(),
+    }),
+    ...(summary?.milestone && {
+      lastProgress: new Date(summary.milestone.at).toISOString(),
+      milestone: summary.milestone.text,
+    }),
+    ...(row.agent.workers && { workers: row.agent.workers }),
+    ...(attention === "inferred" &&
+      summary?.summary.questionBlock && {
+        questionBlock: summary.summary.questionBlock,
+      }),
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
     state: record.status,

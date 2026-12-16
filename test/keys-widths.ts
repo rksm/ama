@@ -486,7 +486,7 @@ const rowOf = (id: string) =>
 test("in a narrow window, each agent takes one line under a header of two lines, an agent that needs Robert shows its next step, and labels show down to 541 px", async () => {
   await load(new URL("/", base).href);
   await until(
-    `${rowOf(waits)}?.querySelector("td.text")?.textContent === ${JSON.stringify(NEXT)}`,
+    `${rowOf(waits)}?.querySelector("td.text")?.textContent === ${JSON.stringify(`Needs you · inferred · ${NEXT}`)}`,
   );
   try {
     for (const width of [760, 560]) {
@@ -516,7 +516,7 @@ test("in a narrow window, each agent takes one line under a header of two lines,
       expect(shape.mode).toBeLessThan(40);
       expect(shape.chips).toBeLessThan(40);
       // The blocked agent shows its question, and the text's title holds the work and the next step.
-      expect(shape.blocked).toStartWith("Asks: ");
+      expect(shape.blocked).toStartWith("1 request · Asks: ");
       expect(shape.title).toBe(`${WORK}\nNext: ${NEXT}`);
       expect(shape.labels.shown).toBe(true);
       if (width === 760) expect(shape.labels.whole).toBe(true);

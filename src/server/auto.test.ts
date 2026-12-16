@@ -41,6 +41,7 @@ function setup(
   for (const [key, summary] of Object.entries(summaries))
     store.setSummary(key, summary);
   store.setSettings({ autoSummaries });
+  store.setStatus("local", "online");
   const calls: string[] = [];
   const stop = startAutoSummaries(store, {
     refresh: (request: RefreshRequest) => {
@@ -112,6 +113,13 @@ test("an agent whose summary is outdated when the server first sees it gets a su
   const off = setup(false, summaries);
   wait(AGENT_MS);
   expect(off.calls).toEqual([]);
+});
+
+test("first sight of an unsummarized running agent starts its initial summary promptly", () => {
+  const { store, calls } = setup();
+  store.applyAgents("local", [agent("w1:new", "working", 1)]);
+  wait(AGENT_MS);
+  expect(calls).toEqual(["summarize w1:new"]);
 });
 
 test("changes during the delay join one summary", () => {
@@ -237,4 +245,108 @@ test("an agent that leaves, and stop, cancel what waits", () => {
   stop();
   wait(LINE_MS);
   expect(calls).toEqual(["summarize w1:p2"]);
+});
+
+function running() {
+  const instance = setup();
+  const { store, calls, set } = instance;
+  const one = agent("w1:p1", "working", 2);
+  set({ "w1:p1": "working" });
+  wait(AGENT_MS);
+  calls.length = 0;
+  const at = Date.now();
+  store.addActivity("local", one, at);
+  store.setSummary(summaryKey("local", one), {
+    summary: {
+      work: "Ship",
+      status: "needs_you",
+      next: "May I deploy?",
+      links: [],
+    },
+    lastActivity: at,
+    stateChangeSeq: 2,
+    ranAt: at,
+    effort: "low",
+    runMs: 1,
+  });
+  return {
+    ...instance,
+    one,
+    at,
+    summaries: () => calls.filter((c) => c.startsWith("summarize")),
+  };
+}
+
+test("a long turn batches tool events and skips unchanged, waiting and disconnected agents", () => {
+  const { store, one, at, summaries } = running();
+  const interval = 15 * 60_000;
+  wait(60_000);
+  store.addActivity("local", one, null, {
+    actions: [{ at: at + 10, text: "Test command requested" }],
+  });
+  wait(interval - 60_001);
+  expect(summaries()).toEqual([]);
+  wait(1);
+  expect(summaries()).toEqual(["summarize w1:p1"]);
+  wait(interval);
+  expect(summaries()).toHaveLength(1);
+  const waiting = {
+    ...one,
+    runner: {
+      ...one.runner,
+      waits: [
+        {
+          id: "abc",
+          agent: one.id,
+          check: null,
+          every: 60,
+          fired: null,
+          error: null,
+          by: Date.now() + interval,
+          setAt: at,
+          prompt: "Watch CI",
+        },
+      ],
+    },
+  };
+  store.applyAgents("local", [waiting]);
+  store.addActivity("local", one, Date.now());
+  wait(interval);
+  expect(summaries()).toHaveLength(1);
+  store.applyAgents("local", [one]);
+  store.setStatus("local", "offline");
+  store.addActivity("local", one, Date.now());
+  wait(interval);
+  expect(summaries()).toHaveLength(1);
+});
+
+test("a mid-turn reply from Robert brings a periodic check forward", () => {
+  const { store, one, at, summaries } = running();
+  store.addActivity("local", one, at + 1);
+  store.addActivity("local", one, at + 2, {
+    lastPrompt: { at: at + 2, origin: "user" },
+  });
+  wait(AGENT_MS);
+  expect(summaries()).toEqual(["summarize w1:p1"]);
+});
+
+test("worker reports wait while a hidden worker runs, then refresh when the parent settles", () => {
+  const { store, one, at, summaries } = running();
+  const worker = agentOf(
+    record({ id: "worker", parent: one.id, activity: "working" }),
+  );
+  const idle = agent(one.id, "idle", 3);
+  store.applyAgents("local", [idle, worker]);
+  store.addActivity("local", one, at + 1, {
+    lastPrompt: { at: at + 1, origin: "worker" },
+  });
+  wait(AGENT_MS);
+  store.applyAgents("local", [agent(one.id, "working", 4), worker]);
+  wait(AGENT_MS);
+  store.applyAgents("local", [agent(one.id, "idle", 5), worker]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual([]);
+  store.applyAgents("local", [agent(one.id, "idle", 5)]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual(["summarize w1:p1"]);
 });

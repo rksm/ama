@@ -32,7 +32,14 @@ test("claude: real prompts and replies, latest real time", async () => {
   // an interruption, a local /copy command, a synthetic reply, and a cut
   // last line.
   const claude = agent("claude", "id", "11111111-1111-4111-8111-111111111111");
-  expect(await readTranscript(claude, machine)).toEqual({
+  const transcript = await readTranscript(claude, machine);
+  expect(transcript.sources).toHaveLength(6);
+  const last = transcript.sources?.at(-1);
+  expect(last?.block).toMatch(/^\d+\.0\.[a-z0-9]+$/);
+  expect(transcript.excerpt?.slice(last?.offset)).toBe(
+    "Agent:\nShould I merge it?",
+  );
+  expect(transcript).toMatchObject({
     // Not the synthetic entry at 12:00, not the last line at 10:04:50.
     lastActivity: "2026-10-30T10:05:00.000Z",
     excerpt: [
@@ -88,7 +95,9 @@ test("a rewind filters the recent excerpt, while the head keeps its original fir
       path,
       `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`,
     );
-    expect(await readTranscript(agent("claude", "path", path), null)).toEqual({
+    expect(
+      await readTranscript(agent("claude", "path", path), null),
+    ).toMatchObject({
       lastActivity: "2026-11-05T10:00:00.000Z",
       excerpt: "User:\nThe replacement task.",
       firstPrompt: "Discard this task.",
@@ -192,7 +201,7 @@ test("a merge as a prompt is a prompt of the excerpt, without its marker", async
 
 test("codex: item_completed events, without injected context", async () => {
   const codex = agent("codex", "id", "22222222-2222-4222-8222-222222222222");
-  expect(await readTranscript(codex, machine)).toEqual({
+  expect(await readTranscript(codex, machine)).toMatchObject({
     lastActivity: "2026-10-30T09:02:00.000Z",
     excerpt: [
       "User:\nFix the flaky login test.",
@@ -251,7 +260,7 @@ test("codex: a response uses the last known window, never Pi's catalog", async (
 
 test("codex: an archived session in the older event format", async () => {
   const codex = agent("codex", "id", "33333333-3333-4333-8333-333333333333");
-  expect(await readTranscript(codex, machine)).toEqual({
+  expect(await readTranscript(codex, machine)).toMatchObject({
     lastActivity: "2026-04-01T08:01:00.000Z",
     excerpt:
       "User:\nUpdate the README.\n\nAgent:\nDone. The README lists the new flags.",
@@ -372,7 +381,7 @@ test("a long session keeps its first prompt beside the excerpt", async () => {
 
 test("pi: the active branch only", async () => {
   const pi = agent("pi", "path", join(fixtures, "pi", "session.jsonl"));
-  expect(await readTranscript(pi, null)).toEqual({
+  expect(await readTranscript(pi, null)).toMatchObject({
     lastActivity: "2026-10-29T08:02:30.000Z",
     excerpt: [
       "User:\nPlan the database migration.",
@@ -390,7 +399,7 @@ test("grok: typed prompts and replies, without Grok's reminders", async () => {
   // The fixture also holds thinking, a tool call and its result, and a
   // reminder that Grok hides.
   const grok = agent("grok", "id", "44444444-4444-4444-8444-444444444444");
-  expect(await readTranscript(grok, machine)).toEqual({
+  expect(await readTranscript(grok, machine)).toMatchObject({
     // The last reply, not the turn's end after it.
     lastActivity: "2026-10-31T10:02:00.000Z",
     excerpt: [

@@ -1328,7 +1328,7 @@ export async function summaryItems(
   } = {},
 ): Promise<{
   first: Item | undefined;
-  recent: (Item & { at: number })[];
+  recent: (Item & { at: number; n: number })[];
 } | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
@@ -1391,7 +1391,7 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
   // No entry before the tail participates in its excerpt. The first line
   // therefore needs no predecessor read; later lines share the page's reader.
   const reader = await branchReader(file, base, ssh, signal);
-  const items: (Item & { at: number })[] = [];
+  const items: (Item & { at: number; n: number })[] = [];
   const rows = text.slice(split + "\n--- tail ---\n".length).split("\n");
   for (const row of rows) {
     const colon = row.indexOf(":");
@@ -1401,13 +1401,13 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     if (!patterns && start > 0 && offset === 0) continue;
     const at = offset + (patterns ? 0 : start);
     const parsed = await reader(at, row.slice(colon + 1), 0);
-    items.push(
-      ...parsed.items
-        .filter((i) =>
-          ["prompt", "reply", "usage", "rewind", "divider"].includes(i.kind),
-        )
-        .map((i) => ({ ...i, at })),
-    );
+    // Number before filtering so links agree with the conversation page.
+    let n = 0;
+    for (const item of parsed.items) {
+      const index = isShown(item) ? n++ : -1;
+      if (["prompt", "reply", "usage", "rewind", "divider"].includes(item.kind))
+        items.push({ ...item, at, n: index });
+    }
   }
   return {
     first,

@@ -241,6 +241,20 @@
   #agents b.unread {
     color: var(--unread);
   }
+  #agents .advisory {
+    color: var(--needs);
+    font-weight: 500;
+  }
+  #agents .action {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+  #agents .milestone a {
+    color: var(--text);
+    font-weight: 500;
+  }
   #agents td.status {
     white-space: nowrap;
   }
@@ -881,7 +895,7 @@
     #agents tr.agent td::before {
       content: none;
     }
-    #agents tr.agent :is(td.work, td.note, .meta, .flags, .date) {
+    #agents tr.agent :is(td.work, td.note, .meta, .flags, .date, .action) {
       display: none;
     }
     #agents td.status {

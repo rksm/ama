@@ -114,6 +114,7 @@ import {
   claimAgentSummary,
   claimWorkspaceLine,
   readAgentMeta,
+  readProgress,
   releaseSummaryLease,
   renameSessionLabel,
   setAgentManualStatus,
@@ -441,7 +442,7 @@ export const USAGE = `Usage:
   ama agent label ID [--add NAME]... [--remove NAME]... [--json]
       Reads or updates an agent's hand-set labels in its meta.json.
       With --json, reads {"add": [...], "remove": [...]} from stdin.
-  ama agent meta get|set|line|claim|release|rename-label|unsilence-all
+  ama agent meta get|progress|set|line|claim|release|rename-label|unsilence-all
       Reads or updates machine-side agent/workspace metadata and summary leases.
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID] [--label NAME]...
       Creates a workspace after the workspace ID, or after the last one, and
@@ -1093,7 +1094,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const [action, ...rest] = positionals;
     if (!action) {
       throw new UsageError(
-        "give an action: get, set, line, claim, release, rename-label, or unsilence-all",
+        "give an action: get, progress, set, line, claim, release, rename-label, or unsilence-all",
       );
     }
     switch (action) {
@@ -1102,6 +1103,16 @@ const AGENT_COMMANDS: Record<string, Command> = {
         const dir = agentDir(paths, id);
         if (!(await exists(dir))) throw new Error(`no agent ${id}`);
         console.log(JSON.stringify(await readAgentMeta(dir)));
+        return 0;
+      }
+      case "progress": {
+        const id = oneId(rest);
+        const dir = agentDir(paths, id);
+        if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+        const { conversation } = await readStdinJson("meta progress");
+        if (typeof conversation !== "string" || !conversation)
+          throw new UsageError("give a conversation key");
+        console.log(JSON.stringify(await readProgress(dir, conversation)));
         return 0;
       }
       case "set": {

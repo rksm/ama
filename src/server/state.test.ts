@@ -183,7 +183,7 @@ const withSubAgents = {
 const shownPanes = (store: Store) =>
   store.state().targets[0]?.agents.map((a) => a.record.id);
 
-test("hidden sub-agents are not in the state, and their changes push nothing", () => {
+test("a hidden worker starting updates only the active count on its parent", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", withSubAgents);
   expect(shownPanes(store)).toEqual(["w1:p1"]);
@@ -196,7 +196,9 @@ test("hidden sub-agents are not in the state, and their changes push nothing", (
     agent("w2:p1", { ...sub, workspaceId: "w2" }),
   ]);
 
-  expect(changes).toEqual([]);
+  expect(changes).toMatchObject([
+    { type: "agents", upsert: [{ record: { id: "w1:p1" }, workers: 1 }] },
+  ]);
   expect(store.agent("local", "w1:p2")).toBeUndefined();
 });
 
@@ -586,6 +588,7 @@ test("a meta agent and a routine's keeper carry the label ama, a worker the labe
   const runner = (profile: string, parent: string | null = null) => {
     // The fields that the store reads.
     const fields: Partial<RunnerFields> = {
+      background: [],
       requests: [],
       queue: [],
       parent,

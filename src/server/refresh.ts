@@ -34,12 +34,19 @@ import type { ClaimResult } from "../runner/meta.ts";
 import type { Workspace } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { AgentMeta } from "../view/meta.ts";
-import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
+import {
+  buildView,
+  DEFAULT_FILTERS,
+  type Filters,
+  tasksLine,
+} from "../view/view.ts";
+import { waitLine } from "../view/waits.ts";
 import type { LogBuffer } from "./log-buffer.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import {
   type AgentView,
+  activeWorker,
   lineKey,
   type Store,
   type StoredSummary,
@@ -48,7 +55,8 @@ import {
 } from "./state.ts";
 
 export interface RefreshRequest {
-  scope: "all" | "workspace" | "agent";
+  /** Only a manual single-agent refresh forces a call. Auto uses the machine lease. */
+  scope: "all" | "workspace" | "agent" | "auto";
   machine?: string;
   workspaceId?: string;
   paneId?: string;
@@ -400,22 +408,26 @@ export class Refresher {
         "refresh",
         `Summarizing agent ${target.id}:${paneId}`,
       );
-      const summary = await client.summarizeAgent(
+      const { milestone, ...summary } = await client.summarizeAgent(
         {
           agent,
           workspace: this.workspaceLabel(target.id, agent.workspaceId),
           text,
           firstPrompt: transcript.firstPrompt,
           background: agent.runner.background,
-          // The workers that still run: those that work, and those with
-          // tasks of their own in the background. An idle or blocked worker
-          // without such tasks waits for somebody.
           workers: store
             .workers(target.id, agent.id)
-            .filter(
-              (w) => w.status === "working" || w.runner.background.length > 0,
-            )
+            .filter(activeWorker)
             .map((w) => w.name ?? w.id),
+          evidence: {
+            previous: view.summary,
+            messages: transcript.sources ?? [],
+            actions: view.observed?.actions ?? [],
+            context: [
+              tasksLine(view.tasks),
+              ...(agent.runner.waits ?? []).map((w) => waitLine(w, Date.now())),
+            ].filter((line) => line !== null),
+          },
           nameFiles: store.getConfig().openFiles,
           instructions: store.getConfig().summaries.prompt,
           labels: store.labelChoices(key),
@@ -432,6 +444,7 @@ export class Refresher {
       const runMs = Math.round(performance.now() - start);
       const stored: StoredSummary = {
         summary: { ...summary, labels },
+        ...(milestone && agent.conversation && { milestone }),
         ranAt: Date.now(),
         // What the agent had done when the summary ran.
         lastActivity: view.lastActivity,

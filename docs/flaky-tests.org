@@ -6,6 +6,16 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Dashboard progress checks on storm
+
+- Seen :: [2026-12-17 Thu] at f15e4045, with ~just keys~, ~just test~ and the machine checks started together. The one-minute load ranged from 13 to 18.
+- =src/runner/claude.test.ts= :: The fake Claude log ended mid-string in the bypassPermissions check. The file passed alone and the next full unit run passed.
+- =test/keys-cards.ts= :: After =N=, the draft check saw “Select text inside one block to quote it”. The file run then hit the same problem in the other draft check. Both passed together with the fixture that creates =edits.org=.
+- =test/keys-conversation.ts= :: The copy button stayed hidden on hover. The isolated case timed out reading the clipboard. All 104 checks in the file passed together.
+- =test/keys-log.ts= :: After =M-N= and =q= the overview did not appear in time. All 25 checks in the file passed alone.
+- =test/keys-routines-machine.ts= :: The page did not reach the new keeper within 30 seconds. The browser had reloaded CSS during the check. The file passed alone.
+- =test/keys-routines.ts= :: The limits row was empty when the soft limit check read it. The case passed alone.
+
 ** Transcript follower timeout and keep-warm setup failure
 
 - Seen :: [2026-12-16 Wed] on storm at 5d0e02f2, with the unit tests, browser checks, smoke checks, dashboard units, runner units and routines running together. The load was about 14 at the end.

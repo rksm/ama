@@ -1993,6 +1993,7 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
     "unread: only the unread agents",
     "cache: only the idle agents whose prompt cache holds",
     "waits: only the agents with a wait",
+    "Check on · quiet turns and unfinished idle work",
     "sub-agents: show them",
   ]);
   await pick("stale");
@@ -2004,6 +2005,11 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
   await press("C-g");
   await clickCtl("remove-stale");
   await until(`!location.search.includes("stale=")`);
+  await openMenuOf("add-filter");
+  await pick("Check on");
+  await until(`location.search.includes("check=only")`);
+  await clickCtl("remove-check");
+  await until(`!location.search.includes("check=")`);
   // t s turns Hide stale on and off.
   await press("t s");
   await until(`location.search.includes("stale=hide")`);
