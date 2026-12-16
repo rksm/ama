@@ -3,19 +3,23 @@
 // reads the items that the conversation page's parsers make, so what counts
 // as a prompt, a reply, or a tool call has one home per harness.
 
+import { errorMessage } from "../shared/errors.ts";
 import type { Cause } from "./cache.ts";
+import { readChain } from "./chain.ts";
 import { extractCallCommands } from "./commands.ts";
 import type { Item, Spent } from "./entries.ts";
 import { type Calls, missDividers, noCalls } from "./misses.ts";
 import {
   type Agent,
   branchReader,
+  type ConversationRef,
   LINE_BYTES,
   runScript,
   type Ssh,
   source,
   sourceScript,
 } from "./read.ts";
+import { listSubagents } from "./subagents.ts";
 
 /** One turn of an agent. Times are in ms since the epoch, spans in seconds. */
 export interface Turn {
@@ -200,6 +204,151 @@ export async function scanTurns(
   const read = await readTurnItems(agent, start, ssh, signal);
   if (!read) return null;
   return deltaFromRead(read, fresh ? null : seed, whole, fresh);
+}
+
+/** Saved current-version scan position and tail state sent to the machine. */
+export interface StatsSavedScan {
+  reached: number;
+  version: number;
+  seed: FoldSeed;
+}
+
+/** Saved current-version subagent scan state sent to the machine. */
+export interface StatsSavedSubagent extends StatsSavedScan {
+  written?: number | null;
+  bytes?: number;
+}
+
+/** One agent's job in a per-machine `stats` query batch. */
+export interface StatsJobInput {
+  conversation: ConversationRef;
+  /** Saved current-version scans per stint, keyed by `${agent}|${value}`. */
+  stints: Record<
+    string,
+    {
+      scan?: StatsSavedScan;
+      subagents?: Record<string, StatsSavedSubagent>;
+    }
+  >;
+}
+
+/** Incremental scan answer for one subagent transcript. */
+export interface StatsSubagentDelta {
+  id: string;
+  delta: FoldDelta;
+  written: number | null;
+  bytes: number;
+  done: boolean;
+}
+
+/** Incremental scan answer for one stint and its subagents. */
+export interface StatsStintResult {
+  stintId: string;
+  agent: string;
+  from: number;
+  readAttempted: boolean;
+  delta: FoldDelta | null;
+  /** Subagent IDs discovered on the machine, or null when subagents were not listed. */
+  subIds: string[] | null;
+  subDeltas: StatsSubagentDelta[];
+}
+
+/** Per-job result of a batched `stats` query. */
+export type StatsJobResult =
+  | { ok: true; complete: boolean; stints: StatsStintResult[] }
+  | { ok: false; error: string };
+
+/**
+ * Scans a machine's pending stats jobs sequentially in one process: for each
+ * job, measures the chain, incrementally scans changed stints, lists each
+ * stint's subagents, and incrementally scans changed subagents. Errors are
+ * caught per job so one broken transcript does not fail the batch.
+ */
+export async function scanStatsBatch(
+  jobs: readonly StatsJobInput[],
+): Promise<StatsJobResult[]> {
+  const results: StatsJobResult[] = [];
+  for (const job of jobs) {
+    try {
+      const parts = await readChain(job.conversation, null);
+      let complete = true;
+      const stints: StatsStintResult[] = [];
+      for (const part of parts) {
+        const stintId = `${part.conversation.agent}|${part.conversation.value}`;
+        const saved = job.stints[stintId];
+        const had = readsOn(part.conversation.agent) ? saved?.scan : undefined;
+        const from = Math.max(had?.reached ?? 0, part.start);
+        let readAttempted = false;
+        let delta: FoldDelta | null = null;
+        if (!had || had.version !== STATS_VERSION || from < part.end) {
+          readAttempted = true;
+          delta = await scanTurns(
+            { conversation: part.conversation, own: part },
+            from,
+            had?.version ?? null,
+            had?.seed ?? null,
+            false,
+            null,
+          );
+          if (!delta || delta.reached < delta.end) complete = false;
+        }
+        let subIds: string[] | null = null;
+        const subDeltas: StatsSubagentDelta[] = [];
+        if (had || delta) {
+          const found = await listSubagents(
+            { conversation: part.conversation },
+            null,
+          );
+          subIds = found.map((s) => s.id);
+          for (const { id, lastWrite, bytes } of found) {
+            const hadSub = saved?.subagents?.[id];
+            if (
+              hadSub &&
+              hadSub.version === STATS_VERSION &&
+              hadSub.written === lastWrite &&
+              hadSub.bytes === bytes
+            )
+              continue;
+            const onSub = readsOn(part.conversation.agent) ? hadSub : undefined;
+            const subDelta = await scanTurns(
+              { conversation: part.conversation, subagent: id },
+              onSub?.reached ?? 0,
+              onSub?.version ?? null,
+              onSub?.seed ?? null,
+              true,
+              null,
+            );
+            const done = subDelta !== null && subDelta.reached >= subDelta.end;
+            if (!done) complete = false;
+            if (subDelta) {
+              subDeltas.push({
+                id,
+                delta: subDelta,
+                written: lastWrite,
+                bytes,
+                done,
+              });
+            }
+          }
+        } else {
+          complete = false;
+        }
+        stints.push({
+          stintId,
+          agent: part.conversation.agent,
+          from,
+          readAttempted,
+          delta,
+          subIds,
+          subDeltas,
+        });
+      }
+      results.push({ ok: true, complete, stints });
+    } catch (err) {
+      results.push({ ok: false, error: errorMessage(err) });
+    }
+  }
+  return results;
 }
 
 /**

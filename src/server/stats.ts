@@ -12,17 +12,23 @@
 
 import { readChain } from "../conversation/chain.ts";
 import { onMachine } from "../conversation/query.ts";
-import type { Agent, ConversationRef, Stint } from "../conversation/read.ts";
+import {
+  type ConversationRef,
+  READ_TIMEOUT_MS,
+  readsTranscript,
+  type Stint,
+} from "../conversation/read.ts";
 import {
   applyFoldDelta,
-  deltaFromRead,
   emptyFold,
-  type FoldDelta,
-  type FoldSeed,
   foldSeed,
+  foldTurns,
   readsOn,
   readTurnItems,
   STATS_VERSION,
+  type StatsJobInput,
+  type StatsJobResult,
+  type StatsSavedSubagent,
   type Turn,
   type TurnFold,
 } from "../conversation/stats.ts";
@@ -228,6 +234,157 @@ export class Stats {
     return jobs;
   }
 
+  /** Whether `job` is a closed agent whose scan is already complete at SCAN_VERSION. */
+  private isDone(job: Job): boolean {
+    if (!job.conversation || job.closedAt === undefined) return false;
+    const newest = this.scans.get(keyOf(job.target, job.conversation));
+    return Boolean(
+      newest?.subagents &&
+        newest.version === SCAN_VERSION &&
+        newest.closedAt === job.closedAt,
+    );
+  }
+
+  /** Whether any stint of `conversation` has a transcript reader. */
+  private readable(conversation: ConversationRef): boolean {
+    return (
+      readsTranscript({ conversation }) ||
+      (conversation.earlier?.some((s) =>
+        readsTranscript({ conversation: s.conversation }),
+      ) ??
+        false)
+    );
+  }
+
+  /** Builds the compact saved-state input for one job in a remote `stats` batch. */
+  private batchInput(
+    target: Target,
+    conversation: ConversationRef,
+  ): StatsJobInput {
+    const allStints = [
+      ...(conversation.earlier ?? []).map((s) => s.conversation),
+      conversation,
+    ];
+    const stints: StatsJobInput["stints"] = {};
+    for (const stint of allStints) {
+      const stintId = `${stint.agent}|${stint.value}`;
+      const key = keyOf(target, stint);
+      const saved = this.scans.get(key);
+      const cur = current(saved);
+      const entry: StatsJobInput["stints"][string] = {};
+      if (cur && readsOn(stint.agent)) {
+        entry.scan = {
+          reached: cur.reached,
+          version: cur.version ?? SCAN_VERSION,
+          seed: foldSeed(cur.fold),
+        };
+      }
+      if (saved?.subagents?.length) {
+        const subs: Record<string, StatsSavedSubagent> = {};
+        for (const id of saved.subagents) {
+          const subCur = current(this.scans.get(`${key}|${id}`));
+          if (!subCur) continue;
+          subs[id] = {
+            reached: subCur.reached,
+            version: subCur.version ?? SCAN_VERSION,
+            seed: foldSeed(subCur.fold),
+            ...(subCur.written !== undefined && { written: subCur.written }),
+            ...(subCur.bytes !== undefined && { bytes: subCur.bytes }),
+          };
+        }
+        if (Object.keys(subs).length) entry.subagents = subs;
+      }
+      if (entry.scan || entry.subagents) stints[stintId] = entry;
+    }
+    return { conversation, stints };
+  }
+
+  /** Applies one job's answer from a remote `stats` batch onto `this.scans`. */
+  private applyBatchResult(job: Job, res: StatsJobResult): void {
+    const { target, conversation } = job;
+    if (!conversation) return;
+    if (!res.ok) {
+      const error = `${target.label}:${job.record.id}: ${res.error}`;
+      if (this.errors.length < 5) this.errors.push(error);
+      return;
+    }
+    let complete = res.complete;
+    for (const stint of res.stints) {
+      const key = `${target.id}|${stint.stintId}`;
+      const on = readsOn(stint.agent);
+      const had = on ? current(this.scans.get(key)) : undefined;
+      if (stint.readAttempted) {
+        const read = stint.delta;
+        if (!read || read.reached < read.end) complete = false;
+        if (!read) continue;
+        // A read from the start replaces a scan, such as one of an older
+        // version, only once it reached the end.
+        if (!had && this.scans.has(key) && read.reached < read.end) {
+          complete = false;
+          continue;
+        }
+        const subagents = this.scans.get(key)?.subagents;
+        const scan = had ?? {
+          reached: stint.from,
+          fold: emptyFold(),
+          version: read.version,
+          ...(subagents && { subagents }),
+        };
+        applyFoldDelta(scan.fold, read);
+        scan.reached = read.reached;
+        scan.version = read.version;
+        this.scans.set(key, scan);
+      }
+      const scan = this.scans.get(key);
+      if (!scan || stint.subIds === null) {
+        complete = false;
+        continue;
+      }
+      scan.subagents = [
+        ...new Set([...(scan.subagents ?? []), ...stint.subIds]),
+      ];
+      for (const sub of stint.subDeltas) {
+        const subKey = `${key}|${sub.id}`;
+        const hadSub = this.scans.get(subKey);
+        const onSub = on ? current(hadSub) : undefined;
+        if (!onSub && hadSub && !sub.done) continue;
+        const next = onSub ?? {
+          reached: 0,
+          fold: emptyFold(),
+          version: sub.delta.version,
+        };
+        applyFoldDelta(next.fold, sub.delta);
+        next.reached = sub.delta.reached;
+        next.version = sub.delta.version;
+        if (sub.done) {
+          next.written = sub.written;
+          next.bytes = sub.bytes;
+        }
+        this.scans.set(subKey, next);
+      }
+    }
+    const read = this.scans.get(keyOf(target, conversation));
+    if (read && complete && job.closedAt !== undefined)
+      read.closedAt = job.closedAt;
+  }
+
+  /** Scans `jobs` locally or over SSH fallback with up to `AT_ONCE` concurrent reads. */
+  private async scanPool(jobs: Job[]): Promise<void> {
+    const queue = [...jobs];
+    const work = async () => {
+      for (let job = queue.pop(); job; job = queue.pop()) {
+        try {
+          await this.scan(job);
+        } catch (err) {
+          const error = `${job.target.label}:${job.record.id}: ${errorMessage(err)}`;
+          if (this.errors.length < 5) this.errors.push(error);
+        }
+        this.done++;
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, work));
+  }
+
   /** Starts a read of every agent's transcript, unless one runs. Resolves when it ended. */
   async refresh(): Promise<void> {
     if (this.running) return;
@@ -237,62 +394,84 @@ export class Stats {
     this.total = jobs.length;
     this.errors = [];
     try {
-      const work = async () => {
-        for (let job = jobs.pop(); job; job = jobs.pop()) {
-          try {
-            await this.scan(job);
-          } catch (err) {
-            const error = `${job.target.label}:${job.record.id}: ${errorMessage(err)}`;
-            if (this.errors.length < 5) this.errors.push(error);
+      const localJobs: Job[] = [];
+      const remoteByTarget = new Map<string, { target: Target; jobs: Job[] }>();
+      for (const job of jobs) {
+        if (job.target.ssh === null) {
+          localJobs.push(job);
+        } else {
+          let group = remoteByTarget.get(job.target.id);
+          if (!group) {
+            group = { target: job.target, jobs: [] };
+            remoteByTarget.set(job.target.id, group);
           }
-          this.done++;
+          group.jobs.push(job);
         }
+      }
+      const runRemote = async (target: Target, targetJobs: Job[]) => {
+        const pending: Job[] = [];
+        for (const job of targetJobs) {
+          if (
+            this.isDone(job) ||
+            !job.conversation ||
+            !this.readable(job.conversation)
+          ) {
+            this.done++;
+          } else {
+            pending.push(job);
+          }
+        }
+        if (!pending.length) return;
+        const inputs = pending.map((job) =>
+          this.batchInput(target, job.conversation as ConversationRef),
+        );
+        let results: StatsJobResult[] | null;
+        try {
+          results = await onMachine<StatsJobResult[] | null>(
+            target.ssh,
+            "stats",
+            inputs,
+            async () => null,
+            undefined,
+            READ_TIMEOUT_MS * pending.length,
+          );
+        } catch (err) {
+          const error = `${target.label}: ${errorMessage(err)}`;
+          if (this.errors.length < 5) this.errors.push(error);
+          this.done += pending.length;
+          return;
+        }
+        if (results === null) {
+          // Older ama without the stats query: fall back to per-job remote reads.
+          await this.scanPool(pending);
+          return;
+        }
+        pending.forEach((job, i) => {
+          const res = results[i];
+          if (res) this.applyBatchResult(job, res);
+          this.done++;
+        });
       };
-      await Promise.all(Array.from({ length: AT_ONCE }, work));
+      await Promise.all([
+        this.scanPool(localJobs),
+        ...[...remoteByTarget.values()].map(({ target, jobs: list }) =>
+          runRemote(target, list),
+        ),
+      ]);
     } finally {
       this.running = false;
       this.save();
     }
   }
 
-  /** Scans one transcript on its machine (query `stats`), falling back to `this.read` over SSH. */
-  private scanTranscript(
-    agent: Agent,
-    from: number,
-    ssh: Target["ssh"],
-    seed: FoldSeed | null,
-    whole: boolean,
-  ): Promise<FoldDelta | null> {
-    const fallback = async (): Promise<FoldDelta | null> => {
-      const read = await this.read(agent, from, ssh);
-      return read ? deltaFromRead(read, seed, whole) : null;
-    };
-    return onMachine(
-      ssh,
-      "stats",
-      { agent, from, version: seed ? SCAN_VERSION : null, seed, whole },
-      fallback,
-    );
-  }
-
   /**
    * Reads what the agent's transcripts hold beyond the last read: of each
    * stint, its own part, and the transcripts of the subagents that the stint
-   * started.
+   * started. Used for this machine and as fallback for an older remote ama.
    */
   private async scan(job: Job): Promise<void> {
     const { target, conversation } = job;
-    if (!conversation) return;
-    const newest = this.scans.get(keyOf(target, conversation));
-    // A closed agent is read once. A scan without a list of subagents is
-    // from before the stats counted them, and gets one.
-    if (
-      newest?.subagents &&
-      newest.version === SCAN_VERSION &&
-      job.closedAt !== undefined &&
-      newest.closedAt === job.closedAt
-    )
-      return;
+    if (!conversation || this.isDone(job)) return;
     const parts = await this.chain(conversation, target.ssh);
     // Whether every read reached its transcript's end: only then is a
     // closed agent read for good.
@@ -303,12 +482,10 @@ export class Stats {
       const had = on ? current(this.scans.get(key)) : undefined;
       const from = Math.max(had?.reached ?? 0, part.start);
       if (!had || from < part.end) {
-        const read = await this.scanTranscript(
+        const read = await this.read(
           { conversation: part.conversation, own: part },
           from,
           target.ssh,
-          had ? foldSeed(had.fold) : null,
-          false,
         );
         if (!read || read.reached < read.end) complete = false;
         if (!read) continue;
@@ -320,12 +497,11 @@ export class Stats {
         const scan = had ?? {
           reached: from,
           fold: emptyFold(),
-          version: read.version,
+          version: SCAN_VERSION,
           ...(subagents && { subagents }),
         };
-        applyFoldDelta(scan.fold, read);
+        foldTurns(scan.fold, read.lines);
         scan.reached = read.reached;
-        scan.version = read.version;
         this.scans.set(key, scan);
       }
       // Each stint's subagents, also an earlier stint's: a subagent can
@@ -352,12 +528,7 @@ export class Stats {
     const scan = this.scans.get(key);
     if (!scan) return false;
     let complete = true;
-    const subagents = await onMachine(
-      target.ssh,
-      "subagents",
-      { conversation },
-      () => this.subagents({ conversation }, target.ssh),
-    );
+    const subagents = await this.subagents({ conversation }, target.ssh);
     // A subagent that the listing no longer finds, as when its transcript
     // is gone, keeps its saved scan and its counted turns.
     scan.subagents = [
@@ -373,12 +544,10 @@ export class Stats {
       )
         continue;
       const on = readsOn(conversation.agent) ? current(had) : undefined;
-      const read = await this.scanTranscript(
+      const read = await this.read(
         { conversation, subagent: id },
         on?.reached ?? 0,
         target.ssh,
-        on ? foldSeed(on.fold) : null,
-        true,
       );
       const done = read !== null && read.reached >= read.end;
       if (!done) complete = false;
@@ -386,11 +555,10 @@ export class Stats {
       const next = on ?? {
         reached: 0,
         fold: emptyFold(),
-        version: read.version,
+        version: SCAN_VERSION,
       };
-      applyFoldDelta(next.fold, read);
+      foldTurns(next.fold, read.lines, true);
       next.reached = read.reached;
-      next.version = read.version;
       // A read that stopped before the end goes on at the next refresh.
       if (done) {
         next.written = lastWrite;

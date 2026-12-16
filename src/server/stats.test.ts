@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Item } from "../conversation/entries.ts";
@@ -793,4 +801,102 @@ test("a subagent that grew within the same second of its write time is read agai
   // Unchanged in size and time, it is not read again.
   await t.stats.refresh();
   expect(t.reads).toHaveLength(2);
+});
+
+test("remote agents on one machine are scanned in one batched stats query", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-stats-batch-"));
+  try {
+    const bin = join(dir, "bin");
+    const log = join(dir, "calls.log");
+    await mkdir(bin);
+    const mainPath = new URL("../main.ts", import.meta.url).pathname;
+    await writeFile(
+      join(bin, "ama"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+exec ${JSON.stringify(process.execPath)} ${JSON.stringify(mainPath)} "$@"
+`,
+    );
+    await chmod(join(bin, "ama"), 0o755);
+    const fixture = join(
+      import.meta.dir,
+      "../conversation/fixtures/claude/conversation.jsonl",
+    );
+    const f1 = join(dir, "a1.jsonl");
+    const f2 = join(dir, "a2.jsonl");
+    const raw = await readFile(fixture, "utf8");
+    await writeFile(f1, raw);
+    await writeFile(f2, raw);
+    const remoteTarget = {
+      id: "m1",
+      label: "remote-1",
+      ssh: ["env", `PATH=${bin}:${process.env.PATH}`],
+    };
+    const store = {
+      state: () => ({
+        targets: [
+          {
+            id: "m1",
+            status: "online",
+            agents: [
+              {
+                record: record(
+                  "a1",
+                  { agent: "claude", kind: "path", value: f1 },
+                  "/p/ama",
+                ),
+              },
+              {
+                record: record(
+                  "a2",
+                  { agent: "claude", kind: "path", value: f2 },
+                  "/p/ama",
+                ),
+              },
+              // Fake harness has no transcript reader and must not be sent.
+              {
+                record: record(
+                  "a3",
+                  { agent: "fake", kind: "id", value: "fake-1" },
+                  "/p/ama",
+                ),
+              },
+            ],
+          },
+        ],
+      }),
+      agentLabels: () => [],
+      subAgents: () => [],
+    } as unknown as Store;
+    const stats = new Stats(
+      {},
+      () => {},
+      store,
+      new ClosedList([]),
+      [remoteTarget],
+      new Prices(null),
+      async () => {
+        throw new Error("fallback read should not run");
+      },
+      async () => {
+        throw new Error("fallback chain should not run");
+      },
+      async () => {
+        throw new Error("fallback subagents should not run");
+      },
+    );
+    await stats.refresh();
+    const calls = (await readFile(log, "utf8")).trim().split("\n");
+    expect(calls).toEqual(["agent query stats"]);
+    const json = stats.json(PRICES);
+    expect(json.scan).toEqual({
+      done: 3,
+      total: 3,
+      running: false,
+      errors: [],
+    });
+    expect(json.turns.length).toBeGreaterThan(0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
