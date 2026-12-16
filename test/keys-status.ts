@@ -234,11 +234,11 @@ test("standalone /status/log/... switches runner sources and returns to /status 
 
 test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
   const origin = new URL(base).origin;
-  // Clear any pre-existing transient issues from earlier tests in the shared dashboard.
+  // Clear any pre-existing issues (including test-session tick-timer-missing) from earlier tests.
   const initAck = await fetch(new URL("api/status/issues/ack", base), {
     method: "POST",
     headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ all: true }),
   });
   expect(initAck.ok).toBe(true);
 
