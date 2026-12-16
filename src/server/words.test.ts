@@ -267,6 +267,77 @@ bun -e '
     expect(
       secondInput.conversations.map((c: { value: string }) => c.value),
     ).toEqual(["bad"]);
+
+    // When a remote machine's ama lacks `words` (exit 2), the remote reader
+    // does not run, local words still answer, and a later request retries.
+    const oldBin = join(dir, "old-bin");
+    mkdirSync(oldBin);
+    writeFileSync(join(oldBin, "ama"), "#!/bin/sh\nexit 2\n");
+    chmodSync(join(oldBin, "ama"), 0o755);
+    const olderRemote: Target = {
+      id: "m2",
+      label: "remote-old",
+      ssh: ["env", `PATH=${oldBin}:${process.env.PATH}`],
+    };
+    const mixStore = new Store([local, olderRemote]);
+    mixStore.applySnapshot(
+      "local",
+      snapshot([
+        agent("w1:p1", "own", "/repo"),
+        agent("w1:p2", "here", "/repo"),
+      ]),
+    );
+    mixStore.setStatus("local", "online");
+    mixStore.applySnapshot("m2", snapshot([agent("w1:a", "remote", "/repo")]));
+    mixStore.setStatus("m2", "online");
+    const localReads: unknown[] = [];
+    const mixHandle = otherWords(
+      mixStore,
+      [local, olderRemote],
+      new ClosedList([]),
+      {
+        readsTranscript: (a) => a.conversation !== undefined,
+        async newestPage(a, ssh) {
+          localReads.push([a.conversation?.value, ssh]);
+          return {
+            entries: [
+              {
+                kind: "reply",
+                text: "local_word",
+                final: true,
+                time: null,
+                at: 0,
+                n: 0,
+              } as Entry,
+            ],
+            before: null,
+            end: 1,
+          };
+        },
+      },
+      () => NOW,
+    );
+    const getMix = async () => {
+      const res = await mixHandle(
+        new Request("http://127.0.0.1/words"),
+        server,
+        { machine: "storm", pane: "w1:p1" },
+      );
+      return JSON.parse(
+        new TextDecoder().decode(Bun.gunzipSync(await res.arrayBuffer())),
+      ) as OtherWords;
+    };
+    expect(await getMix()).toEqual({ words: ["local_word"], symbols: [] });
+    expect(localReads).toEqual([["here", null]]);
+    // After live sync brings `words` to that machine, the next request picks it up.
+    writeFileSync(
+      join(oldBin, "ama"),
+      `#!/bin/sh\ncat >/dev/null\nprintf '{"answer":[{"words":["synced_word"],"symbols":[]}]}\\n'\n`,
+    );
+    expect(await getMix()).toEqual({
+      words: ["local_word", "synced_word"],
+      symbols: [],
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

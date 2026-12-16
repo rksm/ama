@@ -6,7 +6,6 @@ import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import {
-  chainPage,
   machineFollow,
   machineLine,
   machinePage,
@@ -812,17 +811,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   const write = options.writeReply ?? writeReply;
   const list = options.listSessions ?? listSessions;
   const copilot = options.askCopilot ?? askSuggestions;
-  // Word completion asks a machine's words in one query (words.ts). Its
-  // read here, and for a machine whose ama has no such query, reads up to 8
-  // newest pages at once over SSH, without a page query each, which would
-  // start 8 ama processes on that machine.
   // lessismore: the server keeps each family member's turns until it
   // restarts, also of agents that went. Revisit when its memory grows.
   const familyTurns: FamilyTurns = new Map();
-  const words = otherWords(store, targets, closed, {
-    ...conversations,
-    newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
-  });
+  const words = otherWords(store, targets, closed, conversations);
   const machines = options.machines ?? new Map();
   /** The route of an agent's action, which its runner takes (requests.ts). */
   const runner = (
