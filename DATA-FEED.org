@@ -173,9 +173,9 @@ Each step goes live on its own through an apply, leaves the app working, and kee
 
 Each step's tests compare the new answers with the old ones on the fake harness and the transcript fixtures, with a sleeping dashboard, two dashboards, a changed chain, a late last line, a forgotten agent, an expired monitor, an older machine, and a cut-off first answer.
 
-* What steps 1 to 4 built
+* What steps 1 to 4 and 7 built
 
-Steps 1 to 4 went in on 2026-12-16. Where they differ from the plan:
+Steps 1 to 4 and step 7 went in on 2026-12-16. Where they differ from the plan:
 
 - The counts hold the payload that the commands read and write, not the compressed bytes on the wire.
 - The closed table is its own command, ~ama agent closed --groups~, which the dashboard runs at each connect as before. The feed sends a close as a line with the whole record.
@@ -186,6 +186,7 @@ Steps 1 to 4 went in on 2026-12-16. Where they differ from the plan:
 - The dashboard's client turns the feed's lines into the events of the watch, so =records.ts= follows a machine in the same way through either. Its copy of the tables lives in memory and outlives a connection, not a server restart.
 - A live sync's take of a new commit refreshes the connection, so a machine leaves the watch and the old feed code at once.
 - ~trackActivity~ stays for a machine whose ama has no feed, until step 8.
+- Step 7 adds a ~routines~ table to the feed (=src/runner/routines/feed.ts=), sent only when the dashboard's ~have~ line names ~routines~ (with ~routines: true~ on ~hello~ and an async ~ready: ["routines"]~). Active routines are keyed by name and removed routines by ~.removed/<name>.<at>~. A row holds only what the overview and the Ledger need, without clock-driven fields (~state~ and ~schedule.next~ stay off the wire; ~nextCheck~ is a top-level field so a quiet check diffs only ~100 B). The server builds indicator-backed ~RoutineView~s from fed rows without the minute ~ama routine list~ poll; open Routines pages hold a short lease (~POST /api/routines/watch~) during which the server fetches full views once with ~list --if-changed~ and refreshes only changed routines with ~ama routine show~, dropping back to rows when the lease ends. Older machines without the table keep the minute poll.
 
 * Rejected
 
