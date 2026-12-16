@@ -21,12 +21,15 @@
 import { onMachine } from "../conversation/query.ts";
 import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
+  applyTurnsDelta,
   type LineTurns,
   type MergeAt,
   readTurns,
   sameTurn,
   sameTurns,
   type Turn,
+  type TurnsDelta,
+  type TurnsHave,
 } from "../conversation/turns.ts";
 import type { BranchLink, Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -60,11 +63,16 @@ export interface FamilyDeps {
   turns: FamilyTurns;
 }
 
+/** Each member's turns as its family last read them, with their stamp and digests for `turns-since`. */
+export interface KeptTurns {
+  stamp: string;
+  turns: LineTurns | null;
+  /** Digests of `turns` for remote `turns-since` queries; null for local reads. */
+  have: TurnsHave | null;
+}
+
 /** Each member's turns as its family last read them, by machine and agent, with what they were read at. */
-export type FamilyTurns = Map<
-  string,
-  { stamp: string; turns: LineTurns | null }
->;
+export type FamilyTurns = Map<string, KeptTurns>;
 
 /** An agent of the family, open or closed, as the store or the closed list knows it. */
 interface Member {
@@ -173,33 +181,13 @@ export async function readFamily(
     (m, i) => m.record.conversation && kept.get(keyOf(m))?.stamp !== stamps[i],
   );
   const read = stale.length
-    ? await onMachine(
-        target.ssh,
-        "turns",
-        stale.map(({ record }) => ({
-          agent: { conversation: record.conversation },
-          rewind: record.runner.rewind,
-        })),
-        () =>
-          Promise.all(
-            stale.map(({ record }) =>
-              readTurns(
-                (before) =>
-                  before === null
-                    ? reader.newestPage(record, target.ssh, signal)
-                    : reader.olderPage(record, target.ssh, before, signal),
-                record.runner.rewind,
-              ),
-            ),
-          ),
-        signal,
-        READ_TIMEOUT_MS * stale.length,
-      )
+    ? await readStaleTurns(stale, target, reader, kept, keyOf, signal)
     : [];
   for (const [i, m] of stale.entries()) {
+    const next = read[i] ?? { turns: null, have: null };
     kept.set(keyOf(m), {
       stamp: stamps[family.indexOf(m)] ?? "",
-      turns: read[i] ?? null,
+      ...next,
     });
   }
   const lines = family.map((m) =>
@@ -225,6 +213,76 @@ export async function readFamily(
   }
   for (const line of byId.values()) resolve(line, byId);
   return { target, lines: ordered(byId) };
+}
+
+/**
+ * Reads the turns of stale members: directly for this machine (no digests),
+ * or over SSH via `turns-since` (falling back to `turns`, then remote
+ * `reader` pages for older machines).
+ */
+async function readStaleTurns(
+  stale: readonly Member[],
+  target: Target,
+  reader: FamilyDeps["reader"],
+  kept: FamilyTurns,
+  keyOf: (m: Member) => string,
+  signal?: AbortSignal,
+): Promise<{ turns: LineTurns | null; have: TurnsHave | null }[]> {
+  const readViaReader = () =>
+    Promise.all(
+      stale.map(({ record }) =>
+        readTurns(
+          (before) =>
+            before === null
+              ? reader.newestPage(record, target.ssh, signal)
+              : reader.olderPage(record, target.ssh, before, signal),
+          record.runner.rewind,
+        ),
+      ),
+    );
+  if (target.ssh === null) {
+    return (await readViaReader()).map((turns) => ({ turns, have: null }));
+  }
+  const timeout = READ_TIMEOUT_MS * stale.length;
+  // Snapshot held turns before awaiting so each delta merges into the exact
+  // turns whose digests the machine verified.
+  const held = stale.map((m) => {
+    const prev = kept.get(keyOf(m));
+    return prev?.turns && prev.have
+      ? { turns: prev.turns, have: prev.have }
+      : null;
+  });
+  const deltas = await onMachine<(TurnsDelta | null)[]>(
+    target.ssh,
+    "turns-since",
+    stale.map((m, i) => ({
+      agent: { conversation: m.record.conversation },
+      rewind: m.record.runner.rewind,
+      have: held[i]?.have ?? null,
+    })),
+    async () => {
+      const whole = await onMachine(
+        target.ssh,
+        "turns",
+        stale.map(({ record }) => ({
+          agent: { conversation: record.conversation },
+          rewind: record.runner.rewind,
+        })),
+        readViaReader,
+        signal,
+        timeout,
+      );
+      return whole.map((line) => (line ? { from: 0, ...line } : null));
+    },
+    signal,
+    timeout,
+  );
+  return stale.map((_, i) => {
+    const delta = deltas[i] ?? null;
+    return delta
+      ? applyTurnsDelta(held[i] ?? null, delta)
+      : { turns: null, have: null };
+  });
 }
 
 /** The open agents of the machine, hidden sub-agents too, and its closed ones. */

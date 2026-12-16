@@ -2,12 +2,15 @@ import { expect, test } from "bun:test";
 import type { Entry, Merge } from "./entries.ts";
 import type { Page } from "./read.ts";
 import {
+  applyTurnsDelta,
   foldTurns,
+  type LineTurns,
   readTurns,
   readWhole,
   sameTurns,
   splitRewinds,
   turnAt,
+  turnsSince,
   type Whole,
 } from "./turns.ts";
 
@@ -234,4 +237,245 @@ test("readTurns gives the turns without the prompts' images and with each reply'
     ]),
   ).toEqual([[40, 20, [first, "two"]]]);
   expect(await readTurns(async () => null, null)).toBeNull();
+});
+
+const lineFrom = async (
+  entries: Entry[],
+  usage: { at: number; tokens: number; window: number | null }[] = [],
+  pending: string | null = null,
+): Promise<LineTurns> => {
+  const line = await readTurns(
+    async () => ({ entries, usage, before: null, end: 1000 }),
+    pending,
+  );
+  if (!line) throw new Error("expected line");
+  return line;
+};
+
+/** Round-trip a value through JSON as `ama agent query` sends it over stdout. */
+const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+test("turnsSince sends only the tail when a member grows, and merges to the whole read", async () => {
+  const base: Entry[] = [
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "two"),
+    reply(40, "r2a"),
+  ];
+  const initial = await lineFrom(base, [{ at: 20, tokens: 100, window: 1000 }]);
+  // Server holds nothing -> whole line.
+  const firstDelta = wire(turnsSince(initial, null));
+  expect(firstDelta.from).toBe(0);
+  expect(firstDelta.turns).toHaveLength(2);
+  expect(firstDelta.merges).toEqual([]);
+  expect(firstDelta.late).toBe(false);
+  expect(firstDelta.dropped).toEqual([]);
+  let kept = applyTurnsDelta(null, firstDelta);
+  expect(kept.turns).toEqual(wire(initial));
+
+  // New reply and context in the last turn -> only index 1 crosses, no merges/late/dropped.
+  const grownReply = await lineFrom(
+    [...base, reply(50, "r2b")],
+    [
+      { at: 20, tokens: 100, window: 1000 },
+      { at: 50, tokens: 250, window: 1000 },
+    ],
+  );
+  const replyDelta = wire(turnsSince(grownReply, kept.have));
+  expect(replyDelta.from).toBe(1);
+  expect(replyDelta.turns).toHaveLength(1);
+  expect(replyDelta.merges).toBeUndefined();
+  expect(replyDelta.late).toBeUndefined();
+  expect(replyDelta.dropped).toBeUndefined();
+  kept = applyTurnsDelta(kept, replyDelta);
+  expect(kept.turns).toEqual(wire(grownReply));
+
+  // Two more turns arrive -> turns from index 1 on cross; prefix digests match a fresh read.
+  const grownTurns = await lineFrom(
+    [
+      ...base,
+      reply(50, "r2b"),
+      prompt(60, "three"),
+      reply(70, "r3"),
+      prompt(80, "four"),
+    ],
+    [
+      { at: 20, tokens: 100, window: 1000 },
+      { at: 50, tokens: 250, window: 1000 },
+      { at: 70, tokens: 400, window: 1000 },
+    ],
+  );
+  const turnsDelta = wire(turnsSince(grownTurns, kept.have));
+  expect(turnsDelta.from).toBe(1);
+  expect(turnsDelta.turns.map((t) => t.prompt.text)).toEqual([
+    "two",
+    "three",
+    "four",
+  ]);
+  expect(turnsDelta.merges).toBeUndefined();
+  expect(turnsDelta.late).toBeUndefined();
+  expect(turnsDelta.dropped).toBeUndefined();
+  kept = applyTurnsDelta(kept, turnsDelta);
+  expect(kept.turns).toEqual(wire(grownTurns));
+  // Incremental digests equal digests computed from scratch.
+  const freshKept = applyTurnsDelta(null, wire(turnsSince(grownTurns, null)));
+  expect(kept.have).toEqual(freshKept.have);
+});
+
+test("turnsSince sends changed merges, late, or dropped, and a whole line when earlier turns or count shrink", async () => {
+  const mergeDivider = (id: string, at: number): Entry => ({
+    kind: "divider",
+    label: "Merged from b",
+    text: "",
+    merge: {
+      id,
+      way: "turns",
+      source: { agent: "b", name: "b", harness: "claude", model: null },
+      upto: 99,
+      as: "history",
+    },
+    time: null,
+    at,
+    n: 0,
+  });
+
+  const entries: Entry[] = [
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "two"),
+    reply(40, "r2"),
+    prompt(50, "three"),
+  ];
+  const initial = await lineFrom(entries);
+  const kept = applyTurnsDelta(null, wire(turnsSince(initial, null)));
+
+  // A merge adds a merge entry after the last turn -> tail + merges only.
+  const withMerge = await lineFrom([...entries, mergeDivider("bm-1", 60)]);
+  const mergeDelta = wire(turnsSince(withMerge, kept.have));
+  expect(mergeDelta.from).toBe(2);
+  expect(mergeDelta.merges).toHaveLength(1);
+  expect(mergeDelta.late).toBeUndefined();
+  expect(mergeDelta.dropped).toBeUndefined();
+  expect(applyTurnsDelta(kept, mergeDelta).turns).toEqual(wire(withMerge));
+
+  // A `late` compaction entry changes only `late` when earlier turns match -> tail + late.
+  const withLate: LineTurns = { ...initial, late: true };
+  const lateDelta = wire(turnsSince(withLate, kept.have));
+  expect(lateDelta.from).toBe(2);
+  expect(lateDelta.late).toBe(true);
+  expect(lateDelta.merges).toBeUndefined();
+  expect(lateDelta.dropped).toBeUndefined();
+  expect(applyTurnsDelta(kept, lateDelta).turns).toEqual(wire(withLate));
+
+  // A rewind that drops only the last turn and replaces it changes `dropped` while earlier turns match.
+  const rewoundLast = await lineFrom([
+    ...entries,
+    { kind: "rewind", after: 40, time: null, at: 60, n: 0 },
+    prompt(70, "three-b"),
+  ]);
+  const droppedDelta = wire(turnsSince(rewoundLast, kept.have));
+  expect(droppedDelta.from).toBe(2);
+  expect(droppedDelta.turns.map((t) => t.prompt.text)).toEqual(["three-b"]);
+  expect(droppedDelta.dropped).toHaveLength(1);
+  expect(droppedDelta.merges).toBeUndefined();
+  expect(droppedDelta.late).toBeUndefined();
+  expect(applyTurnsDelta(kept, droppedDelta).turns).toEqual(wire(rewoundLast));
+
+  // A rewind that drops earlier turns (more held turns than machine now has) -> whole line.
+  const rewoundFewer = await lineFrom(entries, [], "p30");
+  expect(rewoundFewer.turns).toHaveLength(1);
+  const fewerDelta = wire(turnsSince(rewoundFewer, kept.have));
+  expect(fewerDelta.from).toBe(0);
+  expect(fewerDelta.turns).toHaveLength(1);
+  expect(fewerDelta.dropped).toHaveLength(1);
+  expect(fewerDelta.merges).toEqual([]);
+  expect(fewerDelta.late).toBe(false);
+  expect(applyTurnsDelta(kept, fewerDelta).turns).toEqual(wire(rewoundFewer));
+
+  // A rewind that drops an earlier turn and then regrows to the same count -> digest differs -> whole line.
+  const rewoundRegrown = await lineFrom([
+    ...entries,
+    { kind: "rewind", after: 20, time: null, at: 60, n: 0 },
+    prompt(70, "two-b"),
+    prompt(80, "three-b"),
+  ]);
+  expect(rewoundRegrown.turns).toHaveLength(3);
+  const regrownDelta = wire(turnsSince(rewoundRegrown, kept.have));
+  expect(regrownDelta.from).toBe(0);
+  expect(regrownDelta.turns.map((t) => t.prompt.text)).toEqual([
+    "one",
+    "two-b",
+    "three-b",
+  ]);
+  expect(regrownDelta.dropped).toHaveLength(1);
+  expect(applyTurnsDelta(kept, regrownDelta).turns).toEqual(
+    wire(rewoundRegrown),
+  );
+});
+
+test("turnsSince handles copies (fork or edit), single-turn lines, and zero held turns", async () => {
+  const original = await lineFrom([
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "two"),
+    reply(40, "r2"),
+    prompt(50, "three"),
+  ]);
+  const kept = applyTurnsDelta(null, wire(turnsSince(original, null)));
+
+  // Copy edited at an earlier turn -> digest differs -> whole line.
+  const editedEarlier = await lineFrom([
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "TWO"),
+    reply(40, "r2"),
+    prompt(50, "three"),
+  ]);
+  const editDelta = wire(turnsSince(editedEarlier, kept.have));
+  expect(editDelta.from).toBe(0);
+  expect(applyTurnsDelta(kept, editDelta).turns).toEqual(wire(editedEarlier));
+
+  // Copy sharing identical earlier turns (same offsets/content) with changed tail -> tail only.
+  const forkedTail = await lineFrom([
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "two"),
+    reply(40, "r2"),
+    prompt(50, "three-fork"),
+    prompt(60, "four-fork"),
+  ]);
+  const forkDelta = wire(turnsSince(forkedTail, kept.have));
+  expect(forkDelta.from).toBe(2);
+  expect(forkDelta.turns.map((t) => t.prompt.text)).toEqual([
+    "three-fork",
+    "four-fork",
+  ]);
+  expect(applyTurnsDelta(kept, forkDelta).turns).toEqual(wire(forkedTail));
+
+  // Single-turn line with `late: true` growing a second turn keeps `late` without resending it.
+  const single = await lineFrom([
+    { kind: "divider", label: "Compacted", text: "", time: null, at: 0, n: 0 },
+    prompt(10, "one"),
+  ]);
+  const keptSingle = applyTurnsDelta(null, wire(turnsSince(single, null)));
+  const singleGrown = await lineFrom([
+    { kind: "divider", label: "Compacted", text: "", time: null, at: 0, n: 0 },
+    prompt(10, "one"),
+    reply(20, "r1"),
+    prompt(30, "two"),
+  ]);
+  const singleDelta = wire(turnsSince(singleGrown, keptSingle.have));
+  expect(singleDelta.from).toBe(0);
+  expect(singleDelta.late).toBeUndefined();
+  expect(applyTurnsDelta(keptSingle, singleDelta).turns).toEqual(
+    wire(singleGrown),
+  );
+
+  // Zero held turns -> whole line.
+  const empty = await lineFrom([]);
+  const keptEmpty = applyTurnsDelta(null, wire(turnsSince(empty, null)));
+  const fromEmpty = wire(turnsSince(single, keptEmpty.have));
+  expect(fromEmpty.from).toBe(0);
+  expect(fromEmpty.late).toBe(true);
+  expect(applyTurnsDelta(keptEmpty, fromEmpty).turns).toEqual(wire(single));
 });

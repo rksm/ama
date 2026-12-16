@@ -22,7 +22,13 @@ import {
 } from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import type { BackgroundTask } from "../conversation/tasks.ts";
-import { type LineTurns, readTurns } from "../conversation/turns.ts";
+import {
+  type LineTurns,
+  readTurns,
+  type TurnsDelta,
+  type TurnsHave,
+  turnsSince,
+} from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import {
   distinctWords,
@@ -45,6 +51,27 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
           ? await readTurns((before) => chainPage(agent, null, before), rewind)
           : null,
       );
+    }
+    return answers;
+  },
+  /**
+   * Like `turns`, but each member also names what the dashboard already
+   * holds (`have`): answers only the turns from `have.count - 1` on and
+   * only changed `merges`, `late`, or `dropped` when the earlier turns
+   * match `have.before`, else the whole line.
+   */
+  async "turns-since"(input) {
+    const members = input as {
+      agent: Agent;
+      rewind: string | null;
+      have: TurnsHave | null;
+    }[];
+    const answers: (TurnsDelta | null)[] = [];
+    for (const { agent, rewind, have } of members) {
+      const line = agent.conversation
+        ? await readTurns((before) => chainPage(agent, null, before), rewind)
+        : null;
+      answers.push(line ? turnsSince(line, have) : null);
     }
     return answers;
   },
