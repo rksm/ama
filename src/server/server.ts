@@ -5,7 +5,11 @@
 import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
-import { chainFollow, chainLine, chainPage } from "../conversation/chain.ts";
+import {
+  chainFollow,
+  machineLine,
+  machinePage,
+} from "../conversation/chain.ts";
 import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
@@ -119,7 +123,12 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
-import { machineRoutines, Routines, type RoutinesBackend } from "./routines.ts";
+import {
+  machineRoutines,
+  type RoutineFeedEvent,
+  Routines,
+  type RoutinesBackend,
+} from "./routines.ts";
 import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
@@ -360,6 +369,15 @@ async function startDashboardWithLogs(
     refresher,
     statusLogs.subsystems.auto,
   );
+  let routines: Routines | null = null;
+  const earlyRoutineEvents: [Target, RoutineFeedEvent][] = [];
+  const onRoutineFeed = (target: Target) =>
+    options.routines
+      ? undefined
+      : (event: RoutineFeedEvent) => {
+          if (routines) routines.feedEvent(target, event);
+          else earlyRoutineEvents.push([target, event]);
+        };
   // The agent routes send their requests to the runners through these (requests.ts).
   const follow = (target: Target) =>
     followMachine(
@@ -368,6 +386,7 @@ async function startDashboardWithLogs(
       closed,
       { retryMs: 1_000, log: statusLogs.watch(target.id) },
       fed,
+      onRoutineFeed(target),
     );
   const machines = new Map(
     targets.map((target) => [target.id, follow(target)]),
@@ -541,13 +560,17 @@ async function startDashboardWithLogs(
     savedIssues: savedStatusIssues,
     saveIssues: statusIssuesSaver.save,
   });
-  const routines = new Routines(
+  routines = new Routines(
     store,
     targets,
     options.routines ?? machineRoutines(machines),
     // A frame page, not the desktop app's own stream.
     () => pages.list().open.some((page) => page.page !== "app"),
+    !options.routines,
   );
+  for (const [target, event] of earlyRoutineEvents.splice(0)) {
+    routines.feedEvent(target, event);
+  }
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
@@ -561,11 +584,12 @@ async function startDashboardWithLogs(
     switcher,
     conversations: {
       ...transcripts,
-      // The page reads the whole chain of a conversation that switched harnesses.
-      newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+      // The page reads the whole chain of a conversation that switched
+      // harnesses, on the agent's machine.
+      newestPage: (agent, ssh, signal) => machinePage(agent, ssh, null, signal),
       olderPage: (agent, ssh, before, signal) =>
-        chainPage(agent, ssh, before, signal),
-      lineEntries: chainLine,
+        machinePage(agent, ssh, before, signal),
+      lineEntries: machineLine,
       follow: chainFollow,
       readModel,
       listSubagents,
@@ -1191,6 +1215,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.respond(req) ??
         errorResponse(404, "Not found"),
+      "/api/routines/watch": (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        return options.routines?.watch(req) ?? errorResponse(404, "Not found");
+      },
       "/api/routines/:machine/:name/event": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.routines?.event(req, req.params) ??

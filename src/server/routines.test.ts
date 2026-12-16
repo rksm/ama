@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import type { RoutineView } from "../view/routines.ts";
+import { fixtureRoutines } from "../view/fixtures/routines.ts";
+import {
+  type RoutineFeedRow,
+  type RoutineView,
+  removedFeedKey,
+  routineRowFromView,
+} from "../view/routines.ts";
 import type {
   RoutineStatsJson,
   RoutinesStatsJson,
@@ -927,4 +933,158 @@ test("a move runs move-out, move-in, and move-out --done in turn, and undoes onl
     moveRoutine(runner(`${out} --done`), storm, "mail", agent1),
   ).rejects.toThrow("agent-1 runs mail now");
   expect(calls).toHaveLength(3);
+});
+
+test("fed machines build RoutinesJson without polling list, hold full views only during a watch lease, and refresh actions via show", async () => {
+  const [storm] = targets as [Target, Target];
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  const listCalls: string[] = [];
+  const showCalls: string[] = [];
+  const backend = {
+    ...base,
+    list: async (target: Target) => {
+      listCalls.push(target.label);
+      return base.list(target);
+    },
+    show: async (target: Target, name: string) => {
+      showCalls.push(`${target.label}/${name}`);
+      return base.show(target, name);
+    },
+  };
+  sent.length = 0;
+  routines = new Routines(store, [storm], backend, () => true, true);
+  // Waiting for feed: zero list calls at start.
+  expect(listCalls).toEqual([]);
+
+  const fixtures = fixtureRoutines(now);
+  const rows: [string, RoutineFeedRow][] = [
+    ...fixtures.map((v): [string, RoutineFeedRow] => [
+      v.name,
+      routineRowFromView(v, now),
+    ]),
+    [
+      removedFeedKey({ name: "old-one", at: now - 1000 }),
+      {
+        removed: {
+          name: "old-one",
+          machine: "s",
+          at: now - 1000,
+          commit: "abcdef1",
+        },
+      },
+    ],
+  ];
+  routines.feedEvent(storm, { type: "snapshot", routines: true });
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+
+  // load() skips fed machines: still zero list calls.
+  await routines.load();
+  expect(listCalls).toEqual([]);
+  const initial = routines.change().routines;
+  expect(initial.routines.length).toBe(fixtures.length);
+  expect(initial.routines.every((r) => r.indicator !== undefined)).toBe(true);
+  expect(initial.removed).toEqual([
+    { name: "old-one", machine: "storm", at: now - 1000, commit: "abcdef1" },
+  ]);
+
+  // Holding a detail lease calls list once and replaces rows with full RoutineViews.
+  const bad = await routines.watch(post("watch", { id: "", hold: true }));
+  expect(bad.status).toBe(400);
+  const w1 = await routines.watch(post("watch", { id: "p1", hold: true }));
+  expect(w1.status).toBe(200);
+  expect(await w1.json()).toEqual({ ok: true, active: true });
+  // Wait for the async loadFull microtask/promise.
+  await Bun.sleep(10);
+  expect(listCalls).toEqual(["storm"]);
+  const leased = routines.change().routines;
+  expect(leased.routines.every((r) => r.indicator === undefined)).toBe(true);
+  expect(
+    leased.routines.find((r) => r.name === "mail-filer")?.log.length,
+  ).toBeGreaterThan(0);
+
+  // While lease is held, a feed row update calls show for ONLY that routine (not list).
+  const mailFixture = fixtures.find(
+    (r) => r.name === "mail-filer",
+  ) as RoutineView;
+  const mailRow = routineRowFromView(mailFixture, now);
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 60_000 },
+  });
+  await Bun.sleep(10);
+  expect(listCalls).toEqual(["storm"]);
+  expect(showCalls).toEqual(["storm/mail-filer"]);
+
+  // A second lease keeps full views alive after the first releases.
+  await routines.watch(post("watch", { id: "p2", hold: true }));
+  await routines.watch(post("watch", { id: "p1", hold: false }));
+  expect(routines.change().routines.routines.every((r) => !r.indicator)).toBe(
+    true,
+  );
+
+  // Releasing the last lease drops back to slim indicator rows.
+  const rel = await routines.watch(post("watch", { id: "p2", hold: false }));
+  expect(await rel.json()).toEqual({ ok: true, active: false });
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
+
+  // An action on a fed machine refreshes via show, never calling list.
+  showCalls.length = 0;
+  const actRes = await routines.act(
+    post("storm/mail-filer/trial", { on: true }),
+    {
+      machine: "storm",
+      name: "mail-filer",
+      action: "trial",
+    },
+  );
+  expect(actRes.status).toBe(200);
+  expect(listCalls).toEqual(["storm"]);
+  expect(showCalls).toEqual(["storm/mail-filer"]);
+
+  // Offline event keeps last routines and reports error with since; reconnect clears it.
+  routines.feedEvent(storm, { type: "offline", reason: "ssh lost" });
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "ssh lost", since: expect.any(Number) },
+  ]);
+  expect(routines.change().routines.routines.length).toBe(fixtures.length);
+  routines.feedEvent(storm, { type: "routines-ready", rows });
+  expect(routines.change().routines.errors).toEqual([]);
+});
+
+test("older machines without routines in the feed fall back to polling list while fed machines do not", async () => {
+  const [storm, agent1] = targets as [Target, Target];
+  const now = Date.now();
+  const base = fixtureRoutinesBackend(now);
+  const listCalls: string[] = [];
+  const backend = {
+    ...base,
+    list: async (target: Target) => {
+      listCalls.push(target.label);
+      return base.list(target);
+    },
+  };
+  routines = new Routines(store, [storm, agent1], backend, () => true, true);
+  const fixtures = fixtureRoutines(now);
+  const firstFixture = fixtures[0] as RoutineView;
+
+  // storm speaks the routines table; agent-1 is an older ama without it.
+  routines.feedEvent(storm, { type: "snapshot", routines: true });
+  routines.feedEvent(storm, {
+    type: "routines-ready",
+    rows: [[firstFixture.name, routineRowFromView(firstFixture, now)]],
+  });
+  routines.feedEvent(agent1, { type: "snapshot", routines: false });
+  await Bun.sleep(10);
+
+  // Only agent-1 polled list; storm never did.
+  expect(listCalls).toEqual(["agent-1"]);
+  await routines.load();
+  expect(listCalls).toEqual(["agent-1", "agent-1"]);
+  // storm's routine is indicator-backed; agent-1's comes from polled list.
+  const all = routines.change().routines.routines;
+  expect(all.some((r) => r.machine === "storm" && r.indicator)).toBe(true);
 });

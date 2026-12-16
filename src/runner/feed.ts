@@ -19,10 +19,13 @@
 //   {"type":"gone","id":…}          a forgotten agent
 //
 // The tables are the open agents, the workspaces, the records that it
-// cannot read, and the facts. The first three are ready after one look at
-// the folder, the facts once every open agent's transcript was read. An
-// agents row leaves only by a closed, an unreadable, or a gone line.
+// cannot read, the facts, and (when the dashboard's have line names it)
+// the routines. The first three are ready after one look at the folder,
+// the facts once every open agent's transcript was read, and the routines
+// once the routines repo and state folder were scanned. An agents row
+// leaves only by a closed, an unreadable, or a gone line.
 
+import type { RoutineFeedRow } from "../view/routines.ts";
 import {
   canonical,
   differingGroups,
@@ -34,12 +37,19 @@ import {
 import { type AgentFacts, trackFacts } from "./facts.ts";
 import type { Env } from "./paths.ts";
 import { type AgentRecord, isObject, PROTO, type Workspace } from "./record.ts";
+import { routinesLook, routinesLookMs } from "./routines/feed.ts";
 import { lookMs, sessionLook } from "./watch.ts";
 
 /** The version of the feed's lines. */
 export const FEED = 1;
 
-export const TABLES = ["agents", "workspaces", "unreadable", "facts"] as const;
+export const TABLES = [
+  "agents",
+  "workspaces",
+  "unreadable",
+  "facts",
+  "routines",
+] as const;
 export type Table = (typeof TABLES)[number];
 
 /**
@@ -60,10 +70,18 @@ export interface Rows {
   workspaces: Workspace;
   unreadable: { reason: string };
   facts: FeedFacts;
+  routines: RoutineFeedRow;
 }
 
 export type FeedLine =
-  | { type: "hello"; proto: number; feed: number; session: string }
+  | {
+      type: "hello";
+      proto: number;
+      feed: number;
+      session: string;
+      /** Present and true only when the dashboard's have line asked for the routines table. */
+      routines?: boolean;
+    }
   | {
       type: "group";
       table: Table;
@@ -168,6 +186,7 @@ export async function feed(
     workspaces: new Map(),
     unreadable: new Map(),
     facts: new Map(),
+    routines: new Map(),
   };
   /** Sends the change of the row to `value`, or its removal for undefined. */
   function put<T extends Table>(
@@ -223,12 +242,24 @@ export async function feed(
     putFacts(id, undefined);
   };
 
+  const wantRoutines = have.routines !== undefined;
+  let routinesReady = false;
+  let lastRoutinesLook = 0;
+  let routinesFailed: unknown = null;
+  const rLook = wantRoutines ? routinesLook(session, env) : null;
+
   // A failed look ends the feed, and its tracker stops with it, so no late
   // read writes while ama exits.
   try {
     const look = sessionLook(session, env);
     await look.first();
-    print({ type: "hello", proto: PROTO, feed: FEED, session });
+    print({
+      type: "hello",
+      proto: PROTO,
+      feed: FEED,
+      session,
+      ...(wantRoutines && { routines: true }),
+    });
     sync("agents", new Map(look.open().map((r) => [r.id, openRow(r)])));
     sync("workspaces", new Map(look.workspaces().map((w) => [w.id, w])));
     sync(
@@ -243,9 +274,25 @@ export async function feed(
       factsReady = true;
       print({ type: "ready", tables: ["facts"] });
     });
+    if (rLook) {
+      void rLook.first().then(
+        (rows) => {
+          if (ended) return;
+          sync("routines", rows);
+          routinesReady = true;
+          lastRoutinesLook = Date.now();
+          print({ type: "ready", tables: ["routines"] });
+        },
+        (err) => {
+          routinesFailed = err;
+        },
+      );
+    }
 
+    const rLookMs = routinesLookMs(env);
     while (!ended) {
       await Bun.sleep(lookMs(env));
+      if (routinesFailed !== null) throw routinesFailed;
       const changes = await look.next();
       for (const id of changes.agents) {
         const record = look.record(id);
@@ -273,6 +320,12 @@ export async function feed(
       }
       for (const w of changes.workspaces) put("workspaces", w.id, w);
       for (const id of changes.workspacesGone) put("workspaces", id, undefined);
+      if (rLook && routinesReady && Date.now() - lastRoutinesLook >= rLookMs) {
+        lastRoutinesLook = Date.now();
+        const rChanges = await rLook.next();
+        for (const [key, row] of rChanges.changed) put("routines", key, row);
+        for (const key of rChanges.gone) put("routines", key, undefined);
+      }
     }
   } finally {
     ended = true;

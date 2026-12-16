@@ -7,6 +7,8 @@ import {
   type RoutineRun,
   type RoutineSettings,
   type RoutineView,
+  routineRowFromView,
+  routineViewFromRow,
   TIDY_DEFAULT,
 } from "../view/routines.ts";
 import {
@@ -16,14 +18,18 @@ import {
   counts,
   dismissalsHeld,
   filterLog,
+  funnel,
   isReminder,
   localTimes,
   logBook,
   memoryLines,
+  next,
   nextTimes,
   richHtml,
   routineFiles,
+  runNeedsYou,
   runOf,
+  sum,
   tidyOf,
   tidySays,
   tidySchedule,
@@ -392,4 +398,34 @@ test("a once routine with only by: reads as a one-time reminder", () => {
   parcel.schedule = { zone: "Europe/Berlin", next: [] };
   parcel.settings.by = Date.parse("2026-12-12T17:00:00Z");
   expect(whenLine(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
+});
+
+test("indicator-backed feed views match full views for overview counts, runNeedsYou, funnel, batchNote, next, whenLine, and weekCost", () => {
+  const full = fixtureRoutines(now);
+  const partial = full.map((v) =>
+    routineViewFromRow(routineRowFromView(v, now), v.machine, now),
+  );
+  expect(counts(json(partial))).toEqual(counts(json(full)));
+  for (let i = 0; i < full.length; i++) {
+    const f = full[i] as RoutineView;
+    const p = partial[i] as RoutineView;
+    expect(whenLine(p)).toBe(whenLine(f));
+    expect(next(p, now)).toBe(next(f, now));
+    expect(weekCost(p)).toEqual(weekCost(f));
+    expect(batchNote(p, now)).toBe(batchNote(f, now));
+    const ff = funnel(f, now);
+    const pf = funnel(p, now);
+    expect(pf.events - pf.seen).toBe(ff.events - ff.seen);
+    expect(pf.passed).toBe(ff.passed);
+    expect(pf.runs.length).toBe(ff.runs.length);
+    expect(sum(pf.dropped) + sum(pf.triaged)).toBe(
+      sum(ff.dropped) + sum(ff.triaged),
+    );
+    for (const run of f.runs) {
+      const link = { name: f.name, run: run.n };
+      expect(runNeedsYou(json(partial), f.machine, link)).toEqual(
+        runNeedsYou(json(full), f.machine, link),
+      );
+    }
+  }
 });

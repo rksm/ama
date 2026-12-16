@@ -2147,7 +2147,7 @@ export async function runScript(
   }
 }
 
-const READ_TIMEOUT_MS = 30_000;
+export const READ_TIMEOUT_MS = 30_000;
 /** How late a deadline fires when the machine slept through it. A busy event loop runs timers well within this. */
 const ASLEEP_MS = 5_000;
 

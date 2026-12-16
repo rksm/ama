@@ -17,7 +17,13 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
   const take = (line: FeedLine): unknown[] => copy.take(line);
   expect(JSON.parse(copy.have())).toEqual({
     feed: 1,
-    groups: { agents: {}, workspaces: {}, unreadable: {}, facts: {} },
+    groups: {
+      agents: {},
+      workspaces: {},
+      unreadable: {},
+      facts: {},
+      routines: {},
+    },
   });
   expect(() => take({ type: "gone", id: "a1" })).toThrow();
   take(hello);
@@ -125,14 +131,14 @@ test("a field that goes from absent to null is a change, so the copy's digests s
 test("a ready line keeps the tables that this dashboard knows, and a reconnect drops the facts that went", () => {
   const ready = (tables: unknown) =>
     parseFeedLine(JSON.stringify({ type: "ready", tables }));
-  expect(ready(["agents", "routines"])).toEqual({
+  expect(ready(["agents", "future"])).toEqual({
     type: "ready",
     tables: ["agents"],
   });
-  expect(ready(["routines"])).toBeNull();
+  expect(ready(["future"])).toBeNull();
   expect(ready("agents")).toBeNull();
   expect(
-    parseFeedLine(JSON.stringify({ type: "row", table: "routines" })),
+    parseFeedLine(JSON.stringify({ type: "row", table: "future" })),
   ).toBeNull();
 
   const copy = feedCopy();
@@ -160,4 +166,65 @@ test("a ready line keeps the tables that this dashboard knows, and a reconnect d
   expect(take({ type: "ready", tables: ["facts"] })).toEqual([
     { type: "facts", id: "a1", facts: null },
   ]);
+});
+
+test("the routines table syncs via groups, emits routines-ready and routine updates, and signals routines on snapshot", () => {
+  const copy = feedCopy();
+  const take = (line: FeedLine): unknown[] => copy.take(line);
+  take({ type: "hello", proto: 1, feed: 1, session: "s", routines: true });
+  const [snap] = take({
+    type: "ready",
+    tables: ["agents", "workspaces", "unreadable"],
+  });
+  expect(snap).toMatchObject({ type: "snapshot", routines: true });
+
+  const row1 = { name: "mail", nextCheck: 1000 };
+  const removed1 = {
+    removed: { name: "old", machine: "s", at: 500, commit: null },
+  };
+  take({
+    type: "group",
+    table: "routines",
+    group: groupOf("mail"),
+    rows: { mail: row1 },
+  });
+  take({
+    type: "group",
+    table: "routines",
+    group: groupOf(".removed/old.500"),
+    rows: { ".removed/old.500": removed1 },
+  });
+  expect(take({ type: "ready", tables: ["routines"] })).toEqual([
+    {
+      type: "routines-ready",
+      rows: [
+        ["mail", row1],
+        [".removed/old.500", removed1],
+      ],
+    },
+  ]);
+
+  const setLine = rowChange("routines", "mail", row1, {
+    ...row1,
+    nextCheck: 2000,
+  });
+  expect(setLine).toEqual({
+    type: "set",
+    table: "routines",
+    key: "mail",
+    fields: { nextCheck: 2000 },
+    unset: [],
+  });
+  expect(take(setLine as FeedLine)).toEqual([
+    { type: "routine", key: "mail", row: { name: "mail", nextCheck: 2000 } },
+  ]);
+  expect(take({ type: "remove", table: "routines", key: "mail" })).toEqual([
+    { type: "routine", key: "mail", row: null },
+  ]);
+
+  // Digests reflect the remaining removed row only.
+  const have = JSON.parse(copy.have());
+  expect(have.groups.routines).toEqual(
+    groupDigests([[".removed/old.500", rowTag(removed1)]]),
+  );
 });

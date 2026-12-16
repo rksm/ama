@@ -292,9 +292,11 @@ function isDirty(entry: Entry): boolean {
  * parse (form null), or its machine's ama predates them (form absent).
  */
 const noFormNotice = (view: RoutineView): string =>
-  view.form === undefined
-    ? `${esc(view.name)}'s machine sends no settings to edit: update ama there.`
-    : `${esc(view.name)}'s ROUTINE.md does not parse: ${esc(view.error ?? "unknown error")}`;
+  view.indicator
+    ? `Reading ${esc(view.name)}…`
+    : view.form === undefined
+      ? `${esc(view.name)}'s machine sends no settings to edit: update ama there.`
+      : `${esc(view.name)}'s ROUTINE.md does not parse: ${esc(view.error ?? "unknown error")}`;
 
 // ---------------------------------------------------------------------------
 // The buffers

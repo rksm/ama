@@ -19,6 +19,7 @@
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
 import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
   type LineTurns,
   type MergeAt,
@@ -146,9 +147,36 @@ export async function readFamily(
   const family = [...members.values()].filter(
     (m) => rootOf(m.record.id) === root,
   );
-  const lines = await Promise.all(
-    family.map((m) => readLine(deps, target, m, signal)),
-  );
+  // One query reads every member's turns on the machine, one at a time,
+  // each in the time of one read.
+  const { reader } = deps;
+  const read = family.some((m) => m.record.conversation)
+    ? await onMachine(
+        target.ssh,
+        "turns",
+        family.map(({ record }) => ({
+          agent: { conversation: record.conversation ?? null },
+          rewind: record.runner.rewind,
+        })),
+        () =>
+          Promise.all(
+            family.map(({ record }) =>
+              record.conversation
+                ? readTurns(
+                    (before) =>
+                      before === null
+                        ? reader.newestPage(record, target.ssh, signal)
+                        : reader.olderPage(record, target.ssh, before, signal),
+                    record.runner.rewind,
+                  )
+                : null,
+            ),
+          ),
+        signal,
+        READ_TIMEOUT_MS * family.length,
+      )
+    : [];
+  const lines = family.map((m, i) => lineOf(m, read[i] ?? null));
   // A branch's conversation is a copy of its parent's, with the parts that
   // the parent dropped before the fork: those are the parent's alone.
   const agents = new Map(lines.map((line) => [line.id, line]));
@@ -188,33 +216,9 @@ function membersOf(deps: FamilyDeps, target: Target): Map<string, Member> {
   return members;
 }
 
-/** Reads an agent's conversation into its line and the lines of its dropped parts. */
-async function readLine(
-  deps: FamilyDeps,
-  target: Target,
-  member: Member,
-  signal?: AbortSignal,
-): Promise<Line> {
+/** The agent's line, with the lines of its dropped parts, from its conversation's turns. */
+function lineOf(member: Member, read: LineTurns | null): Line {
   const { record } = member;
-  const { reader } = deps;
-  const { conversation } = record;
-  const rewind = record.runner.rewind;
-  const read = conversation
-    ? await onMachine(
-        target.ssh,
-        "turns",
-        { agent: { conversation }, rewind },
-        () =>
-          readTurns(
-            (before) =>
-              before === null
-                ? reader.newestPage(record, target.ssh, signal)
-                : reader.olderPage(record, target.ssh, before, signal),
-            rewind,
-          ),
-        signal,
-      )
-    : null;
   const { turns, merges, late, dropped } = read ?? NO_TURNS;
   const line: Line = {
     id: record.id,
