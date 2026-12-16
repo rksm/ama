@@ -33,10 +33,12 @@ import {
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
+import type { ClosedRecord } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
 import { contextWithin } from "../view/compact-window.ts";
+import { type AgentMeta, isEmptyMeta } from "../view/meta.ts";
 import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
 import type { ClosedEntry, ClosedList } from "./closed.ts";
@@ -174,6 +176,7 @@ export function followMachine(
   fed: Set<string> = new Set(),
   onRoutines?: (event: RoutineFeedEvent) => void,
   onMetrics?: (sample: MachineMetricSample) => void,
+  onSave?: () => void,
 ): MachineClient {
   const records = new Map<string, OpenRow>();
   /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
@@ -235,12 +238,34 @@ export function followMachine(
   // the workspace as it was when the agent started.
   // A meta agent's worktree is on this machine, where the repo is; a scratch
   // agent's folder lives on the agent's machine.
-  const recordClosed = (record: OpenRow) => {
+  const recordClosed = (
+    record: OpenRow & { meta?: AgentMeta },
+    explicitMeta?: AgentMeta,
+  ) => {
+    const meta =
+      explicitMeta !== undefined
+        ? explicitMeta
+        : record.meta !== undefined
+          ? record.meta
+          : store.isMetaCapable(target.id)
+            ? {}
+            : undefined;
+    // Match `ama agent closed --groups`'s exact row shape when computing tag.
+    const taggedRow =
+      meta !== undefined && !isEmptyMeta(meta)
+        ? { ...record, meta }
+        : record.meta !== undefined
+          ? (() => {
+              const { meta: _, ...rest } = record;
+              return rest;
+            })()
+          : record;
     store.recordClosedRunner(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
-      rowTag(record),
+      rowTag(taggedRow),
+      meta,
     );
     // A wait could not resume the agent without its folder, so its waits
     // end first (S28). The folder stays when the agent opened again, or
@@ -291,6 +316,29 @@ export function followMachine(
 
   /** The listings of closed agents so far: only the newest one counts. */
   let closedSyncs = 0;
+
+  /** Whether a legacy `summaries.json` backfill is currently running for this target. */
+  let backfilling = false;
+
+  /** Pushes legacy `summaries.json` metadata to this machine once, without overwriting existing machine state. */
+  async function backfillMeta(): Promise<void> {
+    if (backfilling || stopped) return;
+    const payload = store.pendingBackfillFor(target.id);
+    if (!payload) return;
+    backfilling = true;
+    try {
+      await client.run(["agent", "meta", "backfill"], JSON.stringify(payload));
+      if (stopped) return;
+      store.clearBackfill(target.id);
+      onSave?.();
+      // Pull any newly backfilled closed-agent metadata into ClosedList.
+      void syncClosed();
+    } catch (err) {
+      console.error(`ama agent meta backfill on ${target.label}: ${err}`);
+    } finally {
+      backfilling = false;
+    }
+  }
 
   /** The machine's closed agents are its entries, until forgotten. */
   async function syncClosed(): Promise<void> {
@@ -419,10 +467,23 @@ export function followMachine(
           unreadable.clear();
           for (const u of event.unreadable ?? [])
             unreadable.set(u.id, u.reason);
+          if (event.meta !== undefined) {
+            store.applyMachineSnapshotMeta(
+              target.id,
+              [...records.keys()],
+              event.meta,
+              [...workspaces.values()],
+            );
+          } else {
+            store.setMetaCapable(target.id, false);
+          }
           tooOld = event.problem;
           online = true;
           apply();
           showProblems();
+          if (event.meta !== undefined && store.hasPendingBackfill(target.id)) {
+            void backfillMeta();
+          }
           void syncClosed();
           void sync();
           if (store.getConfig().resumeAfterRestart) {
@@ -441,9 +502,12 @@ export function followMachine(
           // view. The watch shows an agent whose runner died as closed too.
           if (event.agent.closed) {
             records.delete(event.agent.id);
-            recordClosed(event.agent);
+            recordClosed(event.agent, event.meta);
           } else records.set(event.agent.id, event.agent);
           return apply();
+        case "meta":
+          store.applyAgentMeta(target.id, event.id, event.meta);
+          return;
         case "unreadable":
           // Its last state that the watch could read is no longer true.
           records.delete(event.id);
@@ -459,6 +523,9 @@ export function followMachine(
           return apply();
         case "workspace":
           workspaces.set(event.workspace.id, event.workspace);
+          if (store.isMetaCapable(target.id)) {
+            store.applyWorkspaceMeta(target.id, event.workspace);
+          }
           return apply();
         case "workspace-gone":
           workspaces.delete(event.id);
@@ -588,7 +655,7 @@ function statusOf(record: OpenRow): AgentStatus {
 
 interface ClosedGroup {
   group: string;
-  rows: AgentRecord[];
+  rows: ClosedRecord[];
 }
 
 /**
@@ -619,7 +686,7 @@ function parseClosedGroups(output: string): ClosedGroup[] | null {
     ) {
       return null;
     }
-    groups.push({ group: item.group, rows: item.rows as AgentRecord[] });
+    groups.push({ group: item.group, rows: item.rows as ClosedRecord[] });
   }
   return groups;
 }
