@@ -26,9 +26,7 @@ import {
   type RoutineFeedRow,
   type RoutineLimit,
   type RoutineView,
-  removedFeedKey,
   routineNameError,
-  routineRowFromView,
   routineRowState,
   routineViewFromRow,
   runAgentId,
@@ -848,12 +846,16 @@ interface FedMachine {
   full: Map<string, RoutineView> | null;
   /** Removed routines from the last completed `list` under a lease. */
   fullRemoved: RemovedRoutine[];
-  /** Currently running coalesced `list` promise, if any. */
-  listing: Promise<Map<string, RoutineView> | null> | null;
-  /** Whether a row change or action/GET queued one more `list` after `listing` finishes. */
-  listAgain: boolean;
-  /** Whether the queued `list` came from an explicit action or GET /api/routines. */
-  listForced: boolean;
+  /** Currently running coalesced `list` token, or 0 when idle. */
+  listing: number;
+  /** Queued next `list` to run after `listing` finishes, so waiters resolve after THAT run, not later follow-ups. */
+  queued: {
+    forced: boolean;
+    promise: Promise<RoutineList | null>;
+    resolve: (result: RoutineList | null) => void;
+  } | null;
+  /** Incremented on offline and routines-ready to ignore pre-disconnect list answers. */
+  conn: number;
   error: { error: string; since: number | null } | null;
   at: number;
 }
@@ -876,6 +878,8 @@ export class Routines {
   private readonly fed = new Map<string, FedMachine>();
   /** Active detail leases from open Routines pages: leaseId -> expiry ms. */
   private readonly leases = new Map<string, number>();
+  /** Monotonic ID for each started fed `list` run. */
+  private listId = 0;
   /** Last broadcast payload (excluding `at`) so identical rebuilds send no change. */
   private lastSent = JSON.stringify({
     routines: [],
@@ -901,7 +905,10 @@ export class Routines {
     waitForFeed = false,
   ) {
     this.timer = setInterval(() => {
-      if (!this.hasLease() && [...this.fed.values()].some((m) => m.full)) {
+      if (
+        !this.hasLease() &&
+        [...this.fed.values()].some((m) => m.full || (m.ready && m.error))
+      ) {
         this.dropFull();
       }
       if (!watched()) return;
@@ -948,15 +955,24 @@ export class Routines {
         rows: new Map(),
         full: null,
         fullRemoved: [],
-        listing: null,
-        listAgain: false,
-        listForced: false,
+        listing: 0,
+        queued: null,
+        conn: 0,
         error: null,
         at: 0,
       };
       this.fed.set(id, m);
     }
     return m;
+  }
+
+  private cancelFedList(m: FedMachine): void {
+    m.conn++;
+    m.listing = 0;
+    if (m.queued) {
+      m.queued.resolve(null);
+      m.queued = null;
+    }
   }
 
   /** Handles a machine's feed event from records.ts. */
@@ -976,13 +992,11 @@ export class Routines {
       }
       case "routines-ready": {
         const m = this.fedOf(target.id);
+        this.cancelFedList(m);
         m.ready = true;
         m.rows = new Map(event.rows);
         m.full = null;
         m.fullRemoved = [];
-        m.listing = null;
-        m.listAgain = false;
-        m.listForced = false;
         m.error = null;
         m.at = now;
         this.polled.delete(target.id);
@@ -1003,10 +1017,8 @@ export class Routines {
       case "offline": {
         const m = this.fed.get(target.id);
         if (m) {
+          this.cancelFedList(m);
           m.ready = false;
-          m.listing = null;
-          m.listAgain = false;
-          m.listForced = false;
           m.error = {
             error: event.reason,
             since:
@@ -1053,9 +1065,6 @@ export class Routines {
           hadStale = true;
           m.full = null;
           m.fullRemoved = [];
-          m.listing = null;
-          m.listAgain = false;
-          m.listForced = false;
         }
       }
       if (hadStale) this.rebuild(now);
@@ -1086,9 +1095,7 @@ export class Routines {
     for (const m of this.fed.values()) {
       m.full = null;
       m.fullRemoved = [];
-      m.listing = null;
-      m.listAgain = false;
-      m.listForced = false;
+      if (m.ready) m.error = null;
     }
     this.rebuild(now);
   }
@@ -1096,62 +1103,59 @@ export class Routines {
   /**
    * Coalesced `list --if-changed` for a fed machine: at most one list in
    * flight, plus one queued if rows changed or an action/GET arrived meanwhile.
-   * Replaces all of the machine's full views at once on success; on failure,
-   * keeps the last full list and records the error.
+   * Only the feed writes `cur.rows`; `list` updates `cur.full` while leased.
+   * A caller resolves once the list that started for or after its call finishes,
+   * without waiting on later follow-ups.
    */
   private fetchFull(
     target: Target,
     force = false,
-  ): Promise<Map<string, RoutineView> | null> {
+  ): Promise<RoutineList | null> {
     const m = this.fed.get(target.id);
     if (!m?.ready) return Promise.resolve(null);
     if (!force && !this.hasLease()) return Promise.resolve(null);
     if (m.listing) {
-      m.listAgain = true;
-      if (force) m.listForced = true;
-      return m.listing;
+      if (!m.queued) {
+        let resolve!: (result: RoutineList | null) => void;
+        const promise = new Promise<RoutineList | null>((r) => {
+          resolve = r;
+        });
+        m.queued = { forced: force, promise, resolve };
+      } else if (force) {
+        m.queued.forced = true;
+      }
+      return m.queued.promise;
     }
-    const run = async (
-      forced: boolean,
-    ): Promise<Map<string, RoutineView> | null> => {
-      let result: Map<string, RoutineView> | null = null;
-      let again = false;
-      let nextForced = false;
+    return this.startList(target, m);
+  }
+
+  private startList(
+    target: Target,
+    m: FedMachine,
+  ): Promise<RoutineList | null> {
+    const conn = m.conn;
+    const id = ++this.listId;
+    m.listing = id;
+    return (async (): Promise<RoutineList | null> => {
+      let result: RoutineList | null = null;
       try {
         const { routines, removed } = await this.backend.list(target);
         const cur = this.fed.get(target.id);
-        if (!cur?.ready || cur.listing !== p) return null;
+        if (!cur?.ready || cur.conn !== conn) return null;
         const now = Date.now();
-        const leased = this.hasLease(now);
-        const views = new Map(
-          routines.map((v) => [v.name, { ...v, machine: target.label }]),
-        );
+        const views = routines.map((v) => ({ ...v, machine: target.label }));
         const rem = removed.map((r) => ({ ...r, machine: target.label }));
-        result = views;
-        cur.error = null;
-        cur.at = now;
-        if (leased) {
-          cur.full = views;
+        result = { routines: views, removed: rem };
+        if (this.hasLease(now)) {
+          cur.full = new Map(views.map((v) => [v.name, v]));
           cur.fullRemoved = rem;
+          cur.error = null;
+          cur.at = now;
+          this.rebuild(now);
         }
-        if (forced) {
-          const rows = new Map<string, RoutineFeedRow>();
-          for (const v of views.values()) {
-            rows.set(v.name, routineRowFromView(v, now));
-          }
-          for (const r of rem) {
-            rows.set(removedFeedKey(r), { removed: r });
-          }
-          cur.rows = rows;
-          if (!leased) {
-            cur.full = null;
-            cur.fullRemoved = [];
-          }
-        }
-        this.rebuild(now);
       } catch (err) {
         const cur = this.fed.get(target.id);
-        if (cur?.ready && cur.listing === p) {
+        if (cur?.ready && cur.conn === conn && this.hasLease()) {
           cur.error = {
             error: errorMessage(err),
             since:
@@ -1163,37 +1167,35 @@ export class Routines {
         }
       } finally {
         const cur = this.fed.get(target.id);
-        if (cur && cur.listing === p) {
-          again = cur.listAgain;
-          nextForced = cur.listForced;
-          cur.listAgain = false;
-          cur.listForced = false;
-          cur.listing = null;
-        }
-      }
-      if (again) {
-        const cur = this.fed.get(target.id);
-        if (cur?.ready && (nextForced || this.hasLease())) {
-          return this.fetchFull(target, nextForced);
+        if (cur && cur.listing === id) {
+          cur.listing = 0;
+          const next = cur.queued;
+          cur.queued = null;
+          if (next) {
+            if (
+              cur.ready &&
+              cur.conn === conn &&
+              (next.forced || this.hasLease())
+            ) {
+              void this.startList(target, cur).then(next.resolve);
+            } else {
+              next.resolve(null);
+            }
+          }
         }
       }
       return result;
-    };
-    const p = run(force);
-    m.listing = p;
-    return p;
+    })();
   }
 
-  /** Re-checks time-driven states (paused/silent expiry, late grace) on row-built fed views. */
+  /** Re-checks time-driven states (paused/silent expiry, late grace) on fed machines. */
   private refreshFedStates(now = Date.now()): void {
-    const leased = this.hasLease(now);
     const stale = this.targets.some((target) => {
       const m = this.fed.get(target.id);
       return (
         m?.ready &&
         [...m.rows.values()].some((row) => {
           if ("removed" in row) return false;
-          if (leased && m.full?.has(row.name)) return false;
           const cur = this.json.routines.find(
             (r) => r.machine === target.label && r.name === row.name,
           );
@@ -1219,7 +1221,14 @@ export class Routines {
         const active: RoutineView[] = [];
         const rem: RemovedRoutine[] = [];
         if (leased && m.full) {
-          for (const view of m.full.values()) active.push(view);
+          for (const view of m.full.values()) {
+            const row = m.rows.get(view.name);
+            active.push(
+              row && !("removed" in row)
+                ? { ...view, state: routineRowState(row, now) }
+                : view,
+            );
+          }
           for (const row of m.rows.values()) {
             if (!("removed" in row) && !m.full.has(row.name)) {
               active.push(routineViewFromRow(row, label, now));
@@ -1344,7 +1353,20 @@ export class Routines {
   /** Refreshes one machine via coalesced `list` (fed) or `load(target)` (polled). */
   private async refreshTarget(target: Target): Promise<RoutinesJson> {
     if (this.isFed(target.id)) {
-      await this.fetchFull(target, true);
+      const fresh = await this.fetchFull(target, true);
+      if (fresh && !this.hasLease()) {
+        return {
+          ...this.json,
+          routines: [
+            ...this.json.routines.filter((v) => v.machine !== target.label),
+            ...fresh.routines,
+          ],
+          removed: [
+            ...this.json.removed.filter((r) => r.machine !== target.label),
+            ...fresh.removed,
+          ],
+        };
+      }
       return this.json;
     }
     return this.load(target);
@@ -1408,17 +1430,21 @@ export class Routines {
       ),
     ]);
     if (!this.hasLease()) {
-      const fullByMachine = new Map(
+      const byMachine = new Map(
         refreshed.filter(
-          (entry): entry is readonly [string, Map<string, RoutineView>] =>
-            entry[1] !== null,
+          (entry): entry is readonly [string, RoutineList] => entry[1] !== null,
         ),
       );
-      if (fullByMachine.size > 0) {
-        const routines = this.json.routines.map(
-          (v) => fullByMachine.get(v.machine)?.get(v.name) ?? v,
-        );
-        return Response.json({ ...this.json, routines });
+      if (byMachine.size > 0) {
+        const routines = [
+          ...this.json.routines.filter((v) => !byMachine.has(v.machine)),
+          ...[...byMachine.values()].flatMap((l) => l.routines),
+        ];
+        const removed = [
+          ...this.json.removed.filter((r) => !byMachine.has(r.machine)),
+          ...[...byMachine.values()].flatMap((l) => l.removed),
+        ];
+        return Response.json({ ...this.json, routines, removed });
       }
     }
     return Response.json(this.json);

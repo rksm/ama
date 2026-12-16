@@ -1271,6 +1271,127 @@ test("fed full list coalesces overlapping changes, keeps last full list during f
     routines.change().routines.routines.find((r) => r.name === "brand-new")
       ?.indicator,
   ).toBeUndefined();
+
+  // L4: a forced caller resolves once the list started after its call finishes,
+  // without waiting on a later unforced follow-up queued during that list.
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: (mailRow.nextCheck ?? now) + 240_000 },
+  });
+  expect(listQueue.length).toBe(7);
+  const getPromise = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  // Finish list #7 -> starts list #8 (the forced run).
+  listQueue[6]?.resolve({ routines: fixtures, removed: [] });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(8);
+  // While list #8 runs (lease still held!), a newer feed row arrives (queues list #9).
+  const newerNext = (mailRow.nextCheck ?? now) + 300_000;
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...mailRow, nextCheck: newerNext },
+  });
+  // Resolving list #8 kicks off list #9 (unresolved) AND immediately resolves getPromise!
+  listQueue[7]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "forced-8" } : f,
+    ),
+    removed: [],
+  });
+  const getRes = await getPromise;
+  expect(getRes.status).toBe(200);
+  expect(listQueue.length).toBe(9);
+  const getJson = (await getRes.json()) as RoutinesJson;
+  expect(getJson.routines.find((r) => r.name === "mail-filer")?.memory).toBe(
+    "forced-8",
+  );
+  // L2 & M2: while list #9 is in flight, queue a forced GET and release the lease:
+  // dropFull must leave the in-flight/queued forced list running, and list must not overwrite cur.rows.
+  const getAfterDrop = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  await routines.watch(post("watch", { id: "p1", hold: false }));
+  listQueue[8]?.resolve({ routines: fixtures, removed: [] });
+  await Bun.sleep(5);
+  expect(listQueue.length).toBe(10);
+  listQueue[9]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, memory: "forced-10" } : f,
+    ),
+    removed: [],
+  });
+  const afterDropJson = (await (await getAfterDrop).json()) as RoutinesJson;
+  expect(
+    afterDropJson.routines.find((r) => r.name === "mail-filer")?.memory,
+  ).toBe("forced-10");
+  // Only the feed writes cur.rows: newerNext was preserved even after forced lists.
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.record?.nextCheck,
+  ).toBe(newerNext);
+  // L1: unleased list failure does not leave cur.error sticking.
+  const failGet = routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  expect(listQueue.length).toBe(11);
+  listQueue[10]?.reject(new Error("transient unleased failure"));
+  await failGet;
+  expect(routines.change().routines.errors).toEqual([]);
+
+  // M1: time-driven state (expired pause) updates under an active lease too,
+  // and dropFull clears a leased list error for a ready machine.
+  const now2 = Date.now();
+  const shortPause: RoutineRow = {
+    ...mailRow,
+    record: mailRow.record
+      ? {
+          ...mailRow.record,
+          paused: { since: now2 - 1000, until: now2 + 40 },
+        }
+      : null,
+    nextCheck: now2 + 60_000,
+  };
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: shortPause,
+  });
+  await routines.watch(post("watch", { id: "p2", hold: true }));
+  expect(listQueue.length).toBe(12);
+  listQueue[11]?.resolve({
+    routines: fixtures.map((f) =>
+      f.name === "mail-filer" ? { ...f, state: "paused" as const } : f,
+    ),
+    removed: [],
+  });
+  await Bun.sleep(5);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.state,
+  ).toBe("paused");
+  await Bun.sleep(50);
+  expect(
+    routines.change().routines.routines.find((r) => r.name === "mail-filer")
+      ?.state,
+  ).toBe("on");
+
+  // Trigger a leased list error, then release lease: dropFull clears m.error.
+  routines.feedEvent(storm, {
+    type: "routine",
+    key: "mail-filer",
+    row: { ...shortPause, nextCheck: now2 + 120_000 },
+  });
+  expect(listQueue.length).toBe(13);
+  listQueue[12]?.reject(new Error("leased hiccup"));
+  await Bun.sleep(5);
+  expect(routines.change().routines.errors).toEqual([
+    { machine: "storm", error: "leased hiccup", since: expect.any(Number) },
+  ]);
+  await routines.watch(post("watch", { id: "p2", hold: false }));
+  expect(routines.change().routines.errors).toEqual([]);
 });
 
 test("skips unchanged broadcasts, refreshes fed states on connect, and sets since only for active rows", async () => {
