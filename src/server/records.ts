@@ -48,6 +48,7 @@ import {
 } from "./machine.ts";
 import { removeMetaWorktree } from "./meta.ts";
 import { resumeAfterBoot } from "./reboot.ts";
+import type { RoutineFeedEvent } from "./routines.ts";
 import { removeScratchFolder } from "./scratch.ts";
 import type { Store } from "./state.ts";
 
@@ -169,6 +170,7 @@ export function followMachine(
   closed: ClosedList,
   options: MachineOptions,
   fed: Set<string> = new Set(),
+  onRoutines?: (event: RoutineFeedEvent) => void,
 ): MachineClient {
   const records = new Map<string, OpenRow>();
   /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
@@ -403,6 +405,10 @@ export function followMachine(
             fed.delete(target.id);
             facts.clear();
           }
+          onRoutines?.({
+            type: "snapshot",
+            routines: Boolean(event.routines),
+          });
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
@@ -458,9 +464,16 @@ export function followMachine(
           if (event.facts) facts.set(event.id, event.facts);
           else facts.delete(event.id);
           return applyFacts(event.id);
+        case "routines-ready":
+          onRoutines?.({ type: "routines-ready", rows: event.rows });
+          return;
+        case "routine":
+          onRoutines?.({ type: "routine", key: event.key, row: event.row });
+          return;
         case "offline":
           online = false;
           store.setStatus(target.id, "offline", event.reason, event.retryAt);
+          onRoutines?.({ type: "offline", reason: event.reason });
       }
     },
     options,

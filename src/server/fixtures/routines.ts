@@ -135,6 +135,10 @@ export function fixtureRoutinesBackend(
         removed: structuredClone(own.removed),
       };
     },
+    show: async (target, name) => {
+      if (fails) throw new Error(fails);
+      return structuredClone(find(target, name, true));
+    },
     // As the machine: an event that waits, or else its newest line. The
     // made-up views keep their records whole, with the lines.
     event: async (target, name, id) => {
