@@ -269,9 +269,19 @@ export async function handleConversationRequest(
     try {
       const harness =
         agent.record.harness ?? agent.record.conversation?.agent ?? "";
-      const subagents = (
-        await reader.listSubagents(agent.record, target.ssh, req.signal)
-      ).map((s) => fillSubagentWindow(s, harness, store));
+      const { conversation } = agent.record;
+      const foundSubagents = conversation
+        ? await onMachine(
+            target.ssh,
+            "subagents",
+            { conversation },
+            () => reader.listSubagents(agent.record, target.ssh, req.signal),
+            req.signal,
+          )
+        : await reader.listSubagents(agent.record, target.ssh, req.signal);
+      const subagents = foundSubagents.map((s) =>
+        fillSubagentWindow(s, harness, store),
+      );
       const list: SubagentList = {
         machine: target.label,
         ...store.labels(target.id, agent.record),

@@ -34,6 +34,7 @@ import {
   readTurnItems,
   STATS_VERSION,
 } from "../conversation/stats.ts";
+import { listSubagents } from "../conversation/subagents.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
@@ -2293,6 +2294,27 @@ test("ama agent query quota-seed sums calls by harness, model, and 5-minute inte
       output: 60,
     },
   ]);
+  expect(res.json()).toEqual({ answer: here });
+});
+
+test("ama agent query subagents matches listSubagents", async () => {
+  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const conversation = {
+    agent: "claude",
+    kind: "id" as const,
+    value: "55555555-5555-4555-8555-555555555555",
+  };
+  const res = await ama(
+    ["agent", "query", "subagents"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH, HOME: fixtureHome },
+  );
+  expect(res.stderr).toBe("");
+  const here = await listSubagents({ conversation }, [
+    "env",
+    `HOME=${fixtureHome}`,
+  ]);
+  expect(here.length).toBeGreaterThan(0);
   expect(res.json()).toEqual({ answer: here });
 });
 

@@ -15,6 +15,7 @@ import {
   newestPage,
 } from "../conversation/read.ts";
 import { type FoldSeed, scanTurns } from "../conversation/stats.ts";
+import { listSubagents } from "../conversation/subagents.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
@@ -67,5 +68,11 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   async "quota-seed"(input) {
     const { days } = input as { days: number };
     return sumCalls(await readCalls(null, days));
+  },
+
+  /** The harness subagents of a conversation (src/server/conversation.ts, stats.ts). */
+  subagents(input) {
+    const { conversation } = input as { conversation: ConversationRef };
+    return listSubagents({ conversation }, null);
   },
 };
