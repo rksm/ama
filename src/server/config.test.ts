@@ -510,6 +510,14 @@ test("keys.general binds a command on each page that has it, and a page's sectio
   });
 });
 
+test("the old h alias for Silence leaves timed hiding and other settings intact", () => {
+  const config = parseConfig(
+    "emacs-selection: true\nkeys:\n  overview:\n    status-silenced: [S s, h]",
+  );
+  expect(config.emacsSelection).toBe(true);
+  expect(config.keys.overview["status-silenced"]).toEqual(["S s"]);
+});
+
 test("a bad keys section is refused with each problem", () => {
   const text = [
     "keys:",
