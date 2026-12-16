@@ -283,7 +283,9 @@ function note(view: RoutineView): string {
     return `<span class="silent-note">silent: trigger scripts keep collecting events; no runs or alerts${esc(running)}${esc(broken)}</span>`;
   }
   if (view.state === "paused") {
-    const held = r.waiting.length + r.pending.length;
+    const held = view.indicator
+      ? view.indicator.waitingCount + view.indicator.pendingCount
+      : r.waiting.length + r.pending.length;
     const more = held
       ? ` · ${held} ${held === 1 ? "event" : "events"} held`
       : "";
@@ -292,6 +294,18 @@ function note(view: RoutineView): string {
   if (r.broken)
     return `<span class="bad">broken: ${esc(r.broken.reason)}</span>`;
   if (view.state === "asks") {
+    if (view.indicator) {
+      const { openRun: open, asking } = view.indicator;
+      const why =
+        open?.verdict === "needs-you"
+          ? `run ${open.n} asks`
+          : !asking.changes && !asking.tidies && asking.firstUnknown
+            ? `${asking.firstUnknown}: did it happen?`
+            : asking.changes > 0
+              ? "a script change asks"
+              : "a memory tidy asks";
+      return `<span class="asks">${esc(why)}</span>`;
+    }
     const run = openRun(view);
     const action = view.unknown[0];
     const asking = view.changes.filter((c) => c.state === "asks");
@@ -848,6 +862,8 @@ export function openRoutines(
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
+    const tick = setInterval(() => render(), 60_000);
+    signal.addEventListener("abort", () => clearInterval(tick), { once: true });
     render();
     return parts.handle;
   }

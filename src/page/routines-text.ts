@@ -19,6 +19,7 @@ import {
   type RoutineSettings,
   type RoutineView,
   routineKey,
+  runAgentId,
   runMachine,
   TIDY_DEFAULT,
   type TidySetting,
@@ -75,14 +76,18 @@ export function localTimes(text: string, now: number): string {
  */
 export function batchNote(view: RoutineView, now: number): string | null {
   const r = view.record;
-  const first = r?.waiting[0];
   const batch = view.settings?.gate.batch ?? 0;
-  if (view.state !== "on" || !r || r.openRun !== null || !first) return null;
-  // No batch holds a deadline's event (tick.ts, whyWait).
-  if (r.waiting.some((e) => e.source === "deadline")) return null;
-  const until = first.at + batch;
+  if (view.state !== "on" || !r || r.openRun !== null) return null;
+  const firstAt = view.indicator
+    ? view.indicator.firstWaitingAt
+    : (r.waiting[0]?.at ?? null);
+  const n = view.indicator ? view.indicator.waitingCount : r.waiting.length;
+  const hasDeadline = view.indicator
+    ? view.indicator.waitingHasDeadline
+    : r.waiting.some((e) => e.source === "deadline");
+  if (firstAt === null || n === 0 || hasDeadline) return null;
+  const until = firstAt + batch;
   if (until <= now) return null;
-  const n = r.waiting.length;
   return `${n === 1 ? "1 event waits" : `${n} events wait`} for the batch until ${clock(until, now)}`;
 }
 
@@ -277,6 +282,20 @@ export interface Funnel {
 
 /** The funnel of the checks and runs of the last 7 days. */
 export function funnel(view: RoutineView, now: number): Funnel {
+  if (view.indicator) {
+    const { fresh, passed, dropped, runs } = view.indicator.funnel;
+    return {
+      checks: 0,
+      failed: 0,
+      skipped: 0,
+      events: fresh,
+      seen: 0,
+      dropped: dropped ? { dropped } : {},
+      triaged: {},
+      passed,
+      runs: Array.from({ length: runs }) as RoutineRunView[],
+    };
+  }
   const f: Funnel = {
     checks: 0,
     failed: 0,
@@ -518,6 +537,15 @@ export function counts(json: RoutinesJson): { waits: number; new: number } {
   let w = 0;
   let n = 0;
   for (const view of json.routines) {
+    if (view.indicator) {
+      w +=
+        view.indicator.asking.changes +
+        view.indicator.asking.tidies +
+        view.indicator.asking.unknown +
+        (view.indicator.openRun?.waits ?? 0);
+      n += view.indicator.unread;
+      continue;
+    }
     // The changes and actions count from the view, also once their entry
     // has left the log's newest lines.
     w +=
@@ -688,6 +716,41 @@ export function runOf(
     if (ran !== machine) continue;
     const run = view.runs.find((r) => r.n === link.run && r.agent === agent);
     if (run) return { view, run };
+  }
+  return undefined;
+}
+
+/**
+ * Whether an agent on `machine` with `link` belongs to a known routine in
+ * `json`, and whether its verdict is "needs-you": works for both full views
+ * and feed-backed indicator views without loading routine history.
+ */
+export function runNeedsYou(
+  json: RoutinesJson,
+  machine: string,
+  link: { name: string; run: number } | undefined,
+): { needsYou: boolean } | undefined {
+  if (!link) return undefined;
+  const full = runOf(json, machine, link);
+  if (full) return { needsYou: full.run.verdict === "needs-you" };
+  const agent = `${link.name}-r${link.run}`;
+  for (const view of json.routines) {
+    if (!view.indicator || !view.record) continue;
+    const ran = runMachine(view.record, link.run) ?? view.machine;
+    if (ran !== machine) continue;
+    if (
+      view.indicator.openRun?.n === link.run &&
+      view.indicator.openRun.agent === agent
+    ) {
+      return { needsYou: view.indicator.openRun.verdict === "needs-you" };
+    }
+    if (
+      link.run >= 1 &&
+      link.run <= view.record.runs &&
+      runAgentId(view.record, link.run) === agent
+    ) {
+      return { needsYou: false };
+    }
   }
   return undefined;
 }

@@ -24,6 +24,7 @@ import type { Unreadable, WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
 import { countTraffic } from "../shared/traffic.ts";
+import type { RoutineFeedRow } from "../view/routines.ts";
 import { type FeedEvent, feedCopy, parseFeedLine } from "./feed.ts";
 import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
 
@@ -130,12 +131,18 @@ export type MachineEvent =
       unreadable?: Unreadable[];
       problem: string | null;
       facts?: boolean;
+      /** True when the machine's feed sends the routines table. */
+      routines?: boolean;
     }
   /** An open agent that is new or changed, or the whole record of a closed one. */
   | { type: "agent"; agent: OpenRow }
   | Exclude<WatchLine, { type: "snapshot" | "agent" }>
   /** An agent's facts from its machine's feed, or null when they went. */
   | { type: "facts"; id: string; facts: FeedFacts | null }
+  /** Initial sync of the machine's routines table from its feed. */
+  | { type: "routines-ready"; rows: [string, RoutineFeedRow][] }
+  /** One routine row added, changed, or removed on the machine's feed. */
+  | { type: "routine"; key: string; row: RoutineFeedRow | null }
   /** The watch ended or did not start. The client tries again at `retryAt`. */
   | { type: "offline"; reason: string; retryAt: number };
 

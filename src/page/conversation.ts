@@ -295,6 +295,7 @@ import {
   resumeClosed,
   resumeCommand,
 } from "./resume.ts";
+import { watchRoutinesDetail } from "./routines-actions.ts";
 import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
@@ -7675,11 +7676,17 @@ export function openConversation(
       requestAnimationFrame(() => requestAnimationFrame(place));
     }
 
+    let watchingRoutine = false;
     /** The blocks of a routine's run: what woke it, on top, and its verdict, at the end. */
     function renderRun(): void {
+      const link = agentMessage?.agent?.record.runner.routine;
+      if (link && !watchingRoutine) {
+        watchingRoutine = true;
+        watchRoutinesDetail(signal);
+      }
       const blocks = runBlocks(
         shownAgent().machine,
-        agentMessage?.agent?.record.runner.routine,
+        link,
         agentMessage?.agent?.question ?? null,
         () => {
           if (!signal.aborted) renderRun();
