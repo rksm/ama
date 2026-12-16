@@ -15,6 +15,7 @@ import {
 } from "../runner/feed.ts";
 import type { Workspace } from "../runner/record.ts";
 import { isObject } from "../runner/record.ts";
+import type { RoutineFeedRow } from "../view/routines.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import type { MachineEvent } from "./machine.ts";
 
@@ -24,11 +25,13 @@ export function feedCopy() {
     workspaces: new Map(),
     unreadable: new Map(),
     facts: new Map(),
+    routines: new Map(),
   };
   /** The groups of this connection that wait for their table's ready line. */
   let staged = new Map<Table, Map<string, Record<string, unknown>>>();
   /** The hello of this connection. */
-  let hello: { proto: number; session: string } | null = null;
+  let hello: { proto: number; session: string; routines: boolean } | null =
+    null;
 
   /** The events of the row's change, for a row that is now `value`, or gone for undefined. */
   function events(table: Table, key: string, value: unknown): FeedEvent[] {
@@ -61,6 +64,14 @@ export function feedCopy() {
             facts: (value as FeedFacts | undefined) ?? null,
           },
         ];
+      case "routines":
+        return [
+          {
+            type: "routine",
+            key,
+            row: (value as RoutineFeedRow | undefined) ?? null,
+          },
+        ];
     }
   }
 
@@ -86,7 +97,11 @@ export function feedCopy() {
      */
     take(line: FeedLine): FeedEvent[] {
       if (line.type === "hello") {
-        hello = { proto: line.proto, session: line.session };
+        hello = {
+          proto: line.proto,
+          session: line.session,
+          routines: line.routines === true,
+        };
         return [];
       }
       if (!hello) throw new Error(`a ${line.type} line before the hello`);
@@ -127,6 +142,7 @@ export function feedCopy() {
                 id,
                 reason: (row as { reason: string }).reason,
               })),
+              ...(hello.routines && { routines: true }),
             });
           }
           if (line.tables.includes("facts")) {
@@ -135,6 +151,15 @@ export function feedCopy() {
             for (const [id, facts] of tables.facts) {
               out.push({ type: "facts", id, facts: facts as FeedFacts });
             }
+          }
+          if (line.tables.includes("routines")) {
+            out.push({
+              type: "routines-ready",
+              rows: [...tables.routines.entries()] as [
+                string,
+                RoutineFeedRow,
+              ][],
+            });
           }
           return out;
         }
