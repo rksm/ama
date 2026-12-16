@@ -187,6 +187,24 @@ Steps 1 to 4 went in on 2026-12-16. Where they differ from the plan:
 - A live sync's take of a new commit refreshes the connection, so a machine leaves the watch and the old feed code at once.
 - ~trackActivity~ stays for a machine whose ama has no feed, until step 8.
 
+* What step 5 built
+
+Step 5 went in on 2026-12-16 via ~onMachine~ (=src/conversation/query.ts=), ~ama agent query KIND~ (=src/runner/commands.ts=), and the registry in =src/runner/queries.ts=. Each query runs its reader locally (~ssh = null~) on the machine that holds the transcripts, and falls back to the old remote read when the machine's ama lacks that kind:
+
+- ~turns~ :: the family's turns, merges, and rewound histories (=src/server/branches.ts=), without prompt images and with replies cut to 200 characters.
+- ~excerpt~ :: the summary/reply excerpt, first prompt, last activity, and context (=src/server/refresh.ts=, =cleanup.ts=, =reply.ts=); no model runs on the machine.
+- ~words~ :: each conversation's distinct words and inline-code symbols, newest first (=src/conversation/words.ts=, =src/server/words.ts=); the dashboard merges per-conversation sets and serves ~{words, symbols}~ to the prompt box.
+- ~prompt-history~ :: past prompts of all harnesses and uncached runners, filtered by folder and deduplicated on the machine, returning per-runner cache buckets so the dashboard keeps its closed-runner cache (=src/conversation/history.ts=, =src/server/conversation.ts=).
+- ~stats~ :: incremental turn folds (=src/conversation/stats.ts=, =src/server/stats.ts=); the dashboard keeps its scans in =stats.json= and sends ~version~, byte position ~from~, and only the unfinished last-turn seed (~FoldSeed~), receiving a ~FoldDelta~ (rescanning from scratch on version mismatch).
+- ~quota-seed~ :: Claude Code and Codex model calls summed by harness, model, and 5-minute interval (=src/conversation/usage.ts=, =src/server/quota-seed.ts=).
+- ~subagents~ :: harness subagent listings (=src/server/conversation.ts=, =src/server/stats.ts=).
+- ~model~ :: newest model and effort named in a transcript (=src/server/start.ts=).
+- ~task-output~ :: tail of a background task's output file (=src/server/conversation.ts=).
+- ~edit-copy~ :: writes an edited copy of a Claude, Codex, or Pi transcript on its machine and returns ~{ok, session}~ or a JSON-safe ~EditRefused~ (=src/conversation/edited-copy.ts=, =src/server/requests.ts=).
+- ~closed-transcripts~ :: checks a batch of closed entries per machine and returns only the keys whose transcripts are gone (=src/conversation/read.ts=, =src/server/closed.ts=).
+
+Skipped: ~promptsWith~ (no runtime caller), ~readLastActivity~ (only local in =facts.ts= or legacy fallback in =activity.ts=), ~branchReader~'s internal lookups (all callers now run on the machine or move with ~page~/~line~/~follow~), and ~readChain~/~newestOffset~ (~"measuring a stint"~ returns ~10 bytes).
+
 * Rejected
 
 - *A daemon per machine with a journal of events:* it would parse once for both dashboards, but needs its own install, reload, crash recovery, and retention, and must catch what changed while it was down. The records and transcripts are already the truth, and two feeds are cheap enough until a measurement says otherwise.
