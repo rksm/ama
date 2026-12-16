@@ -24,6 +24,7 @@ export interface AgentSummary {
   work: string;
   status: ManualStatus;
   next: string;
+  questionBlock?: string;
   links: SummaryLink[];
   files?: string[];
   labels?: string[];
@@ -154,6 +155,8 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
       (!!v.conversation && isMilestone(v.milestone))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
+    (v.summary.questionBlock === undefined ||
+      pinBlockError(v.summary.questionBlock) === null) &&
     SUMMARY_STATUSES.includes(v.summary.status) &&
     Array.isArray(v.summary.links) &&
     (v.summary.files === undefined || Array.isArray(v.summary.files)) &&

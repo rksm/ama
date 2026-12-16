@@ -226,9 +226,15 @@ export function followMachine(
     const agent = store.agent(target.id, id)?.record;
     if (!found || !agent) return;
     if (found.conversation !== (agent.conversation?.value ?? null)) return;
-    if (found.lastActivity) {
-      store.addActivity(target.id, agent, Date.parse(found.lastActivity));
-    }
+    const { actions, lastPrompt, lastMessage, lastActivity } = found;
+    store.addActivity(
+      target.id,
+      agent,
+      lastActivity ? Date.parse(lastActivity) : null,
+      actions || lastPrompt || lastMessage
+        ? { actions, lastPrompt, lastMessage }
+        : undefined,
+    );
     store.setModel(target.id, agent, found.model);
     store.setTasks(target.id, agent, found.tasks);
   };

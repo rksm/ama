@@ -1429,11 +1429,17 @@ function agentCell(agent: AgentJson): string {
 function activityCell(agent: AgentJson, now: number): string {
   if (!agent.lastActivity) return "—";
   const ms = Date.parse(agent.lastActivity);
-  return `${when(ms)} (${age(ms, now)}${agent.stale ? ", stale" : ""})`;
+  return `${agent.lastAction ? `${agent.lastAction} · ` : ""}${when(ms)} (${age(ms, now)}${agent.stale ? ", stale" : ""})`;
 }
 
 function nextCell(agent: AgentJson, now: number): string {
   const parts = [agent.next ?? "not summarized"];
+  if (agent.questionBlock)
+    parts.push(`[Question](ama:${agent.id}#${agent.questionBlock})`);
+  if (agent.milestone && agent.lastProgress)
+    parts.unshift(
+      `${agent.milestone} (${age(Date.parse(agent.lastProgress), now)})`,
+    );
   // A blocked agent's question, each part with its options.
   if (agent.question) parts.unshift(`Asks: ${askText(agent.question)}`);
   const tasks = tasksLine(agent.tasks);

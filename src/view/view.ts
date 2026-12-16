@@ -131,6 +131,12 @@ export function isWorking({ record }: AgentView) {
   );
 }
 
+/** Never label a newer reply or prompt with an older tool action. */
+export function latestAction(agent: AgentView) {
+  const action = agent.observed?.actions?.at(-1);
+  return action && action.at === agent.lastActivity ? action.text : undefined;
+}
+
 export function rowStatuses({ agent, status }: Row): Status[] {
   if (status === "silenced") return [status];
   const matches: Status[] = [status];
@@ -998,6 +1004,12 @@ export interface AgentJson {
   status: Status;
   attention?: NonNullable<ReturnType<typeof attentionOf>>;
   requestCount?: number;
+  lastAction?: string;
+  lastMessage?: string;
+  lastProgress?: string;
+  milestone?: string;
+  workers?: number;
+  questionBlock?: string;
   working?: boolean;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
@@ -1296,6 +1308,19 @@ function agentJson(row: Row): AgentJson {
       requestCount: record.runner.requests.length,
     }),
     ...(isWorking(row.agent) && { working: true }),
+    ...(latestAction(row.agent) && { lastAction: latestAction(row.agent) }),
+    ...(row.agent.observed?.lastMessage && {
+      lastMessage: new Date(row.agent.observed.lastMessage).toISOString(),
+    }),
+    ...(summary?.milestone && {
+      lastProgress: new Date(summary.milestone.at).toISOString(),
+      milestone: summary.milestone.text,
+    }),
+    ...(row.agent.workers && { workers: row.agent.workers }),
+    ...(attention === "inferred" &&
+      summary?.summary.questionBlock && {
+        questionBlock: summary.summary.questionBlock,
+      }),
     manualStatus: row.agent.manualStatus,
     cleanup: row.agent.cleanup,
     state: record.status,

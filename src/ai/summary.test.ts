@@ -203,6 +203,53 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(existsSync(cwd)).toBe(false);
 });
 
+test("only new, cited findings advance history and a question keeps its own source", async () => {
+  const prior = {
+    summary,
+    lastActivity: 100,
+    stateChangeSeq: 1,
+    ranAt: 120,
+    runMs: 20,
+    effort: "low",
+  };
+  const request = {
+    agent: { id: "p", status: "working" },
+    workspace: "workspace",
+    text: "Agent:\nMay I merge?",
+    nameFiles: false,
+    instructions: DEFAULT_SUMMARY_PROMPT,
+    labels: [],
+    ssh: null,
+    evidence: {
+      previous: prior,
+      messages: [{ offset: 0, at: 80, block: "12.0.a" }],
+      actions: [
+        { at: 50, text: "Old activity" },
+        { at: 140, text: "Test command failed", block: "15.1.b" },
+      ],
+      context: ["Waiting for CI"],
+    },
+  };
+  const ask = (milestoneSource: number) => {
+    process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+      ...summary,
+      questionSource: 1,
+      milestone: "Tests failed.",
+      milestoneSource,
+    });
+    return summarizeAgent(request, DEFAULT_CODEX);
+  };
+  expect(await ask(2)).toMatchObject({
+    questionBlock: "12.0.a",
+    milestone: { block: "15.1.b", text: "Tests failed.", at: 140 },
+  });
+  const calls = await Bun.file(log).text();
+  expect(calls).toContain("[2 new] Test command failed");
+  expect(calls).not.toContain("Old activity");
+  expect((await ask(1)).milestone).toBeUndefined();
+  expect((await ask(9)).milestone).toBeUndefined();
+});
+
 test("summarizeAgent asks for files and keeps those on the agent's machine, as full paths", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "summary-files-"));
   try {

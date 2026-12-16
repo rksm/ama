@@ -11,6 +11,7 @@ import type { RunnerConversation } from "../conversation/history.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
+import type { AgentFacts } from "../runner/facts.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView, type Workspace } from "../runner/record.ts";
 import type { HealthIssue } from "../shared/status.ts";
@@ -112,10 +113,13 @@ export interface AgentView {
   order: number;
   /**
    * When the agent last did something, in ms since the epoch: its newest
-   * real transcript message, or, when its transcript gives none, the last
+   * message, tool event or worker change, or, when its transcript gives none, the last
    * status change that the activity tracker saw.
    */
   lastActivity: number | null;
+  observed?: Pick<AgentFacts, "actions" | "lastPrompt" | "lastMessage">;
+  /** Active workers, even when the overview hides them. */
+  workers?: number;
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
   /** The agent’s silence still holds. */
@@ -289,6 +293,16 @@ interface TargetEntry {
   polled: RecordView[];
   /** The workspaces of the last snapshot. */
   workspaces: SnapshotWorkspace[];
+}
+
+export function activeWorker({ runner, status }: RecordView): boolean {
+  return (
+    runner.parent !== null &&
+    (status === "working" ||
+      runner.activity === "working" ||
+      runner.background.length > 0 ||
+      runner.queue.some((p) => !p.held))
+  );
 }
 
 export class Store {
@@ -618,12 +632,30 @@ export class Store {
    * Moves the agent's last activity forward to `time`, if the agent still
    * holds the same conversation.
    */
-  addActivity(targetId: string, agent: RecordView, time: number): void {
+  addActivity(
+    targetId: string,
+    agent: RecordView,
+    time: number | null,
+    observed?: AgentView["observed"],
+  ): void {
     const target = this.entry(targetId);
     const view = target.agents.get(agent.id);
     if (!view || !sameConversation(targetId, view.record, agent)) return;
-    if (view.lastActivity !== null && view.lastActivity >= time) return;
-    const updated = this.agentView(targetId, view.record, view.order, time);
+    const latest =
+      Math.max(
+        time ?? 0,
+        observed?.actions?.at(-1)?.at ?? 0,
+        observed?.lastMessage ?? 0,
+        observed?.lastPrompt?.at ?? 0,
+        view.lastActivity ?? 0,
+      ) || null;
+    if (
+      view.lastActivity === latest &&
+      (!observed || Bun.deepEquals(observed, view.observed))
+    )
+      return;
+    const updated = this.agentView(targetId, view.record, view.order, latest);
+    if (observed) updated.observed = observed;
     target.agents.set(agent.id, updated);
     this.emit({
       type: "agents",
@@ -1083,10 +1115,17 @@ export class Store {
       : agents.filter((a) => a.runner.parent === null);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
+    const active = Map.groupBy(
+      agents.filter(activeWorker),
+      (a) => a.runner.parent,
+    );
     for (const [order, record] of shown.entries()) {
       const old = target.agents.get(record.id);
+      const workers = active.get(record.id)?.length;
+      const workersChanged = old?.workers !== workers;
       if (
         old &&
+        !workersChanged &&
         Bun.deepEquals(old.record, record) &&
         old.order === order &&
         // A new workspace name or new rules can change them.
@@ -1100,8 +1139,20 @@ export class Store {
       // transcript after it (src/runner/facts.ts).
       const same =
         old !== undefined && sameConversation(id, old.record, record);
-      const lastActivity = same ? old.lastActivity : null;
+      const changed =
+        workersChanged ||
+        !Bun.deepEquals(
+          old?.record.runner.background,
+          record.runner.background,
+        );
+      const lastActivity = same
+        ? changed
+          ? Math.max(Date.now(), old.lastActivity ?? 0)
+          : old.lastActivity
+        : null;
       const view = this.agentView(id, record, order, lastActivity);
+      if (workers) view.workers = workers;
+      else delete view.workers;
       next.set(record.id, view);
       upsert.push(view);
     }
@@ -1160,6 +1211,9 @@ export class Store {
     lastActivity: number | null,
   ): AgentView {
     const key = summaryKey(targetId, record);
+    const old = this.agent(targetId, record.id);
+    const previous =
+      old && sameConversation(targetId, old.record, record) ? old : undefined;
     const stored = this.summaries.get(key);
     const summary =
       stored &&
@@ -1182,6 +1236,8 @@ export class Store {
       record,
       order,
       lastActivity,
+      ...(previous?.observed && { observed: previous.observed }),
+      ...(previous?.workers && { workers: previous.workers }),
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),

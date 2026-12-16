@@ -72,6 +72,7 @@ import {
   type LabelChoice,
   labelChoice as labelChoiceOf,
   labelError,
+  latestAction,
   MANUAL_STATUSES,
   NEXT_CHOICE,
   NO_LABEL,
@@ -902,6 +903,19 @@ export function openOverview(
         : "";
       // A narrow window shows the age without "ago".
       const now = Date.now();
+      const action = latestAction(row.agent);
+      const milestone = stored?.milestone;
+      const message = row.agent.observed?.lastMessage;
+      const details = [
+        row.date && `Last activity ${when(row.date)}`,
+        message && `Last message ${when(message)}`,
+        milestone && `Last progress ${when(milestone.at)} · ${milestone.text}`,
+        row.agent.workers && `Active workers · ${row.agent.workers}`,
+        record.runner.background.length &&
+          `${record.runner.background.length} background tasks`,
+      ]
+        .filter(Boolean)
+        .join("\n");
       const date =
         row.date === null
           ? `<span class="muted">—</span>`
@@ -974,10 +988,23 @@ export function openOverview(
       const attention = source
         ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}</strong>`
         : "";
+      const questionBlock =
+        source === "inferred" ? summary?.questionBlock : undefined;
+      const questionUrl =
+        conversationUrl(row) + (questionBlock ? `#block=${questionBlock}` : "");
+      const questionLink = questionBlock
+        ? ` <a href="${esc(questionUrl)}" title="Go to the question">Question ↗</a>`
+        : "";
+      const change = milestone
+        ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
+        : "";
       const next = asking || summary?.next || "";
       const lead = forRobert
         ? attention + (next ? ` · ${fmt(next)}` : "")
-        : waitLead || work;
+        : waitLead ||
+          [action && esc(action), milestone ? fmt(milestone.text) : work]
+            .filter(Boolean)
+            .join(" · ");
       const waiting = forRobert ? " data-waiting" : "";
       const status = STATUS[row.status].label;
       const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
@@ -990,12 +1017,12 @@ export function openOverview(
         const ago =
           row.date === null
             ? ""
-            : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
+            : `<span title="${esc(details)}">${shortAge(row.date, Date.now())}</span>`;
         const what = at?.node.listed === false ? unlisted : lead;
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(questionUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -1030,6 +1057,7 @@ export function openOverview(
       // else what it waits for, else its work. Its title holds all in full.
       const full = [
         summary?.work,
+        details,
         asking,
         summary?.next && `Next: ${summary.next}`,
         ...waits.map((w) => waitLine(w, now)),
@@ -1037,7 +1065,7 @@ export function openOverview(
         .filter(Boolean)
         .join("\n");
       const text = workLink(
-        conversationUrl(row),
+        questionUrl,
         `${merges.tag}${goneTag}${foldedInLink}${lead}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
@@ -1047,9 +1075,9 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${attention ? `<div>${attention}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${change}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
     }

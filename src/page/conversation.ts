@@ -2225,7 +2225,7 @@ export function openConversation(
           ...items.map(({ at, block, text }) => {
             const jump = el("button");
             jump.type = "button";
-            jump.append(el("time", "", clock(at)), text);
+            jump.append(el("time", "", when(at)), text);
             jump.title = `Go to the block from ${when(at)}`;
             jump.onclick = () => {
               history.open = false;
@@ -2442,7 +2442,10 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
-      const latest = closedEntry?.milestone ?? agent?.summary?.milestone;
+      const latest =
+        subagentId === null
+          ? (closedEntry?.milestone ?? agent?.summary?.milestone)
+          : undefined;
       const conversation = closedEntry?.session ?? agent?.record.conversation;
       const key = latest ? JSON.stringify([conversation?.value, latest]) : "";
       if (key !== progressKey) {

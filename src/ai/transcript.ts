@@ -3,6 +3,7 @@
 // session's first prompt, and how full the model's context is. The parsers of src/conversation/ read the lines,
 // as for the conversation page; the excerpt keeps their prompts and replies.
 
+import { readChain, toPage } from "../conversation/chain.ts";
 import {
   type ContextUse,
   type Item,
@@ -14,6 +15,11 @@ import {
   type Ssh,
   summaryItems,
 } from "../conversation/read.ts";
+
+import { blockPart } from "../view/agent-links.ts";
+
+/** A message's character offset in the excerpt and its stable transcript address. */
+export type MessageSource = { offset: number; at: number; block: string };
 
 /** The fields of the agent that the AI module reads, under the view's names. */
 export type Agent = {
@@ -29,6 +35,7 @@ export type Transcript = {
   lastActivity: string | null;
   /** Recent prompts and replies, or null when there is no transcript. */
   excerpt: string | null;
+  sources?: MessageSource[];
   /**
    * The session's first prompt, which usually states the original task. Null
    * when the excerpt holds it already, or when there is no transcript.
@@ -41,6 +48,7 @@ export type Transcript = {
 /** A prompt a person typed, or text the agent wrote back. */
 export type Message = {
   role: "user" | "assistant";
+  block?: string;
   text: string;
   time: string | null;
 };
@@ -63,7 +71,21 @@ export async function readTranscript(
   });
   if (!items) return NO_TRANSCRIPT;
   const tailItems = active(items.recent);
-  const recent = tailItems.flatMap(message);
+  const conversation = agent.conversation;
+  const chain =
+    conversation && (conversation.marker || conversation.earlier?.length)
+      ? await readChain(conversation, ssh, signal)
+      : null;
+  const recent = tailItems.flatMap((item) =>
+    message(item).map((m) => {
+      const at = chain ? toPage(chain, chain.length - 1, item.at) : item.at;
+      return {
+        ...m,
+        block: at === null ? undefined : blockPart({ ...item, at }),
+      };
+    }),
+  );
+  const sources: MessageSource[] = [];
   const first = items.first && message(items.first)[0];
   // The excerpt keeps the last few prompts. The first one needs no second copy when it is one of them.
   const kept = recent.filter((m) => m.role === "user").slice(-PROMPT_COUNT);
@@ -72,7 +94,8 @@ export async function readTranscript(
   );
   return {
     lastActivity: latestTime(recent),
-    excerpt: buildExcerpt(recent),
+    excerpt: buildExcerpt(recent, sources),
+    ...(sources.length && { sources }),
     firstPrompt: first && !inExcerpt ? clip(first.text, PROMPT_CHARS) : null,
     context: await contextUse(tailItems, agent, ssh, signal),
   };
@@ -176,7 +199,10 @@ const REPLY_CHARS = 3_000;
  * Keeps the last few prompts, which say what the agent was asked to do, and
  * fills the rest of about 12k characters with the newest replies.
  */
-export function buildExcerpt(messages: Message[]): string | null {
+export function buildExcerpt(
+  messages: Message[],
+  sources?: MessageSource[],
+): string | null {
   const clipped = messages.map((m) => ({
     ...m,
     text: clip(m.text, m.role === "user" ? PROMPT_CHARS : REPLY_CHARS),
@@ -192,15 +218,19 @@ export function buildExcerpt(messages: Message[]): string | null {
   }
   if (keep.size === 0) return null;
 
-  const parts: string[] = [];
+  let excerpt = "";
   let last = -1;
   clipped.forEach((m, i) => {
     if (!keep.has(m)) return;
-    if (i > last + 1) parts.push("[…]");
-    parts.push(`${m.role === "user" ? "User" : "Agent"}:\n${m.text}`);
+    if (excerpt) excerpt += "\n\n";
+    if (i > last + 1) excerpt += "[…]\n\n";
+    const at = Date.parse(m.time ?? "");
+    if (m.block && Number.isFinite(at))
+      sources?.push({ offset: excerpt.length, at, block: m.block });
+    excerpt += `${m.role === "user" ? "User" : "Agent"}:\n${m.text}`;
     last = i;
   });
-  return parts.join("\n\n");
+  return excerpt;
 }
 
 function clip(text: string, max: number): string {
