@@ -6,8 +6,8 @@ import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import {
-  chainFollow,
   chainPage,
+  machineFollow,
   machineLine,
   machinePage,
 } from "../conversation/chain.ts";
@@ -591,7 +591,7 @@ async function startDashboardWithLogs(
       olderPage: (agent, ssh, before, signal) =>
         machinePage(agent, ssh, before, signal),
       lineEntries: machineLine,
-      follow: chainFollow,
+      follow: machineFollow,
       readModel,
       listSubagents,
       readPromptHistory,

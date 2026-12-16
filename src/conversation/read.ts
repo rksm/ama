@@ -1502,7 +1502,7 @@ export function follow(
           : "check_hex=''";
       const watch = `tail_pid=''
 sleep_pid=''
-trap 'kill \${tail_pid:+"$tail_pid"} \${sleep_pid:+"$sleep_pid"} 2>/dev/null; wait 2>/dev/null' EXIT
+trap 'kill \${tail_pid:+"$tail_pid"} \${sleep_pid:+"$sleep_pid"} 2>/dev/null; [ -n "$tail_pid" ] && wait "$tail_pid" 2>/dev/null' EXIT
 trap 'exit 0' HUP INT TERM
 LC_ALL=C tail -c +${liveFrom} -f --pid=$$ "$followed" 2>&1 &
 tail_pid=$!
@@ -1515,7 +1515,7 @@ while kill -0 "$tail_pid" 2>/dev/null; do
   cur_size=$((cur_size + 0))
   [ "$cur_size" -ge "$max_size" ] || exit 6
   max_size=$cur_size
-  sleep ${lookEvery} & sleep_pid=$!
+  sleep ${lookEvery} >/dev/null 2>&1 & sleep_pid=$!
   wait "$sleep_pid"
   sleep_pid=''
 done
