@@ -635,7 +635,7 @@ test("the transcript check finds deleted transcripts with one script per machine
   expect([...deleted].sort()).toEqual(expected);
 
   // An older machine whose ama knows no closed-transcripts query (exit 2)
-  // falls back to running the batch script over SSH.
+  // errors rather than falling back over SSH, so its entries count as kept.
   const olderBin = join(home, "older-bin");
   await mkdir(olderBin, { recursive: true });
   await writeFile(join(olderBin, "ama"), "#!/bin/sh\nexit 2\n");
@@ -645,9 +645,7 @@ test("the transcript check finds deleted transcripts with one script per machine
     label: "storm",
     ssh: ["env", `HOME=${home}`, `PATH=${olderBin}:${process.env.PATH}`],
   };
-  expect([...(await deletedTranscripts(all, [older], signal))].sort()).toEqual(
-    expected,
-  );
+  expect(await deletedTranscripts(all, [older], signal)).toEqual(new Set());
 
   // A machine that does not answer keeps its entries' actions. SSH exits
   // with 255 when it cannot connect.

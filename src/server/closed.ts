@@ -556,11 +556,11 @@ export async function refreshClosed(
 }
 
 /**
- * The IDs of the entries whose transcript is gone. One script per machine
- * looks for the transcript of each of its entries, as the conversation page
- * finds it. The entries of a machine that is not in `targets`, whose script
- * fails, or that does not answer before `signal` aborts, count as kept, so
- * they keep their actions.
+ * The IDs of the entries whose transcript is gone. One query per remote
+ * machine (or one local check for this machine) looks for the transcript of
+ * each of its entries, as the conversation page finds it. The entries of a
+ * machine that is not in `targets`, whose query fails, or that does not answer
+ * before `signal` aborts, count as kept, so they keep their actions.
  */
 export async function deletedTranscripts(
   entries: ClosedEntry[],
@@ -587,12 +587,12 @@ export async function deletedTranscripts(
           target.ssh,
           "closed-transcripts",
           { checks },
-          () => missingTranscripts(checks, target.ssh, signal),
+          () => missingTranscripts(checks, null, signal),
           signal,
         );
         for (const key of missing) deleted.add(key);
       } catch {
-        // The machine did not answer.
+        // The machine did not answer, or its ama lacks the query.
       }
     }),
   );

@@ -345,21 +345,17 @@ interface QueryLog {
 /**
  * Fake SSH target whose `ama` runs this repo's real `ama agent query`, logs
  * each query's kind, input, and answer, and optionally rejects `turns-since`
- * or all queries with exit 2 to simulate older machines.
+ * with exit 2 to simulate an older machine.
  */
 function fakeRemoteMachine(
   name: string,
-  mode: "current" | "turns-only" | "no-queries",
+  mode: "current" | "turns-only",
 ): { target: Target; calls: () => QueryLog[] } {
   const bin = join(remoteDir, name);
   const log = join(remoteDir, `${name}.jsonl`);
   mkdirSync(bin);
   const reject =
-    mode === "no-queries"
-      ? "exit 2"
-      : mode === "turns-only"
-        ? 'if [ "$3" = "turns-since" ]; then exit 2; fi'
-        : "";
+    mode === "turns-only" ? 'if [ "$3" = "turns-since" ]; then exit 2; fi' : "";
   writeFileSync(
     join(bin, "ama"),
     `#!/bin/sh
@@ -376,10 +372,16 @@ exit "$code"
 `,
   );
   chmodSync(join(bin, "ama"), 0o755);
+  const fakeSsh = join(bin, "fake-ssh");
+  writeFileSync(
+    fakeSsh,
+    `#!/bin/sh\nshift\nPATH=${JSON.stringify(`${bin}:${process.env.PATH}`)} exec "$@"\n`,
+  );
+  chmodSync(fakeSsh, 0o755);
   const target: Target = {
     id: name,
     label: name,
-    ssh: ["env", `PATH=${bin}:${process.env.PATH}`],
+    ssh: [fakeSsh, name],
     session: "s1",
   };
   const calls = (): QueryLog[] => {
@@ -688,7 +690,7 @@ test("remote readFamily uses turns-since for growing, merged, rewound, and copie
   expect(forkedJson).toEqual(await readWholeFresh());
 });
 
-test("remote readFamily falls back to turns, then remote reader, with identical family JSON", async () => {
+test("remote readFamily errors when a machine lacks turns-since, without falling back to turns or remote reads", async () => {
   const rootPath = join(remoteDir, "fb-root.jsonl");
   const childPath = join(remoteDir, "fb-child.jsonl");
   writeFileSync(
@@ -708,65 +710,50 @@ test("remote readFamily falls back to turns, then remote reader, with identical 
     ].join("\n")}\n`,
   );
 
-  const runFor = async (
-    name: string,
-    mode: "current" | "turns-only" | "no-queries",
-  ) => {
-    const { target, calls } = fakeRemoteMachine(name, mode);
-    const store = new Store([target]);
+  const older = fakeRemoteMachine("agent-old", "turns-only");
+  const store = new Store([local, older.target]);
+  const agents = [
+    pathAgent("root", rootPath),
+    pathAgent("child", childPath, { branch: { parent: "root", turns: 1 } }),
+  ];
+  for (const target of [local, older.target]) {
     store.applySnapshot(target.id, {
       workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
-      agents: [
-        pathAgent("root", rootPath),
-        pathAgent("child", childPath, { branch: { parent: "root", turns: 1 } }),
-      ],
+      agents,
     });
-    const readerReads: string[] = [];
-    const reader = {
-      newestPage: (a: Agent) => {
-        readerReads.push(a.conversation?.value ?? "");
-        return chainPage(a, null, null);
-      },
-      olderPage: (a: Agent, _ssh: unknown, before: number) =>
-        chainPage(a, null, before),
-    };
-    const turns: FamilyTurns = new Map();
-    const fam = await readFamily(
-      { store, closed: new ClosedList([]), reader, turns },
-      target,
-      "root",
-    );
-    if (!fam) throw new Error("expected family");
-    // Normalize machine label and addresses so we compare the family structure directly.
-    const json = familyJson(fam, "root");
-    return {
-      branches: json.branches.map((b) => ({
-        ...b,
-        agent: b.agent
-          ? { ...b.agent, address: b.agent.address.replace(name, "m") }
-          : null,
-      })),
-      calls: calls(),
-      readerReads,
-      have: [...turns.values()].map((t) => t.have),
-    };
+  }
+  const readerSsh: unknown[] = [];
+  const reader = {
+    newestPage: (a: Agent, ssh: unknown) => {
+      readerSsh.push(ssh);
+      return chainPage(a, null, null);
+    },
+    olderPage: (a: Agent, ssh: unknown, before: number) => {
+      readerSsh.push(ssh);
+      return chainPage(a, null, before);
+    },
   };
+  const turns: FamilyTurns = new Map();
 
-  const current = await runFor("fb-current", "current");
-  const turnsOnly = await runFor("fb-turns-only", "turns-only");
-  const noQueries = await runFor("fb-no-queries", "no-queries");
+  // Remote machine without turns-since rejects cleanly; neither `turns` nor `reader` runs.
+  await expect(
+    readFamily(
+      { store, closed: new ClosedList([]), reader, turns },
+      older.target,
+      "root",
+    ),
+  ).rejects.toThrow(
+    "agent-old's ama has no query turns-since; the next live sync brings it",
+  );
+  expect(older.calls()).toEqual([]);
+  expect(readerSsh).toEqual([]);
 
-  expect(current.calls.map((c) => c.kind)).toEqual(["turns-since"]);
-  expect(current.readerReads).toEqual([]);
-  expect(current.have.every((h) => h !== null)).toBe(true);
-
-  expect(turnsOnly.calls.map((c) => c.kind)).toEqual(["turns"]);
-  expect(turnsOnly.readerReads).toEqual([]);
-  expect(turnsOnly.have).toEqual(current.have);
-  expect(turnsOnly.branches).toEqual(current.branches);
-
-  expect(noQueries.calls).toEqual([]);
-  expect(noQueries.readerReads.sort()).toEqual([childPath, rootPath].sort());
-  expect(noQueries.have).toEqual(current.have);
-  expect(noQueries.branches).toEqual(current.branches);
+  // Local family still reads directly via `reader` with ssh = null.
+  const localFam = await readFamily(
+    { store, closed: new ClosedList([]), reader, turns },
+    local,
+    "root",
+  );
+  expect(localFam).not.toBeNull();
+  expect(readerSsh).toEqual([null, null]);
 });
