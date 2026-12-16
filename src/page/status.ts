@@ -7,16 +7,20 @@
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type {
-  HealthIssue,
-  StatusClientInfo,
-  StatusMachineInfo,
-  StatusRoutinesInfo,
-  StatusRunnerInfo,
-  StatusRunnersPage,
-  StatusServerInfo,
-  StatusSnapshot,
-  StatusSubsystemInfo,
+import {
+  type HealthIssue,
+  METRICS_RANGES,
+  type MetricsRange,
+  type StatusClientInfo,
+  type StatusMachineInfo,
+  type StatusMetricEvent,
+  type StatusMetricsSnapshot,
+  type StatusRoutinesInfo,
+  type StatusRunnerInfo,
+  type StatusRunnersPage,
+  type StatusServerInfo,
+  type StatusSnapshot,
+  type StatusSubsystemInfo,
 } from "../shared/status.ts";
 import { age, shortAge } from "../view/view.ts";
 import {
@@ -50,6 +54,14 @@ import { keyName, STATUS } from "./keys.ts";
 import { openActions } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import {
+  appendLiveMetricPoint,
+  buildMetricCharts,
+  createMetricsTooltip,
+  MACHINE_COLORS,
+  renderCapacityCardHtml,
+  renderMetricCharts,
+} from "./status-charts.ts";
+import {
   buildClosedRunnersUrl,
   formatBytes,
   formatCpu,
@@ -70,6 +82,19 @@ import {
 const CLOSED_PAGE_LIMIT = 50;
 const MIN_SPLIT = 0.28;
 const MAX_SPLIT = 0.72;
+const RANGE_SPAN_MS: Record<MetricsRange, number> = {
+  "15m": 15 * 60_000,
+  "1h": 60 * 60_000,
+  "6h": 6 * 60 * 60_000,
+  "24h": 24 * 60 * 60_000,
+  "7d": 7 * 24 * 60 * 60_000,
+};
+
+function isValidMetricsRange(v: unknown): v is MetricsRange {
+  return (
+    typeof v === "string" && (METRICS_RANGES as readonly string[]).includes(v)
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Saved per-view reload state
@@ -84,6 +109,9 @@ interface SavedStatusView {
   splitRatio?: number;
   ledgerScrollTop?: number;
   viewerState?: LogViewerState;
+  metricsRange?: MetricsRange;
+  metricsCollapsed?: boolean;
+  loadPerCore?: boolean;
 }
 
 interface ConfirmSpec {
@@ -150,6 +178,24 @@ const MARKUP = `
 <div class="status-layout" id="status-layout">
   <main class="status-ledger" id="status-ledger">
     <p id="status-notice" class="notice" role="status"></p>
+    <section class="status-section status-metrics" id="status-metrics" aria-label="System metrics">
+      <div class="section metrics-head">
+        <button type="button" class="metrics-fold" id="metrics-fold" aria-expanded="true">▾ System Metrics</button>
+        <span class="what" id="metrics-summary"></span>
+        <div class="metrics-ranges" id="metrics-ranges" role="group" aria-label="Time range">
+          <button type="button" class="range-btn" data-range="15m" aria-pressed="false">15m</button>
+          <button type="button" class="range-btn" data-range="1h" aria-pressed="true">1h</button>
+          <button type="button" class="range-btn" data-range="6h" aria-pressed="false">6h</button>
+          <button type="button" class="range-btn" data-range="24h" aria-pressed="false">24h</button>
+          <button type="button" class="range-btn" data-range="7d" aria-pressed="false">7d</button>
+        </div>
+      </div>
+      <div class="metrics-body" id="metrics-body">
+        <div class="cap-grid" id="metrics-cards"></div>
+        <div class="metrics-legend" id="metrics-legend" hidden></div>
+        <div class="charts-grid" id="metrics-grid"></div>
+      </div>
+    </section>
     <div id="status-sections"></div>
   </main>
   <div class="status-splitter" id="status-splitter" role="separator" aria-orientation="vertical" aria-label="Resize log pane" hidden></div>
@@ -184,6 +230,7 @@ export function openStatus(
   const views = new Set<{
     render(): void;
     changed(change?: Change): void;
+    onMetric(ev: StatusMetricEvent): void;
   }>();
   const updateAll = () => {
     for (const v of views) v.render();
@@ -259,6 +306,19 @@ export function openStatus(
         }
       } catch {
         // Ignore malformed issues payload.
+      }
+    });
+    es.addEventListener("metric", (ev) => {
+      if (events !== es || bufferSignal.aborted) return;
+      try {
+        const next = JSON.parse(
+          (ev as MessageEvent<string>).data,
+        ) as StatusMetricEvent;
+        if (next && typeof next.machine === "string" && next.sample) {
+          for (const v of views) v.onMetric(next);
+        }
+      } catch {
+        // Ignore malformed metric event.
       }
     });
   }
@@ -346,6 +406,19 @@ export function openStatus(
         ? savedView.splitRatio
         : 0.48;
     let viewerState: LogViewerState = savedView.viewerState ?? {};
+    let metricsRange: MetricsRange = isValidMetricsRange(savedView.metricsRange)
+      ? savedView.metricsRange
+      : "1h";
+    let metricsCollapsed = Boolean(savedView.metricsCollapsed);
+    let loadPerCore = savedView.loadPerCore !== false;
+    let metricsData: StatusMetricsSnapshot | null = null;
+    let metricsLoading = false;
+    let metricsError = "";
+    let metricsController: AbortController | null = null;
+    let metricsChartAbort: AbortController | null = null;
+    let metricsHovering = false;
+    let metricsDirtyWhileHovering = false;
+    let metricsRenderTimer: ReturnType<typeof setTimeout> | null = null;
     let closedController: AbortController | null = null;
 
     const find = <T extends HTMLElement>(id: string) =>
@@ -365,6 +438,13 @@ export function openStatus(
     const layoutEl = find<HTMLElement>("status-layout");
     const ledgerEl = find<HTMLElement>("status-ledger");
     const noticeEl = find<HTMLElement>("status-notice");
+    const metricsFoldBtn = find<HTMLButtonElement>("metrics-fold");
+    const metricsSummaryEl = find<HTMLElement>("metrics-summary");
+    const metricsRangesEl = find<HTMLElement>("metrics-ranges");
+    const metricsBodyEl = find<HTMLElement>("metrics-body");
+    const metricsCardsEl = find<HTMLElement>("metrics-cards");
+    const metricsLegendEl = find<HTMLElement>("metrics-legend");
+    const metricsGridEl = find<HTMLElement>("metrics-grid");
     const sectionsEl = find<HTMLElement>("status-sections");
     const splitterEl = find<HTMLElement>("status-splitter");
     const detailEl = find<HTMLElement>("status-detail");
@@ -372,6 +452,7 @@ export function openStatus(
     const confirmTitle = find<HTMLElement>("confirm-title");
     const confirmDetail = find<HTMLElement>("confirm-detail");
     const confirmOk = find<HTMLButtonElement>("confirm-ok");
+    const metricsTip = createMetricsTooltip(root);
 
     searchInput.value = search;
     layoutEl.style.setProperty("--split", `${Math.round(splitRatio * 100)}%`);
@@ -395,6 +476,13 @@ export function openStatus(
         clearTimeout(ledgerScrollTimer);
         ledgerScrollTimer = null;
       }
+      if (metricsRenderTimer !== null) {
+        clearTimeout(metricsRenderTimer);
+        metricsRenderTimer = null;
+      }
+      metricsController?.abort();
+      metricsChartAbort?.abort();
+      metricsTip.destroy();
       closedController?.abort();
       viewer?.destroy();
       viewer = null;
@@ -402,6 +490,218 @@ export function openStatus(
       cancelOpenConfirm = null;
       if (confirmDialog.open) confirmDialog.close("cancel");
     });
+
+    async function fetchMetrics(): Promise<void> {
+      metricsController?.abort();
+      const controller = new AbortController();
+      metricsController = controller;
+      metricsLoading = true;
+      metricsError = "";
+      renderMetrics();
+      try {
+        const res = await fetch(
+          `/api/status/metrics?range=${encodeURIComponent(metricsRange)}`,
+          { signal: controller.signal },
+        );
+        const body = (await res.json().catch(() => undefined)) as
+          | (StatusMetricsSnapshot & { error?: string })
+          | undefined;
+        if (controller.signal.aborted || signal.aborted) return;
+        if (!res.ok || !body) {
+          throw new Error(body?.error ?? `HTTP ${res.status}`);
+        }
+        metricsData = body;
+        metricsLoading = false;
+        renderMetrics();
+      } catch (err) {
+        if (controller.signal.aborted || signal.aborted) return;
+        metricsLoading = false;
+        metricsError = errorMessage(err);
+        renderMetrics();
+      }
+    }
+
+    function scheduleMetricsRender(): void {
+      if (signal.aborted) return;
+      if (metricsHovering) {
+        metricsDirtyWhileHovering = true;
+        return;
+      }
+      if (metricsRenderTimer !== null) return;
+      metricsRenderTimer = setTimeout(() => {
+        metricsRenderTimer = null;
+        if (!signal.aborted) renderMetrics();
+      }, 250);
+    }
+
+    function handleMetricEvent(ev: StatusMetricEvent): void {
+      if (!metricsData) return;
+      const spanMs = RANGE_SPAN_MS[metricsData.range];
+      const stepMs = metricsData.stepMs;
+      let found = false;
+      const nextMachines = metricsData.machines.map((m) => {
+        if (m.id !== ev.machine && m.label !== ev.label) return m;
+        found = true;
+        const updated = appendLiveMetricPoint(m, ev.sample, spanMs, stepMs);
+        return {
+          ...updated,
+          online: ev.online,
+          platform: ev.platform ?? updated.platform,
+          openAgents: ev.openAgents,
+          workingAgents: ev.workingAgents,
+        };
+      });
+      if (!found) {
+        const bucketAt = Math.floor(ev.sample.at / stepMs) * stepMs;
+        nextMachines.push({
+          id: ev.machine,
+          label: ev.label,
+          local: false,
+          online: ev.online,
+          platform: ev.platform,
+          cpus: ev.sample.cpus,
+          openAgents: ev.openAgents,
+          workingAgents: ev.workingAgents,
+          latest: ev.sample,
+          points: [{ ...ev.sample, at: bucketAt }],
+        });
+      }
+      const nextTo = Math.max(metricsData.to, ev.sample.at);
+      metricsData = {
+        ...metricsData,
+        generatedAt: nextTo,
+        to: nextTo,
+        from: nextTo - spanMs,
+        machines: nextMachines,
+      };
+      scheduleMetricsRender();
+    }
+
+    function renderMetrics(): void {
+      metricsFoldBtn.setAttribute("aria-expanded", String(!metricsCollapsed));
+      metricsFoldBtn.textContent = `${metricsCollapsed ? "▸" : "▾"} System Metrics`;
+      metricsBodyEl.hidden = metricsCollapsed;
+
+      for (const btn of metricsRangesEl.querySelectorAll<HTMLButtonElement>(
+        "button[data-range]",
+      )) {
+        btn.setAttribute(
+          "aria-pressed",
+          String(btn.dataset.range === metricsRange),
+        );
+      }
+
+      if (!metricsData) {
+        metricsSummaryEl.textContent = metricsError
+          ? `error: ${metricsError}`
+          : metricsLoading
+            ? "loading…"
+            : "";
+        if (!metricsCollapsed) {
+          metricsCardsEl.innerHTML = "";
+          metricsLegendEl.hidden = true;
+          metricsGridEl.innerHTML = metricsError
+            ? `<p class="empty-sec">Could not load system metrics: ${esc(metricsError)}</p>`
+            : `<p class="empty-sec">Loading machine metrics…</p>`;
+        }
+        return;
+      }
+
+      const allMachines = metricsData.machines;
+      const onlineCount = allMachines.filter((m) => m.online).length;
+      const totalWorking = allMachines.reduce(
+        (sum, m) => sum + (m.online ? m.workingAgents : 0),
+        0,
+      );
+      const totalOpen = allMachines.reduce(
+        (sum, m) => sum + (m.online ? m.openAgents : 0),
+        0,
+      );
+      metricsSummaryEl.textContent = `${onlineCount}/${allMachines.length} online · ${totalWorking}/${totalOpen} agents working`;
+
+      if (metricsCollapsed) return;
+
+      // Stable color per machine across filter changes.
+      const colorById = new Map<string, string>();
+      allMachines.forEach((m, idx) => {
+        colorById.set(
+          m.id,
+          MACHINE_COLORS[idx % MACHINE_COLORS.length] as string,
+        );
+      });
+      const colorOf = (id: string) => colorById.get(id) ?? MACHINE_COLORS[0];
+
+      // Capacity cards: show all machines (online first) or highlight the filtered one.
+      const sortedForCards = [...allMachines].sort((a, b) => {
+        if (a.online !== b.online) return a.online ? -1 : 1;
+        return 0;
+      });
+      metricsCardsEl.innerHTML = sortedForCards
+        .map((m) =>
+          renderCapacityCardHtml(
+            m,
+            colorOf(m.id),
+            machineFilter !== "all" &&
+              (machineFilter === m.label || machineFilter === m.id),
+          ),
+        )
+        .join("");
+
+      const visibleMachines =
+        machineFilter === "all"
+          ? allMachines.filter((m) => m.online || m.points.length > 0)
+          : allMachines.filter(
+              (m) => m.label === machineFilter || m.id === machineFilter,
+            );
+
+      // Legend (shown in multi-machine mode)
+      if (visibleMachines.length > 1) {
+        metricsLegendEl.hidden = false;
+        metricsLegendEl.innerHTML = visibleMachines
+          .map(
+            (m) => `
+            <button type="button" class="m-leg-btn${!m.online ? " is-off" : ""}" data-act="filter-machine" data-machine="${esc(m.label)}" title="Filter charts to ${esc(m.label)}">
+              <i class="swatch" style="--c:${colorOf(m.id)}"></i>
+              <span>${esc(m.label)}</span>
+            </button>`,
+          )
+          .join("");
+      } else if (machineFilter !== "all") {
+        metricsLegendEl.hidden = false;
+        const singleLabel = visibleMachines[0]?.label ?? machineFilter;
+        metricsLegendEl.innerHTML = `
+          <span class="m-leg-single">Showing <strong>${esc(singleLabel)}</strong></span>
+          <button type="button" class="status-btn" data-act="filter-machine" data-machine="all">Show all machines</button>`;
+      } else {
+        metricsLegendEl.hidden = true;
+      }
+
+      metricsChartAbort?.abort();
+      metricsChartAbort = new AbortController();
+      const chartSignal = AbortSignal.any([signal, metricsChartAbort.signal]);
+      const specs = buildMetricCharts(visibleMachines, colorOf, {
+        loadPerCore,
+      });
+      renderMetricCharts(
+        metricsGridEl,
+        specs,
+        {
+          from: metricsData.from,
+          to: metricsData.to,
+          stepMs: metricsData.stepMs,
+          range: metricsData.range,
+        },
+        metricsTip,
+        chartSignal,
+        (hovering) => {
+          metricsHovering = hovering;
+          if (!hovering && metricsDirtyWhileHovering) {
+            metricsDirtyWhileHovering = false;
+            scheduleMetricsRender();
+          }
+        },
+      );
+    }
 
     async function fetchClosedRunners(append = false): Promise<void> {
       closedController?.abort();
@@ -508,6 +808,9 @@ export function openStatus(
         splitRatio,
         ledgerScrollTop: pendingScrollTop ?? ledgerEl.scrollTop,
         viewerState: viewer ? viewer.state() : viewerState,
+        metricsRange,
+        metricsCollapsed,
+        loadPerCore,
       };
     }
 
@@ -989,6 +1292,18 @@ export function openStatus(
       const stateText = machine.online
         ? "online"
         : `offline${machine.reason ? ` (${machine.reason})` : ""}`;
+      const cpuMeta =
+        machine.cpuPct !== null && machine.cpuPct !== undefined
+          ? `CPU ${formatCpu(machine.cpuPct)}${machine.cpus ? ` (${machine.cpus}c)` : ""}`
+          : machine.cpus
+            ? `${machine.cpus}c`
+            : null;
+      const memMeta =
+        machine.memUsedBytes !== null &&
+        machine.memUsedBytes !== undefined &&
+        machine.memTotalBytes
+          ? `RAM ${formatBytes(machine.memUsedBytes)} / ${formatBytes(machine.memTotalBytes)}`
+          : null;
       const disk =
         machine.diskFreeBytes !== null
           ? `disk ${formatBytes(machine.diskFreeBytes)} free${machine.diskTotalBytes ? ` / ${formatBytes(machine.diskTotalBytes)}` : ""}`
@@ -996,7 +1311,9 @@ export function openStatus(
       const meta = [
         machine.platform,
         machine.session ? `session ${machine.session}` : null,
+        cpuMeta,
         machine.load ? `load ${formatLoad(machine.load)}` : null,
+        memMeta,
         disk,
         machine.liveCurrent ? `live ${shortCommit(machine.liveCurrent)}` : null,
       ]
@@ -1867,6 +2184,7 @@ export function openStatus(
       },
       reload: () => {
         void fetchSnapshot(true);
+        void fetchMetrics();
         if (showAllClosed) void fetchClosedRunners(false);
         viewer?.reload();
       },
@@ -2048,6 +2366,14 @@ export function openStatus(
       { signal },
     );
 
+    function setMachineFilter(next: string): void {
+      machineFilter = next;
+      persistView();
+      renderMetrics();
+      if (showAllClosed) void fetchClosedRunners(false);
+      else render();
+    }
+
     machineChips.addEventListener(
       "click",
       (e) => {
@@ -2055,13 +2381,75 @@ export function openStatus(
           "button[data-machine]",
         );
         if (!btn?.dataset.machine) return;
-        machineFilter = btn.dataset.machine;
-        persistView();
-        if (showAllClosed) void fetchClosedRunners(false);
-        else render();
+        setMachineFilter(btn.dataset.machine);
       },
       { signal },
     );
+
+    metricsFoldBtn.addEventListener(
+      "click",
+      () => {
+        metricsCollapsed = !metricsCollapsed;
+        persistView();
+        renderMetrics();
+      },
+      { signal },
+    );
+
+    metricsRangesEl.addEventListener(
+      "click",
+      (e) => {
+        const btn = (e.target as Element).closest<HTMLButtonElement>(
+          "button[data-range]",
+        );
+        const next = btn?.dataset.range;
+        if (!isValidMetricsRange(next) || next === metricsRange) return;
+        metricsRange = next;
+        if (metricsCollapsed) metricsCollapsed = false;
+        persistView();
+        void fetchMetrics();
+      },
+      { signal },
+    );
+
+    metricsBodyEl.addEventListener(
+      "click",
+      (e) => {
+        const el = e.target as Element;
+        const filterBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="filter-machine"]',
+        );
+        if (filterBtn?.dataset.machine) {
+          const picked = filterBtn.dataset.machine;
+          setMachineFilter(
+            picked !== "all" && machineFilter === picked ? "all" : picked,
+          );
+          return;
+        }
+        const toggleBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="toggle-load-mode"]',
+        );
+        if (toggleBtn) {
+          loadPerCore = !loadPerCore;
+          persistView();
+          renderMetrics();
+        }
+      },
+      { signal },
+    );
+
+    if (typeof ResizeObserver !== "undefined") {
+      let lastGridWidth = 0;
+      const ro = new ResizeObserver(() => {
+        const w = metricsGridEl.clientWidth;
+        if (w > 0 && Math.abs(w - lastGridWidth) >= 8) {
+          lastGridWidth = w;
+          if (!metricsCollapsed && metricsData) scheduleMetricsRender();
+        }
+      });
+      ro.observe(metricsGridEl);
+      signal.addEventListener("abort", () => ro.disconnect(), { once: true });
+    }
 
     searchInput.addEventListener(
       "input",
@@ -2289,12 +2677,14 @@ export function openStatus(
           bindKeys(change.config.keys.status, change.config.keys.palette);
         }
       },
+      onMetric: handleMetricEvent,
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks), { once: true });
 
     viewReady = true;
     render();
+    void fetchMetrics();
     if (showAllClosed) void fetchClosedRunners(false);
     if (openLogLink) {
       const spec = logOfLink(openLogLink);

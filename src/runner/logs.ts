@@ -9,7 +9,7 @@ import { loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { readPointer } from "../live/code.ts";
-import type { RoutinesProbe } from "../shared/status.ts";
+import type { MachineMetricSample, RoutinesProbe } from "../shared/status.ts";
 import { lines } from "./lines.ts";
 import {
   agentFolder,
@@ -22,6 +22,10 @@ import {
 } from "./paths.ts";
 import { RECORD, readRecord } from "./record.ts";
 import { LOG } from "./runner.ts";
+import {
+  createSystemMetricsSampler,
+  type SystemMetricsSampler,
+} from "./sys-metrics.ts";
 import {
   checkUnitName,
   DEFAULT_SERVICE_UNIT,
@@ -78,6 +82,8 @@ export interface MachineProbe {
   serviceErrors?: number;
   /** The routines' timer, or null where none is set up. A machine with older ama leaves it out. */
   routines?: RoutinesProbe | null;
+  /** Latest point-in-time system resource sample (optional for older ama). */
+  system?: MachineMetricSample | null;
 }
 
 export interface ReadLogOptions {
@@ -1665,6 +1671,19 @@ async function probeDiskSpace(
   return { free: null, total: null };
 }
 
+/** Per-stateDir sampler so repeated probeMachineStatus calls yield CPU/net/disk deltas. */
+const probeSamplers = new Map<string, SystemMetricsSampler>();
+
+function probeSamplerFor(dir: string, env: Env): SystemMetricsSampler {
+  let sampler = probeSamplers.get(dir);
+  if (!sampler) {
+    if (probeSamplers.size >= 32) probeSamplers.clear();
+    sampler = createSystemMetricsSampler(dir, env);
+    probeSamplers.set(dir, sampler);
+  }
+  return sampler;
+}
+
 /**
  * Probes this machine's runtime status: platform, load averages, state-dir
  * disk space, live pointers, dashboard service status, process metrics for
@@ -1687,10 +1706,14 @@ export async function probeMachineStatus(
       ? [rawLoad[0] as number, rawLoad[1] as number, rawLoad[2] as number]
       : null;
 
-  const [disk, rawService, candidates] = await Promise.all([
-    probeDiskSpace(stateDir(env)),
+  const stateRoot = stateDir(env);
+  const [disk, rawService, candidates, system] = await Promise.all([
+    probeDiskSpace(stateRoot),
     serviceStatus(unit, env),
     collectRunnerCandidates(session, env, opts.runnerIds),
+    probeSamplerFor(stateRoot, env)
+      .sample()
+      .catch(() => null),
   ]);
 
   // Under launchd, the job's root PID is `launchd-serve` (a thin bash wrapper);
@@ -1735,6 +1758,7 @@ export async function probeMachineStatus(
       : {}),
     ...(opts.skipServiceErrors ? {} : { serviceErrors }),
     routines,
+    ...(system ? { system } : {}),
   };
 }
 

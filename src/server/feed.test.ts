@@ -228,3 +228,31 @@ test("the routines table syncs via groups and emits routines-ready and routine u
     groupDigests([[".removed/old.500", rowTag(removed1)]]),
   );
 });
+
+test("feed parses and forwards metrics lines and rejects malformed ones", () => {
+  const copy = feedCopy();
+  copy.take(hello);
+  const sample = {
+    at: 1_700_000_000_000,
+    cpuPct: 42.5,
+    cpus: 16,
+    load1: 3.1,
+    memUsedBytes: 16_000_000_000,
+    memTotalBytes: 64_000_000_000,
+    swapUsedBytes: 0,
+    swapTotalBytes: 8_000_000_000,
+    netRxBytesPerSec: 1200,
+    netTxBytesPerSec: 800,
+    diskReadBytesPerSec: 4096,
+    diskWriteBytesPerSec: 2048,
+    diskFreeBytes: 100_000_000_000,
+    diskTotalBytes: 500_000_000_000,
+  };
+  const parsed = parseFeedLine(JSON.stringify({ type: "metrics", sample }));
+  expect(parsed).toEqual({ type: "metrics", sample });
+  if (!parsed) throw new Error("expected parsed line");
+  expect(copy.take(parsed)).toEqual([{ type: "metrics", sample }]);
+  expect(
+    parseFeedLine(JSON.stringify({ type: "metrics", sample: { at: "bad" } })),
+  ).toBeNull();
+});

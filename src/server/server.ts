@@ -22,6 +22,7 @@ import { dashboardStateDir, type Env } from "../runner/paths.ts";
 import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import {
   type PinEntryJson,
   type PinsJson,
@@ -88,6 +89,11 @@ import iconSvg from "./icon.svg" with { type: "text" };
 import { openLink } from "./links.ts";
 import { installConsoleCapture, StatusLogs } from "./log-buffer.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
+import {
+  loadMachineMetrics,
+  MachineMetricsHistory,
+  machineMetricsFile,
+} from "./machine-metrics.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerApproverModels, answerModels } from "./models.ts";
@@ -371,7 +377,9 @@ async function startDashboardWithLogs(
     statusLogs.subsystems.auto,
   );
   let routines: Routines | null = null;
+  let statusService: StatusService | null = null;
   const earlyRoutineEvents: [Target, RoutineFeedEvent][] = [];
+  const earlyMetrics: [string, MachineMetricSample][] = [];
   const onRoutineFeed = (target: Target) =>
     options.routines
       ? undefined
@@ -379,6 +387,10 @@ async function startDashboardWithLogs(
           if (routines) routines.feedEvent(target, event);
           else earlyRoutineEvents.push([target, event]);
         };
+  const onMetricsFeed = (target: Target) => (sample: MachineMetricSample) => {
+    if (statusService) statusService.recordMetric(target.id, sample, "feed");
+    else earlyMetrics.push([target.id, sample]);
+  };
   // The agent routes send their requests to the runners through these (requests.ts).
   const follow = (target: Target) =>
     followMachine(
@@ -388,6 +400,7 @@ async function startDashboardWithLogs(
       { retryMs: 1_000, log: statusLogs.watch(target.id) },
       fed,
       onRoutineFeed(target),
+      onMetricsFeed(target),
     );
   const machines = new Map(
     targets.map((target) => [target.id, follow(target)]),
@@ -540,6 +553,15 @@ async function startDashboardWithLogs(
   const statusIssuesPath = statusIssuesFile(options.stateDir);
   const savedStatusIssues = await loadStatusIssues(statusIssuesPath);
   const statusIssuesSaver = saver(statusIssuesPath, () => status.savedIssues());
+  const machineMetricsPath = machineMetricsFile(options.stateDir);
+  const savedMachineMetrics = await loadMachineMetrics(machineMetricsPath);
+  const machineMetricsSaver = saver(machineMetricsPath, () =>
+    machineMetrics.saved(),
+  );
+  const machineMetrics = new MachineMetricsHistory(
+    savedMachineMetrics,
+    machineMetricsSaver.save,
+  );
   const status = new StatusService({
     store,
     closed,
@@ -560,7 +582,12 @@ async function startDashboardWithLogs(
     syncMachine: options.syncMachine,
     savedIssues: savedStatusIssues,
     saveIssues: statusIssuesSaver.save,
+    metricsHistory: machineMetrics,
   });
+  statusService = status;
+  for (const [targetId, sample] of earlyMetrics.splice(0)) {
+    status.recordMetric(targetId, sample, "feed");
+  }
   routines = new Routines(
     store,
     targets,
@@ -677,6 +704,7 @@ async function startDashboardWithLogs(
         quotaPolicySaver.flushed(),
         quotaPusher.flushed(),
         statusIssuesSaver.flushed(),
+        machineMetricsSaver.flushed(),
       ]);
     },
   };
@@ -942,6 +970,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         status?.statusRoute(req) ??
+        errorResponse(404, "Not found"),
+      "/api/status/metrics": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.metricsRoute(req) ??
         errorResponse(404, "Not found"),
       "/api/status/runners": (req, server) =>
         checkHost(req, server.port, tailnet) ??

@@ -23,6 +23,7 @@ import { SELF } from "../runner/units.ts";
 import type { Unreadable, WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import { countTraffic } from "../shared/traffic.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import { type FeedEvent, feedCopy, parseFeedLine } from "./feed.ts";
@@ -141,6 +142,8 @@ export type MachineEvent =
   | { type: "routines-ready"; rows: [string, RoutineFeedRow][] }
   /** One routine row added, changed, or removed on the machine's feed. */
   | { type: "routine"; key: string; row: RoutineFeedRow | null }
+  /** Periodic OS system metrics sample streamed over the machine's feed. */
+  | { type: "metrics"; sample: MachineMetricSample }
   /** The watch ended or did not start. The client tries again at `retryAt`. */
   | { type: "offline"; reason: string; retryAt: number };
 

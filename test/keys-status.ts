@@ -797,3 +797,36 @@ test("C-M-, and C-M-. step log cursor through visible top, center, and bottom wi
   await press("C-M-,");
   expect(await state()).toEqual({ scrollTop, index: top.index });
 });
+
+test("/status renders system metrics capacity cards, 6 SVG charts, and interactive range/fold/load toggles", async () => {
+  await statusPage();
+  await until(
+    `document.querySelectorAll("#metrics-cards .cap-card").length > 0 && document.querySelectorAll("#metrics-grid svg.m-chart").length === 6`,
+  );
+
+  // Switch time range to 15m and verify active button updates cleanly.
+  await js(
+    `document.querySelector('#metrics-ranges button[data-range="15m"]').click()`,
+  );
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="15m"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  // Toggle Load chart between Per core and Raw.
+  const beforeLoad = await text(
+    '#metrics-grid [data-chart="load"] .chart-title',
+  );
+  expect(beforeLoad).toContain("Load / Core");
+  await js(
+    `document.querySelector('#metrics-grid button[data-act="toggle-load-mode"]').click()`,
+  );
+  await until(
+    `document.querySelector('#metrics-grid [data-chart="load"] .chart-title').textContent !== ${JSON.stringify(beforeLoad)}`,
+  );
+
+  // Collapse and expand System Metrics section.
+  await js(`document.getElementById("metrics-fold").click()`);
+  await until(`document.getElementById("metrics-body").hidden === true`);
+  await js(`document.getElementById("metrics-fold").click()`);
+  await until(`document.getElementById("metrics-body").hidden === false`);
+});

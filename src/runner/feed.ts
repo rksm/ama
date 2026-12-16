@@ -26,6 +26,7 @@
 // leaves only by a closed, an unreadable, or a gone line.
 
 import { errorMessage } from "../shared/errors.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import {
   canonical,
@@ -36,9 +37,14 @@ import {
   rowTag,
 } from "../view/table.ts";
 import { type AgentFacts, trackFacts } from "./facts.ts";
-import type { Env } from "./paths.ts";
+import { type Env, stateDir } from "./paths.ts";
 import { type AgentRecord, isObject, PROTO, type Workspace } from "./record.ts";
 import { routinesLook, routinesLookMs } from "./routines/feed.ts";
+import {
+  createSystemMetricsSampler,
+  INITIAL_METRICS_DELAY_MS,
+  metricsIntervalMs,
+} from "./sys-metrics.ts";
 import { lookMs, sessionLook } from "./watch.ts";
 
 /** The version of the feed's lines. */
@@ -98,7 +104,8 @@ export type FeedLine =
     }
   | { type: "remove"; table: Table; key: string }
   | { type: "closed"; record: AgentRecord }
-  | { type: "gone"; id: string };
+  | { type: "gone"; id: string }
+  | { type: "metrics"; sample: MachineMetricSample };
 
 /** The dashboard's group digests of its copy of each table: the feed's first line of stdin. */
 export type Have = Partial<Record<Table, Record<string, string>>>;
@@ -309,6 +316,25 @@ export async function feed(
     }
 
     const rLookMs = routinesLookMs(env);
+    const metricsMs = metricsIntervalMs(env);
+    const metricsSampler =
+      metricsMs > 0 ? createSystemMetricsSampler(stateDir(env), env) : null;
+    let metricsInFlight = false;
+    let nextMetricsAt =
+      metricsSampler !== null
+        ? Date.now() + Math.min(INITIAL_METRICS_DELAY_MS, metricsMs)
+        : Number.POSITIVE_INFINITY;
+    if (metricsSampler) {
+      metricsInFlight = true;
+      void metricsSampler
+        .prime()
+        .catch(() => {})
+        .finally(() => {
+          metricsInFlight = false;
+          nextMetricsAt =
+            Date.now() + Math.min(INITIAL_METRICS_DELAY_MS, metricsMs);
+        });
+    }
     while (!ended) {
       await Bun.sleep(lookMs(env));
       const changes = await look.next();
@@ -338,6 +364,21 @@ export async function feed(
       }
       for (const w of changes.workspaces) put("workspaces", w.id, w);
       for (const id of changes.workspacesGone) put("workspaces", id, undefined);
+      if (metricsSampler && !metricsInFlight && Date.now() >= nextMetricsAt) {
+        metricsInFlight = true;
+        void metricsSampler
+          .sample()
+          .then(
+            (sample) => {
+              if (!ended) print({ type: "metrics", sample });
+            },
+            () => {},
+          )
+          .finally(() => {
+            metricsInFlight = false;
+            nextMetricsAt = Date.now() + metricsMs;
+          });
+      }
       if (
         rLook &&
         routinesReady &&

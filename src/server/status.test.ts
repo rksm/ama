@@ -2552,3 +2552,130 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
     expect(note.note).toContain("agent-1 runs older ama");
   }
 });
+
+test("GET /api/status/metrics returns downsampled machine series, validates range, and streams live metric SSE events", async () => {
+  const ctx = setup();
+  const baseAt = 1_700_000_000_000;
+  ctx.status.recordMetric(
+    "local",
+    {
+      at: baseAt,
+      cpuPct: 32.5,
+      cpus: 32,
+      load1: 4.2,
+      memUsedBytes: 24 * 1024 ** 3,
+      memTotalBytes: 96 * 1024 ** 3,
+      swapUsedBytes: 0,
+      swapTotalBytes: 16 * 1024 ** 3,
+      netRxBytesPerSec: 250_000,
+      netTxBytesPerSec: 80_000,
+      diskReadBytesPerSec: 1_000_000,
+      diskWriteBytesPerSec: 500_000,
+      diskFreeBytes: 200 * 1024 ** 3,
+      diskTotalBytes: 1000 * 1024 ** 3,
+    },
+    "feed",
+  );
+  ctx.advanceTime(10_000);
+  ctx.status.recordMetric(
+    "agent-1",
+    {
+      at: baseAt + 10_000,
+      cpuPct: 78.0,
+      cpus: 8,
+      load1: 7.5,
+      memUsedBytes: 28 * 1024 ** 3,
+      memTotalBytes: 32 * 1024 ** 3,
+      swapUsedBytes: 1024 ** 3,
+      swapTotalBytes: 4 * 1024 ** 3,
+      netRxBytesPerSec: 500_000,
+      netTxBytesPerSec: 120_000,
+      diskReadBytesPerSec: 2_000_000,
+      diskWriteBytesPerSec: 800_000,
+      diskFreeBytes: 4 * 1024 ** 3,
+      diskTotalBytes: 245 * 1024 ** 3,
+    },
+    "feed",
+  );
+
+  // Invalid range returns 400
+  const bad = await ctx.get("/api/status/metrics?range=99y");
+  expect(bad.status).toBe(400);
+
+  // Valid range returns both machines with enriched agent counts
+  const res = await ctx.get("/api/status/metrics?range=15m");
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as {
+    range: string;
+    stepMs: number;
+    machines: {
+      id: string;
+      label: string;
+      cpus: number | null;
+      latest: { cpuPct: number | null } | null;
+      points: { cpuPct: number | null }[];
+    }[];
+  };
+  expect(body.range).toBe("15m");
+  expect(body.stepMs).toBe(10_000);
+  const storm = body.machines.find((m) => m.id === "local");
+  const agent1 = body.machines.find((m) => m.id === "agent-1");
+  expect(storm?.cpus).toBe(32);
+  expect(storm?.latest?.cpuPct).toBe(32.5);
+  expect(storm?.points).toHaveLength(1);
+  expect(agent1?.cpus).toBe(8);
+  expect(agent1?.latest?.cpuPct).toBe(78);
+
+  // Machine filter query param narrows machines list
+  const filtered = (await (
+    await ctx.get("/api/status/metrics?range=1h&machine=agent-1")
+  ).json()) as { machines: { label: string }[] };
+  expect(filtered.machines.map((m) => m.label)).toEqual(["agent-1"]);
+
+  // Live SSE stream emits `event: metric` when a new sample arrives
+  const ac = new AbortController();
+  const sseRes = await fetch(`${ctx.base}/api/status/events`, {
+    signal: ac.signal,
+  });
+  expect(sseRes.status).toBe(200);
+  const reader = sseRes.body?.getReader();
+  if (!reader) throw new Error("expected SSE stream body");
+  const dec = new TextDecoder();
+  let buf = "";
+  const readUntil = async (needle: string): Promise<string> => {
+    const deadline = Date.now() + 2_000;
+    while (!buf.includes(needle) && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+    }
+    return buf;
+  };
+  await readUntil("event: issues");
+  ctx.advanceTime(10_000);
+  ctx.status.recordMetric(
+    "local",
+    {
+      at: baseAt + 20_000,
+      cpuPct: 44.0,
+      cpus: 32,
+      load1: 5.0,
+      memUsedBytes: 25 * 1024 ** 3,
+      memTotalBytes: 96 * 1024 ** 3,
+      swapUsedBytes: 0,
+      swapTotalBytes: 16 * 1024 ** 3,
+      netRxBytesPerSec: 300_000,
+      netTxBytesPerSec: 90_000,
+      diskReadBytesPerSec: 900_000,
+      diskWriteBytesPerSec: 400_000,
+      diskFreeBytes: 200 * 1024 ** 3,
+      diskTotalBytes: 1000 * 1024 ** 3,
+    },
+    "feed",
+  );
+  const streamed = await readUntil('"cpuPct":44');
+  expect(streamed).toContain("event: metric");
+  expect(streamed).toContain('"cpuPct":44');
+  ac.abort();
+  await reader.cancel().catch(() => {});
+});

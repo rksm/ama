@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test";
+import type {
+  MachineMetricSample,
+  MachineMetricsSeries,
+} from "../shared/status.ts";
+import {
+  appendLiveMetricPoint,
+  buildMetricCharts,
+  formatPct,
+  formatRate,
+  machineCapacity,
+  nearestPoint,
+  niceByteRateMax,
+  niceMax,
+} from "./status-charts.ts";
+
+function sample(
+  at: number,
+  overrides: Partial<MachineMetricSample> = {},
+): MachineMetricSample {
+  return {
+    at,
+    cpuPct: 30,
+    cpus: 16,
+    load1: 3.2,
+    memUsedBytes: 16 * 1024 ** 3,
+    memTotalBytes: 64 * 1024 ** 3,
+    swapUsedBytes: 0,
+    swapTotalBytes: 8 * 1024 ** 3,
+    netRxBytesPerSec: 100_000,
+    netTxBytesPerSec: 50_000,
+    diskReadBytesPerSec: 200_000,
+    diskWriteBytesPerSec: 100_000,
+    diskFreeBytes: 250 * 1024 ** 3,
+    diskTotalBytes: 500 * 1024 ** 3,
+    openAgents: 10,
+    workingAgents: 2,
+    ...overrides,
+  };
+}
+
+function machine(
+  id: string,
+  overrides: Partial<MachineMetricsSeries> = {},
+): MachineMetricsSeries {
+  const latest = sample(100_000);
+  return {
+    id,
+    label: id,
+    local: id === "storm",
+    online: true,
+    platform: "linux",
+    cpus: 16,
+    openAgents: 10,
+    workingAgents: 2,
+    latest,
+    points: [sample(90_000), latest],
+    ...overrides,
+  };
+}
+
+test("machineCapacity classifies ready, busy, low disk, high mem, heavy load, and offline", () => {
+  expect(machineCapacity(machine("storm")).label).toBe("ready");
+  expect(machineCapacity(machine("offline-box", { online: false })).level).toBe(
+    "off",
+  );
+  expect(
+    machineCapacity(
+      machine("agent-1", {
+        latest: sample(100_000, {
+          diskFreeBytes: 4 * 1024 ** 3,
+          diskTotalBytes: 245 * 1024 ** 3,
+        }),
+      }),
+    ),
+  ).toMatchObject({ level: "err", label: "low disk" });
+  expect(
+    machineCapacity(
+      machine("agent-4", {
+        latest: sample(100_000, { cpuPct: 76, load1: 12 }),
+      }),
+    ),
+  ).toMatchObject({ level: "warn", label: "busy" });
+  expect(
+    machineCapacity(
+      machine("agent-4", {
+        latest: sample(100_000, { cpuPct: 95, load1: 24 }),
+      }),
+    ),
+  ).toMatchObject({ level: "err", label: "heavy load" });
+  expect(
+    machineCapacity(
+      machine("mem-box", {
+        latest: sample(100_000, {
+          memUsedBytes: 60 * 1024 ** 3,
+          memTotalBytes: 64 * 1024 ** 3,
+        }),
+      }),
+    ),
+  ).toMatchObject({ level: "err", label: "high mem" });
+});
+
+test("formatRate, formatPct, niceMax, and niceByteRateMax format cleanly", () => {
+  expect(formatRate(null)).toBe("—");
+  expect(formatRate(512)).toBe("512 B/s");
+  expect(formatRate(1536)).toBe("1.5 KB/s");
+  expect(formatRate(15 * 1024 ** 2)).toBe("15 MB/s");
+  expect(formatPct(0)).toBe("0%");
+  expect(formatPct(4.26)).toBe("4.3%");
+  expect(formatPct(42.6)).toBe("43%");
+  expect(niceMax(1.3)).toBe(1.5);
+  expect(niceByteRateMax(3 * 1024 ** 2)).toBe(5 * 1024 ** 2);
+});
+
+test("buildMetricCharts builds 6 charts and switches network/disk-io to split lines for single machine", () => {
+  const m1 = machine("storm");
+  const m2 = machine("agent-1");
+
+  const multi = buildMetricCharts([m1, m2], () => "var(--m1)", {
+    loadPerCore: true,
+  });
+  expect(multi.map((c) => c.id)).toEqual([
+    "cpu",
+    "load",
+    "mem",
+    "net",
+    "disk-io",
+    "disk",
+  ]);
+  expect(multi.find((c) => c.id === "net")?.lines).toHaveLength(2);
+  expect(multi.find((c) => c.id === "load")?.lines[0]?.points[1]?.value).toBe(
+    0.2,
+  );
+
+  const single = buildMetricCharts([m1], () => "var(--m1)", {
+    loadPerCore: false,
+  });
+  expect(single.find((c) => c.id === "net")?.lines.map((l) => l.label)).toEqual(
+    ["RX ↓", "TX ↑"],
+  );
+  expect(
+    single.find((c) => c.id === "disk-io")?.lines.map((l) => l.label),
+  ).toEqual(["Read", "Write"]);
+  expect(single.find((c) => c.id === "load")?.lines[0]?.points[1]?.value).toBe(
+    3.2,
+  );
+});
+
+test("appendLiveMetricPoint buckets onto stepMs and prunes expired points", () => {
+  const m = machine("storm", {
+    points: [sample(10_000, { cpuPct: 10 }), sample(60_000, { cpuPct: 20 })],
+  });
+  const next = appendLiveMetricPoint(
+    m,
+    sample(95_000, { cpuPct: 55 }),
+    60_000,
+    30_000,
+  );
+  expect(next.latest?.cpuPct).toBe(55);
+  expect(next.points.map((p) => p.at)).toEqual([60_000, 90_000]);
+  expect(next.points[1]?.cpuPct).toBe(55);
+});
+
+test("nearestPoint snaps within maxDistMs and skips nulls", () => {
+  const pts = [
+    { at: 1000, value: 10 },
+    { at: 2000, value: null },
+    { at: 3000, value: 30 },
+  ];
+  expect(nearestPoint(pts, 1200, 500)?.value).toBe(10);
+  expect(nearestPoint(pts, 2000, 500)).toBeNull();
+  expect(nearestPoint(pts, 2800, 500)?.value).toBe(30);
+});

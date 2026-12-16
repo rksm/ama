@@ -9,6 +9,15 @@
     flex-direction: column;
     height: 100%;
     overflow: hidden;
+    /* Distinct per-machine chart colors (light/dark checked for both surfaces). */
+    --m1: light-dark(#257de0, #4da0ff);
+    --m2: light-dark(#e86825, #f58642);
+    --m3: light-dark(#009e7e, #24c7a4);
+    --m4: light-dark(#d48f00, #f0b336);
+    --m5: light-dark(#d95c94, #f07fb2);
+    --m6: light-dark(#7652d6, #a98ef7);
+    --m7: light-dark(#0e8c99, #4fd0dc);
+    --m8: light-dark(#6c8a28, #9ec44a);
   }
 
   .top {
@@ -794,6 +803,439 @@
     .log-line {
       gap: 5px;
       padding: 1px 8px;
+    }
+  }
+
+  /* System Metrics cards and synchronized SVG diagrams */
+  .status-metrics {
+    margin-bottom: 6px;
+  }
+
+  .metrics-head {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .metrics-fold {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .metrics-fold:hover {
+    text-decoration: underline;
+  }
+
+  .metrics-ranges {
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .range-btn {
+    padding: 2px 8px;
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--text);
+    font: 12px / 17px var(--mono);
+    cursor: pointer;
+  }
+
+  .range-btn:last-child {
+    border-right: 0;
+  }
+
+  .range-btn:hover {
+    background: var(--sel);
+  }
+
+  .range-btn[aria-pressed="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    font-weight: 600;
+  }
+
+  .metrics-body {
+    padding: 10px 12px 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--bg);
+  }
+
+  /* Machine capacity cards strip */
+  .cap-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .cap-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--mc, var(--edge));
+    border-radius: 4px;
+    background: var(--code);
+    color: var(--text);
+    font: 12px / 16px var(--mono);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .cap-card:hover {
+    border-color: var(--edge);
+    border-left-color: var(--mc, var(--edge));
+    background: color-mix(in oklab, var(--sel) 55%, var(--code));
+  }
+
+  .cap-card.is-active {
+    border-color: var(--focus);
+    border-left-color: var(--mc, var(--focus));
+    background: var(--sel);
+  }
+
+  .cap-card.is-offline {
+    opacity: 0.58;
+  }
+
+  .cap-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .cap-head .dot {
+    margin-top: 0;
+  }
+
+  .cap-name {
+    font: 600 13px / 18px var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cap-sub {
+    color: var(--dim);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .cap-pill {
+    margin-left: auto;
+    flex: none;
+  }
+
+  .stat-pill.ok {
+    color: var(--done);
+    background: color-mix(in srgb, var(--done) 15%, transparent);
+  }
+
+  .cap-meters {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .cap-meter {
+    display: grid;
+    grid-template-columns: 3.2ch minmax(38px, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .cap-k {
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  .cap-track {
+    position: relative;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--inline);
+    overflow: hidden;
+  }
+
+  .cap-track i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 3px;
+    background: var(--done);
+  }
+
+  .cap-track i.lvl-warn {
+    background: var(--needs);
+  }
+
+  .cap-track i.lvl-err {
+    background: var(--blocked);
+  }
+
+  .cap-v {
+    color: var(--text);
+    font-size: 11px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .cap-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding-top: 3px;
+    border-top: 1px solid var(--rule);
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  /* Legend */
+  .metrics-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin-bottom: 8px;
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+  }
+
+  .m-leg-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 5px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .m-leg-btn:hover {
+    background: var(--sel);
+  }
+
+  .m-leg-btn.is-off {
+    opacity: 0.5;
+  }
+
+  .m-leg-single {
+    color: var(--text);
+  }
+
+  .swatch {
+    display: inline-block;
+    flex: none;
+    width: 10px;
+    height: 3px;
+    border-radius: 1px;
+    background: var(--c, var(--dim));
+  }
+
+  /* Synchronized SVG charts grid */
+  .charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .status-layout.has-log .charts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .chart-card {
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: var(--code);
+    padding: 7px 10px 6px;
+    min-width: 0;
+  }
+
+  .chart-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .chart-title {
+    font: 600 13px / 18px var(--prose);
+    color: var(--text);
+  }
+
+  .chart-sub {
+    font: 11px / 16px var(--mono);
+    color: var(--dim);
+  }
+
+  .chart-toggle {
+    margin-left: auto;
+    padding: 1px 6px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 11px / 16px var(--mono);
+    cursor: pointer;
+  }
+
+  .chart-toggle:hover {
+    background: var(--sel);
+  }
+
+  .chart-toggle[aria-pressed="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    border-color: var(--ml-sep);
+  }
+
+  .chart-body {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .m-chart {
+    display: block;
+    width: 100%;
+    overflow: visible;
+    cursor: crosshair;
+    touch-action: pan-y;
+  }
+
+  .m-chart text {
+    font: 11px var(--mono);
+    fill: var(--dim);
+    user-select: none;
+  }
+
+  .m-chart .grid {
+    stroke: var(--rule);
+    stroke-width: 1;
+  }
+
+  .m-chart .ref-line {
+    stroke: var(--dim);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    opacity: 0.65;
+  }
+
+  .m-chart .ref-line.warn {
+    stroke: var(--needs);
+    opacity: 0.55;
+  }
+
+  .m-chart .ref-label {
+    font-size: 10px;
+    fill: var(--dim);
+  }
+
+  .m-chart .line {
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .m-chart .line.dash {
+    stroke-width: 1.4;
+    stroke-dasharray: 4 3;
+  }
+
+  .m-chart .area {
+    opacity: 0.14;
+    pointer-events: none;
+  }
+
+  .m-chart .crosshair {
+    stroke: var(--dim);
+    stroke-width: 1;
+    stroke-dasharray: 2 2;
+    pointer-events: none;
+  }
+
+  .m-chart .hover-dot,
+  .m-chart .pt-dot {
+    stroke: var(--code);
+    stroke-width: 1.5;
+    pointer-events: none;
+  }
+
+  .m-chart .chart-empty {
+    font-size: 12px;
+    fill: var(--dim);
+  }
+
+  /* Floating hover tooltip */
+  .metrics-tip {
+    position: fixed;
+    z-index: 8;
+    min-width: 18ch;
+    max-width: 48ch;
+    padding: 6px 10px;
+    font: 12px / 18px var(--mono);
+    background: var(--menu);
+    color: var(--text);
+    border: 1px solid var(--ml-sep);
+    border-radius: 4px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.26);
+    pointer-events: none;
+  }
+
+  .metrics-tip .head {
+    color: var(--dim-raised);
+    margin-bottom: 3px;
+    font-weight: 600;
+  }
+
+  .metrics-tip .row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .metrics-tip .of {
+    color: var(--dim-raised);
+  }
+
+  .metrics-tip .row b {
+    margin-left: auto;
+    padding-left: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  @container (max-width: 780px) {
+    .charts-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @container (max-width: 520px) {
+    .metrics-body {
+      padding: 8px;
+    }
+
+    .cap-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .metrics-ranges {
+      margin-left: 0;
     }
   }
 
