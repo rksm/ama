@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +15,8 @@ import {
   PROTO,
   type Workspace,
 } from "../runner/record.ts";
-import { ClosedList } from "./closed.ts";
+import { groupDigests, groupOf, rowTag } from "../view/table.ts";
+import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { agentOf, followMachine, machineSnapshot } from "./records.ts";
 import { Store, type StoredSummary, summaryKey } from "./state.ts";
 
@@ -292,7 +300,9 @@ test("an agent that another dashboard forgets while the closed list loads stays 
 case "$2" in
   watch) echo '${JSON.stringify(snapshot)}'; sleep 0.2
     echo '{"type":"agent-gone","id":"a1"}'; exec cat >/dev/null ;;
-  closed) sleep 0.5; echo '${JSON.stringify(closed)}' ;;
+  closed) sleep 0.5
+    echo '${JSON.stringify({ group: groupOf("a1"), rows: [closed] })}'
+    echo '{"end":true}' ;;
 esac
 `,
   );
@@ -337,7 +347,9 @@ test("a closed agent's entry names its workspace as the workspace's file does no
     `#!/bin/sh
 case "$2" in
   watch) echo '${JSON.stringify(snapshot)}'; exec cat >/dev/null ;;
-  closed) sleep 0.2; echo '${JSON.stringify(closed)}' ;;
+  closed) sleep 0.2
+    echo '${JSON.stringify({ group: groupOf("a1"), rows: [closed] })}'
+    echo '{"end":true}' ;;
 esac
 `,
   );
@@ -359,4 +371,337 @@ esac
     "renamed",
   ]);
   await rm(dir, { recursive: true });
+});
+
+function closedRecord(id: string, closedAt: number): AgentRecord {
+  return record(id, {
+    activity: "closed",
+    closed: {
+      at: closedAt,
+      by: "request",
+      reason: "done",
+      turn: false,
+      call: null,
+    },
+  });
+}
+
+function pickDistinctIds(count: number): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 1; ids.length < count; i++) {
+    const id = `sync-${i}`;
+    const g = groupOf(id);
+    if (seen.has(g)) continue;
+    seen.add(g);
+    ids.push(id);
+  }
+  return ids;
+}
+
+function closedEntry(rec: AgentRecord, tag?: string): ClosedEntry {
+  return {
+    closedAt: rec.closed?.at ?? 1_000,
+    target: "box",
+    machine: "box",
+    record: agentOf(rec),
+    workspaceLabel: "one",
+    labels: [],
+    summary: null,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+    ...(tag !== undefined && { tag }),
+  };
+}
+
+async function waitForFile(path: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await stat(path).catch(() => null)) return;
+    await Bun.sleep(20);
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+const emptySnapshot = {
+  type: "snapshot",
+  proto: PROTO,
+  session: "s1",
+  agents: [],
+  workspaces: [],
+};
+
+test("syncClosed with an unchanged list calls neither recordClosed nor forget", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-sync-same-"));
+  const [a, b] = pickDistinctIds(2) as [string, string];
+  const recA = closedRecord(a, 2_000);
+  const recB = closedRecord(b, 3_000);
+  const stdinFile = join(dir, "stdin.json");
+  const doneFile = join(dir, "done");
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  closed)
+    cat > '${stdinFile}'
+    echo '{"end":true}'
+    touch '${doneFile}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+
+  let saves = 0;
+  const list = new ClosedList(
+    [closedEntry(recA, rowTag(recA)), closedEntry(recB, rowTag(recB))],
+    () => saves++,
+  );
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const recorded: string[] = [];
+  const origRecord = store.recordClosedRunner.bind(store);
+  store.recordClosedRunner = (...args) => {
+    recorded.push(args[1].id);
+    return origRecord(...args);
+  };
+  const forgotten: string[] = [];
+  const origForget = list.forget.bind(list);
+  list.forget = (...args) => {
+    forgotten.push(args[1]);
+    return origForget(...args);
+  };
+
+  const client = followMachine(
+    {
+      id: "box",
+      label: "box",
+      session: "s1",
+      ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+    },
+    store,
+    list,
+    { retryMs: 1_000 },
+  );
+  try {
+    await waitForFile(doneFile);
+    await Bun.sleep(50);
+    expect(JSON.parse(await readFile(stdinFile, "utf8"))).toEqual({
+      groups: groupDigests([
+        [a, rowTag(recA)],
+        [b, rowTag(recB)],
+      ]),
+    });
+    expect(recorded).toEqual([]);
+    expect(forgotten).toEqual([]);
+    expect(saves).toBe(0);
+    expect(
+      list
+        .ofMachine("box")
+        .map((e) => e.record.id)
+        .sort(),
+    ).toEqual([a, b].sort());
+  } finally {
+    client.stop();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("syncClosed applies a missed close and a forget in two groups, leaving other groups untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-sync-diff-"));
+  const [kept, forgottenId, missed, untagged] = pickDistinctIds(4) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const recKept = closedRecord(kept, 1_000);
+  const recForgotten = closedRecord(forgottenId, 2_000);
+  const recMissed = closedRecord(missed, 3_000);
+  const recUntagged = closedRecord(untagged, 4_000);
+  const stdinFile = join(dir, "stdin.json");
+  const doneFile = join(dir, "done");
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  closed)
+    cat > '${stdinFile}'
+    echo '${JSON.stringify({ group: groupOf(forgottenId), rows: [] })}'
+    echo '${JSON.stringify({ group: groupOf(missed), rows: [recMissed] })}'
+    echo '${JSON.stringify({ group: groupOf(untagged), rows: [recUntagged] })}'
+    echo '{"end":true}'
+    touch '${doneFile}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+
+  const list = new ClosedList([
+    closedEntry(recKept, rowTag(recKept)),
+    closedEntry(recForgotten, rowTag(recForgotten)),
+    // Simulates an entry from an older closed.json without a tag.
+    closedEntry(recUntagged),
+  ]);
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const recorded: string[] = [];
+  const origRecord = store.recordClosedRunner.bind(store);
+  store.recordClosedRunner = (...args) => {
+    recorded.push(args[1].id);
+    return origRecord(...args);
+  };
+
+  const client = followMachine(
+    {
+      id: "box",
+      label: "box",
+      session: "s1",
+      ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+    },
+    store,
+    list,
+    { retryMs: 1_000 },
+  );
+  try {
+    await waitForFile(doneFile);
+    for (let i = 0; i < 100 && !list.find("box", missed); i++) {
+      await Bun.sleep(20);
+    }
+    expect(JSON.parse(await readFile(stdinFile, "utf8"))).toEqual({
+      groups: groupDigests([
+        [kept, rowTag(recKept)],
+        [forgottenId, rowTag(recForgotten)],
+        [untagged, ""],
+      ]),
+    });
+    expect(
+      list
+        .ofMachine("box")
+        .map((e) => e.record.id)
+        .sort(),
+    ).toEqual([kept, missed, untagged].sort());
+    expect(list.find("box", forgottenId)).toBeUndefined();
+    expect(list.find("box", missed)?.tag).toBe(rowTag(recMissed));
+    expect(list.find("box", untagged)?.tag).toBe(rowTag(recUntagged));
+    // The unchanged group was never re-recorded.
+    expect(recorded.sort()).toEqual([missed, untagged].sort());
+  } finally {
+    client.stop();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("syncClosed ignores a cut-off --groups answer without an end line", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-sync-cutoff-"));
+  const [kept, missed] = pickDistinctIds(2) as [string, string];
+  const recKept = closedRecord(kept, 1_000);
+  const recMissed = closedRecord(missed, 2_000);
+  const doneFile = join(dir, "done");
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  closed)
+    echo '${JSON.stringify({ group: groupOf(kept), rows: [] })}'
+    echo '${JSON.stringify({ group: groupOf(missed), rows: [recMissed] })}'
+    touch '${doneFile}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+
+  let saves = 0;
+  const list = new ClosedList(
+    [closedEntry(recKept, rowTag(recKept))],
+    () => saves++,
+  );
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const client = followMachine(
+    {
+      id: "box",
+      label: "box",
+      session: "s1",
+      ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+    },
+    store,
+    list,
+    { retryMs: 1_000 },
+  );
+  try {
+    await waitForFile(doneFile);
+    await Bun.sleep(50);
+    expect(list.ofMachine("box").map((e) => e.record.id)).toEqual([kept]);
+    expect(saves).toBe(0);
+  } finally {
+    client.stop();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("syncClosed falls back to plain ama agent closed on an older machine", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-sync-fallback-"));
+  const [kept, goneId, missed] = pickDistinctIds(3) as [string, string, string];
+  const recKept = closedRecord(kept, 1_000);
+  const recGone = closedRecord(goneId, 2_000);
+  const recMissed = closedRecord(missed, 3_000);
+  const callsFile = join(dir, "calls.log");
+  const doneFile = join(dir, "done");
+  await writeFile(
+    join(dir, "ama"),
+    `#!/bin/sh
+case "$2" in
+  watch) echo '${JSON.stringify(emptySnapshot)}'; exec cat >/dev/null ;;
+  closed)
+    echo "$*" >> '${callsFile}'
+    if [ "$3" = "--groups" ]; then
+      echo "ama: Unknown option '--groups'" >&2
+      exit 2
+    fi
+    echo '${JSON.stringify(recKept)}'
+    echo '${JSON.stringify(recMissed)}'
+    touch '${doneFile}' ;;
+esac
+`,
+  );
+  await chmod(join(dir, "ama"), 0o755);
+
+  const list = new ClosedList([
+    closedEntry(recKept, rowTag(recKept)),
+    closedEntry(recGone, rowTag(recGone)),
+  ]);
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
+  const client = followMachine(
+    {
+      id: "box",
+      label: "box",
+      session: "s1",
+      ssh: ["env", `PATH=${dir}:${process.env.PATH ?? ""}`],
+    },
+    store,
+    list,
+    { retryMs: 1_000 },
+  );
+  try {
+    await waitForFile(doneFile);
+    for (let i = 0; i < 100 && !list.find("box", missed); i++) {
+      await Bun.sleep(20);
+    }
+    expect(
+      list
+        .ofMachine("box")
+        .map((e) => e.record.id)
+        .sort(),
+    ).toEqual([kept, missed].sort());
+    expect(list.find("box", goneId)).toBeUndefined();
+    expect(list.find("box", missed)?.tag).toBe(rowTag(recMissed));
+    const calls = (await readFile(callsFile, "utf8")).trim().split("\n");
+    expect(calls).toEqual([
+      "agent closed --groups --session s1",
+      "agent closed --session s1",
+    ]);
+  } finally {
+    client.stop();
+    await rm(dir, { recursive: true });
+  }
 });
