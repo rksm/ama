@@ -20,7 +20,6 @@ import {
   newestPage,
   readTaskOutput,
 } from "../conversation/read.ts";
-import { type StatsJobInput, scanStatsBatch } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import type { BackgroundTask } from "../conversation/tasks.ts";
 import { type LineTurns, readTurns } from "../conversation/turns.ts";
@@ -106,15 +105,6 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       runners?: RunnerConversation[];
     };
     return readPromptHistoryParts(folder, null, undefined, runners ?? [], true);
-  },
-
-  /**
-   * Incremental turn folds of a machine's pending stats jobs, one at a time in
-   * one process (src/server/stats.ts). Measures chains, scans changed stints
-   * and subagents, and returns compact deltas.
-   */
-  stats(input) {
-    return scanStatsBatch(input as StatsJobInput[]);
   },
 
   /** Token sums by harness, model, and 5-minute interval for the quota seed (src/server/quota-seed.ts). */
