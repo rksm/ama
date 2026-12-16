@@ -30,15 +30,6 @@ import {
   newestPage,
   readTaskOutput,
 } from "../conversation/read.ts";
-import {
-  applyFoldDelta,
-  emptyFold,
-  foldSeed,
-  foldTurns,
-  readTurnItems,
-  STATS_VERSION,
-  type StatsJobResult,
-} from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
@@ -2186,98 +2177,6 @@ test("ama agent query prompt-history matches readPromptHistory and returns per-r
   expect(merged).toEqual(here);
   expect(queryCache.get("m1\0closed-1")).toEqual(hereCache.get("m1\0closed-1"));
   expect(merged.some((p) => p.text === "history prompt")).toBe(true);
-});
-
-test("ama agent query stats folds fresh, incremental, and version-mismatched batches identically to readTurnItems", async () => {
-  const fixture = join(
-    import.meta.dir,
-    "../conversation/fixtures/claude/conversation.jsonl",
-  );
-  const fullText = await readFile(fixture, "utf8");
-  const lines = fullText.trimEnd().split("\n");
-  const splitAt = Math.floor(lines.length / 2);
-  const transcript = join(root, "conv.jsonl");
-  await writeFile(transcript, `${lines.slice(0, splitAt).join("\n")}\n`);
-  const conversation = {
-    agent: "claude",
-    kind: "path" as const,
-    value: transcript,
-  };
-  const stintId = `claude|${transcript}`;
-
-  // First half via batched query, then append second half and resume with seed.
-  const first = await ama(
-    ["agent", "query", "stats"],
-    JSON.stringify([{ conversation, stints: {} }]),
-    { PATH: process.env.PATH },
-  );
-  expect(first.stderr).toBe("");
-  const [res1] = first.json().answer as StatsJobResult[];
-  if (!res1?.ok || !res1.stints[0]?.delta) throw new Error("expected delta1");
-  const delta1 = res1.stints[0].delta;
-  const incremental = emptyFold();
-  applyFoldDelta(incremental, delta1);
-
-  await appendFile(transcript, `${lines.slice(splitAt).join("\n")}\n`);
-  const second = await ama(
-    ["agent", "query", "stats"],
-    JSON.stringify([
-      {
-        conversation,
-        stints: {
-          [stintId]: {
-            scan: {
-              reached: delta1.reached,
-              version: STATS_VERSION,
-              seed: foldSeed(incremental),
-            },
-          },
-        },
-      },
-    ]),
-    { PATH: process.env.PATH },
-  );
-  expect(second.stderr).toBe("");
-  const [res2] = second.json().answer as StatsJobResult[];
-  if (!res2?.ok || !res2.stints[0]?.delta) throw new Error("expected delta2");
-  const delta2 = res2.stints[0].delta;
-  expect(delta2.fresh).toBe(false);
-  applyFoldDelta(incremental, delta2);
-
-  // Compare with one whole readTurnItems + foldTurns here.
-  const whole = await readTurnItems({ conversation }, 0, null);
-  if (!whole) throw new Error("expected turn items");
-  const here = emptyFold();
-  foldTurns(here, whole.lines, false);
-  expect(incremental).toEqual(JSON.parse(JSON.stringify(here)));
-
-  // A stale version triggers a fresh rescan from 0.
-  const stale = await ama(
-    ["agent", "query", "stats"],
-    JSON.stringify([
-      {
-        conversation,
-        stints: {
-          [stintId]: {
-            scan: {
-              reached: delta2.reached,
-              version: STATS_VERSION - 1,
-              seed: foldSeed(incremental),
-            },
-          },
-        },
-      },
-    ]),
-    { PATH: process.env.PATH },
-  );
-  const [resStale] = stale.json().answer as StatsJobResult[];
-  if (!resStale?.ok || !resStale.stints[0]?.delta)
-    throw new Error("expected stale delta");
-  const deltaStale = resStale.stints[0].delta;
-  expect(deltaStale.fresh).toBe(true);
-  const rescanned = emptyFold();
-  applyFoldDelta(rescanned, deltaStale);
-  expect(rescanned).toEqual(JSON.parse(JSON.stringify(here)));
 });
 
 test("ama agent query quota-seed sums calls by harness, model, and 5-minute interval", async () => {

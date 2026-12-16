@@ -10,7 +10,7 @@ import {
   test,
 } from "bun:test";
 import { readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
@@ -58,7 +58,19 @@ const PI_FILE = join(
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
-  machine = { id: "local", label: "storm", ssh: ["env", `HOME=${home}`] };
+  const bin = join(home, "bin");
+  await mkdir(bin, { recursive: true });
+  const mainPath = new URL("../main.ts", import.meta.url).pathname;
+  await writeFile(
+    join(bin, "ama"),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(mainPath)} "$@"\n`,
+  );
+  await chmod(join(bin, "ama"), 0o755);
+  machine = {
+    id: "local",
+    label: "storm",
+    ssh: ["env", `HOME=${home}`, `PATH=${bin}:${process.env.PATH}`],
+  };
   await mkdir(join(home, ".claude", "projects", "-tmp"), { recursive: true });
   await writeFile(join(home, ".claude", "projects", "-tmp", "kept.jsonl"), "");
 });
@@ -616,11 +628,25 @@ test("the transcript check finds deleted transcripts with one script per machine
   ];
 
   const signal = AbortSignal.timeout(10_000);
+  const expected = [gone, piGone, workGone]
+    .map((e) => closedEntryKey(e.target, e.record.id))
+    .sort();
   const deleted = await deletedTranscripts(all, [machine], signal);
-  expect([...deleted].sort()).toEqual(
-    [gone, piGone, workGone]
-      .map((e) => closedEntryKey(e.target, e.record.id))
-      .sort(),
+  expect([...deleted].sort()).toEqual(expected);
+
+  // An older machine whose ama knows no closed-transcripts query (exit 2)
+  // falls back to running the batch script over SSH.
+  const olderBin = join(home, "older-bin");
+  await mkdir(olderBin, { recursive: true });
+  await writeFile(join(olderBin, "ama"), "#!/bin/sh\nexit 2\n");
+  await chmod(join(olderBin, "ama"), 0o755);
+  const older: Target = {
+    id: "local",
+    label: "storm",
+    ssh: ["env", `HOME=${home}`, `PATH=${olderBin}:${process.env.PATH}`],
+  };
+  expect([...(await deletedTranscripts(all, [older], signal))].sort()).toEqual(
+    expected,
   );
 
   // A machine that does not answer keeps its entries' actions. SSH exits

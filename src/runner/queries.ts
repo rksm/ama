@@ -20,7 +20,6 @@ import {
   newestPage,
   readTaskOutput,
 } from "../conversation/read.ts";
-import { type StatsJobInput, scanStatsBatch } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import type { BackgroundTask } from "../conversation/tasks.ts";
 import { type LineTurns, readTurns } from "../conversation/turns.ts";
@@ -108,22 +107,13 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
     return readPromptHistoryParts(folder, null, undefined, runners ?? [], true);
   },
 
-  /**
-   * Incremental turn folds of a machine's pending stats jobs, one at a time in
-   * one process (src/server/stats.ts). Measures chains, scans changed stints
-   * and subagents, and returns compact deltas.
-   */
-  stats(input) {
-    return scanStatsBatch(input as StatsJobInput[]);
-  },
-
   /** Token sums by harness, model, and 5-minute interval for the quota seed (src/server/quota-seed.ts). */
   async "quota-seed"(input) {
     const { days } = input as { days: number };
     return sumCalls(await readCalls(null, days));
   },
 
-  /** The harness subagents of a conversation (src/server/conversation.ts, stats.ts). */
+  /** The harness subagents of a conversation (src/server/conversation.ts). */
   subagents(input) {
     const { conversation } = input as { conversation: ConversationRef };
     return listSubagents({ conversation }, null);

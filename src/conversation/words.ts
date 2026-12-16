@@ -30,6 +30,18 @@ export interface WordSet {
 export const NO_WORDS: WordSet = { words: [], symbols: [] };
 
 /**
+ * Accepts the `{words, symbols}` shape of GET /words and degrades an older
+ * server's `{texts}` shape (or anything else across a live apply/undo) to
+ * NO_WORDS without throwing.
+ */
+export function wordSetOf(value: unknown): WordSet {
+  const obj = value as Partial<WordSet> | null | undefined;
+  return Array.isArray(obj?.words) && Array.isArray(obj?.symbols)
+    ? { words: obj.words, symbols: obj.symbols }
+    : NO_WORDS;
+}
+
+/**
  * The words and the symbols of texts, which come oldest first, as a list
  * with the newest first: the last text's last word is first. A symbol's
  * words count as words too.

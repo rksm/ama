@@ -197,15 +197,14 @@ Step 5 went in on 2026-12-16 via ~onMachine~ (=src/conversation/query.ts=), ~ama
 - ~excerpt~ :: the summary/reply excerpt, first prompt, last activity, and context (=src/server/refresh.ts=, =cleanup.ts=, =reply.ts=); no model runs on the machine.
 - ~words~ :: distinct words and inline-code symbols, newest first, batched per machine in one process (=src/conversation/words.ts=, =src/server/words.ts=); the dashboard merges per-conversation sets and serves ~{words, symbols}~ to the prompt box.
 - ~prompt-history~ :: past prompts of all harnesses and uncached runners, filtered by folder and deduplicated on the machine, returning per-runner cache buckets so the dashboard keeps its closed-runner cache (=src/conversation/history.ts=, =src/server/conversation.ts=).
-- ~stats~ :: incremental turn folds batched per machine in one process (=src/conversation/stats.ts=, =src/server/stats.ts=); the dashboard keeps its scans in =stats.json= and sends each pending job's saved stint and subagent ~version~, byte position, and unfinished last-turn seed (~FoldSeed~), receiving compact deltas (rescanning from scratch on version mismatch).
 - ~quota-seed~ :: Claude Code and Codex model calls summed by harness, model, and 5-minute interval (=src/conversation/usage.ts=, =src/server/quota-seed.ts=).
-- ~subagents~ :: harness subagent listings (=src/server/conversation.ts=, =src/server/stats.ts=).
+- ~subagents~ :: harness subagent listings (=src/server/conversation.ts=).
 - ~model~ :: newest model and effort named in a transcript (=src/server/start.ts=).
 - ~task-output~ :: tail of a background task's output file (=src/server/conversation.ts=).
 - ~edit-copy~ :: writes an edited copy of a Claude, Codex, or Pi transcript on its machine and returns ~{ok, session}~ or a JSON-safe ~EditRefused~ (=src/conversation/edited-copy.ts=, =src/server/requests.ts=).
 - ~closed-transcripts~ :: checks a batch of closed entries per machine and returns only the keys whose transcripts are gone (=src/conversation/read.ts=, =src/server/closed.ts=).
 
-Skipped: ~promptsWith~ (no runtime caller), ~readLastActivity~ (only local in =facts.ts= or legacy fallback in =activity.ts=), ~branchReader~'s internal lookups (all callers now run on the machine or move with ~page~/~line~/~follow~), and ~readChain~/~newestOffset~ (~"measuring a stint"~ returns ~10 bytes).
+Skipped: ~stats~ (already incremental and small on the wire; batching fold deltas added version-skew and shared-stint complexity), ~promptsWith~ (no runtime caller), ~readLastActivity~ (only local in =facts.ts= or legacy fallback in =activity.ts=), ~branchReader~'s internal lookups (all callers now run on the machine or move with ~page~/~line~/~follow~), and ~readChain~/~newestOffset~ (~"measuring a stint"~ returns ~10 bytes).
 
 * Rejected
 
