@@ -1210,3 +1210,55 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   expect((await get("/api/closed/storm/nope/conversation")).status).toBe(404);
   expect((await get(path(kept, "live"))).status).toBe(404);
 });
+
+test("ClosedList.add updates an existing entry's tag when it differs and saves", async () => {
+  let saves = 0;
+  let notified = 0;
+  const at = NOW - 5_000;
+  const first = entry({ closedAt: at, record: closedRunner(at) });
+  const list = new ClosedList([first], () => saves++);
+  list.listen(() => notified++);
+
+  // Missing tag gets filled in and saved without notifying listeners.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-1" }));
+  expect(list.find("local", "a1")?.tag).toBe("tag-1");
+  expect(saves).toBe(1);
+  expect(notified).toBe(0);
+
+  // Same tag again does not save.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-1" }));
+  expect(saves).toBe(1);
+
+  // Changed tag updates and saves.
+  list.add(entry({ closedAt: at, record: closedRunner(at), tag: "tag-2" }));
+  expect(list.find("local", "a1")?.tag).toBe("tag-2");
+  expect(saves).toBe(2);
+
+  // store.recordClosedRunner plumbs tag into the entry.
+  const store = new Store([machine], undefined, list);
+  store.recordClosedRunner(
+    "local",
+    closedRunner(NOW - 1_000, "request", "b1"),
+    "one",
+    "tag-b",
+  );
+  expect(list.find("local", "b1")?.tag).toBe("tag-b");
+
+  // loadClosed keeps string tags and ignores non-string ones.
+  const dir = await mkdtemp(join(tmpdir(), "ama-closed-tag-"));
+  try {
+    const file = join(dir, "closed.json");
+    await writeFile(
+      file,
+      JSON.stringify([
+        entry({ tag: "abcd1234abcd1234" }),
+        { ...entry(), tag: 42 },
+      ]),
+    );
+    const loaded = await loadClosed(file);
+    expect(loaded[0]?.tag).toBe("abcd1234abcd1234");
+    expect(loaded[1]).not.toHaveProperty("tag");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
