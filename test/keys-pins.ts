@@ -458,6 +458,11 @@ test("C-v and M-v scroll the part that holds the cursor: the pin box, and not th
     expect((await where()).key).toBe("pin");
     await press("M-<");
     expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+    // The resized dock first fires the page's follow observer. Measure
+    // from its settled position so the comparison isolates C-v.
+    await js(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
     const [, page] = await scrolls();
     expect((await scrolls())[0]).toBe(0);
     await press("C-v");
