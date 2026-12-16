@@ -2303,43 +2303,45 @@ test("ama agent query quota-seed sums calls by harness, model, and 5-minute inte
 });
 
 test("ama agent query subagents matches listSubagents", async () => {
-  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.claude",
+  );
   const conversation = {
     agent: "claude",
     kind: "id" as const,
     value: "55555555-5555-4555-8555-555555555555",
+    configDir,
   };
   const res = await ama(
     ["agent", "query", "subagents"],
     JSON.stringify({ conversation }),
-    { PATH: process.env.PATH, HOME: fixtureHome },
+    { PATH: process.env.PATH },
   );
   expect(res.stderr).toBe("");
-  const here = await listSubagents({ conversation }, [
-    "env",
-    `HOME=${fixtureHome}`,
-  ]);
+  const here = await listSubagents({ conversation }, null);
   expect(here.length).toBeGreaterThan(0);
   expect(res.json()).toEqual({ answer: here });
 });
 
 test("ama agent query model matches readModel", async () => {
-  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.gemini/antigravity-cli",
+  );
   const conversation = {
     agent: "antigravity",
     kind: "id" as const,
     value: "62b864ba-0e74-4077-899d-e460e46a54ed",
+    configDir,
   };
   const res = await ama(
     ["agent", "query", "model"],
     JSON.stringify({ conversation }),
-    { PATH: process.env.PATH, HOME: fixtureHome },
+    { PATH: process.env.PATH },
   );
   expect(res.stderr).toBe("");
-  const here = await readModel({ conversation }, [
-    "env",
-    `HOME=${fixtureHome}`,
-  ]);
+  const here = await readModel({ conversation }, null);
   expect(here.model).not.toBeNull();
   expect(res.json()).toEqual({ answer: here });
 });
@@ -2395,7 +2397,10 @@ test("ama agent query edit-copy writes an edited copy and reports EditRefused as
 });
 
 test("ama agent query closed-transcripts checks a batch and matches missingTranscripts", async () => {
-  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const configDir = join(
+    import.meta.dir,
+    "../conversation/fixtures/home/.claude",
+  );
   const checks = [
     {
       key: "kept",
@@ -2403,6 +2408,7 @@ test("ama agent query closed-transcripts checks a batch and matches missingTrans
         agent: "claude",
         kind: "id" as const,
         value: "55555555-5555-4555-8555-555555555555",
+        configDir,
       },
     },
     {
@@ -2411,16 +2417,17 @@ test("ama agent query closed-transcripts checks a batch and matches missingTrans
         agent: "claude",
         kind: "id" as const,
         value: "00000000-0000-4000-8000-000000000000",
+        configDir,
       },
     },
   ];
   const res = await ama(
     ["agent", "query", "closed-transcripts"],
     JSON.stringify({ checks }),
-    { PATH: process.env.PATH, HOME: fixtureHome },
+    { PATH: process.env.PATH },
   );
   expect(res.stderr).toBe("");
-  const here = await missingTranscripts(checks, ["env", `HOME=${fixtureHome}`]);
+  const here = await missingTranscripts(checks, null);
   expect(here).toEqual(["gone"]);
   expect(res.json()).toEqual({ answer: here });
 });
