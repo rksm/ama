@@ -314,9 +314,9 @@ export const USAGE = `Usage:
       has the lines.
   ama agent query KIND
       Reads a dashboard's JSON input from stdin, runs the reader KIND on
-      this machine's files, and prints {"answer": …} as one line: turns
-      (family), page and line (conversation page), excerpt, words (batched
-      per machine), prompt-history, quota-seed, subagents, model,
+      this machine's files, and prints {"answer": …} as one line: turns and
+      turns-since (family), page and line (conversation page), excerpt, words
+      (batched per machine), prompt-history, quota-seed, subagents, model,
       task-output, edit-copy, and closed-transcripts (batched per machine).
       src/runner/queries.ts has the queries.
   ama agent closed [--since TIME | --groups]

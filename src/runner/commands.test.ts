@@ -31,7 +31,11 @@ import {
   readTaskOutput,
 } from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
-import { readTurns } from "../conversation/turns.ts";
+import {
+  applyTurnsDelta,
+  readTurns,
+  type TurnsDelta,
+} from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
@@ -2093,6 +2097,143 @@ test("ama agent query answers what the family and the conversation page read her
   }
   expect((await ama(["agent", "query", "nope"], "{}")).code).toBe(2);
   expect((await ama(["agent", "query", "turns"], "not json")).code).toBe(2);
+});
+
+test("ama agent query turns-since sends only the tail when earlier turns match, and whole lines otherwise", async () => {
+  const userLine = (uuid: string, text: string, time: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      timestamp: time,
+      message: { role: "user", content: text },
+    });
+  const replyLine = (uuid: string, text: string, time: string) =>
+    JSON.stringify({
+      type: "assistant",
+      uuid,
+      timestamp: time,
+      message: {
+        role: "assistant",
+        id: `msg_${uuid}`,
+        content: [{ type: "text", text }],
+      },
+    });
+  const pathA = join(root, "a.jsonl");
+  const pathB = join(root, "b.jsonl");
+  await writeFile(
+    pathA,
+    `${[
+      userLine("u1", "one", "2026-12-16T10:00:00.000Z"),
+      replyLine("r1", "first reply", "2026-12-16T10:00:01.000Z"),
+      userLine("u2", "two", "2026-12-16T10:01:00.000Z"),
+      replyLine("r2", "second reply", "2026-12-16T10:01:01.000Z"),
+      userLine("u3", "three", "2026-12-16T10:02:00.000Z"),
+      replyLine("r3a", "third reply", "2026-12-16T10:02:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  await writeFile(
+    pathB,
+    `${[
+      userLine("b1", "beta one", "2026-12-16T10:00:00.000Z"),
+      replyLine("br1", "beta reply", "2026-12-16T10:00:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  const agentA = {
+    conversation: {
+      agent: "claude" as const,
+      kind: "path" as const,
+      value: pathA,
+    },
+  };
+  const agentB = {
+    conversation: {
+      agent: "claude" as const,
+      kind: "path" as const,
+      value: pathB,
+    },
+  };
+  const query = async (
+    members: {
+      agent: { conversation: unknown };
+      rewind: string | null;
+      have: unknown;
+    }[],
+  ) => {
+    const res = await ama(
+      ["agent", "query", "turns-since"],
+      JSON.stringify(members),
+      { PATH: process.env.PATH },
+    );
+    expect(res.stderr).toBe("");
+    expect(res.code).toBe(0);
+    return (res.json() as { answer: (TurnsDelta | null)[] }).answer;
+  };
+
+  // First read: nothing held -> whole line for a, null for missing conversation.
+  const [firstA, missing] = await query([
+    { agent: agentA, rewind: null, have: null },
+    { agent: { conversation: null }, rewind: null, have: null },
+  ]);
+  expect(missing).toBeNull();
+  if (!firstA) throw new Error("expected first delta");
+  expect(firstA.from).toBe(0);
+  expect(firstA.turns).toHaveLength(3);
+  let keptA = applyTurnsDelta(null, firstA);
+  const wholeFirstA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    null,
+  );
+  expect(keptA.turns).toEqual(JSON.parse(JSON.stringify(wholeFirstA)));
+
+  // Append a reply to turn 3 and a new turn 4; query a (with `have`) and b (without `have`) together.
+  await appendFile(
+    pathA,
+    `${[
+      replyLine("r3b", "more third reply", "2026-12-16T10:02:05.000Z"),
+      userLine("u4", "four", "2026-12-16T10:03:00.000Z"),
+      replyLine("r4", "fourth reply", "2026-12-16T10:03:01.000Z"),
+    ].join("\n")}\n`,
+  );
+  const [grownA, firstB] = await query([
+    { agent: agentA, rewind: null, have: keptA.digests.have },
+    { agent: agentB, rewind: null, have: null },
+  ]);
+  if (!grownA || !firstB) throw new Error("expected deltas");
+  expect(grownA.from).toBe(2);
+  expect(grownA.turns.map((t) => t.prompt.text)).toEqual(["three", "four"]);
+  expect(grownA.merges).toBeUndefined();
+  expect(grownA.late).toBeUndefined();
+  expect(grownA.dropped).toBeUndefined();
+  keptA = applyTurnsDelta(keptA, grownA);
+  const wholeGrownA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    null,
+  );
+  expect(keptA.turns).toEqual(JSON.parse(JSON.stringify(wholeGrownA)));
+  expect(firstB.from).toBe(0);
+  const wholeB = await readTurns(
+    (before) => chainPage(agentB, null, before),
+    null,
+  );
+  expect(applyTurnsDelta(null, firstB).turns).toEqual(
+    JSON.parse(JSON.stringify(wholeB)),
+  );
+
+  // Pending rewind to u2 drops turns 2..4 -> server holds more turns than machine has -> whole line.
+  const [rewoundA] = await query([
+    { agent: agentA, rewind: "u2", have: keptA.digests.have },
+  ]);
+  if (!rewoundA) throw new Error("expected rewound delta");
+  expect(rewoundA.from).toBe(0);
+  expect(rewoundA.turns.map((t) => t.prompt.text)).toEqual(["one"]);
+  expect(rewoundA.dropped).toHaveLength(1);
+  const wholeRewoundA = await readTurns(
+    (before) => chainPage(agentA, null, before),
+    "u2",
+  );
+  expect(applyTurnsDelta(keptA, rewoundA).turns).toEqual(
+    JSON.parse(JSON.stringify(wholeRewoundA)),
+  );
 });
 
 test("ama agent query excerpt answers what readTranscript reads here", async () => {
