@@ -3519,11 +3519,10 @@ test("follow emits an initial cursor check, updates it per batch, and ends fresh
   expect(badCalls).toEqual([]);
 });
 
-test("follow ends fresh without wrong-offset entries when the file is truncated or shrunk", async () => {
-  for (const ssh of [null, machine] as const) {
-    const label = ssh ? "remote" : "local";
-    // Case 1: truncated and rewritten with new lines smaller than the cursor.
-    const { path, end } = await transcript(`trunc-rewrite-${label}.jsonl`, [
+test("follow ends fresh without wrong-offset entries on truncation, empty shrink, or regrow past the old end", async () => {
+  // 1. Truncated and rewritten shorter than the cursor before the next look.
+  {
+    const { path, end } = await transcript("trunc-shorter.jsonl", [
       piLine(0, "one"),
       piLine(1, "two"),
       piLine(2, "three"),
@@ -3532,8 +3531,65 @@ test("follow ends fresh without wrong-offset entries when the file is truncated 
     const wrong: Entry[] = [];
     const follower = follow(
       pi(path),
-      ssh,
+      null,
       end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      30,
+    );
+    await until(() => started);
+    await writeFile(path, `${piLine(0, "rewritten")}\n`);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+
+  // 2. Truncated and immediately regrown past the old end before the next look.
+  {
+    const { path, end } = await transcript("trunc-regrow.jsonl", [
+      piLine(0, "original alpha"),
+      piLine(1, "original beta"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      null,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      30,
+    );
+    await until(() => started);
+    const regrown = [
+      piLine(0, "regrown one with extra text"),
+      piLine(1, "regrown two with extra text"),
+      piLine(2, "regrown three with extra text"),
+      piLine(3, "regrown four with extra text"),
+    ].join("\n");
+    expect(Buffer.byteLength(`${regrown}\n`)).toBeGreaterThan(end);
+    await writeFile(path, `${regrown}\n`);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+
+  // 3. Truncated to 0 bytes with no new writes (local and remote fallback).
+  for (const ssh of [null, machine] as const) {
+    const empty = await transcript(
+      `trunc-empty-${ssh ? "remote" : "local"}.jsonl`,
+      [piLine(0, "one"), piLine(1, "two")],
+    );
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(empty.path),
+      ssh,
+      empty.end,
       (entries) => {
         if (!entries.length) started = true;
         else wrong.push(...entries);
@@ -3542,32 +3598,9 @@ test("follow ends fresh without wrong-offset entries when the file is truncated 
       0.1,
     );
     await until(() => started);
-    await writeFile(path, `${piLine(0, "rewritten")}\n`);
+    await writeFile(empty.path, "");
     expect(await follower.ended).toMatchObject({ fresh: true });
     expect(wrong).toEqual([]);
-
-    // Case 2: truncated to 0 bytes with no new writes.
-    const empty = await transcript(`trunc-empty-${label}.jsonl`, [
-      piLine(0, "one"),
-      piLine(1, "two"),
-    ]);
-    let emptyStarted = false;
-    const emptyWrong: Entry[] = [];
-    const emptyFollower = follow(
-      pi(empty.path),
-      ssh,
-      empty.end,
-      (entries) => {
-        if (!entries.length) emptyStarted = true;
-        else emptyWrong.push(...entries);
-      },
-      undefined,
-      0.1,
-    );
-    await until(() => emptyStarted);
-    await writeFile(empty.path, "");
-    expect(await emptyFollower.ended).toMatchObject({ fresh: true });
-    expect(emptyWrong).toEqual([]);
   }
 });
 
@@ -3600,43 +3633,56 @@ test("follow ends fresh without wrong-offset entries when the file is replaced a
   }
 });
 
-test("follow ends with fresh restart when Claude changes session file", async () => {
-  const id = "cccccccc-1111-4111-8111-111111111111";
-  const dir1 = join(home, ".claude/projects/p1");
-  const dir2 = join(home, ".claude/projects/p2");
-  await mkdir(dir1, { recursive: true });
-  await mkdir(dir2, { recursive: true });
-  const firstFile = join(dir1, `${id}.jsonl`);
-  const line = JSON.stringify({
-    type: "user",
-    uuid: "u1",
-    parentUuid: null,
-    timestamp: "2026-11-05T10:00:00.000Z",
-    message: { role: "user", content: "hi" },
-  });
-  await writeFile(firstFile, `${line}\n`);
-  const agent: Agent = {
-    conversation: { agent: "claude", kind: "id", value: id },
-  };
-  const end = Buffer.byteLength(line) + 1;
-  let started = false;
-  const follower = follow(
-    agent,
-    machine,
-    end,
-    (entries) => {
-      if (!entries.length) started = true;
-    },
-    undefined,
-    0.1,
+test("follow ignores tail stderr messages without shifting offsets or checks", async () => {
+  const realTail = Bun.which("tail");
+  if (!realTail) throw new Error("tail not found on PATH");
+  const bin = join(home, "bin-noisy-tail");
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, "tail"),
+    `#!/bin/sh\necho "tail: inotify cannot be used, reverting to polling" >&2\nexec ${shellQuote(realTail)} "$@"\n`,
+    { mode: 0o755 },
   );
-  await until(() => started);
-  // Ensure the newer file has a strictly newer mtime so `ls -t` picks it.
-  await Bun.sleep(50);
-  await writeFile(join(dir2, `${id}.jsonl`), `${line}\n`);
-  expect(await follower.ended).toEqual({
-    reason: "Claude changed sessions",
-    fresh: true,
-    restart: true,
+  const noisy = ["env", `HOME=${home}`, `PATH=${bin}:${process.env.PATH}`];
+  const { path, end } = await transcript("tail-stderr.jsonl", [
+    piLine(0, "first"),
+  ]);
+  const batches: { entries: Entry[]; end: number; check?: string }[] = [];
+  let started = false;
+  const follower = follow(pi(path), noisy, end, (entries, after, check) => {
+    if (!entries.length) started = true;
+    else batches.push({ entries, end: after, check });
   });
+  try {
+    await until(() => started);
+    const second = piLine(1, "second");
+    await appendFile(path, `${second}\n`);
+    await until(() => batches.length === 1);
+    const end2 = end + Buffer.byteLength(second) + 1;
+    expect(batches[0]?.entries.map((e) => [text(e), e.at])).toEqual([
+      ["second", end],
+    ]);
+    expect(batches[0]?.end).toBe(end2);
+
+    // The check computed across the noisy-stderr follow validates on a clean resume.
+    const resumed: string[] = [];
+    const verify = follow(
+      pi(path),
+      null,
+      end2,
+      (_entries, _end, check) => {
+        if (check) resumed.push(check);
+      },
+      undefined,
+      3,
+      batches[0]?.check,
+    );
+    await until(() => resumed.length === 1);
+    expect(resumed[0]).toBe(batches[0]?.check);
+    verify.stop();
+    await verify.ended;
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
 });

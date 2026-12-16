@@ -9,7 +9,7 @@
 //
 // The server calls these functions; the page never names a file.
 
-import { statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { countTraffic } from "../shared/traffic.ts";
 import { digest } from "../view/table.ts";
 import {
@@ -1440,14 +1440,46 @@ function appendTail(prev: Uint8Array, added: Uint8Array): Uint8Array {
 }
 
 /**
- * GNU `tail -f` writes `tail: <path>: file truncated` to stderr (merged into
- * stdout via `2>&1` so it arrives strictly before any rewound bytes) before
- * seeking to byte 0 and streaming from the start. Valid JSONL lines never end
- * with `: file truncated`.
+ * Verifies on the file's own machine that `path` still has `initialIno`, is at
+ * least `endOffset` bytes long, and matches the rolling up-to-64 byte tails at
+ * both `startOffset` and `endOffset` (in the file's own byte coordinates).
+ * Catches tail's byte-0 replay on truncation, in-place rewrites, and
+ * truncate-and-regrow past the old end even when O_TRUNC and write coalesce.
  */
-function isTailTruncated(text: string, lineTail: Uint8Array): boolean {
-  if (text.endsWith(": file truncated") && text.includes("tail: ")) return true;
-  return Buffer.from(lineTail).toString("latin1").endsWith(": file truncated");
+function verifyLocalFile(
+  path: string,
+  initialIno: number | undefined,
+  startOffset: number,
+  startTail: Uint8Array,
+  endOffset: number,
+  endTail: Uint8Array,
+): string | null {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return "no transcript";
+  }
+  const matchesAt = (fileEnd: number, expected: Uint8Array) => {
+    const len = Math.min(fileEnd, expected.length);
+    if (len <= 0) return true;
+    const buf = Buffer.allocUnsafe(len);
+    return (
+      readSync(fd, buf, 0, len, fileEnd - len) === len &&
+      buf.equals(expected.subarray(expected.length - len))
+    );
+  };
+  try {
+    const st = fstatSync(fd);
+    if (initialIno !== undefined && st.ino !== initialIno)
+      return "transcript file was replaced";
+    if (st.size < endOffset) return "transcript file was truncated";
+    if (!matchesAt(startOffset, startTail) || !matchesAt(endOffset, endTail))
+      return "transcript file was truncated";
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -1491,6 +1523,10 @@ export function follow(
       // `tail -f` follow the newest file descriptor (not `-F`, which would
       // reopen a replaced file by name and stream from byte 0). The watch loop
       // checks for a newer file, a replaced inode, or a shrunk file.
+      // lessismore: over SSH without `ama agent follow` (older machines only;
+      // step 8 removes that path), a truncation between looks can stream
+      // rewound bytes from `tail -f` before the watch loop sees the shrink.
+      // Revisit only if older machines stay past step 8.
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
       const liveSize = last ? String(last.size) : "$((size + 0))";
@@ -1504,7 +1540,7 @@ export function follow(
 sleep_pid=''
 trap 'kill \${tail_pid:+"$tail_pid"} \${sleep_pid:+"$sleep_pid"} 2>/dev/null; [ -n "$tail_pid" ] && wait "$tail_pid" 2>/dev/null' EXIT
 trap 'exit 0' HUP INT TERM
-LC_ALL=C tail -c +${liveFrom} -f --pid=$$ "$followed" 2>&1 &
+LC_ALL=C tail -c +${liveFrom} -f --pid=$$ "$followed" &
 tail_pid=$!
 while kill -0 "$tail_pid" 2>/dev/null; do
   kill -0 "$PPID" 2>/dev/null || exit 0
@@ -1565,21 +1601,6 @@ ${watch}`;
       let invalidated: string | null = null;
       let kept: Uint8Array[] = [];
       let bytes = 0;
-      const verifyLocalFile = (expectedOffset: number): string | null => {
-        if (ssh !== null || !followedPath) return null;
-        try {
-          const st = statSync(followedPath);
-          if (initialIno !== undefined && st.ino !== initialIno)
-            return "transcript file was replaced";
-          const expectedSize = last
-            ? expectedOffset - last.start
-            : expectedOffset;
-          if (st.size < expectedSize) return "transcript file was truncated";
-          return null;
-        } catch {
-          return "no transcript";
-        }
-      };
       try {
         // lessismore: tail sends all bytes of a large line, though the server
         // keeps only 1 MB. Revisit when screenshots slow a remote connection.
@@ -1594,6 +1615,8 @@ ${watch}`;
           );
           const entries: Entry[] = [];
           const batch: { line: unknown; entries: Entry[] }[] = [];
+          const batchStart = offset;
+          let startTail = tail;
           let start = 0;
           for (;;) {
             const newline = chunk.indexOf(10, start);
@@ -1631,25 +1654,26 @@ ${watch}`;
                 break;
               }
               if (ssh === null && followedPath) {
+                let fd: number;
                 try {
-                  initialIno = statSync(followedPath).ino;
+                  fd = openSync(followedPath, "r");
                 } catch {
                   invalidated = "no transcript";
                   running.kill();
                   break;
                 }
+                try {
+                  initialIno = fstatSync(fd).ino;
+                } finally {
+                  closeSync(fd);
+                }
               }
               tail = initialTail;
+              startTail = initialTail;
               reader = await branchReader(file, from, ssh, controller.signal);
               if (controller.signal.aborted) break;
               onEntries([], from, initialCheck);
             } else {
-              if (isTailTruncated(text, lineTail)) {
-                invalidated = "transcript file was truncated";
-                entries.length = 0;
-                running.kill();
-                break;
-              }
               const parsed = await reader(offset, text, bytes);
               const clipped = parsed.entries.map(clip);
               // A divider can name an earlier line, which the page sorts it before.
@@ -1667,18 +1691,28 @@ ${watch}`;
             start = newline + 1;
           }
           if (invalidated || controller.signal.aborted) break;
+          if (offset > batchStart && ssh === null && followedPath) {
+            const baseStart = last ? last.start : 0;
+            const localProblem = verifyLocalFile(
+              followedPath,
+              initialIno,
+              batchStart - baseStart,
+              startTail,
+              offset - baseStart,
+              tail,
+            );
+            if (localProblem) {
+              invalidated = localProblem;
+              running.kill();
+              break;
+            }
+          }
           if (entries.length) {
             await loadAntigravityImages(file, batch, ssh, controller.signal, {
               maxBytes: LINE_BYTES,
               defer: true,
             });
             if (controller.signal.aborted) break;
-            const localProblem = verifyLocalFile(offset);
-            if (localProblem) {
-              invalidated = localProblem;
-              running.kill();
-              break;
-            }
             onEntries(entries, offset, cursorCheck(tail));
           }
         }
