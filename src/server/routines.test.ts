@@ -1333,4 +1333,18 @@ test("skips unchanged broadcasts, refreshes fed states on connect, and sets sinc
   // L9.3: once pause expires, change() (called on SSE connect) refreshes state immediately.
   await Bun.sleep(55);
   expect(routines.change().routines.routines[0]?.state).toBe("on");
+
+  // Explicit GET /api/routines refreshes fed rows immediately and answers full views
+  // even when no detail lease is held (while keeping store/overview slim).
+  const res = await routines.respond(
+    new Request("http://127.0.0.1/api/routines"),
+  );
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as RoutinesJson;
+  expect(body.routines.length).toBeGreaterThan(1);
+  expect(body.routines.every((r) => r.indicator === undefined)).toBe(true);
+  // Store still serves slim indicator rows because no detail lease is held.
+  expect(
+    routines.change().routines.routines.every((r) => r.indicator !== undefined),
+  ).toBe(true);
 });

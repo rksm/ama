@@ -26,6 +26,7 @@ import {
   type RoutineFeedRow,
   type RoutineLimit,
   type RoutineView,
+  removedFeedKey,
   routineNameError,
   routineRowFromView,
   routineRowState,
@@ -1419,17 +1420,75 @@ export class Routines {
     return Response.json(json);
   }
 
-  /** GET /api/routines: reads non-fed machines anew, and refreshes full views for fed machines while a lease is held. */
+  /**
+   * Explicit on-demand refresh of one fed machine via `list` (only called by
+   * `GET /api/routines`, never on a timer). Updates `m.rows` immediately (and
+   * `m.full` while a detail lease is held) and returns the fresh full views.
+   */
+  private async refreshFed(
+    target: Target,
+  ): Promise<Map<string, RoutineView> | null> {
+    const m = this.fed.get(target.id);
+    if (!m?.ready) return null;
+    try {
+      const { routines, removed } = await this.backend.list(target);
+      const cur = this.fed.get(target.id);
+      if (!cur?.ready) return null;
+      const now = Date.now();
+      const full = new Map<string, RoutineView>();
+      const rows = new Map<string, RoutineFeedRow>();
+      cur.seq.clear();
+      for (const v of routines) {
+        const labeled = { ...v, machine: target.label };
+        full.set(v.name, labeled);
+        rows.set(v.name, routineRowFromView(labeled, now));
+        cur.seq.set(v.name, ++this.nextSeq);
+      }
+      for (const r of removed) {
+        const entry = { ...r, machine: target.label };
+        rows.set(removedFeedKey(entry), { removed: entry });
+      }
+      cur.rows = rows;
+      cur.at = now;
+      cur.error = null;
+      if (this.hasLease(now)) {
+        cur.full = full;
+        cur.fullLoaded = true;
+      } else {
+        cur.full.clear();
+        cur.fullLoaded = false;
+      }
+      return full;
+    } catch {
+      return null;
+    }
+  }
+
+  /** GET /api/routines: reads anew on explicit request, refreshing fed rows and answering full views. */
   async respond(req: Request): Promise<Response> {
     if (req.method !== "GET") return errorResponse(405, "Method not allowed");
-    await this.load();
-    if (this.hasLease()) {
-      const gen = this.fullGen;
-      await Promise.all(
-        this.targets
-          .filter((t) => this.isFed(t.id))
-          .map((t) => this.loadFull(t, gen)),
+    const fedTargets = this.targets.filter((t) => this.isFed(t.id));
+    const [, refreshed] = await Promise.all([
+      this.load(),
+      Promise.all(
+        fedTargets.map(
+          async (t) => [t.label, await this.refreshFed(t)] as const,
+        ),
+      ),
+    ]);
+    const now = Date.now();
+    if (refreshed.some(([, full]) => full !== null)) this.rebuild(now);
+    const fullByMachine = new Map(
+      refreshed.filter(
+        (entry): entry is readonly [string, Map<string, RoutineView>] =>
+          entry[1] !== null,
+      ),
+    );
+    if (!this.hasLease(now) && fullByMachine.size > 0) {
+      const routines = this.json.routines.map(
+        (v) => fullByMachine.get(v.machine)?.get(v.name) ?? v,
       );
+      return Response.json({ ...this.json, routines });
     }
     return Response.json(this.json);
   }
