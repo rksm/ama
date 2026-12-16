@@ -204,6 +204,8 @@ Step 5 went in on 2026-12-16 via ~onMachine~ (=src/conversation/query.ts=), ~ama
 - ~edit-copy~ :: writes an edited copy of a Claude, Codex, or Pi transcript on its machine and returns ~{ok, session}~ or a JSON-safe ~EditRefused~ (=src/conversation/edited-copy.ts=, =src/server/requests.ts=).
 - ~closed-transcripts~ :: checks a batch of closed entries per machine and returns only the keys whose transcripts are gone (=src/conversation/read.ts=, =src/server/closed.ts=).
 
+The server keeps each family member's turns with a stamp of its conversation, rewind, ~seq~, and last activity, taken before the read, and asks ~turns~ only for the members whose stamp moved. Measured on storm after the apply: a watched family on agent-3 costs one read of its working member at each of its turns, still 3.2 MB for a member with about 10,000 replies, since the answer holds the whole line. Step 6 removes that: the machine answers only the turns after what the server holds.
+
 Skipped: ~stats~ (already incremental and small on the wire; batching fold deltas added version-skew and shared-stint complexity), ~promptsWith~ (no runtime caller), ~readLastActivity~ (only local in =facts.ts= or legacy fallback in =activity.ts=), ~branchReader~'s internal lookups (all callers now run on the machine or move with ~page~/~line~/~follow~), and ~readChain~/~newestOffset~ (~"measuring a stint"~ returns ~10 bytes).
 
 * Rejected
