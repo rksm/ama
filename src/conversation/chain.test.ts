@@ -1010,9 +1010,16 @@ test("the live follower reads the newest stint with the page's offsets", async (
   const page = await chainPage(agent, null, null);
   const parts = await readChain(ref, null);
   const newest = parts[2] as OwnPart;
-  const got: { entries: Entry[]; end: number }[] = [];
-  const follower = chainFollow(agent, null, page?.end ?? -1, (entries, end) =>
-    got.push({ entries, end }),
+  const got: { entries: Entry[]; end: number; check?: string }[] = [];
+  const starts: { end: number; check?: string }[] = [];
+  const follower = chainFollow(
+    agent,
+    null,
+    page?.end ?? -1,
+    (entries, end, check) => {
+      if (entries.length) got.push({ entries, end, check });
+      else starts.push({ end, check });
+    },
   );
   const added = JSON.stringify({
     id: "p8",
@@ -1025,17 +1032,46 @@ test("the live follower reads the newest stint with the page's offsets", async (
       timestamp: 8,
     },
   });
-  // The follower starts its tail after a read of the chain.
-  await Bun.sleep(300);
+  // Wait for the initial empty batch with check before appending.
+  for (let i = 0; i < 50 && !starts.length; i++) await Bun.sleep(20);
+  expect(starts).toHaveLength(1);
+  expect(starts[0]?.end).toBe(page?.end);
+  expect(starts[0]?.check).toMatch(/^[0-9a-f]{16}$/);
   await appendFile(ref.value, `${added}\n`);
   for (let i = 0; i < 50 && !got.length; i++) await Bun.sleep(50);
   follower.stop();
   expect(got.map((g) => g.entries.map(brief))).toEqual([["prompt: Thanks."]]);
   expect(got[0]?.entries[0]?.at).toBe(page?.end);
-  expect(got[0]?.end).toBe(
-    newest.at + newest.end - newest.start + Buffer.byteLength(added) + 1,
-  );
+  const endAfter =
+    newest.at + newest.end - newest.start + Buffer.byteLength(added) + 1;
+  expect(got[0]?.end).toBe(endAfter);
+  expect(got[0]?.check).toMatch(/^[0-9a-f]{16}$/);
   expect((await follower.ended).reason).toBe("stopped");
+  // Resuming a chain with the matching check succeeds; a wrong check ends fresh.
+  const okStarts: (string | undefined)[] = [];
+  const ok = chainFollow(
+    agent,
+    null,
+    endAfter,
+    (_entries, _end, check) => okStarts.push(check),
+    undefined,
+    3,
+    got[0]?.check,
+  );
+  for (let i = 0; i < 50 && !okStarts.length; i++) await Bun.sleep(20);
+  expect(okStarts[0]).toBe(got[0]?.check);
+  ok.stop();
+  await ok.ended;
+  const badCheck = chainFollow(
+    agent,
+    null,
+    endAfter,
+    () => {},
+    undefined,
+    3,
+    "0000000000000000",
+  );
+  expect(await badCheck.ended).toMatchObject({ fresh: true });
   // A cursor in an earlier stint can never follow: the page starts over.
   const old = chainFollow(agent, null, 0, () => {});
   expect(await old.ended).toMatchObject({ fresh: true });

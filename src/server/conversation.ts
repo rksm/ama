@@ -66,14 +66,15 @@ export type LiveMessage =
    * First, and after the agent's session changed: the newest page, or null
    * when the agent has no transcript that the dashboard reads. An agent
    * whose transcript has no file yet gets an empty page.
-   * Its SSE ID is "<session> <end>", so a reconnect resumes after it.
+   * Its SSE ID is "<session> <end>", upgraded to "<session> <end> <check>"
+   * once following starts, so a reconnect resumes after it.
    */
   | {
       type: "page";
       session: string | null;
       page: OlderPage | null;
     }
-  /** New entries at the end of the transcript. SSE ID: "<session> <end>". */
+  /** New entries at the end of the transcript. SSE ID: "<session> <end> <check>". */
   | { type: "entries"; entries: Entry[] }
   /**
    * The agent as the overview shows it: once after each connect, then on
@@ -439,7 +440,8 @@ export async function serveTranscript(
  * newest page, and follows that. A reconnect whose Last-Event-ID names the
  * current session follows on from there without a page.
  *
- * The SSE ID is "<session> <end>", with the session URI-encoded, so that it
+ * The SSE ID is "<session> <end> <check>" (or "<session> <end>" before a check
+ * is known, or on an older client), with the session URI-encoded so that it
  * holds no space or line break. Without a session or without a page, the ID
  * is NO_ID: the server cannot tell that a reconnect still reads the same
  * file, so the reconnect gets a fresh page. A page that opens a new stream,
@@ -526,7 +528,10 @@ function liveStream(
       };
 
       /** Sends the current session's newest page, unless `from` resumes it, and follows on. */
-      const read = async (from: number | null, chain?: readonly string[]) => {
+      const read = async (
+        from: ResumeCursor | null,
+        chain?: readonly string[],
+      ) => {
         reading?.abort();
         const current = new AbortController();
         reading = current;
@@ -559,21 +564,31 @@ function liveStream(
               if (later) end();
               return;
             }
-            from = page.end;
+            from = { offset: page.end };
             cursor = from;
             chain = page.chain;
           }
-          const onEntries = (entries: Entry[], end: number) => {
+          const onEntries = (entries: Entry[], end: number, check?: string) => {
             if (current.signal.aborted) return;
-            cursor = end;
-            send({ type: "entries", entries }, eventId(name, end));
+            cursor = { offset: end, check };
+            const id = eventId(name, end, check);
+            if (entries.length === 0) {
+              // An ID-only block updates the browser's Last-Event-ID without
+              // dispatching a message event, so even a cursor right after a
+              // page carries its check.
+              if (id !== NO_ID) write(`id: ${id}\n\n`);
+              return;
+            }
+            send({ type: "entries", entries }, id);
           };
           const follower = reader.follow(
             record,
             target.ssh,
-            from,
+            from.offset,
             onEntries,
             chain,
+            undefined,
+            from.check,
           );
           current.signal.addEventListener("abort", () => follower.stop());
           follower.ended.then(({ reason, fresh, restart, chain }) => {
@@ -688,9 +703,16 @@ function transcriptPlace(agent: AgentView): string {
   return JSON.stringify(agent.record.conversation ?? null);
 }
 
-/** The SSE ID after the entries that end at byte `end`. See liveStream. */
-function eventId(session: string | null, end: number): string {
-  return session === null ? NO_ID : `${encodeURIComponent(session)} ${end}`;
+/** A parsed SSE resume cursor: byte offset plus optional 16-hex digest check. */
+type ResumeCursor = { offset: number; check?: string };
+
+const CURSOR_CHECK = /^[0-9a-f]{16}$/;
+
+/** The SSE ID after the entries that end at byte `end`, with `check` when known. See liveStream. */
+function eventId(session: string | null, end: number, check?: string): string {
+  if (session === null) return NO_ID;
+  const base = `${encodeURIComponent(session)} ${end}`;
+  return check === undefined ? base : `${base} ${check}`;
 }
 
 /**
@@ -704,16 +726,25 @@ function resumeAfter(req: Request): string | null {
   );
 }
 
-/** The byte offset in a Last-Event-ID that names `session`, or null. */
+/**
+ * The byte offset and optional cursor check in a Last-Event-ID that names
+ * `session`, or null. Accepts both the old two-part ID (`<session> <end>`)
+ * and the three-part ID (`<session> <end> <check>`).
+ */
 function resumeOffset(
   lastId: string | null,
   session: string | null,
-): number | null {
+): ResumeCursor | null {
   if (lastId === null || session === null) return null;
   const prefix = `${encodeURIComponent(session)} `;
-  return lastId.startsWith(prefix)
-    ? byteOffset(lastId.slice(prefix.length))
-    : null;
+  if (!lastId.startsWith(prefix)) return null;
+  const parts = lastId.slice(prefix.length).split(" ");
+  if (parts.length !== 1 && parts.length !== 2) return null;
+  const offset = byteOffset(parts[0] ?? null);
+  if (offset === null) return null;
+  if (parts.length === 1) return { offset };
+  const check = parts[1] ?? "";
+  return CURSOR_CHECK.test(check) ? { offset, check } : null;
 }
 
 /** A byte offset from the client: digits only, and a safe integer. Else null. */

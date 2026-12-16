@@ -380,19 +380,21 @@ export async function chainLine(
 /**
  * Follows the newest stint's transcript from byte `from` of the page's
  * transcript, as follow does, with the page's offsets in the entries and
- * their end. A `from` outside the newest stint's own part ends it fresh.
+ * their end, and the newest stint's cursor check. A `from` outside the newest
+ * stint's own part ends it fresh.
  */
 export function chainFollow(
   agent: Agent,
   ssh: Ssh,
   from: number,
-  onEntries: (entries: Entry[], end: number) => void,
+  onEntries: (entries: Entry[], end: number, check?: string) => void,
   chain?: readonly string[],
   lookEvery = 3,
+  check?: string,
 ): Follower {
   const { conversation } = agent;
   if (!conversation || agent.subagent !== undefined || !isChain(conversation))
-    return follow(agent, ssh, from, onEntries, chain, lookEvery);
+    return follow(agent, ssh, from, onEntries, chain, lookEvery, check);
   const controller = new AbortController();
   let following: Follower | undefined;
   const ended = (async (): Promise<Awaited<Follower["ended"]>> => {
@@ -416,10 +418,15 @@ export function chainFollow(
       ownAgent(parts, i),
       ssh,
       found.at,
-      (entries, end) =>
-        onEntries(placed(parts, i, entries), part.at + end - part.start),
+      (entries, end, nextCheck) =>
+        onEntries(
+          placed(parts, i, entries),
+          part.at + end - part.start,
+          nextCheck,
+        ),
       chain,
       lookEvery,
+      check,
     );
     return following.ended;
   })();

@@ -423,9 +423,9 @@ test("follow keeps the start of a line above 1 MB, written in parts, and the off
   const { path, end } = await transcript("live-large.jsonl", [
     piLine(0, "first"),
   ]);
-  const batches: { entries: Entry[]; after: number }[] = [];
-  const follower = follow(pi(path), machine, end, (entries, after) => {
-    batches.push({ entries, after });
+  const batches: { entries: Entry[]; after: number; check?: string }[] = [];
+  const follower = follow(pi(path), machine, end, (entries, after, check) => {
+    if (entries.length) batches.push({ entries, after, check });
   });
   const big = piLine(1, "y".repeat(3 * MB));
   const part = Math.ceil(big.length / 3);
@@ -448,6 +448,25 @@ test("follow keeps the start of a line above 1 MB, written in parts, and the off
     ["after", afterAt],
   ]);
   follower.stop();
+  await follower.ended;
+
+  // The rolling check after a >1 MB line matches a fresh resume at that offset.
+  const resumed: string[] = [];
+  const checkResume = follow(
+    pi(path),
+    machine,
+    afterAt,
+    (_entries, _end, check) => {
+      if (check) resumed.push(check);
+    },
+    undefined,
+    3,
+    batches[0]?.check,
+  );
+  await until(() => resumed.length > 0);
+  expect(resumed[0]).toBe(batches[0]?.check);
+  checkResume.stop();
+  await checkResume.ended;
 });
 
 test("a Codex child starts after the copy of its parent's history", async () => {
@@ -2258,6 +2277,7 @@ test("Antigravity prompt and tool-result images load from the brain folder with 
     resolveLive = r;
   });
   const follower = follow(agent, machine, page?.end ?? 0, (entries) => {
+    if (!entries.length) return;
     liveEntries.push(...entries);
     resolveLive();
   });
@@ -3436,4 +3456,187 @@ test("a branch's first call misses for the branch on real-shaped Claude and Anti
       fold.turns.flatMap((t) => t.misses),
     ]).toMatchObject([shape.agent, [cause], [cause], [{ cause: "branch" }]]);
   }
+});
+
+test("follow emits an initial cursor check, updates it per batch, and ends fresh on check mismatch", async () => {
+  const { path, end } = await transcript("cursor-check.jsonl", [
+    piLine(0, "first"),
+  ]);
+  const calls: { entries: Entry[]; end: number; check?: string }[] = [];
+  const follower = follow(pi(path), null, end, (entries, after, check) => {
+    calls.push({ entries, end: after, check });
+  });
+  await until(() => calls.length === 1);
+  expect(calls[0]).toMatchObject({ entries: [], end });
+  expect(calls[0]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  const second = piLine(1, "Grüße 🎉");
+  await appendFile(path, `${second}\n`);
+  await until(() => calls.length === 2);
+  const end2 = end + Buffer.byteLength(second) + 1;
+  expect(calls[1]?.end).toBe(end2);
+  expect(calls[1]?.check).toMatch(/^[0-9a-f]{16}$/);
+  expect(calls[1]?.check).not.toBe(calls[0]?.check);
+  follower.stop();
+  await follower.ended;
+
+  // Resuming with the matching check succeeds and continues following.
+  const resumed: { entries: Entry[]; end: number; check?: string }[] = [];
+  const good = follow(
+    pi(path),
+    null,
+    end2,
+    (entries, after, check) => resumed.push({ entries, end: after, check }),
+    undefined,
+    3,
+    calls[1]?.check,
+  );
+  await until(() => resumed.length === 1);
+  expect(resumed[0]).toEqual({
+    entries: [],
+    end: end2,
+    check: calls[1]?.check,
+  });
+  const third = piLine(2, "third");
+  await appendFile(path, `${third}\n`);
+  await until(() => resumed.length === 2);
+  expect(resumed[1]?.entries.map(text)).toEqual(["third"]);
+  good.stop();
+  await good.ended;
+
+  // Resuming with a wrong check ends fresh without emitting any entries.
+  const badCalls: Entry[] = [];
+  const bad = follow(
+    pi(path),
+    null,
+    end2,
+    (entries) => badCalls.push(...entries),
+    undefined,
+    3,
+    "0000000000000000",
+  );
+  expect(await bad.ended).toMatchObject({ fresh: true });
+  expect(badCalls).toEqual([]);
+});
+
+test("follow ends fresh without wrong-offset entries when the file is truncated or shrunk", async () => {
+  for (const ssh of [null, machine] as const) {
+    const label = ssh ? "remote" : "local";
+    // Case 1: truncated and rewritten with new lines smaller than the cursor.
+    const { path, end } = await transcript(`trunc-rewrite-${label}.jsonl`, [
+      piLine(0, "one"),
+      piLine(1, "two"),
+      piLine(2, "three"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      ssh,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      0.1,
+    );
+    await until(() => started);
+    await writeFile(path, `${piLine(0, "rewritten")}\n`);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+
+    // Case 2: truncated to 0 bytes with no new writes.
+    const empty = await transcript(`trunc-empty-${label}.jsonl`, [
+      piLine(0, "one"),
+      piLine(1, "two"),
+    ]);
+    let emptyStarted = false;
+    const emptyWrong: Entry[] = [];
+    const emptyFollower = follow(
+      pi(empty.path),
+      ssh,
+      empty.end,
+      (entries) => {
+        if (!entries.length) emptyStarted = true;
+        else emptyWrong.push(...entries);
+      },
+      undefined,
+      0.1,
+    );
+    await until(() => emptyStarted);
+    await writeFile(empty.path, "");
+    expect(await emptyFollower.ended).toMatchObject({ fresh: true });
+    expect(emptyWrong).toEqual([]);
+  }
+});
+
+test("follow ends fresh without wrong-offset entries when the file is replaced at the same path", async () => {
+  for (const ssh of [null, machine] as const) {
+    const label = ssh ? "remote" : "local";
+    const { path, end } = await transcript(`replace-${label}.jsonl`, [
+      piLine(0, "original one"),
+      piLine(1, "original two"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      ssh,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      0.1,
+    );
+    await until(() => started);
+    const replacement = resolve(home, `replace-new-${label}.jsonl`);
+    await writeFile(replacement, `${piLine(0, "replaced")}\n`);
+    await rename(replacement, path);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+});
+
+test("follow ends with fresh restart when Claude changes session file", async () => {
+  const id = "cccccccc-1111-4111-8111-111111111111";
+  const dir1 = join(home, ".claude/projects/p1");
+  const dir2 = join(home, ".claude/projects/p2");
+  await mkdir(dir1, { recursive: true });
+  await mkdir(dir2, { recursive: true });
+  const firstFile = join(dir1, `${id}.jsonl`);
+  const line = JSON.stringify({
+    type: "user",
+    uuid: "u1",
+    parentUuid: null,
+    timestamp: "2026-11-05T10:00:00.000Z",
+    message: { role: "user", content: "hi" },
+  });
+  await writeFile(firstFile, `${line}\n`);
+  const agent: Agent = {
+    conversation: { agent: "claude", kind: "id", value: id },
+  };
+  const end = Buffer.byteLength(line) + 1;
+  let started = false;
+  const follower = follow(
+    agent,
+    machine,
+    end,
+    (entries) => {
+      if (!entries.length) started = true;
+    },
+    undefined,
+    0.1,
+  );
+  await until(() => started);
+  // Ensure the newer file has a strictly newer mtime so `ls -t` picks it.
+  await Bun.sleep(50);
+  await writeFile(join(dir2, `${id}.jsonl`), `${line}\n`);
+  expect(await follower.ended).toEqual({
+    reason: "Claude changed sessions",
+    fresh: true,
+    restart: true,
+  });
 });

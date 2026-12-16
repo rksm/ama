@@ -9,7 +9,9 @@
 //
 // The server calls these functions; the page never names a file.
 
+import { statSync } from "node:fs";
 import { countTraffic } from "../shared/traffic.ts";
+import { digest } from "../view/table.ts";
 import {
   antigravityActiveWalk,
   antigravityItems,
@@ -1413,19 +1415,59 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
   };
 }
 
+/** How many raw bytes before a cursor its check digests. */
+export const CURSOR_CHECK_BYTES = 64;
+const EMPTY_BYTES = new Uint8Array(0);
+const LF = new Uint8Array([10]);
+
+/** Digest of the up-to-64 raw bytes before a cursor, as 16 lowercase hex digits. */
+export function cursorCheck(bytes: Uint8Array): string {
+  return digest(Buffer.from(bytes).toString("hex"));
+}
+
+/** Appends `added` to `prev`, keeping at most the last CURSOR_CHECK_BYTES bytes. */
+function appendTail(prev: Uint8Array, added: Uint8Array): Uint8Array {
+  if (added.length === 0) return prev;
+  if (added.length >= CURSOR_CHECK_BYTES) {
+    // Copy so the rolling buffer does not retain a larger stream chunk.
+    return Uint8Array.from(added.subarray(added.length - CURSOR_CHECK_BYTES));
+  }
+  const keep = Math.min(prev.length, CURSOR_CHECK_BYTES - added.length);
+  const out = new Uint8Array(keep + added.length);
+  out.set(prev.subarray(prev.length - keep), 0);
+  out.set(added, keep);
+  return out;
+}
+
+/**
+ * GNU `tail -f` writes `tail: <path>: file truncated` to stderr (merged into
+ * stdout via `2>&1` so it arrives strictly before any rewound bytes) before
+ * seeking to byte 0 and streaming from the start. Valid JSONL lines never end
+ * with `: file truncated`.
+ */
+function isTailTruncated(text: string, lineTail: Uint8Array): boolean {
+  if (text.endsWith(": file truncated") && text.includes("tail: ")) return true;
+  return Buffer.from(lineTail).toString("latin1").endsWith(": file truncated");
+}
+
 /**
  * Follows the transcript from byte `from`, a line start. Calls `onEntries`
- * with the clipped entries of each batch of new complete lines and the byte
- * offset after them. A newer transcript file ends the follower, which looks
- * for one every `lookEvery` seconds, shorter only in the tests.
+ * with the clipped entries of each batch of new complete lines, the byte
+ * offset after them, and a short digest of the up-to-64 raw bytes before that
+ * offset. Calls `onEntries([], from, check)` once at the start so even a
+ * cursor right after a page carries a check. When `expectedCheck` is given and
+ * disagrees with the bytes before `from`, ends `fresh` without emitting
+ * entries. A newer, replaced, or truncated transcript file ends the follower,
+ * which checks every `lookEvery` seconds (shorter only in tests).
  */
 export function follow(
   agent: Agent,
   ssh: Ssh,
   from: number,
-  onEntries: (entries: Entry[], end: number) => void,
+  onEntries: (entries: Entry[], end: number, check?: string) => void,
   chain?: readonly string[],
   lookEvery = 3,
+  expectedCheck?: string,
 ): Follower {
   if (!isOffset(from)) throw new Error(`not a byte offset: ${from}`);
   const controller = new AbortController();
@@ -1442,36 +1484,54 @@ export function follow(
           restart: true,
         };
       }
+      const find = findFile(agent);
+      if (!find) return { reason: "no transcript", fresh: true };
       const last = file.parts.at(-1);
-      // Base files no longer grow. Send their remaining bytes, then let tail
-      // follow the newest file. Check for rotations on the same machine.
-      const watched = last !== undefined;
+      // Base files no longer grow. Send their remaining bytes, then let
+      // `tail -f` follow the newest file descriptor (not `-F`, which would
+      // reopen a replaced file by name and stream from byte 0). The watch loop
+      // checks for a newer file, a replaced inode, or a shrunk file.
       const liveFile = last ? shellQuote(last.path) : '"$f"';
       const liveFrom = last ? String(last.size + 1) : "$((size + 1))";
-      const tail = `tail -c +${liveFrom} -F --pid=${watched ? "$$" : "$PPID"} ${liveFile}`;
-      const watch = watched
-        ? `followed=${liveFile}
-${tail} &
-tail_pid=$!
+      const liveSize = last ? String(last.size) : "$((size + 0))";
+      const checkStart = Math.max(0, from - CURSOR_CHECK_BYTES);
+      const checkLen = from - checkStart;
+      const readCheck =
+        checkLen > 0
+          ? `check_hex=$(bytes ${checkStart} ${checkLen} | od -An -tx1 -v | tr -d ' \\n\\t')`
+          : "check_hex=''";
+      const watch = `tail_pid=''
 sleep_pid=''
-trap 'kill "$tail_pid" \${sleep_pid:+"$sleep_pid"} 2>/dev/null; wait 2>/dev/null' EXIT
+trap 'kill \${tail_pid:+"$tail_pid"} \${sleep_pid:+"$sleep_pid"} 2>/dev/null; wait 2>/dev/null' EXIT
 trap 'exit 0' HUP INT TERM
+LC_ALL=C tail -c +${liveFrom} -f --pid=$$ "$followed" 2>&1 &
+tail_pid=$!
 while kill -0 "$tail_pid" 2>/dev/null; do
   kill -0 "$PPID" 2>/dev/null || exit 0
-  ${transcript(agent)?.find}
+  ${find}
   [ "$f" = "$followed" ] || exit 4
+  [ "$(ls -i "$followed" 2>/dev/null)" = "$followed_id" ] || exit 5
+  cur_size=$(wc -c < "$followed" 2>/dev/null) || exit 5
+  cur_size=$((cur_size + 0))
+  [ "$cur_size" -ge "$max_size" ] || exit 6
+  max_size=$cur_size
   sleep ${lookEvery} & sleep_pid=$!
   wait "$sleep_pid"
   sleep_pid=''
 done
-wait "$tail_pid"`
-        : `exec ${tail}`;
+wait "$tail_pid"`;
       // The first new call compares with the active call before `from`.
       const misses = await seedCalls(file, from, ssh, controller.signal);
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
       const script = `${sourceScript(file)}
 ${startsLine(from)} || exit 2
-echo "$size $base"
+followed=${liveFile}
+followed_id=$(ls -i "$followed" 2>/dev/null) || exit 1
+max_size=${liveSize}
+cur_size=$(wc -c < "$followed" 2>/dev/null) || exit 1
+[ "$((cur_size + 0))" -ge "$max_size" ] || exit 6
+${readCheck}
+printf '%s\\t%s\\t%s\\t%s\\n' "$size" "$base" "$check_hex" "$followed"
 bytes ${from} "$((size - ${from}))"
 ${watch}`;
       const machine = ssh?.at(-1) ?? "local";
@@ -1498,8 +1558,28 @@ ${watch}`;
       });
       let offset = from;
       let reader: Awaited<ReturnType<typeof branchReader>> | undefined;
+      let tail: Uint8Array = EMPTY_BYTES;
+      let lineTail: Uint8Array = EMPTY_BYTES;
+      let followedPath = "";
+      let initialIno: number | undefined;
+      let invalidated: string | null = null;
       let kept: Uint8Array[] = [];
       let bytes = 0;
+      const verifyLocalFile = (expectedOffset: number): string | null => {
+        if (ssh !== null || !followedPath) return null;
+        try {
+          const st = statSync(followedPath);
+          if (initialIno !== undefined && st.ino !== initialIno)
+            return "transcript file was replaced";
+          const expectedSize = last
+            ? expectedOffset - last.start
+            : expectedOffset;
+          if (st.size < expectedSize) return "transcript file was truncated";
+          return null;
+        } catch {
+          return "no transcript";
+        }
+      };
       try {
         // lessismore: tail sends all bytes of a large line, though the server
         // keeps only 1 MB. Revisit when screenshots slow a remote connection.
@@ -1523,16 +1603,53 @@ ${watch}`;
             );
             if (bytes < LINE_BYTES)
               kept.push(part.subarray(0, LINE_BYTES - bytes));
+            lineTail = appendTail(lineTail, part);
             bytes += part.length;
             if (newline === -1) break;
             const text = Buffer.concat(kept).toString();
             if (!reader) {
-              [file.size, file.base] = text.split(" ").map(Number) as [
-                number,
-                number,
-              ];
+              const [sizeText = "0", baseText = "0", checkHex = "", path = ""] =
+                text.split("\t");
+              file.size = Number(sizeText);
+              file.base = Number(baseText);
+              followedPath = path;
+              const initialTail = checkHex
+                ? Uint8Array.from(Buffer.from(checkHex, "hex"))
+                : EMPTY_BYTES;
+              if (initialTail.length !== checkLen) {
+                invalidated = "transcript file was truncated";
+                running.kill();
+                break;
+              }
+              const initialCheck = cursorCheck(initialTail);
+              if (
+                expectedCheck !== undefined &&
+                initialCheck !== expectedCheck
+              ) {
+                invalidated = "cursor check failed";
+                running.kill();
+                break;
+              }
+              if (ssh === null && followedPath) {
+                try {
+                  initialIno = statSync(followedPath).ino;
+                } catch {
+                  invalidated = "no transcript";
+                  running.kill();
+                  break;
+                }
+              }
+              tail = initialTail;
               reader = await branchReader(file, from, ssh, controller.signal);
+              if (controller.signal.aborted) break;
+              onEntries([], from, initialCheck);
             } else {
+              if (isTailTruncated(text, lineTail)) {
+                invalidated = "transcript file was truncated";
+                entries.length = 0;
+                running.kill();
+                break;
+              }
               const parsed = await reader(offset, text, bytes);
               const clipped = parsed.entries.map(clip);
               // A divider can name an earlier line, which the page sorts it before.
@@ -1542,22 +1659,33 @@ ${watch}`;
               );
               batch.push({ line: parsed.line, entries: clipped });
               offset += bytes + 1;
+              tail = appendTail(appendTail(tail, lineTail), LF);
             }
             kept = [];
+            lineTail = EMPTY_BYTES;
             bytes = 0;
             start = newline + 1;
           }
-          if (entries.length && !controller.signal.aborted) {
+          if (invalidated || controller.signal.aborted) break;
+          if (entries.length) {
             await loadAntigravityImages(file, batch, ssh, controller.signal, {
               maxBytes: LINE_BYTES,
               defer: true,
             });
-            if (!controller.signal.aborted) onEntries(entries, offset);
+            if (controller.signal.aborted) break;
+            const localProblem = verifyLocalFile(offset);
+            if (localProblem) {
+              invalidated = localProblem;
+              running.kill();
+              break;
+            }
+            onEntries(entries, offset, cursorCheck(tail));
           }
         }
         const code = await running.exited;
         if (controller.signal.aborted)
           return { reason: "stopped", fresh: false };
+        if (invalidated) return { reason: invalidated, fresh: true };
         if (code === 4)
           return last
             ? {
@@ -1572,6 +1700,10 @@ ${watch}`;
                 fresh: true,
                 restart: true,
               };
+        if (code === 5)
+          return { reason: "transcript file was replaced", fresh: true };
+        if (code === 6)
+          return { reason: "transcript file was truncated", fresh: true };
         if (code === 1) return { reason: "no transcript", fresh: true };
         if (code === 2)
           return { reason: `byte ${from} does not start a line`, fresh: true };
@@ -1769,6 +1901,20 @@ export function readsTranscript(agent: Agent): boolean {
  * transcript the dashboard does not read, and for a subagent ID that fails
  * SUBAGENT_ID.
  */
+/**
+ * Script lines that set `$f` to the agent's (or subagent's) newest transcript
+ * file without computing `$base`, for the follower's watch loop.
+ */
+function findFile(agent: Agent): string | null {
+  const session = agent.conversation;
+  const find = session && findTranscript(session);
+  if (!session || !find) return null;
+  if (agent.subagent === undefined) return find;
+  const findChild = findSubagent(session);
+  if (!SUBAGENT_ID.test(agent.subagent) || !findChild) return null;
+  return `${find}\nid=${shellQuote(agent.subagent)}\n${findChild}`;
+}
+
 export function transcript(
   agent: Agent,
 ): { find: string; parse: Parse } | null {

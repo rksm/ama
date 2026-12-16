@@ -63,7 +63,8 @@ function snapshot(agents: RecordView[]): Snapshot {
 interface FakeFollower {
   session: string | undefined;
   from: number;
-  send: (entries: Entry[], end: number) => void;
+  check: string | undefined;
+  send: (entries: Entry[], end: number, check?: string) => void;
   /** Ends the follower by itself, as a dropped SSH connection or a replaced file would. */
   end: (result: Awaited<Follower["ended"]>) => void;
   stopped: boolean;
@@ -121,11 +122,12 @@ function fakeReader() {
     async promptsWith() {
       return [];
     },
-    follow(agent, _ssh, from, onEntries, chain) {
+    follow(agent, _ssh, from, onEntries, chain, _lookEvery, check) {
       const ended = Promise.withResolvers<Awaited<Follower["ended"]>>();
       const follower: FakeFollower = {
         session: agent.conversation?.value,
         from,
+        check,
         send: onEntries,
         chain,
         end: ended.resolve,
@@ -567,6 +569,95 @@ test("a reconnect with the session in Last-Event-ID follows on without a page", 
   await stale();
   expect((await stale())?.message.type).toBe("page");
   expect(followers[1]?.from).toBe(100);
+});
+
+test("SSE IDs carry a cursor check, empty batches send ID-only blocks, and malformed IDs get a fresh page", async () => {
+  const { get, followers } = setup();
+  const check1 = "0123456789abcdef";
+  const check2 = "fedcba9876543210";
+
+  // An empty initial batch writes an ID-only block (no data event); a non-empty
+  // batch writes the three-part ID with data.
+  const res = await get("storm/w1:p1/live");
+  const reader = res.body?.getReader();
+  const decoder = new TextDecoder();
+  let raw = "";
+  const readUntil = async (needle: string) => {
+    while (!raw.includes(needle)) {
+      const chunk = await reader?.read();
+      if (!chunk || chunk.done) break;
+      raw += decoder.decode(chunk.value, { stream: true });
+    }
+  };
+  await readUntil('"type":"page"');
+  followers[0]?.send([], 100, check1);
+  await readUntil(`id: s1 100 ${check1}\n\n`);
+  expect(raw).not.toContain('"type":"entries"');
+  followers[0]?.send([reply(100, "hi")], 150, check2);
+  await readUntil(`id: s1 150 ${check2}\ndata:`);
+  await reader?.cancel();
+
+  // Resuming with a three-part ID passes offset and check to follow().
+  const withCheck = events(
+    await get("storm/w1:p1/live", {
+      headers: { "Last-Event-ID": `s1 150 ${check2}` },
+    }),
+  );
+  expect((await withCheck())?.message.type).toBe("agent");
+  expect(followers[1]?.from).toBe(150);
+  expect(followers[1]?.check).toBe(check2);
+  followers[1]?.send([reply(150, "next")], 200, check1);
+  expect(await withCheck()).toMatchObject({
+    id: `s1 200 ${check1}`,
+    message: { type: "entries" },
+  });
+
+  // Resuming with a wrong check: follow() ends fresh, clearing the ID so the
+  // next connect fetches a fresh page.
+  const wrong = await get("storm/w1:p1/live", {
+    headers: { "Last-Event-ID": `s1 150 ${check1}` },
+  });
+  await Bun.sleep(10);
+  expect(followers[2]?.check).toBe(check1);
+  followers[2]?.end({ reason: "cursor check failed", fresh: true });
+  expect(await wrong.text()).toEndWith("\n\nid: -\nretry: 2000\n\n");
+
+  // An old two-part ID still resumes without a check.
+  const legacy = events(
+    await get("storm/w1:p1/live", { headers: { "Last-Event-ID": "s1 150" } }),
+  );
+  expect((await legacy())?.message.type).toBe("agent");
+  expect(followers[3]?.from).toBe(150);
+  expect(followers[3]?.check).toBeUndefined();
+
+  // Malformed IDs get a fresh page.
+  for (const badId of [
+    "s1 150 nothex",
+    "s1 150 0123456789abcdef extra",
+    "s1 150 012345",
+    "s1 abc",
+    "-",
+  ]) {
+    const before = followers.length;
+    const stream = events(
+      await get("storm/w1:p1/live", { headers: { "Last-Event-ID": badId } }),
+    );
+    await stream();
+    expect((await stream())?.message.type).toBe("page");
+    expect(followers[before]?.from).toBe(100);
+    expect(followers[before]?.check).toBeUndefined();
+  }
+  // Trailing space via query parameter (HTTP trims header whitespace) also gets a fresh page.
+  {
+    const before = followers.length;
+    const stream = events(
+      await get("storm/w1:p1/live?last-event-id=s1%20150%20"),
+    );
+    await stream();
+    expect((await stream())?.message.type).toBe("page");
+    expect(followers[before]?.from).toBe(100);
+    expect(followers[before]?.check).toBeUndefined();
+  }
 });
 
 test("a new stream resumes after the ID that its address names, and the header wins", async () => {
