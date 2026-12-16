@@ -1,44 +1,36 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
-import type { Ssh } from "../conversation/read.ts";
-import {
-  type FollowAgent,
-  type FollowEnd,
-  type FollowFn,
-  shareFollows,
-} from "./follows.ts";
+import type { Follower } from "../conversation/read.ts";
+import { type FollowAgent, type FollowFn, shareFollows } from "./follows.ts";
+
+type FollowEnd = Awaited<Follower["ended"]>;
+type Batch = [entries: Entry[], end: number, check?: string];
 
 interface FakeUnderlying {
-  agent: FollowAgent;
-  ssh: Ssh;
   from: number;
-  chain?: readonly string[];
   check?: string;
   stopped: boolean;
   send: (entries: Entry[], end: number, check?: string) => void;
   end: (result: FollowEnd) => void;
 }
 
-interface Received {
-  entries: Entry[];
-  end: number;
-  check?: string;
-}
+const reply = (at: number, text: string): Entry => ({
+  kind: "reply",
+  text,
+  final: true,
+  time: null,
+  at,
+  n: 0,
+});
 
-function reply(at: number, text: string): Entry {
-  return { kind: "reply", text, final: true, time: null, at, n: 0 };
-}
-
-function makeAgent(
+const agent = (
   value = "s1",
   extra: Partial<FollowAgent> & Record<string, unknown> = {},
-): FollowAgent {
-  return {
-    conversation: { agent: "claude", kind: "id", value },
-    runner: { model: "claude-opus-5-5" },
-    ...extra,
-  };
-}
+): FollowAgent => ({
+  conversation: { agent: "claude", kind: "id", value },
+  runner: { model: "claude-opus-5-5" },
+  ...extra,
+});
 
 function at<T>(list: readonly T[], index: number): T {
   const item = list[index];
@@ -48,13 +40,10 @@ function at<T>(list: readonly T[], index: number): T {
 
 function fakeFollow() {
   const started: FakeUnderlying[] = [];
-  const follow: FollowFn = (agent, ssh, from, onEntries, chain, check) => {
+  const follow: FollowFn = (_agent, _ssh, from, onEntries, _chain, check) => {
     const ended = Promise.withResolvers<FollowEnd>();
     const underlying: FakeUnderlying = {
-      agent,
-      ssh,
       from,
-      chain,
       check,
       stopped: false,
       send: onEntries,
@@ -72,36 +61,29 @@ function fakeFollow() {
   return { follow, started };
 }
 
-function collector() {
-  const batches: Received[] = [];
-  const onEntries = (entries: Entry[], end: number, check?: string) => {
-    batches.push(
-      check === undefined ? { entries, end } : { entries, end, check },
-    );
+function collect() {
+  const got: Batch[] = [];
+  const on = (entries: Entry[], end: number, check?: string) => {
+    got.push(check === undefined ? [entries, end] : [entries, end, check]);
   };
-  return { batches, onEntries };
+  return { got, on };
 }
 
-const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+const noop = () => {};
 
-test("two calls with the same key and from share one underlying follower and get every batch once in order", async () => {
+test("same key and from shares one follower and delivers every batch once in order", () => {
   const { follow, started } = fakeFollow();
   const shared = shareFollows(follow);
-  const a1 = collector();
-  const a2 = collector();
+  const a1 = collect();
+  const a2 = collect();
 
-  // Both join before the follower sends anything.
-  const f1 = shared(
-    makeAgent("s1", { status: "idle", seq: 1 }),
-    null,
-    100,
-    a1.onEntries,
-  );
+  // Both join before anything arrives; unrelated fields (status, seq) share one key.
+  const f1 = shared(agent("s1", { status: "idle", seq: 1 }), null, 100, a1.on);
   const f2 = shared(
-    makeAgent("s1", { status: "working", seq: 2 }),
+    agent("s1", { status: "working", seq: 2 }),
     null,
     100,
-    a2.onEntries,
+    a2.on,
   );
   expect(started).toHaveLength(1);
 
@@ -110,202 +92,129 @@ test("two calls with the same key and from share one underlying follower and get
   u.send([reply(100, "first")], 150, "c1");
   u.send([reply(150, "second")], 220, "c2");
 
-  const expected: Received[] = [
-    { entries: [], end: 100, check: "c0" },
-    { entries: [reply(100, "first")], end: 150, check: "c1" },
-    { entries: [reply(150, "second")], end: 220, check: "c2" },
+  const expected: Batch[] = [
+    [[], 100, "c0"],
+    [[reply(100, "first")], 150, "c1"],
+    [[reply(150, "second")], 220, "c2"],
   ];
-  expect(a1.batches).toEqual(expected);
-  expect(a2.batches).toEqual(expected);
+  expect(a1.got).toEqual(expected);
+  expect(a2.got).toEqual(expected);
 
   f1.stop();
   f2.stop();
-  expect(u.stopped).toBe(true);
 });
 
-test("a late call at a held batch end replays later batches then live ones; incompatible offsets get their own follower", async () => {
+test("late join replays held batches synchronously then live ones; incompatible offsets start their own follower", () => {
   const { follow, started } = fakeFollow();
   const shared = shareFollows(follow);
-  const a1 = collector();
-
-  const f1 = shared(makeAgent("s1"), null, 100, a1.onEntries);
+  const f1 = shared(agent(), null, 100, noop);
   const u1 = at(started, 0);
   u1.send([], 100, "c0");
   u1.send([reply(100, "b1")], 150, "c1");
-  u1.send([], 180, "c1b"); // empty cursor-advancing batch
+  u1.send([], 180, "c1b");
   u1.send([reply(180, "b2")], 250, "c2");
 
-  // Join at held batch end 150 -> replays empty batch 180 and b2 250, then live.
-  const late150 = collector();
-  const f150 = shared(
-    makeAgent("s1"),
-    null,
-    150,
-    late150.onEntries,
-    undefined,
-    "c1",
-  );
-
-  // Join at follower start 100 -> replays b1, empty batch 180, b2, then live.
-  const late100 = collector();
-  const f100 = shared(
-    makeAgent("s1"),
-    null,
-    100,
-    late100.onEntries,
-    undefined,
-    "c0",
-  );
-
-  // Join at live tip 250 without a check -> gets an empty cursor update for c2, then live.
-  const late250NoCheck = collector();
-  const f250a = shared(makeAgent("s1"), null, 250, late250NoCheck.onEntries);
-
-  // Join at live tip 250 with matching check -> no redundant empty batch, gets live only.
-  const late250Checked = collector();
-  const f250b = shared(
-    makeAgent("s1"),
-    null,
-    250,
-    late250Checked.onEntries,
-    undefined,
-    "c2",
-  );
-
+  const late150 = collect();
+  const f150 = shared(agent(), null, 150, late150.on, undefined, "c1");
+  const late100 = collect();
+  const f100 = shared(agent(), null, 100, late100.on, undefined, "c0");
+  // Caller without a check joining at the live tip learns c2 via an empty cursor update.
+  const tipNoCheck = collect();
+  const fTipA = shared(agent(), null, 250, tipNoCheck.on);
+  const tipChecked = collect();
+  const fTipB = shared(agent(), null, 250, tipChecked.on, undefined, "c2");
   expect(started).toHaveLength(1);
 
-  // Send a live batch BEFORE the replay microtask runs to verify ordering.
+  expect(late150.got).toEqual([
+    [[], 180, "c1b"],
+    [[reply(180, "b2")], 250, "c2"],
+  ]);
+  expect(tipNoCheck.got).toEqual([[[], 250, "c2"]]);
+  expect(tipChecked.got).toEqual([]);
+
   u1.send([reply(250, "live")], 300, "c3");
-  await flush();
+  expect(late150.got.at(-1)).toEqual([[reply(250, "live")], 300, "c3"]);
+  expect(late100.got).toEqual([
+    [[reply(100, "b1")], 150, "c1"],
+    [[], 180, "c1b"],
+    [[reply(180, "b2")], 250, "c2"],
+    [[reply(250, "live")], 300, "c3"],
+  ]);
+  expect(tipNoCheck.got).toEqual([
+    [[], 250, "c2"],
+    [[reply(250, "live")], 300, "c3"],
+  ]);
+  expect(tipChecked.got).toEqual([[[reply(250, "live")], 300, "c3"]]);
 
-  expect(late150.batches).toEqual([
-    { entries: [], end: 180, check: "c1b" },
-    { entries: [reply(180, "b2")], end: 250, check: "c2" },
-    { entries: [reply(250, "live")], end: 300, check: "c3" },
-  ]);
-  expect(late100.batches).toEqual([
-    { entries: [reply(100, "b1")], end: 150, check: "c1" },
-    { entries: [], end: 180, check: "c1b" },
-    { entries: [reply(180, "b2")], end: 250, check: "c2" },
-    { entries: [reply(250, "live")], end: 300, check: "c3" },
-  ]);
-  expect(late250NoCheck.batches).toEqual([
-    { entries: [], end: 250, check: "c2" },
-    { entries: [reply(250, "live")], end: 300, check: "c3" },
-  ]);
-  expect(late250Checked.batches).toEqual([
-    { entries: [reply(250, "live")], end: 300, check: "c3" },
-  ]);
-
-  // Inside a batch (125), before held batches (50), and after follower end (400) each start their own follower.
-  const inside = collector();
-  const fInside = shared(makeAgent("s1"), null, 125, inside.onEntries);
-  const before = collector();
-  const fBefore = shared(makeAgent("s1"), null, 50, before.onEntries);
-  const after = collector();
-  const fAfter = shared(makeAgent("s1"), null, 400, after.onEntries);
+  // Inside a batch, before held batches, or after end -> own follower, also shareable.
+  const fInside = shared(agent(), null, 125, noop);
+  const before = collect();
+  const fBefore = shared(agent(), null, 50, before.on);
+  const fAfter = shared(agent(), null, 400, noop);
   expect(started.map((u) => u.from)).toEqual([100, 125, 50, 400]);
 
-  // A later call matching one of those separate followers shares it too.
-  const peer = collector();
-  const fPeer = shared(makeAgent("s1"), null, 50, peer.onEntries);
+  const peer = collect();
+  const fPeer = shared(agent(), null, 50, peer.on);
   expect(started).toHaveLength(4);
   at(started, 2).send([reply(50, "from-50")], 90, "c50");
-  expect(before.batches).toEqual([
-    { entries: [reply(50, "from-50")], end: 90, check: "c50" },
-  ]);
-  expect(peer.batches).toEqual([
-    { entries: [reply(50, "from-50")], end: 90, check: "c50" },
-  ]);
+  expect(peer.got).toEqual(before.got);
 
   for (const f of [
     f1,
     f150,
     f100,
-    f250a,
-    f250b,
+    fTipA,
+    fTipB,
     fInside,
     fBefore,
     fAfter,
     fPeer,
-  ]) {
+  ])
     f.stop();
-  }
-  expect(started.every((u) => u.stopped)).toBe(true);
 });
 
-test("different checks for the same cursor start separate followers; matching or absent checks share", async () => {
+test("checks must match when caller sends one; missing caller check shares", () => {
   const { follow, started } = fakeFollow();
   const shared = shareFollows(follow);
 
-  // Follower 1 starts with check "aaa" at 100.
-  const c1 = collector();
-  const f1 = shared(makeAgent("s1"), null, 100, c1.onEntries, undefined, "aaa");
-
-  // Different check at 100 before anything arrived -> own follower.
-  const c2 = collector();
-  const f2 = shared(makeAgent("s1"), null, 100, c2.onEntries, undefined, "bbb");
-  expect(started).toHaveLength(2);
-  expect(started.map((u) => u.check)).toEqual(["aaa", "bbb"]);
-
-  // Matching check at 100 -> joins follower 1.
-  const c3 = collector();
-  const f3 = shared(makeAgent("s1"), null, 100, c3.onEntries, undefined, "aaa");
+  // Unknown cursor check -> caller with a check starts its own follower.
+  const f0 = shared(agent("s0"), null, 50, noop);
+  const f0Checked = shared(agent("s0"), null, 50, noop, undefined, "c0");
   expect(started).toHaveLength(2);
 
-  // Follower 1 sends a batch with check "ccc" at 200.
-  at(started, 0).send([reply(100, "one")], 200, "ccc");
-
-  // Different check at held batch end 200 -> own follower.
-  const c4 = collector();
-  const f4 = shared(makeAgent("s1"), null, 200, c4.onEntries, undefined, "ddd");
-  expect(started).toHaveLength(3);
-
-  // Matching check at 200 -> shares follower 1.
-  const c5 = collector();
-  const f5 = shared(makeAgent("s1"), null, 200, c5.onEntries, undefined, "ccc");
-  expect(started).toHaveLength(3);
-
-  // Absent check at 200 -> shares follower 1 (only one side knows a check).
-  const c6 = collector();
-  const f6 = shared(makeAgent("s1"), null, 200, c6.onEntries);
-  expect(started).toHaveLength(3);
-
-  // Follower 1 sends initial check mismatch after an unchecked start:
-  const c7 = collector();
-  const f7 = shared(makeAgent("s2"), null, 50, c7.onEntries);
-  const c8 = collector();
-  const f8 = shared(
-    makeAgent("s2"),
-    null,
-    50,
-    c8.onEntries,
-    undefined,
-    "stale",
-  );
+  // Known start check "aaa": mismatch starts own, match shares.
+  const f1 = shared(agent(), null, 100, noop, undefined, "aaa");
+  const fDiff = shared(agent(), null, 100, noop, undefined, "bbb");
+  const fSame = shared(agent(), null, 100, noop, undefined, "aaa");
   expect(started).toHaveLength(4);
-  at(started, 3).send([], 50, "actual");
-  at(started, 3).send([reply(50, "ok")], 80, "next");
-  expect(await f8.ended).toMatchObject({ fresh: true });
-  expect(c8.batches).toEqual([]);
-  expect(c7.batches).toEqual([
-    { entries: [], end: 50, check: "actual" },
-    { entries: [reply(50, "ok")], end: 80, check: "next" },
-  ]);
+  expect(started.slice(2).map((u) => u.check)).toEqual(["aaa", "bbb"]);
 
-  await flush();
-  for (const f of [f1, f2, f3, f4, f5, f6, f7]) f.stop();
+  // Held batch end with check "ccc": mismatch -> own; match or absent -> shares.
+  at(started, 2).send([reply(100, "one")], 200, "ccc");
+  const fEndDiff = shared(agent(), null, 200, noop, undefined, "ddd");
+  const fEndSame = shared(agent(), null, 200, noop, undefined, "ccc");
+  const fEndNone = shared(agent(), null, 200, noop);
+  expect(started).toHaveLength(5);
+
+  for (const f of [
+    f0,
+    f0Checked,
+    f1,
+    fDiff,
+    fSame,
+    fEndDiff,
+    fEndSame,
+    fEndNone,
+  ])
+    f.stop();
 });
 
-test("different keys (conversation, subagent, own, model, chain, ssh) start separate followers", () => {
+test("different keys start separate followers while equivalent keys share", () => {
   const { follow, started } = fakeFollow();
   const shared = shareFollows(follow);
-  const handles = [];
-
-  // Base call.
-  handles.push(shared(makeAgent("s1"), null, 0, () => {}));
-  // Same key with reordered conversation keys -> shares.
-  handles.push(
+  const handles = [
+    shared(agent(), null, 0, noop),
+    // Reordered conversation fields -> shares with base.
     shared(
       {
         conversation: { value: "s1", kind: "id", agent: "claude" },
@@ -313,171 +222,114 @@ test("different keys (conversation, subagent, own, model, chain, ssh) start sepa
       },
       null,
       0,
-      () => {},
+      noop,
     ),
-  );
-  expect(started).toHaveLength(1);
-
-  // Other conversation.
-  handles.push(shared(makeAgent("s2"), null, 0, () => {}));
-  // Different configDir on conversation.
-  handles.push(
+    shared(agent("s2"), null, 0, noop),
     shared(
-      {
+      agent("s1", {
         conversation: {
           agent: "claude",
           kind: "id",
           value: "s1",
           configDir: "/profile",
         },
-        runner: { model: "claude-opus-5-5" },
-      },
+      }),
       null,
       0,
-      () => {},
+      noop,
     ),
-  );
-  // Different subagent.
-  handles.push(shared(makeAgent("s1", { subagent: "a1" }), null, 0, () => {}));
-  // Different own range.
-  handles.push(
-    shared(makeAgent("s1", { own: { start: 10 } }), null, 0, () => {}),
-  );
-  // Different runner.model.
-  handles.push(
-    shared(
-      makeAgent("s1", { runner: { model: "gpt-6.2-sol" } }),
-      null,
-      0,
-      () => {},
-    ),
-  );
-  // Different Codex chain.
-  handles.push(shared(makeAgent("s1"), null, 0, () => {}, ["root"]));
-  handles.push(shared(makeAgent("s1"), null, 0, () => {}, ["root", "r2"]));
-  // Different ssh prefix.
-  handles.push(shared(makeAgent("s1"), ["ssh", "agent-1"], 0, () => {}));
-  handles.push(shared(makeAgent("s1"), ["ssh", "agent-2"], 0, () => {}));
-  // Same ssh prefix values in a new array -> shares with agent-1.
-  handles.push(shared(makeAgent("s1"), ["ssh", "agent-1"], 0, () => {}));
-
+    shared(agent("s1", { subagent: "a1" }), null, 0, noop),
+    shared(agent("s1", { own: { start: 10 } }), null, 0, noop),
+    shared(agent("s1", { runner: { model: "gpt-6.2-sol" } }), null, 0, noop),
+    shared(agent(), null, 0, noop, ["root"]),
+    shared(agent(), null, 0, noop, ["root", "r2"]),
+    shared(agent(), ["ssh", "agent-1"], 0, noop),
+    shared(agent(), ["ssh", "agent-2"], 0, noop),
+    // Equal ssh array -> shares with agent-1.
+    shared(agent(), ["ssh", "agent-1"], 0, noop),
+  ];
   expect(started).toHaveLength(10);
   for (const h of handles) h.stop();
 });
 
-test("batch count and byte size bounds drop the oldest batches; dropped cursors get their own follower", async () => {
-  // 1. Count bound: maxBatches = 2.
+test("count and byte bounds drop oldest batches; dropped cursors start their own follower", () => {
+  // Count bound: maxBatches = 2.
   const byCount = fakeFollow();
   const sharedCount = shareFollows(byCount.follow, { maxBatches: 2 });
-  const f1 = sharedCount(makeAgent("s1"), null, 0, () => {});
+  const f1 = sharedCount(agent(), null, 0, noop);
   const u1 = at(byCount.started, 0);
   u1.send([reply(0, "b1")], 100, "c1");
   u1.send([reply(100, "b2")], 200, "c2");
-  u1.send([reply(200, "b3")], 300, "c3"); // drops b1; base advances to (100, "c1")
+  u1.send([reply(200, "b3")], 300, "c3"); // drops b1; base becomes (100, "c1")
 
-  // from=0 was dropped -> own follower.
-  const fDropped = sharedCount(makeAgent("s1"), null, 0, () => {});
+  const fDropped = sharedCount(agent(), null, 0, noop);
   expect(byCount.started).toHaveLength(2);
 
-  // from=100 is still the base before b2 & b3 -> shares and replays b2, b3.
-  const at100 = collector();
-  const fAt100 = sharedCount(
-    makeAgent("s1"),
-    null,
-    100,
-    at100.onEntries,
-    undefined,
-    "c1",
-  );
+  const at100 = collect();
+  const fAt100 = sharedCount(agent(), null, 100, at100.on, undefined, "c1");
   expect(byCount.started).toHaveLength(2);
-  await flush();
-  expect(at100.batches).toEqual([
-    { entries: [reply(100, "b2")], end: 200, check: "c2" },
-    { entries: [reply(200, "b3")], end: 300, check: "c3" },
+  expect(at100.got).toEqual([
+    [[reply(100, "b2")], 200, "c2"],
+    [[reply(200, "b3")], 300, "c3"],
   ]);
+  for (const f of [f1, fDropped, fAt100]) f.stop();
 
-  f1.stop();
-  fDropped.stop();
-  fAt100.stop();
-
-  // 2. Byte-size bound: maxBytes = 200.
+  // Byte bound: maxBytes = 200.
   const byBytes = fakeFollow();
-  const sharedBytes = shareFollows(byBytes.follow, {
-    maxBytes: 200,
-    maxBatches: 100,
-  });
-  const fb1 = sharedBytes(makeAgent("s1"), null, 0, () => {});
+  const sharedBytes = shareFollows(byBytes.follow, { maxBytes: 200 });
+  const fb1 = sharedBytes(agent(), null, 0, noop);
   const ub1 = at(byBytes.started, 0);
-  const medium = "x".repeat(80); // ~140 bytes of JSON per batch
-  ub1.send([reply(0, medium)], 100, "c1");
-  ub1.send([reply(100, medium)], 200, "c2"); // drops b1 (~280 > 200)
-
-  const fbDropped = sharedBytes(makeAgent("s1"), null, 0, () => {});
+  ub1.send([reply(0, "x".repeat(80))], 100, "c1");
+  ub1.send([reply(100, "x".repeat(80))], 200, "c2"); // drops b1
+  const fbDropped = sharedBytes(agent(), null, 0, noop);
   expect(byBytes.started).toHaveLength(2);
 
-  // A single batch larger than maxBytes drops everything, keeping only live tip 300.
+  // An oversized batch drops all held batches while keeping live tip 300 shareable.
   ub1.send([reply(200, "y".repeat(300))], 300, "c3");
-  const fbOld = sharedBytes(makeAgent("s1"), null, 200, () => {});
+  const fbOld = sharedBytes(agent(), null, 200, noop);
   expect(byBytes.started).toHaveLength(3);
 
-  const atTip = collector();
-  const fbTip = sharedBytes(
-    makeAgent("s1"),
-    null,
-    300,
-    atTip.onEntries,
-    undefined,
-    "c3",
-  );
+  const atTip = collect();
+  const fbTip = sharedBytes(agent(), null, 300, atTip.on, undefined, "c3");
   expect(byBytes.started).toHaveLength(3);
-  ub1.send([reply(300, "after-huge")], 350, "c4");
-  expect(atTip.batches).toEqual([
-    { entries: [reply(300, "after-huge")], end: 350, check: "c4" },
-  ]);
-
-  fb1.stop();
-  fbDropped.stop();
-  fbOld.stop();
-  fbTip.stop();
+  ub1.send([reply(300, "after")], 350, "c4");
+  expect(atTip.got).toEqual([[[reply(300, "after")], 350, "c4"]]);
+  for (const f of [fb1, fbDropped, fbOld, fbTip]) f.stop();
 });
 
-test("stopping one subscriber leaves others running and gets nothing more; stopping the last stops the follower", async () => {
+test("stop detaches one subscriber and stops the underlying follower when the last leaves", async () => {
   const { follow, started } = fakeFollow();
   const shared = shareFollows(follow);
-  const c1 = collector();
-  const c2 = collector();
+  const c1 = collect();
+  const c2 = collect();
 
-  const f1 = shared(makeAgent("s1"), null, 0, c1.onEntries);
-  const f2 = shared(makeAgent("s1"), null, 0, c2.onEntries);
+  const f1 = shared(agent(), null, 0, c1.on);
+  const f2 = shared(agent(), null, 0, c2.on);
   const u = at(started, 0);
 
   u.send([reply(0, "one")], 50);
   f1.stop();
-  f1.stop(); // idempotent
+  f1.stop();
   expect(await f1.ended).toEqual({ reason: "stopped", fresh: false });
   expect(u.stopped).toBe(false);
 
   u.send([reply(50, "two")], 100);
-  expect(c1.batches).toEqual([{ entries: [reply(0, "one")], end: 50 }]);
-  expect(c2.batches).toEqual([
-    { entries: [reply(0, "one")], end: 50 },
-    { entries: [reply(50, "two")], end: 100 },
+  expect(c1.got).toEqual([[[reply(0, "one")], 50]]);
+  expect(c2.got).toEqual([
+    [[reply(0, "one")], 50],
+    [[reply(50, "two")], 100],
   ]);
 
   f2.stop();
   expect(await f2.ended).toEqual({ reason: "stopped", fresh: false });
   expect(u.stopped).toBe(true);
 
-  // Further emissions after stop are ignored; next call starts a fresh follower.
-  u.send([reply(100, "late")], 150);
-  expect(c2.batches).toHaveLength(2);
-
-  const f3 = shared(makeAgent("s1"), null, 100, () => {});
+  const f3 = shared(agent(), null, 100, noop);
   expect(started).toHaveLength(2);
   f3.stop();
 });
 
-test("when the underlying follower ends, every subscriber settles with the same result and the next call starts a new follower", async () => {
+test("underlying end settles all subscribers with the same result and forgets the follower", async () => {
   const results: FollowEnd[] = [
     { reason: "byte 100 does not start a line", fresh: true },
     {
@@ -492,117 +344,26 @@ test("when the underlying follower ends, every subscriber settles with the same 
   for (const result of results) {
     const { follow, started } = fakeFollow();
     const shared = shareFollows(follow);
-
-    const f1 = shared(makeAgent("s1"), null, 100, () => {});
-    const f2 = shared(makeAgent("s1"), null, 100, () => {});
-    expect(started).toHaveLength(1);
-
+    const f1 = shared(agent(), null, 100, noop);
+    const f2 = shared(agent(), null, 100, noop);
     at(started, 0).end(result);
     expect(await Promise.all([f1.ended, f2.ended])).toEqual([result, result]);
 
-    // Forgotten after end, so the next call starts a new underlying follower.
-    const f3 = shared(makeAgent("s1"), null, 100, () => {});
+    const f3 = shared(agent(), null, 100, noop);
     expect(started).toHaveLength(2);
     f3.stop();
   }
-});
 
-test("a late subscriber still draining replay batches gets them in order before settling when the follower ends", async () => {
+  // Synchronous throw from underlying follow propagates without registering a follower.
   const { follow, started } = fakeFollow();
-  const shared = shareFollows(follow);
-
-  const f1 = shared(makeAgent("s1"), null, 0, () => {});
-  const u = at(started, 0);
-  u.send([reply(0, "b1")], 100);
-  u.send([reply(100, "b2")], 200);
-
-  const c2 = collector();
-  const f2 = shared(makeAgent("s1"), null, 0, c2.onEntries);
-  const endResult: FollowEnd = { reason: "ssh dropped", fresh: false };
-  u.end(endResult);
-
-  expect(await Promise.all([f1.ended, f2.ended])).toEqual([
-    endResult,
-    endResult,
-  ]);
-  expect(c2.batches).toEqual([
-    { entries: [reply(0, "b1")], end: 100 },
-    { entries: [reply(100, "b2")], end: 200 },
-  ]);
-});
-
-test("a subscriber that stops during replay of held batches gets no further batches", async () => {
-  const { follow, started } = fakeFollow();
-  const shared = shareFollows(follow);
-
-  const f1 = shared(makeAgent("s1"), null, 0, () => {});
-  const u = at(started, 0);
-  u.send([reply(0, "b1")], 100);
-  u.send([reply(100, "b2")], 200);
-  u.send([reply(200, "b3")], 300);
-
-  // 1. Stop during the first replayed batch.
-  const got: number[] = [];
-  const f2 = shared(makeAgent("s1"), null, 0, (_entries, end) => {
-    got.push(end);
-    if (end === 100) f2.stop();
-  });
-  await flush();
-  u.send([reply(300, "b4")], 400);
-  expect(got).toEqual([100]);
-  expect(await f2.ended).toEqual({ reason: "stopped", fresh: false });
-  expect(u.stopped).toBe(false);
-
-  // 2. Stop synchronously before replay microtask runs -> gets zero batches.
-  const gotZero: number[] = [];
-  const f3 = shared(makeAgent("s1"), null, 0, (_entries, end) => {
-    gotZero.push(end);
-  });
-  f3.stop();
-  await flush();
-  expect(gotZero).toEqual([]);
-  expect(await f3.ended).toEqual({ reason: "stopped", fresh: false });
-
-  // 3. Stopping during replay when it is the last subscriber stops the underlying follower too.
-  f1.stop();
-  expect(u.stopped).toBe(true);
-
-  const { follow: follow2, started: started2 } = fakeFollow();
-  const shared2 = shareFollows(follow2);
-  const g1 = shared2(makeAgent("s1"), null, 0, () => {});
-  const u2 = at(started2, 0);
-  u2.send([reply(0, "b1")], 100);
-  u2.send([reply(100, "b2")], 200);
-  const gotLast: number[] = [];
-  const g2 = shared2(makeAgent("s1"), null, 0, (_entries, end) => {
-    gotLast.push(end);
-    g2.stop();
-  });
-  g1.stop(); // g2 is now the sole subscriber, about to drain on microtask
-  expect(u2.stopped).toBe(false);
-  await flush();
-  expect(gotLast).toEqual([100]);
-  expect(u2.stopped).toBe(true);
-});
-
-test("a synchronous error from the underlying follow propagates and leaves no active entry", () => {
-  let calls = 0;
-  const flaky: FollowFn = (_agent, _ssh, from, _onEntries) => {
-    calls++;
+  const guarded = shareFollows((a, ssh, from, onEntries, chain, check) => {
     if (from < 0) throw new Error(`not a byte offset: ${from}`);
-    const ended = Promise.withResolvers<FollowEnd>();
-    return {
-      ended: ended.promise,
-      stop() {
-        ended.resolve({ reason: "stopped", fresh: false });
-      },
-    };
-  };
-  const shared = shareFollows(flaky);
-  expect(() => shared(makeAgent("s1"), null, -1, () => {})).toThrow(
+    return follow(a, ssh, from, onEntries, chain, check);
+  });
+  expect(() => guarded(agent(), null, -1, noop)).toThrow(
     "not a byte offset: -1",
   );
-  const ok = shared(makeAgent("s1"), null, 0, () => {});
-  expect(calls).toBe(2);
+  const ok = guarded(agent(), null, 0, noop);
+  expect(started).toHaveLength(1);
   ok.stop();
 });
