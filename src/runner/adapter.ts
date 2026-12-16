@@ -68,6 +68,7 @@ export interface AdapterOptions {
     | null;
   model: string | null;
   effort: string | null;
+  fast?: boolean;
   permissionMode: string | null;
   /** The agent's auto-compact window, which Codex and Pi take at a start. */
   compactWindow?: number | null;
@@ -236,6 +237,7 @@ export interface HarnessRequest {
 export interface Settings {
   model?: string | null;
   effort?: string | null;
+  fast?: boolean;
   permissionMode?: string | null;
   /** The auto-compact window that an /autocompact set, or null for auto. */
   compactWindow?: number | null;

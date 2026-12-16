@@ -914,9 +914,10 @@ test("a steer goes into the running turn, and an interrupt ends it", async () =>
   const { adapter, events, sent, until } = await replay("steer-interrupt", {
     model: "gpt-6.3-astra",
   });
+  await adapter.set({ fast: true });
   await adapter.prompt({ text: "Run `sleep 6`.", images: [] });
   await until((e) => e.type === "call-start");
-  await adapter.set({ model: "gpt-6-luna" });
+  await adapter.set({ model: "gpt-6-luna", fast: false });
   await adapter.steer({ text: "Also add the word beta.", images: [] });
   const turn = sent().find((m) => m.method === "turn/start");
   expect(sent().at(-1)).toMatchObject({
@@ -932,6 +933,11 @@ test("a steer goes into the running turn, and an interrupt ends it", async () =>
 
   await adapter.prompt({ text: "Run `sleep 30`.", images: [] });
   await until((e) => e.type === "call-start", 2);
+  expect(
+    sent()
+      .filter((m) => m.method === "turn/start")
+      .map((m) => m.params.serviceTierForTurn),
+  ).toEqual(["priority", "default"]);
   await adapter.interrupt();
   expect(sent().at(-1).method).toBe("turn/interrupt");
   await until((e) => e.type === "turn-end", 2);
