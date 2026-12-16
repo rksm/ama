@@ -1,6 +1,16 @@
 // GET words with a store that the test fills and a fake transcript reader.
 
 import { expect, test } from "bun:test";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
@@ -176,4 +186,88 @@ test("other-conversations turns the words off, and closed-days 0 leaves the clos
   );
   expect(await get()).toEqual({ words: [], symbols: [] });
   expect(reads).toEqual([]);
+});
+
+test("remote conversations on one machine are read in one batched words query", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ama-words-batch-"));
+  try {
+    const bin = join(dir, "bin");
+    const log = join(dir, "calls.log");
+    mkdirSync(bin);
+    // Fake remote `ama`: logs each invocation and returns words per conversation
+    // ("bad" returns null so only it is retried next time).
+    writeFileSync(
+      join(bin, "ama"),
+      `#!/bin/sh
+input="$(cat)"
+printf '%s\\n' "$*|$input" >> ${JSON.stringify(log)}
+bun -e '
+  const { conversations } = JSON.parse(process.argv[1]);
+  const answer = conversations.map((c) =>
+    c?.value === "bad" ? null : { words: [c.value + "_word"], symbols: [c.value + "_sym"] },
+  );
+  console.log(JSON.stringify({ answer }));
+' "$input"
+`,
+    );
+    chmodSync(join(bin, "ama"), 0o755);
+    const fakeRemote: Target = {
+      id: "m1",
+      label: "remote-1",
+      ssh: ["env", `PATH=${bin}:${process.env.PATH}`],
+    };
+    const store = new Store([local, fakeRemote]);
+    store.applySnapshot("local", snapshot([agent("w1:p1", "own", "/repo")]));
+    store.setStatus("local", "online");
+    const r1 = agent("w1:a", "alpha", "/repo");
+    const r2 = agent("w1:b", "beta", "/repo");
+    const r3 = agent("w1:c", "bad", "/repo");
+    store.applySnapshot("m1", snapshot([r1, r2, r3]));
+    store.setStatus("m1", "online");
+    store.addActivity("m1", r1, NOW - 1_000);
+    store.addActivity("m1", r2, NOW - 2_000);
+    store.addActivity("m1", r3, NOW - 3_000);
+
+    const handle = otherWords(
+      store,
+      [local, fakeRemote],
+      new ClosedList([]),
+      {
+        readsTranscript: (a) => a.conversation !== undefined,
+        newestPage: async () => {
+          throw new Error("fallback should not run");
+        },
+      },
+      () => NOW,
+    );
+    const server = { timeout() {} } as unknown as Bun.Server<undefined>;
+    const get = async () => {
+      const res = await handle(new Request("http://127.0.0.1/words"), server, {
+        machine: "storm",
+        pane: "w1:p1",
+      });
+      return JSON.parse(
+        new TextDecoder().decode(Bun.gunzipSync(await res.arrayBuffer())),
+      ) as OtherWords;
+    };
+
+    expect(await get()).toEqual({
+      words: ["alpha_word", "beta_word"],
+      symbols: ["alpha_sym", "beta_sym"],
+    });
+    const firstCalls = readFileSync(log, "utf8").trim().split("\n");
+    expect(firstCalls).toHaveLength(1);
+    expect(firstCalls[0]).toStartWith("agent query words|");
+
+    // Second request retries only "bad" in one query; "alpha" and "beta" stay cached.
+    await get();
+    const allCalls = readFileSync(log, "utf8").trim().split("\n");
+    expect(allCalls).toHaveLength(2);
+    const secondInput = JSON.parse(allCalls[1]?.split("|")[1] ?? "{}");
+    expect(
+      secondInput.conversations.map((c: { value: string }) => c.value),
+    ).toEqual(["bad"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

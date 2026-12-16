@@ -5,14 +5,16 @@
 // agents and of the agents that closed in the last days, on every machine that
 // is online.
 //
-// Each conversation's words are read on its machine (`ama agent query words`),
-// falling back to reading the newest page over SSH on an older machine. The
+// Each remote machine's uncached conversations are read in one batched
+// `ama agent query words` process (one conversation at a time on the machine),
+// falling back to reading newest pages over SSH on an older machine. The
 // server keeps each conversation's words, and reads them again only after the
 // agent did something. A closed agent's conversation is read once.
 
 import type { Server } from "bun";
 import { newestStint } from "../conversation/chain.ts";
 import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import {
   distinctWords,
   NO_WORDS,
@@ -34,7 +36,7 @@ import type { Store } from "./state.ts";
  */
 export type OtherWords = WordSet;
 
-/** How many transcripts the server reads at once. */
+/** How many transcripts the local/fallback reader reads at once. */
 const READS = 8;
 const DAY_MS = 86_400_000;
 
@@ -66,36 +68,74 @@ export function otherWords(
   let reading = 0;
   const waiting: (() => void)[] = [];
 
-  /** The conversation's newest words and symbols, read when one of READS slots is free. Empty when the read fails. */
-  async function read(c: Conversation, count: number): Promise<WordSet> {
-    if (count <= 0) return NO_WORDS;
+  /** Fallback/local read of one conversation, when one of READS slots is free. Null when the read fails. */
+  async function readOne(
+    c: Conversation,
+    count: number,
+  ): Promise<WordSet | null> {
     if (reading >= READS) await new Promise<void>((go) => waiting.push(go));
     else reading++;
     try {
       // The newest stint only, as before a harness switch.
-      const stint = newestStint(c.record);
-      const { conversation } = stint;
-      const fallback = async () => {
-        const page = await reader.newestPage(stint, c.target.ssh);
-        return distinctWords(recentMessages(page?.entries ?? [], count));
-      };
-      return conversation
-        ? await onMachine(
-            c.target.ssh,
-            "words",
-            { conversation, messages: count },
-            fallback,
-          )
-        : await fallback();
+      const page = await reader.newestPage(newestStint(c.record), c.target.ssh);
+      return distinctWords(recentMessages(page?.entries ?? [], count));
     } catch {
-      // The next request reads again.
-      kept.delete(c.key);
-      return NO_WORDS;
+      return null;
     } finally {
       // A waiting read takes the slot over.
       const next = waiting.shift();
       if (next) next();
       else reading--;
+    }
+  }
+
+  /**
+   * Starts one batched `words` query per machine for `misses` (or the local
+   * fallback for this machine / an older ama) and records each conversation's
+   * promise in `kept`.
+   */
+  function startBatches(misses: Conversation[], count: number): void {
+    const byTarget = new Map<
+      string,
+      { target: Target; list: Conversation[] }
+    >();
+    for (const c of misses) {
+      let group = byTarget.get(c.target.id);
+      if (!group) {
+        group = { target: c.target, list: [] };
+        byTarget.set(c.target.id, group);
+      }
+      group.list.push(c);
+    }
+    for (const { target, list } of byTarget.values()) {
+      const batch = onMachine<(WordSet | null)[]>(
+        target.ssh,
+        "words",
+        {
+          conversations: list.map(
+            (c) => newestStint(c.record).conversation ?? null,
+          ),
+          messages: count,
+        },
+        () => Promise.all(list.map((c) => readOne(c, count))),
+        undefined,
+        READ_TIMEOUT_MS * list.length,
+      ).catch(() => list.map(() => null));
+      list.forEach((c, i) => {
+        const entry = {
+          stamp: `${c.at} ${count}`,
+          words: batch.then((results) => {
+            const got = results[i] ?? null;
+            if (got === null) {
+              // The next request reads again.
+              if (kept.get(c.key) === entry) kept.delete(c.key);
+              return NO_WORDS;
+            }
+            return got;
+          }),
+        };
+        kept.set(c.key, entry);
+      });
     }
   }
 
@@ -147,7 +187,7 @@ export function otherWords(
           "Cache-Control": "no-store",
         },
       });
-    if (!otherConversations) return answer(NO_WORDS);
+    if (!otherConversations || messages <= 0) return answer(NO_WORDS);
     // The first answer reads every transcript, which can take longer than
     // Bun's 10 s without traffic.
     server.timeout(req, 0);
@@ -161,16 +201,12 @@ export function otherWords(
     const others = all
       .filter((c) => c.key !== `${own.target.id} ${ownSession}`)
       .sort((a, b) => near(b) - near(a) || b.at - a.at);
+    const misses = others.filter(
+      (c) => kept.get(c.key)?.stamp !== `${c.at} ${messages}`,
+    );
+    if (misses.length) startBatches(misses, messages);
     const sets = await Promise.all(
-      others.map((c) => {
-        const stamp = `${c.at} ${messages}`;
-        let entry = kept.get(c.key);
-        if (entry?.stamp !== stamp) {
-          entry = { stamp, words: read(c, messages) };
-          kept.set(c.key, entry);
-        }
-        return entry.words;
-      }),
+      others.map((c) => kept.get(c.key)?.words ?? Promise.resolve(NO_WORDS)),
     );
     const words = new Set<string>();
     const symbols = new Set<string>();

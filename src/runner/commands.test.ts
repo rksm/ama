@@ -2124,7 +2124,7 @@ test("ama agent query excerpt answers what readTranscript reads here", async () 
   expect(res.json()).toEqual({ answer: here });
 });
 
-test("ama agent query words answers the distinct words and symbols of the newest messages", async () => {
+test("ama agent query words answers the distinct words and symbols of each conversation in one batch", async () => {
   const conversation = {
     agent: "claude",
     kind: "path" as const,
@@ -2135,14 +2135,14 @@ test("ama agent query words answers the distinct words and symbols of the newest
   };
   const res = await ama(
     ["agent", "query", "words"],
-    JSON.stringify({ conversation, messages: 20 }),
+    JSON.stringify({ conversations: [conversation, null], messages: 20 }),
     { PATH: process.env.PATH },
   );
   expect(res.stderr).toBe("");
   const page = await newestPage({ conversation }, null);
   const here = distinctWords(recentMessages(page?.entries ?? [], 20));
   expect(here.words.length).toBeGreaterThan(0);
-  expect(res.json()).toEqual({ answer: here });
+  expect(res.json()).toEqual({ answer: [here, null] });
 });
 
 test("ama agent query prompt-history matches readPromptHistory and returns per-runner cache buckets", async () => {

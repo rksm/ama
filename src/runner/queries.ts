@@ -25,7 +25,11 @@ import { listSubagents } from "../conversation/subagents.ts";
 import type { BackgroundTask } from "../conversation/tasks.ts";
 import { type LineTurns, readTurns } from "../conversation/turns.ts";
 import { readCalls, sumCalls } from "../conversation/usage.ts";
-import { distinctWords, recentMessages } from "../conversation/words.ts";
+import {
+  distinctWords,
+  recentMessages,
+  type WordSet,
+} from "../conversation/words.ts";
 
 export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   /**
@@ -66,14 +70,33 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
     return readTranscript({ id: "", status: "", conversation }, null);
   },
 
-  /** Distinct words and symbols of a conversation's newest messages (src/server/words.ts). */
+  /**
+   * Distinct words and symbols of each conversation's newest messages, for
+   * word completion (src/server/words.ts). Reads one at a time in one
+   * process so a burst of conversations does not multiply ama processes on
+   * the machine. A failing conversation answers null so only it is retried.
+   */
   async words(input) {
-    const { conversation, messages } = input as {
-      conversation: ConversationRef;
+    const { conversations, messages } = input as {
+      conversations: (ConversationRef | null)[];
       messages: number;
     };
-    const page = await newestPage({ conversation }, null);
-    return distinctWords(recentMessages(page?.entries ?? [], messages));
+    const answers: (WordSet | null)[] = [];
+    for (const conversation of conversations) {
+      if (!conversation) {
+        answers.push(null);
+        continue;
+      }
+      try {
+        const page = await newestPage({ conversation }, null);
+        answers.push(
+          distinctWords(recentMessages(page?.entries ?? [], messages)),
+        );
+      } catch {
+        answers.push(null);
+      }
+    }
+    return answers;
   },
 
   /** Past prompts of a machine's harnesses and uncached runners (src/server/conversation.ts). */
