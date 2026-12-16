@@ -1910,7 +1910,12 @@ function eventStream(
       send(store.snippetsChange());
       send(store.quotaChange());
       if (org) send({ type: "org", ...org.snapshot() });
-      if (routines) send(routines.change());
+      if (routines) {
+        send(routines.change());
+        // A stand-in backend without a feed is read at each page's connect;
+        // with feeds, load() reads nothing.
+        void routines.load();
+      }
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>
         write(`event: status-issues\ndata: ${JSON.stringify(issues)}\n\n`),
