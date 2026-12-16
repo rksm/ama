@@ -234,11 +234,11 @@ test("standalone /status/log/... switches runner sources and returns to /status 
 
 test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
   const origin = new URL(base).origin;
-  // Clear any pre-existing transient issues from earlier tests in the shared dashboard.
+  // Clear any pre-existing issues (including test-session tick-timer-missing) from earlier tests.
   const initAck = await fetch(new URL("api/status/issues/ack", base), {
     method: "POST",
     headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ all: true }),
   });
   expect(initAck.ok).toBe(true);
 
@@ -796,4 +796,112 @@ test("C-M-, and C-M-. step log cursor through visible top, center, and bottom wi
 
   await press("C-M-,");
   expect(await state()).toEqual({ scrollTop, index: top.index });
+});
+
+test("/status renders system metrics capacity cards, 6 SVG charts, and interactive range/fold/load toggles", async () => {
+  await statusPage();
+  await until(
+    `document.querySelectorAll("#metrics-cards .cap-card").length > 0 && document.querySelectorAll("#metrics-grid svg.m-chart").length === 6`,
+  );
+
+  // Switch time range to 15m and verify active button updates cleanly.
+  await js(
+    `document.querySelector('#metrics-ranges button[data-range="15m"]').click()`,
+  );
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="15m"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  // Toggle Load chart between Per core and Raw.
+  const beforeLoad = await text(
+    '#metrics-grid [data-chart="load"] .chart-title',
+  );
+  expect(beforeLoad).toContain("Load / Core");
+  await js(
+    `document.querySelector('#metrics-grid button[data-act="toggle-load-mode"]').click()`,
+  );
+  await until(
+    `document.querySelector('#metrics-grid [data-chart="load"] .chart-title').textContent !== ${JSON.stringify(beforeLoad)}`,
+  );
+
+  // Collapse and expand System Metrics section.
+  await js(`document.getElementById("metrics-fold").click()`);
+  await until(`document.getElementById("metrics-body").hidden === true`);
+  await js(`document.getElementById("metrics-fold").click()`);
+  await until(`document.getElementById("metrics-body").hidden === false`);
+
+  // Keyboard shortcuts: →/←/0 cycle machines, 1..5 & +/- change range, TAB folds, t l toggles load mode, m opens picker.
+  await press("<right>");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "false"`,
+  );
+  await press("0");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("<left>");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "false"`,
+  );
+  await press("0");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  await press("5");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="7d"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("+");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="24h"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("-");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="7d"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("2");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="1h"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  const loadBefore = await text(
+    '#metrics-grid [data-chart="load"] .chart-title',
+  );
+  await press("t");
+  await press("l");
+  await until(
+    `document.querySelector('#metrics-grid [data-chart="load"] .chart-title').textContent !== ${JSON.stringify(loadBefore)}`,
+  );
+
+  await press("TAB");
+  await until(`document.getElementById("metrics-body").hidden === true`);
+  await press("TAB");
+  await until(`document.getElementById("metrics-body").hidden === false`);
+
+  // m opens machine picker palette; ESC closes it cleanly.
+  await press("m");
+  await until(`document.querySelector("dialog.palette[open]") !== null`);
+  await press("ESC");
+  await until(`document.querySelector("dialog.palette[open]") === null`);
+
+  // Scrolling down #status-ledger must stay put across live snapshot & metrics redraws.
+  const beforeScroll = await js<number>(`(() => {
+    const el = document.getElementById("status-ledger");
+    el.scrollTop = Math.max(200, el.scrollHeight - el.clientHeight);
+    return el.scrollTop;
+  })()`);
+  expect(beforeScroll).toBeGreaterThan(100);
+  // Trigger both a manual refresh (g) and a live SSE poll tick (~3s) and verify zero upward jump.
+  await press("g");
+  await Bun.sleep(600);
+  const afterRefresh = await js<number>(
+    `document.getElementById("status-ledger").scrollTop`,
+  );
+  expect(afterRefresh).toBe(beforeScroll);
+  await Bun.sleep(3200);
+  const afterLiveTick = await js<number>(
+    `document.getElementById("status-ledger").scrollTop`,
+  );
+  expect(afterLiveTick).toBe(beforeScroll);
 });

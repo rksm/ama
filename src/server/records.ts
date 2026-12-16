@@ -35,6 +35,7 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { MachineMetricSample } from "../shared/status.ts";
 import { contextWithin } from "../view/compact-window.ts";
 import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
@@ -172,6 +173,7 @@ export function followMachine(
   options: MachineOptions,
   fed: Set<string> = new Set(),
   onRoutines?: (event: RoutineFeedEvent) => void,
+  onMetrics?: (sample: MachineMetricSample) => void,
 ): MachineClient {
   const records = new Map<string, OpenRow>();
   /** Each open agent's facts from the machine's feed (src/runner/facts.ts). */
@@ -470,6 +472,9 @@ export function followMachine(
           return;
         case "routine":
           onRoutines?.({ type: "routine", key: event.key, row: event.row });
+          return;
+        case "metrics":
+          onMetrics?.(event.sample);
           return;
         case "offline":
           online = false;

@@ -15,6 +15,7 @@ import {
 } from "../runner/feed.ts";
 import type { Workspace } from "../runner/record.ts";
 import { isObject } from "../runner/record.ts";
+import { parseMetricSample } from "../runner/sys-metrics.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import type { MachineEvent } from "./machine.ts";
@@ -180,6 +181,8 @@ export function feedCopy() {
           return [{ type: "agent", agent: line.record }];
         case "gone":
           return [{ type: "agent-gone", id: line.id }];
+        case "metrics":
+          return [{ type: "metrics", sample: line.sample }];
       }
     },
   };
@@ -199,6 +202,10 @@ export function parseFeedLine(text: string): FeedLine | null {
   const line: unknown = JSON.parse(text);
   if (!isObject(line) || typeof line.type !== "string") return null;
   if (!FEED_TYPES.includes(line.type)) return null;
+  if (line.type === "metrics") {
+    const sample = parseMetricSample(line.sample);
+    return sample ? { type: "metrics", sample } : null;
+  }
   if ("table" in line && !TABLES.includes(line.table as Table)) return null;
   if (line.type === "ready") {
     if (!Array.isArray(line.tables)) return null;
@@ -217,4 +224,5 @@ const FEED_TYPES = [
   "remove",
   "closed",
   "gone",
+  "metrics",
 ];
