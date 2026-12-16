@@ -1607,6 +1607,16 @@ export const OVERVIEW = [
         keys: ["S d"],
       },
       {
+        name: "hide-agent",
+        label: "Hide agent for the remembered duration (C-u: choose duration)",
+        keys: ["h"],
+      },
+      {
+        name: "hide-agent-forever",
+        label: "Hide agent indefinitely",
+        keys: ["H"],
+      },
+      {
         name: "status-silenced",
         label: "Silence agent or workspace until next activity",
         keys: ["S s"],

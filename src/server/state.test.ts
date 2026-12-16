@@ -332,6 +332,27 @@ test("a silence holds through a summary and ends with newer activity", () => {
   expect(store.saved().silences).toEqual({});
 });
 
+test("hides ignore activity and expire even when the agent is idle", () => {
+  const { store, changes } = storeWithLog();
+  const record = agent("w1:p1");
+  const key = summaryKey("local", record);
+  store.applyAgents("local", [record], 1000);
+  const view = store.agent("local", record.id);
+  if (!view) throw new Error("missing agent");
+  const now = Date.now();
+  store.silence(key, view, now, now + 60000);
+  store.applyAgents("local", [agent(record.id, { seq: 2 })], now + 1);
+  store.expireSilences(now + 59999);
+  expect(silenced(store)).toBe(true);
+  changes.length = 0;
+  store.expireSilences(now + 60000);
+  expect(silenced(store)).toBe(false);
+  expect(changes).toHaveLength(1);
+  store.silence(key, view, now, "forever");
+  store.expireSilences(now + 86400000);
+  expect(silenced(store)).toBe(true);
+});
+
 test("a new status count ends a silence, and so does a status set by hand", () => {
   const { store } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1", { unread: true })], 1_000);

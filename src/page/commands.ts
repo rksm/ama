@@ -252,6 +252,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "status-needs_you": { mx: "agent-status-needs-you", section: "Agents" },
   "status-in_progress": { mx: "agent-status-in-progress", section: "Agents" },
   "status-done": { mx: "agent-status-done", section: "Agents" },
+  "hide-agent": { mx: "agent-hide", section: "Agents" },
+  "hide-agent-forever": { mx: "agent-hide-forever", section: "Agents" },
   "status-silenced": { mx: "agent-silence", section: "Agents" },
   "mark-unread": { mx: "agent-mark-unread", section: "Agents" },
   "mark-row": { mx: "overview-mark-row", section: "Agents" },

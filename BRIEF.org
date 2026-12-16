@@ -2109,6 +2109,7 @@ In the list:
 | =C-x g= | show the agent's conversation, with the log of its branches on its left |
 | =C-RET= | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold |
 | =r= | refresh the agent's summary, or on a workspace header the workspace's |
+| =h= / =C-u h= / =H= | hide the selected agent or marked agents for the remembered duration (initially 24h), ask for a duration, or hide indefinitely |
 | =S= then =y= =i= =d= =s= | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
 | =S= then =u= | mark the agent unread |
 | =l= | edit the labels of the agent, or on a workspace header the workspace's (see [[*Labels]]) |
@@ -2586,7 +2587,7 @@ The page shows seven statuses:
 | In progress | AI | Work continues without Robert, for example an open PR in CI or running workers, or the agent stopped in the middle of a task. |
 | Done | AI | The work is finished. An optional offer for more work does not count as waiting. |
 | Not summarized | the dashboard | The agent is idle and has no summary yet. |
-| Silenced | Robert | Robert put the agent out of sight until it does something. |
+| Silenced | Robert | Robert hid the agent until activity, until a deadline, or indefinitely. |
 
 The agent's state comes from its record ([[*Status and unread]]): blocked, working, or idle. The state wins while it is blocked or working. For an idle agent, the page shows the AI status, or "Not summarized" before a summary. The row always shows the state under the status, with an unread agent as "idle, unread".
 
@@ -2594,7 +2595,9 @@ The AI sometimes gets the status wrong, and it cannot see what Robert did outsid
 
 Robert can silence an agent: the Silence entry of its row's =⋯= menu or of the status menu. The Silence entry of a workspace heading's =⋯= menu silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
 
-A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its record's ~seq~ grew, which counts each start and end of a turn and each change of the requests ([[*The record]]). So a new transcript message, a prompt, a turn, and a request all end it. A read and a mark unread do not, since they leave ~seq~ as it is, and neither do a close and a resume of an idle agent. So a silence holds over a Resume, a Restart, and a reboot, unless they cut a turn or dropped a question. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
+On the overview, =h= hides the selected agent or all marked agents for 24 hours by default. =C-u h= asks for a positive duration such as ~30m~, ~1h30m~, or ~2d~ and remembers it for =h= in this browser. =H= hides indefinitely. The echo area confirms the duration. Both kinds of hide use Silenced and survive activity. Each dashboard checks deadlines every second and shows the previous underlying status again, subject to the current filters. A manual status or Unsilence all ends either kind early.
+
+A silence from =S s= or the menu ends by itself when the agent does something after it: its last activity is newer than the silence, or its record's ~seq~ grew, which counts each start and end of a turn and each change of the requests ([[*The record]]). So a new transcript message, a prompt, a turn, and a request all end it. A read and a mark unread do not, since they leave ~seq~ as it is, and neither do a close and a resume of an idle agent. So a silence holds over a Resume, a Restart, and a reboot, unless they cut a turn or dropped a question. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
 
 The palette's "Unsilence all" ends every silence, on every machine, and sets no status: each agent shows its other status again. The palette lists it while an agent is silenced.
 
@@ -2792,6 +2795,7 @@ The dashboard keeps its own state in ~--state-dir~:
 - With each summary, ama stores the time it ran, the agent's last activity at that time, its ~seq~ from before the transcript read, the conversation it was made from, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one, or when its ~seq~ differs from the stored one. So a change of the agent during the transcript read leaves the summary outdated.
 - The labels that Robert took off an agent live in =meta.json='s ~removedLabels~. Each summary holds its own AI labels.
+- A hide also stores ~until~ as milliseconds since the epoch or ~forever~. A dashboard ignores expired deadlines even after a restart.
 - A silence holds its time and the agent's ~seq~ at that time, so it also ends right after a server restart, for an agent without transcript times.
 
 ** Agent actions
@@ -3727,7 +3731,7 @@ An agent's actions, under ~/api/agents/<machine>/<agent>/~ (see [[*Agent actions
 | GET | ~merge-draft?source=<agent ID>~ | ~{draft, by}~: the message's draft, an open source's answer to a side question (~by: "side"~), or a closed source's last reply (~by: "last-reply"~). It can take as long as a side question. 403 for a request whose ~Sec-Fetch-Site~ names another site, since the side question is a model call. 409 for a closed source without a reply |
 | POST | ~merge~ | ~{source, way, text?, blocks?, calls?, closeSource?}~: merges, through the runner's ~merge~. ~way~ is ~message~ with ~text~, ~blocks~ with the picked blocks' ~at~, or ~turns~ with ~calls~ (true when left out). The server finds where the source's turns start itself. Answers ~{ok, merge, as, queued, sourceClosed?}~, with the merge's ID ~bm-<UUID>~. 400 for a bad body |
 | POST | ~reply~ | ~{draft}~: answers ~{text}~, a recommended reply for the agent, from its summary, its transcript excerpt, and the draft, written by the harness of =config.yaml='s reply section. 502 when the harness fails |
-| POST | ~status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
+| POST | ~status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something. Optional ~hideFor~ with ~silenced~ takes a duration or ~forever~ and overrides activity |
 | POST | ~labels~ | ~{add, remove}~, either or both, each a list of label names: changes the labels stored on the agent (see [[*Labels]]). Answers ~{labels}~, the labels then stored on it. 400 for a bad name |
 | POST | ~pins~ | ~{action: "pin" \vert "unpin", block}~, or ~{action: "rename", block, name}~ with null for the block's first words: changes the agent's pins (see [[*Pins]]). ~block~ is a block's address, ~<offset>.<place>.<stamp>~. Answers ~{pins}~ |
 | GET | ~files~ | the files in the agent's working directory and below it, and their folders, as paths relative to it, a folder's with a "/" at the end, for the completion of files with =C-x C-f= (see [[*Agent actions]]). Up to 50,000 files. With =?folder=/…/=, what that folder holds, as absolute paths |

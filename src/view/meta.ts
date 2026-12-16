@@ -49,12 +49,13 @@ export interface StoredLine {
 }
 
 /**
- * Robert silenced the agent at `at`, when the agent's status count was
- * `stateChangeSeq`. It holds until the agent does something.
+ * Robert silenced the agent at `at`, when its status count was `stateChangeSeq`.
  */
 export interface Silence {
   at: number;
   stateChangeSeq: number;
+  /** Without this field, activity ends the silence. Otherwise only the deadline or a manual change does. */
+  until?: number | "forever";
 }
 
 /**
@@ -71,7 +72,7 @@ export interface AgentMeta {
   summary?: StoredSummary;
   /** A status set by hand; cleared by the next summary. */
   manualStatus?: ManualStatus;
-  /** An active silence; holds until the agent does something. */
+  /** The last silence, which may have expired. */
   silence?: Silence;
   /** Pinned blocks of this agent's conversation. */
   pins?: Pin[];
@@ -104,7 +105,12 @@ export function isManualStatus(value: unknown): value is ManualStatus {
 
 export function isSilence(value: unknown): value is Silence {
   const v = value as Silence | null;
-  return isRecord(v) && isTime(v.at) && Number.isInteger(v.stateChangeSeq);
+  return (
+    isRecord(v) &&
+    isTime(v.at) &&
+    Number.isInteger(v.stateChangeSeq) &&
+    (v.until === undefined || v.until === "forever" || isTime(v.until))
+  );
 }
 
 export function isLabels(value: unknown): value is string[] {

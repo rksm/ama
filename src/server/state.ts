@@ -134,7 +134,7 @@ export interface AgentView {
   lastActivity: number | null;
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
-  /** Robert silenced the agent, and it did nothing since. */
+  /** The agent’s silence still holds. */
   silenced: boolean;
   /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
   labels: string[];
@@ -207,7 +207,7 @@ export function isOutdated(
 }
 
 /**
- * BRIEF.org: a silence holds until the agent does something after it: a
+ * Without a deadline or "forever", a silence holds until the agent does something after it: a
  * newer last activity or, as for isOutdated, a higher status count. The
  * count only grows, so a lower one is an older state, such as the record
  * before a resume that carried the silence (carrySilence).
@@ -217,6 +217,8 @@ function silenceHolds(
   lastActivity: number | null,
   agent: RecordView,
 ): boolean {
+  if (silence.until !== undefined)
+    return silence.until === "forever" || silence.until > Date.now();
   return (
     agent.seq <= silence.stateChangeSeq &&
     (lastActivity === null || lastActivity <= silence.at)
@@ -831,13 +833,28 @@ export class Store {
     this.rebuild(key);
   }
 
-  /** Silences the agent until it does something. A summary keeps the silence. */
-  silence(key: string, agent: AgentView, now = Date.now()): void {
+  /** Wake idle agents too, even if no record or transcript changes. */
+  expireSilences(now = Date.now()): void {
+    for (const [key, { until }] of this.silences) {
+      if (typeof until === "number" && until <= now) {
+        this.silences.delete(key);
+        this.rebuild(key);
+      }
+    }
+  }
+
+  silence(
+    key: string,
+    agent: AgentView,
+    now = Date.now(),
+    until?: Silence["until"],
+  ): void {
     this.silences.set(key, {
       // A transcript time from a machine whose clock runs ahead can be later
       // than now. The silence covers all activity the store knows of.
       at: Math.max(now, agent.lastActivity ?? now),
       stateChangeSeq: agent.record.seq,
+      until,
     });
     this.rebuild(key);
   }

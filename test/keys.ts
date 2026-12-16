@@ -3630,6 +3630,42 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await until(`!location.search.includes("sort=")`);
 });
 
+test("C-u h remembers a hide across reloads, h expires and H hides indefinitely", async () => {
+  const row = `document.querySelector('${rowOf(pane.closable)}')`;
+  const hidden = async (span: string) => {
+    await until(
+      `document.getElementById("echo").textContent === "Hidden agent ${span}"`,
+    );
+    await until(`!${row}`);
+  };
+  await select(agentKey(pane.closable));
+  await press("C-u h");
+  expect(
+    await js<string>('document.getElementById("palette-input").value'),
+  ).toBe("24h");
+  await type("1s");
+  await press("RET");
+  await hidden("for 1s");
+  await until(`!!${row}`);
+
+  await load(base);
+  await until(`!!${row}`);
+  await select(agentKey(pane.closable));
+  await press("h");
+  await hidden("for 1s");
+  await until(`!!${row}`);
+
+  await load(base);
+  await until(`!!${row}`);
+  await select(agentKey(pane.closable));
+  await press("H");
+  await hidden("indefinitely");
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!${row}`);
+}, 15000);
+
 test("S d sets an agent's status, S s on a workspace header silences its agents, t h shows them, and Unsilence all brings them back", async () => {
   await select(agentKey(pane.closable));
   await press("S d");

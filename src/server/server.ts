@@ -23,7 +23,7 @@ import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
-import type { AgentMeta } from "../view/meta.ts";
+import { type AgentMeta, isTime } from "../view/meta.ts";
 import {
   type PinEntryJson,
   type PinsJson,
@@ -39,6 +39,7 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
+import { parseDuration } from "../view/waits.ts";
 import { agentAddress, locateAgent } from "./actions.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
@@ -653,6 +654,8 @@ async function startDashboardWithLogs(
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
+  const expiry = setInterval(() => store.expireSilences(), 1000);
+
   // The server's live object (BRIEF.org, "Evaluation"): ama live eval hands
   // it to the module that it evaluates (src/live/eval.ts).
   return {
@@ -676,6 +679,7 @@ async function startDashboardWithLogs(
     },
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
+      clearInterval(expiry);
       status.stop();
       restoreConsole();
       removeCopilotLog();
@@ -1534,7 +1538,7 @@ async function unsilenceAll(
  * Sets the status of the agent <machine>/<pane>, or of every agent of the
  * workspace <machine>/<workspace>, by hand: `{status}`, one of
  * MANUAL_STATUSES. A status that the AI gives holds until the agent's next
- * summary, Silenced until the agent does something. The SSE stream tells
+ * summary. Silenced defaults to ending on activity. The SSE stream tells
  * every page.
  */
 async function setManualStatus(
@@ -1545,7 +1549,20 @@ async function setManualStatus(
   machines: Map<string, MachineClient>,
   save: () => void,
 ): Promise<Response> {
-  const status = (await req.json().catch(() => undefined))?.status;
+  const { status, hideFor } = (await req.json().catch(() => null)) ?? {};
+  const now = Date.now();
+  let until: number | "forever" | undefined;
+  if (hideFor !== undefined) {
+    if (status !== "silenced")
+      return errorResponse(400, "hideFor requires silenced");
+    if (hideFor === "forever") until = "forever";
+    else {
+      const ms = typeof hideFor === "string" && parseDuration(hideFor);
+      if (!ms || !isTime(now + ms))
+        return errorResponse(400, "Invalid hide duration");
+      until = now + ms;
+    }
+  }
   if (!MANUAL_STATUSES.includes(status)) {
     return errorResponse(400, `status must be ${MANUAL_STATUSES.join(", ")}`);
   }
@@ -1567,7 +1584,6 @@ async function setManualStatus(
     ? machines.get(target.id)
     : undefined;
   if (machine) {
-    const now = Date.now();
     try {
       for (const agent of agents) {
         const body =
@@ -1577,6 +1593,7 @@ async function setManualStatus(
                 silence: {
                   at: Math.max(now, agent.lastActivity ?? now),
                   stateChangeSeq: agent.record.seq,
+                  until,
                 },
               }
             : { action: "manualStatus", status };
@@ -1595,7 +1612,7 @@ async function setManualStatus(
   }
   for (const agent of agents) {
     const key = summaryKey(target.id, agent.record);
-    if (status === "silenced") store.silence(key, agent);
+    if (status === "silenced") store.silence(key, agent, now, until);
     else store.setManualStatus(key, status as ManualStatus);
   }
   save();

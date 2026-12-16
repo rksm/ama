@@ -96,6 +96,7 @@ import {
 } from "../view/view.ts";
 import {
   byText,
+  parseDuration,
   shortByText,
   waitLine,
   waitText,
@@ -211,6 +212,7 @@ import {
   SAVED_VIEW,
   savedCompletion,
   savedFiltersPerTab,
+  savedHideDuration,
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
@@ -3843,25 +3845,25 @@ export function openOverview(
           label: STATUS.needs_you.label,
           key: keyOf("status-needs_you"),
           section: "Status",
-          run: () => void setMarkedStatus(batch, "needs_you"),
+          run: () => void setAgentStatuses(batch, "needs_you"),
         },
         {
           label: STATUS.in_progress.label,
           key: keyOf("status-in_progress"),
           section: "Status",
-          run: () => void setMarkedStatus(batch, "in_progress"),
+          run: () => void setAgentStatuses(batch, "in_progress"),
         },
         {
           label: STATUS.done.label,
           key: keyOf("status-done"),
           section: "Status",
-          run: () => void setMarkedStatus(batch, "done"),
+          run: () => void setAgentStatuses(batch, "done"),
         },
         {
           label: "Silence until next activity",
           key: keyOf("status-silenced"),
           section: "Status",
-          run: () => void setMarkedStatus(batch, "silenced"),
+          run: () => void setAgentStatuses(batch, "silenced"),
         },
         {
           label: "Mark unread",
@@ -3965,15 +3967,46 @@ export function openOverview(
       );
     }
 
-    async function setMarkedStatus(
+    function hideSelected(mode: "default" | "choose" | "forever") {
+      const rows = markedRows();
+      if (!rows.length) {
+        const row = selectedAgent();
+        if (!row) return echo("Select an open agent to hide");
+        rows.push(row);
+      }
+      const hide = (duration: string) => {
+        void setAgentStatuses(rows, "silenced", duration);
+      };
+      if (mode === "forever") return hide("forever");
+      const value = savedHideDuration();
+      if (mode === "default") return hide(value);
+      openPalette([], "Hide for (30m, 2h, 1d)", {
+        signal,
+        value,
+        forTyped: (typed) => {
+          const duration = typed.trim();
+          if (!parseDuration(duration)) return undefined;
+          return {
+            label: `Hide for ${duration} and remember for h`,
+            run: () => {
+              saveView({ hideFor: duration });
+              hide(duration);
+            },
+          };
+        },
+      });
+    }
+
+    async function setAgentStatuses(
       rows: Row[],
       status: ManualStatus | "silenced",
+      hideFor?: string,
     ): Promise<void> {
       const results = await Promise.all(
         rows.map(async (r) => {
           const error = await post(
             agentUrl(r.target.id, r.agent.record.id, "status"),
-            { status },
+            { status, hideFor },
           );
           return error
             ? `${r.agent.record.name ?? r.agent.record.id}: ${error}`
@@ -3985,7 +4018,20 @@ export function openOverview(
       const ok = rows.length - failed.length;
       if (failed.length)
         notice(`Setting the status failed: ${failed.join("; ")}`);
-      if (ok > 0) {
+      if (ok && hideFor) {
+        // A return from a conversation can keep a filtered row visible.
+        if (
+          rows.some(
+            (r) =>
+              r.target.id === kept?.machine && r.agent.record.id === kept.id,
+          )
+        ) {
+          kept = undefined;
+          scheduleRender();
+        }
+        const span = hideFor === "forever" ? "indefinitely" : `for ${hideFor}`;
+        echo(`Hidden ${ok === 1 ? "agent" : `${ok} agents`} ${span}`);
+      } else if (ok > 0) {
         echo(
           `Status set to ${STATUS[status].label} for ${ok} marked ${ok === 1 ? "agent" : "agents"}`,
         );
@@ -4447,7 +4493,7 @@ export function openOverview(
     function setSelectedStatus(status: ManualStatus | "silenced"): void {
       const batch = markedRows();
       if (batch.length) {
-        void setMarkedStatus(batch, status);
+        void setAgentStatuses(batch, status);
         return;
       }
       const agent = selectedAgent();
@@ -4749,6 +4795,9 @@ export function openOverview(
       "status-needs_you": () => setSelectedStatus("needs_you"),
       "status-in_progress": () => setSelectedStatus("in_progress"),
       "status-done": () => setSelectedStatus("done"),
+      "hide-agent": (arg) =>
+        hideSelected(hasPrefixArg(arg) ? "choose" : "default"),
+      "hide-agent-forever": () => hideSelected("forever"),
       "status-silenced": () => setSelectedStatus("silenced"),
       "mark-unread": () => {
         const batch = markedRows();

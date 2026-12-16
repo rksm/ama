@@ -215,4 +215,6 @@ On 2026-12-15 Robert asked that the conversation page show other agents' message
 
 On 2026-12-15 text fields got =M-t= (~transpose-words~), matching Emacs's ~transpose-words~ (including positive, negative, and =0= prefix arguments). =M-t= was unbound everywhere, and both browsers pass it to the page.
 
+On the overview, =h= hides the selected or marked agents for 24 hours by default. =C-u h= asks how long and remembers the answer for =h=. =H= hides indefinitely. =S s= still silences until activity, and =t h= still toggles the Silenced filter.
+
 On 2026-12-16 Robert added multi-select for open agents on the overview, in Helm/dired style: =C-SPC=, =C-@=, and =m= (~mark-row~, M-x ~overview-mark-row~) toggle the mark on the selected agent (or on every visible open agent in a group header) and step down; =C-x h= outside text fields (via ~select-all~'s page hook, beside M-x ~overview-mark-all~) marks all visible open agents; =U= (~unmark-all~, M-x ~overview-unmark-all~) and =C-g= / =ESC= (after closing any panel or search field) clear marks; and =* t= (~invert-marks~, M-x ~overview-invert-marks~) inverts marks across visible open agents. None of =m=, =U=, =* t=, or =C-SPC= / =C-@= in the overview list were bound, and =C-x h= stays ~select-all~ inside text fields.
