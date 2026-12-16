@@ -138,13 +138,15 @@ export async function startRoute(
   const blocked = await checkEnvrc(target, cwd, body?.allowEnvrc === true);
   if (blocked) return blocked;
   const workspace: string = newWorkspace ? workspaceId : path.workspace;
-  // The labels go on before the start: the watch can list the new agent,
-  // and with it its workspace, before the start answers, and a quiet agent
-  // brings no later snapshot that would take an agent's labels.
-  if (labels.length > 0 && newWorkspace) {
+  const machineMeta = store.isMetaCapable(target.id);
+  // For older machines without machine-side metadata, keep labels in the
+  // dashboard store before the start (the watch can list the agent before the
+  // start answers). For meta-capable machines, pass labels directly to the
+  // machine's `workspace create` / `agent start`.
+  if (!machineMeta && labels.length > 0 && newWorkspace) {
     store.changeLabels(lineKey(target.id, workspace), labels, []);
     save();
-  } else if (labels.length > 0) {
+  } else if (!machineMeta && labels.length > 0) {
     store.labelStarted(target.id, id, labels);
   }
   return startAgent(machine, store, {
@@ -155,6 +157,7 @@ export async function startRoute(
     cwd,
     workspace,
     agentName,
+    ...(machineMeta && !newWorkspace && labels.length > 0 && { labels }),
     ...(found &&
       (found.fork
         ? { fork: found.conversation }
@@ -165,6 +168,7 @@ export async function startRoute(
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
         // A workspace that went in the meantime leaves the new one last.
         ...(listed.some((w) => w.id === after) && { after }),
+        ...(machineMeta && labels.length > 0 && { labels }),
       },
     }),
   });
@@ -187,8 +191,15 @@ export async function startAgent(
     workspace: string;
     /** The agent's own name. Without one, the machine names it. */
     agentName?: string;
+    /** Hand-set labels to attach to the new agent on meta-capable machines. */
+    labels?: string[];
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
-    create?: { name: string; after?: string; folder?: string };
+    create?: {
+      name: string;
+      after?: string;
+      folder?: string;
+      labels?: string[];
+    };
     /** The conversation to continue, as `ama agent start --continue` takes it. */
     continue?: string | Conversation;
     /** The conversation to fork, as `ama agent start --fork` takes it. */
@@ -223,6 +234,7 @@ export async function startAgent(
         ...(start.continue && { continue: start.continue }),
         ...(start.fork && { fork: start.fork }),
         ...(agentName?.trim() && { name: agentName.trim() }),
+        ...(start.labels?.length && { labels: start.labels }),
         ...(models?.model && { model: models.model }),
         ...(models?.effort && { effort: models.effort }),
         ...(profile.permissionMode && {

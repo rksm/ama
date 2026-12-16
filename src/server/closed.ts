@@ -648,10 +648,27 @@ export async function refreshClosed(
       target,
       req.signal,
     );
-    if (
+    const machine = store.isMetaCapable(entry.target)
+      ? machines.get(entry.target)
+      : undefined;
+    if (machine) {
+      const meta = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "set", entry.record.id],
+          JSON.stringify({ action: "summary", summary }),
+        ),
+      ) as AgentMeta;
+      if (
+        !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
+      ) {
+        return errorResponse(404, "no such closed agent");
+      }
+      store.applyAgentMeta(entry.target, entry.record.id, meta);
+    } else if (
       !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
-    )
+    ) {
       return errorResponse(404, "no such closed agent");
+    }
   } catch (err) {
     return errorResponse(
       err instanceof SummariesOff ? 409 : 502,

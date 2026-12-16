@@ -842,6 +842,12 @@ export class Store {
     this.rebuild(key);
   }
 
+  /** Clears a silence on one agent (after machine-side unsilence-all). */
+  clearSilence(targetId: string, agentId: string): void {
+    const key = `${targetId} ${agentId}`;
+    if (this.silences.delete(key)) this.rebuild(key);
+  }
+
   /**
    * Ends every silence (excluding targets in `skipTargets`), also those of
    * agents that are gone, and sets no status. Returns how many listed agents
@@ -1011,8 +1017,9 @@ export class Store {
     this.rebuild(key);
   }
 
-  setError(key: string, error: string): void {
-    this.errors.set(key, error);
+  setError(key: string, error: string | null): void {
+    if (error !== null) this.errors.set(key, error);
+    else this.errors.delete(key);
     this.rebuild(key);
   }
 

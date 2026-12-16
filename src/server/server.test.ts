@@ -934,3 +934,125 @@ test("GET /api/search without a stand-in asks the machines that are not offline"
     ["agent-1", "offline"],
   ]);
 });
+
+test("meta-capable routes persist through the machine client and rename reports offline machines", async () => {
+  const store = new Store([local, remote]);
+  store.setStatus("local", "online");
+  store.setMetaCapable("local", true);
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
+    agents: [agent("w1:p1", { workspaceId: "w1" })],
+  });
+  store.setStatus("d8f90e", "offline", "ssh: down");
+
+  const calls: { args: string[]; stdin: string }[] = [];
+  const machine: MachineClient = {
+    async call() {
+      return { ok: true };
+    },
+    async run(args, stdin = "") {
+      const text = typeof stdin === "string" ? stdin : "";
+      calls.push({ args, stdin: text });
+      if (args[0] === "agent" && args[1] === "meta" && args[2] === "set") {
+        const body = JSON.parse(text);
+        if (body.action === "labels") {
+          return JSON.stringify({ labels: body.add ?? [] });
+        }
+        if (body.action === "pins") {
+          return JSON.stringify({
+            pins: [{ block: body.change.block, name: null }],
+          });
+        }
+        if (body.action === "manualStatus") {
+          return JSON.stringify({ manualStatus: body.status });
+        }
+      }
+      if (
+        args[0] === "agent" &&
+        args[1] === "meta" &&
+        args[2] === "rename-label"
+      ) {
+        return JSON.stringify({ changed: 3 });
+      }
+      return "{}";
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const machines = new Map([
+    ["local", machine],
+    ["d8f90e", machine],
+  ]);
+  const refresher = new Refresher(store, [local, remote], {
+    client: {
+      readTranscript: async () => ({
+        lastActivity: null,
+        excerpt: "",
+        firstPrompt: null,
+        context: null,
+      }),
+      summarizeAgent: async () => {
+        throw new Error("unused");
+      },
+      summarizeWorkspace: async () => {
+        throw new Error("unused");
+      },
+    },
+    concurrency: 1,
+    save: () => {},
+    machines,
+  });
+  const server = serve({
+    port: 0,
+    tailnet,
+    store,
+    refresher,
+    targets: [local, remote],
+    machines,
+    cleaner: new Cleaner(store),
+    switcher: new Switcher(store, new Map()),
+    conversations: {} as ConversationReader,
+    closed: new ClosedList([]),
+    save: () => {},
+  });
+  stop = () => {
+    refresher.stop();
+    server.stop(true);
+  };
+  const base = `http://127.0.0.1:${server.port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify(body),
+    });
+
+  const labeled = await post("/api/agents/storm/w1:p1/labels", {
+    add: ["urgent"],
+  });
+  expect(await labeled.json()).toEqual({ labels: ["urgent"] });
+  expect(store.agent("local", "w1:p1")?.labels).toEqual(["urgent"]);
+
+  const pinned = await post("/api/agents/storm/w1:p1/pins", {
+    action: "pin",
+    block: "10.0.abc1",
+  });
+  expect(await pinned.json()).toEqual({
+    pins: [{ block: "10.0.abc1", name: null }],
+  });
+
+  const statusRes = await post("/api/agents/storm/w1:p1/status", {
+    status: "done",
+  });
+  expect(await statusRes.json()).toEqual({ status: "done" });
+
+  // Rename fans out to online storm and skips offline agent-1
+  const renamed = await post("/api/labels/rename", {
+    from: "urgent",
+    to: "p0",
+  });
+  expect(await renamed.json()).toEqual({ changed: 3, skipped: ["agent-1"] });
+  expect(
+    calls.some((c) => c.args.join(" ") === "agent meta rename-label"),
+  ).toBe(true);
+});

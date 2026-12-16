@@ -943,11 +943,15 @@ export async function runCli(
       const reply = (await call(new URL(path, url), post(url, body))) as {
         labels?: string[];
         changed?: number;
+        skipped?: string[];
       };
+      const skipped = reply.skipped?.length
+        ? ` (skipped offline: ${reply.skipped.join(", ")})`
+        : "";
       console.log(
         reply.labels
           ? `Labels now stored: ${reply.labels.join(", ") || "none"}`
-          : `Changed the label in ${reply.changed} places.`,
+          : `Changed the label in ${reply.changed} places.${skipped}`,
       );
       return 0;
     }

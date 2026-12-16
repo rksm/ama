@@ -906,3 +906,99 @@ test("records summary start, finish, and failure into its optional log buffer", 
     true,
   );
 });
+
+test("meta-capable refresher coordinates via machine leases and skips Codex when busy or current", async () => {
+  const { store, ai } = setup([agent("w1:p1")]);
+  store.setMetaCapable("local", true);
+  let claimAnswer: unknown = {
+    ok: false,
+    reason: "busy",
+    owner: "other-dash",
+    expiresAt: Date.now() + 60_000,
+  };
+  const calls: { args: string[]; stdin: string }[] = [];
+  const machine = {
+    async call() {
+      return { ok: true };
+    },
+    async run(args: string[], stdin: string | Uint8Array = "") {
+      const text = typeof stdin === "string" ? stdin : "";
+      calls.push({ args, stdin: text });
+      if (args[2] === "claim") return JSON.stringify(claimAnswer);
+      if (args[2] === "set") {
+        const body = JSON.parse(text);
+        return JSON.stringify({ summary: body.summary });
+      }
+      if (args[2] === "line") {
+        const body = JSON.parse(text);
+        return JSON.stringify({
+          id: "w1",
+          name: "one",
+          folder: "/tmp",
+          order: 0,
+          line: body.line,
+        });
+      }
+      return JSON.stringify({ ok: true });
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const refresher = new Refresher(
+    store,
+    [{ id: "local", label: "storm", ssh: null }],
+    {
+      client: ai,
+      concurrency: 1,
+      save: () => {},
+      machines: new Map([["local", machine]]),
+      owner: "dash-a",
+    },
+  );
+
+  // Non-forced refresh skips Codex when another dashboard holds the lease
+  await refresher.refresh({
+    scope: "all",
+    force: false,
+  }).done;
+  expect(ai.inputs).toHaveLength(0);
+  expect(calls.some((c) => c.args.join(" ") === "agent meta claim")).toBe(true);
+
+  // Manual force refresh bypasses the lease and persists via `agent meta set`
+  calls.length = 0;
+  const forced = refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: true,
+  }).done;
+  await settle(ai);
+  await forced;
+  expect(ai.inputs).toHaveLength(1);
+  expect(calls.some((c) => c.args.join(" ") === "agent meta claim")).toBe(
+    false,
+  );
+  expect(calls.some((c) => c.args.join(" ") === "agent meta set w1:p1")).toBe(
+    true,
+  );
+  expect(store.agent("local", "w1:p1")?.summary?.summary.work).toBe(
+    "work of w1:p1",
+  );
+
+  // Non-forced refresh when claim returns ok writes summary with owner to release lease
+  claimAnswer = { ok: true };
+  calls.length = 0;
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
+    agents: [{ ...agent("w1:p1"), seq: 2 }],
+  });
+  const next = refresher.refresh({ scope: "all", force: false }).done;
+  await settle(ai);
+  await next;
+  expect(ai.inputs).toHaveLength(2);
+  const setCall = calls.find(
+    (c) => c.args.join(" ") === "agent meta set w1:p1",
+  );
+  expect(setCall && JSON.parse(setCall.stdin).owner).toBe("dash-a");
+  refresher.stop();
+});
