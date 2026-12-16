@@ -241,6 +241,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Complete commands in the prompt box            | yes    | yes   | yes | yes         | `claudeInfo`, `codexInfo`, `piInfo`, `answerCommands` in `src/server/programs.ts`; the runner's `commands` |
 | Open a skill's file (`open-skill`)             | yes    | yes   | yes | partial     | `src/server/skill-files.ts`: Codex's `path` and Pi's `sourceInfo.path` (`commandsOf`); Claude's and agy's files looked up by name (`claudePlaces`, `antigravityPlaces`); agy's places not yet checked against a live run |
 | Complete files with `C-x C-f`                  | yes    | yes   | yes | yes         | `listFiles` in `src/server/files.ts`                          |
+| Fast mode in the model picker | no | yes | no | no | `src/server/programs.ts` reads `model/list` service tiers. `src/runner/codex.ts` sends `serviceTierForTurn` (0.177.3). |
 | Switch the model and effort (`m`)              | yes    | yes   | yes | yes         | `src/server/models.ts`, the runner's `set`                    |
 | Switch to another profile (`m`, then confirm)  | yes    | yes   | yes | not checked | `profileChoices` in `src/page/conversation.ts`, `src/page/switch-dialog.ts`, `GET`/`POST harness` in `src/server/requests.ts`, the runner's `harness` |
 | Switch the permission mode                     | yes    | yes   | n/a | n/a         | `PERMISSION_MODE` in `keys.ts`, the runner's `set`            |

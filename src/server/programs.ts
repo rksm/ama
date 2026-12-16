@@ -49,6 +49,7 @@ export interface ModelChoice {
   efforts: string[];
   /** The effort that the program gives the model, or null when it does not say. */
   defaultEffort: string | null;
+  fast?: true;
 }
 
 /** A command that the prompt box completes. */
@@ -359,6 +360,7 @@ async function askCodex(
 type CodexModel = {
   model: string;
   hidden?: boolean;
+  serviceTiers?: { id: string }[];
   defaultReasoningEffort?: string | null;
   supportedReasoningEfforts?: { reasoningEffort: string }[];
 };
@@ -376,6 +378,9 @@ export function codexInfo(models: CodexModel[], skills: unknown): ProgramInfo {
           (e) => e.reasoningEffort,
         ),
         defaultEffort: m.defaultReasoningEffort ?? null,
+        ...(m.serviceTiers?.some((t) => t.id === "priority") && {
+          fast: true as const,
+        }),
       })),
     commands: withBuiltIn(commandsOf(enabled, "$"), CODEX_BUILT_IN),
   };

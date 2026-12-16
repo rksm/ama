@@ -109,6 +109,7 @@ export interface RunnerFields {
   /** The settings that the runner gave the harness. They win over the transcript's. */
   model: string | null;
   effort: string | null;
+  fast?: boolean;
   permissionMode: string | null;
   /** Whether the permission mode may stop the agent for a permission (asksPermission). */
   asks: boolean;
@@ -535,6 +536,7 @@ export function agentOf(record: OpenRow): RecordView {
       closed: record.closed,
       model: record.model,
       effort: record.effort,
+      ...(record.fast && { fast: true }),
       permissionMode: record.permissionMode,
       asks: asksPermission(record.harness, record.permissionMode),
       // Where the harness compacts, also for an agent with a compact window.

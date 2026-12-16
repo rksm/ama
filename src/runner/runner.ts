@@ -222,7 +222,7 @@ export const LOG = "runner.log";
 /** What a harness switch changes of the record: the harness and how it runs. */
 type Setup = Pick<
   AgentRecord,
-  "harness" | "profile" | "model" | "effort" | "permissionMode"
+  "harness" | "profile" | "model" | "effort" | "fast" | "permissionMode"
 >;
 
 /** The file start.json in a new agent's folder, from `ama agent start`. */
@@ -1469,6 +1469,7 @@ export async function startRunner(
       from,
       model: as.model,
       effort: as.effort,
+      fast: as.fast,
       permissionMode: as.permissionMode,
       compactWindow: record.compactWindow ?? null,
       guard: record.guard,
@@ -2113,7 +2114,14 @@ export async function startRunner(
       },
     },
     set: {
-      fields: ["model", "effort", "permissionMode", "name", "workspace"],
+      fields: [
+        "model",
+        "effort",
+        "fast",
+        "permissionMode",
+        "name",
+        "workspace",
+      ],
       run: async (r) => {
         const harness: Settings = {};
         for (const key of ["model", "effort", "permissionMode"] as const) {
@@ -2123,6 +2131,20 @@ export async function startRunner(
             return refuse("bad_request", `${key} is no text`);
           }
           harness[key] = value;
+        }
+        if ("fast" in r) {
+          if (
+            record.harness !== "codex" ||
+            typeof r.fast !== "boolean" ||
+            !harness.model
+          )
+            return refuse(
+              "bad_request",
+              "fast needs a Codex model and a boolean",
+            );
+          harness.fast = r.fast;
+        } else if ("model" in harness && harness.model !== record.model) {
+          harness.fast = undefined;
         }
         if ("name" in r && (typeof r.name !== "string" || !r.name)) {
           return refuse("bad_request", "the name is empty");
@@ -2339,6 +2361,7 @@ export async function startRunner(
           profile: { name, command, args, env: variables },
           model: (r.model as string | undefined) ?? null,
           effort: (r.effort as string | undefined) ?? null,
+          fast: undefined,
           permissionMode: switchedMode(
             profile.harness as Harness,
             record.permissionMode,
@@ -2368,6 +2391,7 @@ export async function startRunner(
           profile: record.profile,
           model: record.model,
           effort: record.effort,
+          fast: record.fast,
           permissionMode: record.permissionMode,
           context: record.context,
           conversation: own,
