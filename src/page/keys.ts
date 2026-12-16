@@ -3924,12 +3924,12 @@ export const STATUS = [
       },
       {
         name: "scroll-left",
-        label: "Scroll log left",
+        label: "Previous machine, or scroll log left",
         keys: ["←", "C-b"],
       },
       {
         name: "scroll-right",
-        label: "Scroll log right",
+        label: "Next machine, or scroll log right",
         keys: ["→", "C-f"],
       },
       {
@@ -3958,6 +3958,72 @@ export const STATUS = [
         keys: ["C-l"],
       },
       ...WINDOW_LINE,
+    ],
+  },
+  {
+    title: "System metrics and machines",
+    context: "list",
+    commands: [
+      {
+        name: "all-machines",
+        label: "Show all machines",
+        keys: ["0"],
+      },
+      {
+        name: "pick-machine",
+        label: "Pick machine filter",
+        keys: ["m"],
+      },
+      {
+        name: "toggle-metrics",
+        label: "Toggle system metrics section",
+        keys: ["TAB", "t m"],
+      },
+      {
+        name: "toggle-load-mode",
+        label: "Toggle load chart (per core / raw)",
+        keys: ["t l"],
+      },
+      {
+        name: "metrics-range",
+        label: "Pick metrics time range",
+        keys: ["t r"],
+      },
+      {
+        name: "metrics-range-15m",
+        label: "Metrics range: 15 minutes",
+        keys: ["1"],
+      },
+      {
+        name: "metrics-range-1h",
+        label: "Metrics range: 1 hour",
+        keys: ["2"],
+      },
+      {
+        name: "metrics-range-6h",
+        label: "Metrics range: 6 hours",
+        keys: ["3"],
+      },
+      {
+        name: "metrics-range-24h",
+        label: "Metrics range: 24 hours",
+        keys: ["4"],
+      },
+      {
+        name: "metrics-range-7d",
+        label: "Metrics range: 7 days",
+        keys: ["5"],
+      },
+      {
+        name: "metrics-zoom-in",
+        label: "Shorter metrics time range",
+        keys: ["+", "="],
+      },
+      {
+        name: "metrics-zoom-out",
+        label: "Longer metrics time range",
+        keys: ["-"],
+      },
     ],
   },
   {

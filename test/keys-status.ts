@@ -829,4 +829,59 @@ test("/status renders system metrics capacity cards, 6 SVG charts, and interacti
   await until(`document.getElementById("metrics-body").hidden === true`);
   await js(`document.getElementById("metrics-fold").click()`);
   await until(`document.getElementById("metrics-body").hidden === false`);
+
+  // Keyboard shortcuts: →/←/0 cycle machines, 1..5 & +/- change range, TAB folds, t l toggles load mode, m opens picker.
+  await press("<right>");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "false"`,
+  );
+  await press("0");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("<left>");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "false"`,
+  );
+  await press("0");
+  await until(
+    `document.querySelector('#machine-chips button[data-machine="all"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  await press("5");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="7d"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("+");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="24h"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("-");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="7d"]').getAttribute("aria-pressed") === "true"`,
+  );
+  await press("2");
+  await until(
+    `document.querySelector('#metrics-ranges button[data-range="1h"]').getAttribute("aria-pressed") === "true"`,
+  );
+
+  const loadBefore = await text(
+    '#metrics-grid [data-chart="load"] .chart-title',
+  );
+  await press("t");
+  await press("l");
+  await until(
+    `document.querySelector('#metrics-grid [data-chart="load"] .chart-title').textContent !== ${JSON.stringify(loadBefore)}`,
+  );
+
+  await press("TAB");
+  await until(`document.getElementById("metrics-body").hidden === true`);
+  await press("TAB");
+  await until(`document.getElementById("metrics-body").hidden === false`);
+
+  // m opens machine picker palette; ESC closes it cleanly.
+  await press("m");
+  await until(`document.querySelector("dialog.palette[open]") !== null`);
+  await press("ESC");
+  await until(`document.querySelector("dialog.palette[open]") === null`);
 });

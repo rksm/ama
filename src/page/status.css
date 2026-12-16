@@ -830,10 +830,16 @@
     text-decoration: underline;
   }
 
+  .metrics-keys-hint {
+    margin-left: auto;
+    font: 400 11px / 16px var(--mono);
+    color: var(--dim-raised);
+    white-space: nowrap;
+  }
+
   .metrics-ranges {
     display: inline-flex;
     align-items: center;
-    margin-left: auto;
     border: 1px solid var(--edge);
     border-radius: 3px;
     overflow: hidden;
@@ -1223,6 +1229,16 @@
     padding-left: 14px;
     font-weight: 600;
     color: var(--text);
+  }
+
+  @container (max-width: 960px) {
+    .metrics-keys-hint {
+      display: none;
+    }
+
+    .metrics-ranges {
+      margin-left: auto;
+    }
   }
 
   @container (max-width: 780px) {

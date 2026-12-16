@@ -3,13 +3,57 @@
 // geometry) are exported for direct unit testing; DOM rendering uses plain
 // SVG/HTML with zero framework dependencies.
 
-import type {
-  MachineMetricSample,
-  MachineMetricsSeries,
-  MetricsRange,
+import {
+  type MachineMetricSample,
+  type MachineMetricsSeries,
+  METRICS_RANGES,
+  type MetricsRange,
 } from "../shared/status.ts";
 import { esc } from "./html.ts";
 import { formatBytes } from "./status-helpers.ts";
+
+/** Sorts machines online-first while preserving their original order within each group. */
+export function sortMachinesOnlineFirst<T extends { online: boolean }>(
+  machines: readonly T[],
+): T[] {
+  return [...machines].sort((a, b) =>
+    a.online === b.online ? 0 : a.online ? -1 : 1,
+  );
+}
+
+/**
+ * Steps the machine filter (`"all"` followed by machine labels online-first)
+ * by `delta` with wrap-around.
+ */
+export function stepMachineFilter(
+  current: string,
+  machines: readonly { id?: string; label: string; online: boolean }[],
+  delta: number,
+): string {
+  const ordered = sortMachinesOnlineFirst(machines);
+  const items = ["all", ...ordered.map((m) => m.label)];
+  if (items.length <= 1) return "all";
+  let idx = items.indexOf(current);
+  if (idx === -1) {
+    const byId = ordered.findIndex((m) => m.id === current);
+    idx = byId >= 0 ? byId + 1 : 0;
+  }
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 1;
+  const next = (((idx + step) % items.length) + items.length) % items.length;
+  return items[next] ?? "all";
+}
+
+/** Steps the metrics time range by `delta` (-1 = shorter/zoom-in, +1 = longer/zoom-out), clamped at bounds. */
+export function stepMetricsRange(
+  current: MetricsRange,
+  delta: number,
+): MetricsRange {
+  const idx = METRICS_RANGES.indexOf(current);
+  const base = idx >= 0 ? idx : 1;
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 1;
+  const next = Math.max(0, Math.min(METRICS_RANGES.length - 1, base + step));
+  return METRICS_RANGES[next] ?? current;
+}
 
 /** Distinct light-dark series color variables defined in status.css. */
 export const MACHINE_COLORS = [

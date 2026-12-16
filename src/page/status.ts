@@ -44,6 +44,7 @@ import {
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
 import {
+  checkedCount,
   copyDomSelection,
   copyToClipboard,
   echo,
@@ -57,9 +58,14 @@ import {
   appendLiveMetricPoint,
   buildMetricCharts,
   createMetricsTooltip,
+  formatPct,
   MACHINE_COLORS,
+  machineCapacity,
   renderCapacityCardHtml,
   renderMetricCharts,
+  sortMachinesOnlineFirst,
+  stepMachineFilter,
+  stepMetricsRange,
 } from "./status-charts.ts";
 import {
   buildClosedRunnersUrl,
@@ -180,14 +186,15 @@ const MARKUP = `
     <p id="status-notice" class="notice" role="status"></p>
     <section class="status-section status-metrics" id="status-metrics" aria-label="System metrics">
       <div class="section metrics-head">
-        <button type="button" class="metrics-fold" id="metrics-fold" aria-expanded="true">▾ System Metrics</button>
+        <button type="button" class="metrics-fold" id="metrics-fold" aria-expanded="true" title="Toggle system metrics (TAB or t m)">▾ System Metrics</button>
         <span class="what" id="metrics-summary"></span>
+        <span class="metrics-keys-hint" aria-hidden="true">←/→ machine · 0 all · m pick · 1–5 range · TAB fold</span>
         <div class="metrics-ranges" id="metrics-ranges" role="group" aria-label="Time range">
-          <button type="button" class="range-btn" data-range="15m" aria-pressed="false">15m</button>
-          <button type="button" class="range-btn" data-range="1h" aria-pressed="true">1h</button>
-          <button type="button" class="range-btn" data-range="6h" aria-pressed="false">6h</button>
-          <button type="button" class="range-btn" data-range="24h" aria-pressed="false">24h</button>
-          <button type="button" class="range-btn" data-range="7d" aria-pressed="false">7d</button>
+          <button type="button" class="range-btn" data-range="15m" aria-pressed="false" title="Last 15 minutes (1)">15m</button>
+          <button type="button" class="range-btn" data-range="1h" aria-pressed="true" title="Last 1 hour (2)">1h</button>
+          <button type="button" class="range-btn" data-range="6h" aria-pressed="false" title="Last 6 hours (3)">6h</button>
+          <button type="button" class="range-btn" data-range="24h" aria-pressed="false" title="Last 24 hours (4)">24h</button>
+          <button type="button" class="range-btn" data-range="7d" aria-pressed="false" title="Last 7 days (5)">7d</button>
         </div>
       </div>
       <div class="metrics-body" id="metrics-body">
@@ -631,11 +638,8 @@ export function openStatus(
       });
       const colorOf = (id: string) => colorById.get(id) ?? MACHINE_COLORS[0];
 
-      // Capacity cards: show all machines (online first) or highlight the filtered one.
-      const sortedForCards = [...allMachines].sort((a, b) => {
-        if (a.online !== b.online) return a.online ? -1 : 1;
-        return 0;
-      });
+      // Capacity cards: online machines first (matching machine chips & ←/→ stepping).
+      const sortedForCards = sortMachinesOnlineFirst(allMachines);
       metricsCardsEl.innerHTML = sortedForCards
         .map((m) =>
           renderCapacityCardHtml(
@@ -1829,16 +1833,17 @@ export function openStatus(
         dismissAllBtn.hidden = true;
       }
 
-      // Machine chips
+      // Machine chips (online first, matching capacity cards & ←/→ stepping)
+      const orderedChipMachines = sortMachinesOnlineFirst(snapshot.machines);
       const machineButtons = [
-        `<button type="button" class="m-chip" data-machine="all" aria-pressed="${machineFilter === "all"}">All machines</button>`,
-        ...snapshot.machines.map((m) => {
+        `<button type="button" class="m-chip" data-machine="all" aria-pressed="${machineFilter === "all"}" title="Show all machines (0)">All machines</button>`,
+        ...orderedChipMachines.map((m) => {
           const dot = !m.online
             ? "off"
             : m.liveDiverged || m.problem || m.liveSyncError
               ? "warn"
               : "ok";
-          return `<button type="button" class="m-chip" data-machine="${esc(m.label)}" aria-pressed="${machineFilter === m.label}"><span class="dot ${dot}" aria-hidden="true"></span>${esc(m.label)}</button>`;
+          return `<button type="button" class="m-chip" data-machine="${esc(m.label)}" aria-pressed="${machineFilter === m.label}" title="Filter to ${esc(m.label)} (←/→ to cycle, m to pick)"><span class="dot ${dot}" aria-hidden="true"></span>${esc(m.label)}</button>`;
         }),
       ];
       machineChips.innerHTML = machineButtons.join("");
@@ -2037,6 +2042,187 @@ export function openStatus(
 
     const logFocused = (): boolean => focusPane === "log" && viewer !== null;
 
+    function machineChoiceList(): {
+      id: string;
+      label: string;
+      online: boolean;
+    }[] {
+      if (metricsData && metricsData.machines.length > 0) {
+        return metricsData.machines;
+      }
+      if (snapshot && snapshot.machines.length > 0) {
+        return snapshot.machines;
+      }
+      return [];
+    }
+
+    function machineSummaryText(label: string): string {
+      if (label === "all") return "Machine: All machines";
+      const m = metricsData?.machines.find(
+        (x) => x.label === label || x.id === label,
+      );
+      if (!m) return `Machine: ${label}`;
+      const cap = machineCapacity(m);
+      const parts = [
+        cap.label,
+        cap.cpuPct !== null ? `CPU ${formatPct(cap.cpuPct)}` : null,
+        m.latest?.memUsedBytes != null && m.latest.memTotalBytes
+          ? `RAM ${formatBytes(m.latest.memUsedBytes)} / ${formatBytes(m.latest.memTotalBytes)}`
+          : null,
+        m.latest?.diskFreeBytes != null
+          ? `${formatBytes(m.latest.diskFreeBytes)} free`
+          : null,
+        m.online ? `${m.workingAgents}/${m.openAgents} working` : null,
+      ].filter(Boolean);
+      return `Machine: ${m.label} (${parts.join(" · ")})`;
+    }
+
+    function selectMachineByKey(next: string): void {
+      setMachineFilter(next);
+      echo(machineSummaryText(next));
+      if (next !== "all" && !metricsCollapsed) {
+        const card = metricsCardsEl.querySelector<HTMLElement>(
+          `.cap-card[data-machine="${CSS.escape(next)}"]`,
+        );
+        card?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+
+    function stepMachineByKey(delta: number): void {
+      const list = machineChoiceList();
+      if (list.length === 0) {
+        echo("No machines available");
+        return;
+      }
+      const next = stepMachineFilter(machineFilter, list, delta);
+      selectMachineByKey(next);
+    }
+
+    function setMetricsRange(next: MetricsRange, announce = false): void {
+      const changed = next !== metricsRange;
+      metricsRange = next;
+      if (metricsCollapsed) metricsCollapsed = false;
+      persistView();
+      if (changed) void fetchMetrics();
+      else renderMetrics();
+      if (announce) echo(`Metrics range: ${next}`);
+    }
+
+    function toggleMetricsFold(announce = false): void {
+      metricsCollapsed = !metricsCollapsed;
+      persistView();
+      renderMetrics();
+      if (announce) {
+        echo(
+          metricsCollapsed
+            ? "System metrics collapsed"
+            : "System metrics expanded",
+        );
+      }
+    }
+
+    function toggleLoadMode(announce = false): void {
+      loadPerCore = !loadPerCore;
+      if (metricsCollapsed) metricsCollapsed = false;
+      persistView();
+      renderMetrics();
+      if (announce) {
+        echo(loadPerCore ? "Load chart: per core" : "Load chart: raw");
+      }
+    }
+
+    function openMachinePicker(): void {
+      const list = sortMachinesOnlineFirst(machineChoiceList());
+      if (list.length === 0) {
+        echo("No machines available");
+        return;
+      }
+      const entries = [
+        {
+          label: machineFilter === "all" ? "✓ All machines" : "All machines",
+          detail: `${list.filter((m) => m.online).length}/${list.length} online`,
+          value: "all",
+        },
+        ...list.map((m) => {
+          const metrics = metricsData?.machines.find(
+            (x) => x.id === m.id || x.label === m.label,
+          );
+          const cap = metrics ? machineCapacity(metrics) : null;
+          const detail = metrics
+            ? [
+                cap?.label ?? (m.online ? "online" : "offline"),
+                cap?.cpuPct !== null && cap?.cpuPct !== undefined
+                  ? `CPU ${formatPct(cap.cpuPct)}`
+                  : null,
+                metrics.latest?.memUsedBytes != null &&
+                metrics.latest.memTotalBytes
+                  ? `RAM ${formatBytes(metrics.latest.memUsedBytes)} / ${formatBytes(metrics.latest.memTotalBytes)}`
+                  : null,
+                metrics.latest?.diskFreeBytes != null
+                  ? `${formatBytes(metrics.latest.diskFreeBytes)} free`
+                  : null,
+                m.online
+                  ? `${metrics.workingAgents}/${metrics.openAgents} working`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : m.online
+              ? "online"
+              : "offline";
+          const current = machineFilter === m.label || machineFilter === m.id;
+          return {
+            label: current ? `✓ ${m.label}` : m.label,
+            detail,
+            value: m.label,
+          };
+        }),
+      ];
+      openActions(
+        entries,
+        "Filter by machine",
+        [
+          {
+            label: "Select",
+            run: (chosen) => {
+              const first = chosen[0];
+              if (first) selectMachineByKey(first.value);
+            },
+          },
+        ],
+        { signal },
+      );
+    }
+
+    function openRangePicker(): void {
+      const labels: Record<MetricsRange, string> = {
+        "15m": "Last 15 minutes (10 s)",
+        "1h": "Last 1 hour (30 s)",
+        "6h": "Last 6 hours (3 m)",
+        "24h": "Last 24 hours (10 m)",
+        "7d": "Last 7 days (1 h)",
+      };
+      const entries = METRICS_RANGES.map((r, i) => ({
+        label: r === metricsRange ? `✓ ${r}` : r,
+        detail: `${labels[r]} · key ${i + 1}`,
+        range: r,
+      }));
+      openActions(
+        entries,
+        "Metrics time range",
+        [
+          {
+            label: "Select",
+            run: (chosen) => {
+              const first = chosen[0];
+              if (first) setMetricsRange(first.range, true);
+            },
+          },
+        ],
+        { signal },
+      );
+    }
+
     const RUN: Run<typeof STATUS> = {
       "next-row": (arg) => {
         if (logFocused()) viewer?.moveLine(1, arg);
@@ -2053,10 +2239,48 @@ export function openStatus(
         }
       },
       "scroll-left": (arg) => {
-        if (viewer) viewer.scrollHorizontal(-1, arg);
+        if (logFocused()) viewer?.scrollHorizontal(-1, arg);
+        else {
+          const n = checkedCount(arg);
+          if (n !== undefined && n !== 0) stepMachineByKey(-n);
+        }
       },
       "scroll-right": (arg) => {
-        if (viewer) viewer.scrollHorizontal(1, arg);
+        if (logFocused()) viewer?.scrollHorizontal(1, arg);
+        else {
+          const n = checkedCount(arg);
+          if (n !== undefined && n !== 0) stepMachineByKey(n);
+        }
+      },
+      "all-machines": () => {
+        selectMachineByKey("all");
+      },
+      "pick-machine": () => {
+        openMachinePicker();
+      },
+      "toggle-metrics": () => {
+        toggleMetricsFold(true);
+      },
+      "toggle-load-mode": () => {
+        toggleLoadMode(true);
+      },
+      "metrics-range": () => {
+        openRangePicker();
+      },
+      "metrics-range-15m": () => setMetricsRange("15m", true),
+      "metrics-range-1h": () => setMetricsRange("1h", true),
+      "metrics-range-6h": () => setMetricsRange("6h", true),
+      "metrics-range-24h": () => setMetricsRange("24h", true),
+      "metrics-range-7d": () => setMetricsRange("7d", true),
+      "metrics-zoom-in": () => {
+        const next = stepMetricsRange(metricsRange, -1);
+        if (next === metricsRange) echo(`Already at shortest range (${next})`);
+        else setMetricsRange(next, true);
+      },
+      "metrics-zoom-out": () => {
+        const next = stepMetricsRange(metricsRange, 1);
+        if (next === metricsRange) echo(`Already at longest range (${next})`);
+        else setMetricsRange(next, true);
       },
       "first-row": () => {
         if (logFocused()) viewer?.scrollToTop();
@@ -2386,15 +2610,9 @@ export function openStatus(
       { signal },
     );
 
-    metricsFoldBtn.addEventListener(
-      "click",
-      () => {
-        metricsCollapsed = !metricsCollapsed;
-        persistView();
-        renderMetrics();
-      },
-      { signal },
-    );
+    metricsFoldBtn.addEventListener("click", () => toggleMetricsFold(false), {
+      signal,
+    });
 
     metricsRangesEl.addEventListener(
       "click",
@@ -2404,10 +2622,7 @@ export function openStatus(
         );
         const next = btn?.dataset.range;
         if (!isValidMetricsRange(next) || next === metricsRange) return;
-        metricsRange = next;
-        if (metricsCollapsed) metricsCollapsed = false;
-        persistView();
-        void fetchMetrics();
+        setMetricsRange(next, false);
       },
       { signal },
     );
@@ -2429,11 +2644,7 @@ export function openStatus(
         const toggleBtn = el.closest<HTMLButtonElement>(
           'button[data-act="toggle-load-mode"]',
         );
-        if (toggleBtn) {
-          loadPerCore = !loadPerCore;
-          persistView();
-          renderMetrics();
-        }
+        if (toggleBtn) toggleLoadMode(false);
       },
       { signal },
     );

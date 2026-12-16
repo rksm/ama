@@ -12,6 +12,9 @@ import {
   nearestPoint,
   niceByteRateMax,
   niceMax,
+  sortMachinesOnlineFirst,
+  stepMachineFilter,
+  stepMetricsRange,
 } from "./status-charts.ts";
 
 function sample(
@@ -170,4 +173,30 @@ test("nearestPoint snaps within maxDistMs and skips nulls", () => {
   expect(nearestPoint(pts, 1200, 500)?.value).toBe(10);
   expect(nearestPoint(pts, 2000, 500)).toBeNull();
   expect(nearestPoint(pts, 2800, 500)?.value).toBe(30);
+});
+
+test("sortMachinesOnlineFirst and stepMachineFilter cycle online-first with wrap-around", () => {
+  const list = [
+    { id: "local", label: "storm", online: true },
+    { id: "tuxedo", label: "tuxedo", online: false },
+    { id: "agent-1", label: "agent-1", online: true },
+  ];
+  expect(sortMachinesOnlineFirst(list).map((m) => m.label)).toEqual([
+    "storm",
+    "agent-1",
+    "tuxedo",
+  ]);
+  expect(stepMachineFilter("all", list, 1)).toBe("storm");
+  expect(stepMachineFilter("storm", list, 1)).toBe("agent-1");
+  expect(stepMachineFilter("agent-1", list, 1)).toBe("tuxedo");
+  expect(stepMachineFilter("tuxedo", list, 1)).toBe("all");
+  expect(stepMachineFilter("all", list, -1)).toBe("tuxedo");
+  expect(stepMachineFilter("storm", list, -1)).toBe("all");
+});
+
+test("stepMetricsRange zooms in and out clamped at preset bounds", () => {
+  expect(stepMetricsRange("1h", -1)).toBe("15m");
+  expect(stepMetricsRange("15m", -1)).toBe("15m");
+  expect(stepMetricsRange("1h", 1)).toBe("6h");
+  expect(stepMetricsRange("7d", 1)).toBe("7d");
 });
