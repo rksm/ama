@@ -90,9 +90,9 @@ export function routinesLook(
       fileStamp(join(stateRoot, "quota.json")),
     ].join("|");
 
-  const removedStamp = () => dirTreeStamp(join(stateRoot, REMOVED));
+  const removedStamp = () => removedRecordStamp(join(stateRoot, REMOVED));
 
-  const routineStamp = (name: string, openRun: number | null) => {
+  const routineBaseStamp = (name: string) => {
     const state = join(stateRoot, name);
     return [
       dirTreeStamp(join(m.repo, name)),
@@ -105,10 +105,14 @@ export function routinesLook(
       fileStamp(join(state, ACTIONS)),
       fileStamp(join(state, "move.json")),
       fileStamp(join(state, RUNS)),
-      openRun !== null ? fileStamp(join(state, RUNS, `${openRun}.json`)) : "",
       dirTreeStamp(join(state, CHANGES)),
     ].join("|");
   };
+
+  const openRunStamp = (name: string, openRun: number | null) =>
+    openRun !== null
+      ? fileStamp(join(stateRoot, name, RUNS, `${openRun}.json`))
+      : "";
 
   async function readRemovedMap(): Promise<
     Map<string, { removed: RemovedRoutine }>
@@ -153,21 +157,21 @@ export function routinesLook(
         readRemovedMap(),
       ]);
       const read = await Promise.all(
-        names.map(
-          async (name) => [name, await readRow(name, t, snapshot)] as const,
-        ),
+        names.map(async (name) => {
+          // Stamp before readRow so any write during routineView is caught on the next pass.
+          const base = routineBaseStamp(name);
+          const row = await readRow(name, t, snapshot);
+          const stamp = `${base}|${openRunStamp(name, row.record?.openRun ?? null)}`;
+          return [name, row, stamp] as const;
+        }),
       );
       lastGlobal = nextGlobal;
       lastRemoved = nextRemovedStamp;
       active.clear();
       removed.clear();
       const rows = new Map<string, RoutineFeedRow>();
-      for (const [name, row] of read) {
-        active.set(name, {
-          stamp: routineStamp(name, row.record?.openRun ?? null),
-          row,
-          at: t,
-        });
+      for (const [name, row, stamp] of read) {
+        active.set(name, { stamp, row, at: t });
         rows.set(name, row);
       }
       for (const [key, val] of nextRemoved) {
@@ -200,26 +204,38 @@ export function routinesLook(
         removedChanged ? readRemovedMap() : Promise.resolve(null),
       ]);
 
-      const toRead = names.filter((name) => {
+      const toRead: [string, string, number | null, string][] = [];
+      for (const name of names) {
         const seen = active.get(name);
-        return (
+        const prevOpen = seen?.row.record?.openRun ?? null;
+        const base = routineBaseStamp(name);
+        const preStamp = `${base}|${openRunStamp(name, prevOpen)}`;
+        if (
           !seen ||
           globalChanged ||
           t - seen.at >= ROLLING_MS ||
-          routineStamp(name, seen.row.record?.openRun ?? null) !== seen.stamp
-        );
-      });
+          preStamp !== seen.stamp
+        ) {
+          toRead.push([name, base, prevOpen, preStamp]);
+        }
+      }
 
-      let read: (readonly [string, RoutineRow])[] = [];
+      let read: (readonly [string, RoutineRow, string])[] = [];
       if (toRead.length > 0) {
         const snap =
           snapshot !== undefined
             ? snapshot
             : await machineSnapshot(session, env).catch(() => null);
         read = await Promise.all(
-          toRead.map(
-            async (name) => [name, await readRow(name, t, snap)] as const,
-          ),
+          toRead.map(async ([name, base, prevOpen, preStamp]) => {
+            const row = await readRow(name, t, snap);
+            const openRun = row.record?.openRun ?? null;
+            const stamp =
+              openRun === prevOpen
+                ? preStamp
+                : `${base}|${openRunStamp(name, openRun)}`;
+            return [name, row, stamp] as const;
+          }),
         );
       }
 
@@ -234,12 +250,8 @@ export function routinesLook(
           gone.push(name);
         }
       }
-      for (const [name, row] of read) {
-        active.set(name, {
-          stamp: routineStamp(name, row.record?.openRun ?? null),
-          row,
-          at: t,
-        });
+      for (const [name, row, stamp] of read) {
+        active.set(name, { stamp, row, at: t });
         changed.push([name, row]);
       }
 
@@ -303,6 +315,17 @@ function lfileStamp(path: string): string {
     return `${s.ino}:${s.mtimeMs}:${s.size}`;
   } catch {
     return "";
+  }
+}
+
+function removedRecordStamp(dir: string): string {
+  const self = fileStamp(dir);
+  if (!self) return "";
+  try {
+    const entries = readdirSync(dir).sort();
+    return `${self};${entries.map((e) => `${e}=${fileStamp(join(dir, e, RECORD))}`).join(",")}`;
+  } catch {
+    return self;
   }
 }
 

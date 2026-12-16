@@ -74,6 +74,13 @@ export function watchRoutinesDetail(signal: AbortSignal): void {
     },
     { signal },
   );
+  window.addEventListener(
+    "pageshow",
+    (e) => {
+      if (e.persisted && !released) send(true);
+    },
+    { signal },
+  );
   signal.addEventListener("abort", release, { once: true });
 }
 

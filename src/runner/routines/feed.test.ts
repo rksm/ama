@@ -9,6 +9,7 @@ import {
   type RoutineRow,
   removedFeedKey,
   routineRowFromView,
+  routineRowState,
 } from "../../view/routines.ts";
 import { groupDigests, rowTag } from "../../view/table.ts";
 import { type FeedLine, feed, rowChange } from "../feed.ts";
@@ -365,6 +366,7 @@ test("corrupt per-routine JSON emits an error row without killing the table", as
   expect(good.record?.name).toBe("good");
   expect(bad.error).toBeTruthy();
   expect(bad.record).toBeNull();
+  expect(routineRowState(bad, clock)).toBe("broken");
 
   // Fixing the corrupt routine.json recovers the row on the next look.
   await writeRoutineRecord(badState, baseRecord("bad", clock));

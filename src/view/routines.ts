@@ -1310,7 +1310,7 @@ const FEED_WEEK = 7 * 24 * 60 * 60_000;
 /** Computes a routine's state from its feed row and the current time. */
 export function routineRowState(row: RoutineRow, now: number): RoutineState {
   const r = row.record;
-  if (!r) return "off";
+  if (!r) return row.error ? "broken" : "off";
   if (r.ended) return "ended";
   if (r.paused != null && (r.paused.until ?? Infinity) > now) return "paused";
   if (r.silent != null && (r.silent.until ?? Infinity) > now) return "silent";
