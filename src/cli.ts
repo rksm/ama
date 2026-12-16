@@ -277,6 +277,7 @@ Filters, as on the page and in GET /api/agents:
   --unread all|only            "only": the unread agents
   --cache all|warm             "warm": the idle agents whose prompt cache holds
   --waits all|only             "only": the agents with a wait (ama wait)
+  --check all|only             "only": quiet turns and unfinished idle work
   --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity|cache
   --group workspace|status|machine|none
 
@@ -916,6 +917,7 @@ function parseFlags(args: string[]) {
       unread: text,
       cache: text,
       waits: text,
+      check: text,
       sort: text,
       group: text,
       format: text,
@@ -1390,6 +1392,7 @@ const hashtags = (labels: readonly string[]) =>
   labels.map((label) => ` #${label}`).join("");
 
 function statusCell(agent: AgentJson): string {
+  if (agent.stateUnknown) return "State unknown";
   const label = STATUS[agent.status].label;
   // The agent's state shows when the AI status, or one set by hand, stands
   // in for it. An unread agent is no AI Done.
@@ -1434,6 +1437,7 @@ function activityCell(agent: AgentJson, now: number): string {
 
 function nextCell(agent: AgentJson, now: number): string {
   const parts = [agent.next ?? "not summarized"];
+  if (agent.advisory) parts.unshift(`Check on · ${agent.advisory}`);
   if (agent.questionBlock)
     parts.push(`[Question](ama:${agent.id}#${agent.questionBlock})`);
   if (agent.milestone && agent.lastProgress)

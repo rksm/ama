@@ -117,6 +117,8 @@ export interface AgentView {
    * status change that the activity tracker saw.
    */
   lastActivity: number | null;
+  /** Avoid aging a new turn from the previous turn’s last message. */
+  phaseSince?: number;
   observed?: Pick<AgentFacts, "actions" | "lastPrompt" | "lastMessage">;
   /** Active workers, even when the overview hides them. */
   workers?: number;
@@ -1236,6 +1238,9 @@ export class Store {
       record,
       order,
       lastActivity,
+      ...(previous && previous.record.status !== record.status
+        ? { phaseSince: Date.now() }
+        : previous?.phaseSince && { phaseSince: previous.phaseSince }),
       ...(previous?.observed && { observed: previous.observed }),
       ...(previous?.workers && { workers: previous.workers }),
       summary,

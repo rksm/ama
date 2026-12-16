@@ -148,6 +148,28 @@ export function latestAction(agent: AgentView) {
   return action && action.at === agent.lastActivity ? action.text : undefined;
 }
 
+/** An advisory describes only what the dashboard can observe. */
+function checkOn(agent: AgentView, now: number): string | undefined {
+  if (
+    agent.silenced ||
+    attentionOf(agent) ||
+    hasWaits(agent) ||
+    hasOngoingWork(agent) ||
+    agent.record.runner.closed
+  )
+    return;
+  const since = Math.max(agent.lastActivity ?? 0, agent.phaseSince ?? 0);
+  if (!since || now - since < 15 * 60_000) return;
+  if (isWorking(agent))
+    return `Working · no activity observed for ${shortAge(since, now)}`;
+  if (
+    !agent.outdated &&
+    agent.summary?.summary.status === "in_progress" &&
+    agent.manualStatus !== "done"
+  )
+    return `Idle ${shortAge(since, now)} · unfinished work · no worker, background task or wait visible`;
+}
+
 export function rowStatuses({ agent, status }: Row): Status[] {
   if (status === "silenced") return [status];
   const matches: Status[] = [status];
@@ -369,6 +391,7 @@ export interface Filters {
   cacheOnly: boolean;
   /** Only the agents with a wait (BRIEF.org, "Agent waits"). */
   waitsOnly: boolean;
+  checkOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
    * EXCLUDE, as in ["herdr", "!urgent"]. NO_LABEL: it has no label, and
@@ -388,6 +411,7 @@ export const DEFAULT_FILTERS: Filters = {
   unreadOnly: false,
   cacheOnly: false,
   waitsOnly: false,
+  checkOnly: false,
   labels: [],
   sort: "date-desc",
   group: "workspace",
@@ -491,6 +515,7 @@ export const PARAMS = [
   "unread",
   "cache",
   "waits",
+  "check",
   "label",
   "sort",
   "group",
@@ -543,6 +568,8 @@ export function parseFilters(params: URLSearchParams): {
   if (cache) filters.cacheOnly = cache === "warm";
   const waits = choose("waits", ["all", "only"]);
   if (waits) filters.waitsOnly = waits === "only";
+  const check = choose("check", ["all", "only"]);
+  if (check) filters.checkOnly = check === "only";
   const labels = readLabelFilter(params.get("label"));
   if (typeof labels === "string") errors.push(labels);
   else filters.labels = labels;
@@ -615,6 +642,7 @@ export function filtersQuery(filters: Filters): string {
   if (filters.unreadOnly) params.set("unread", "only");
   if (filters.cacheOnly) params.set("cache", "warm");
   if (filters.waitsOnly) params.set("waits", "only");
+  if (filters.checkOnly) params.set("check", "only");
   if (filters.labels.length) params.set("label", filters.labels.join(","));
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
@@ -628,6 +656,7 @@ export function filtersQuery(filters: Filters): string {
 export interface Row {
   target: TargetInfo;
   agent: AgentView;
+  advisory?: string;
   status: Status;
   workspace: WorkspaceView | undefined;
   /** The workspace's label, or its ID when the snapshot has no such workspace. */
@@ -792,6 +821,7 @@ export function buildView(
       target,
       agent,
       status: statusOf(agent),
+      advisory: target.status === "online" ? checkOn(agent, now) : undefined,
       workspace,
       workspaceLabel: workspace?.label ?? agent.record.workspaceId,
       labels: labelsOf(agent, workspace),
@@ -852,6 +882,7 @@ export function buildView(
         (!filters.unreadOnly || isUnread(row.agent)) &&
         (!filters.cacheOnly || cacheLeft(row.agent, now) !== null) &&
         (!filters.waitsOnly || hasWaits(row.agent)) &&
+        (!filters.checkOnly || row.advisory) &&
         matchesLabels(row.labels, filters.labels) &&
         (!search || searchText(row).includes(search))),
   );
@@ -1021,6 +1052,8 @@ export interface AgentJson {
   milestone?: string;
   workers?: number;
   questionBlock?: string;
+  advisory?: string;
+  stateUnknown?: boolean;
   working?: boolean;
   /** The status Robert set by hand, until the agent's next summary. */
   manualStatus: ManualStatus | null;
@@ -1314,6 +1347,8 @@ function agentJson(row: Row): AgentJson {
     labels: row.labels,
     aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
+    ...(row.advisory && { advisory: row.advisory }),
+    ...(row.target.status !== "online" && { stateUnknown: true }),
     ...(attention && { attention }),
     ...(attention === "request" && {
       requestCount: record.runner.requests.length,

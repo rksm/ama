@@ -430,13 +430,14 @@ test("query parameters round-trip, and only the statuses always show", () => {
     unreadOnly: true,
     cacheOnly: true,
     waitsOnly: true,
+    checkOnly: true,
     labels: ["!urgent", "herdr"],
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&cache=warm&waits=only&label=%21urgent%2Cherdr&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&cache=warm&waits=only&check=only&label=%21urgent%2Cherdr&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -469,7 +470,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, waits, label, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, waits, check, label, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
@@ -790,6 +791,45 @@ test("the cache filter keeps idle agents with a warm cache, and the cache sort p
   ]);
 });
 
+test("Check on shows quiet turns and unfinished idle work only with current evidence", () => {
+  const working = { status: "working" } as const;
+  const unfinished = { summary: summary("in_progress") };
+  const since = NOW - 15 * 60_000;
+  const runner = agent("x").record.runner;
+  const s: State = {
+    ...state(),
+    targets: [
+      target("local", "storm", [
+        agent("w1:quiet", working, { lastActivity: since }),
+        agent("w1:new", working, { phaseSince: since + 1 }),
+        agent("w1:tool", working, { lastActivity: since + 1 }),
+        agent("w1:pending", working, { summary: summary("needs_you") }),
+        agent("w1:idle", {}, unfinished),
+        agent("w1:stale", {}, { ...unfinished, outdated: true }),
+        agent("w1:done", {}, { ...unfinished, manualStatus: "done" }),
+        agent("w1:workers", {}, { ...unfinished, workers: 1 }),
+        agent(
+          "w1:background",
+          { runner: { ...runner, background: ["build"] } },
+          unfinished,
+        ),
+      ]),
+      target("remote", "other", [agent("w1:remote", working)], {
+        status: "offline",
+      }),
+    ],
+  };
+  const rows = buildView(s, { ...DEFAULT_FILTERS, checkOnly: true }, NOW).shown;
+  expect(rows.map((r) => r.agent.record.id)).toEqual(["w1:quiet", "w1:idle"]);
+  expect(rows[0]?.advisory).toContain("no activity observed");
+  expect(rows[1]?.advisory).toContain("unfinished work");
+  const remote = viewJson(s, DEFAULT_FILTERS, NOW)
+    .groups.flatMap((g) => g.agents)
+    .find((a) => a.machine === "other");
+  expect(remote?.stateUnknown).toBe(true);
+  expect(remote?.advisory).toBeUndefined();
+});
+
 test("the waits filter keeps the agents with a wait", () => {
   const runner = agent("x").record.runner;
   const wait = {
@@ -807,7 +847,11 @@ test("the waits filter keeps the agents with a wait", () => {
     ...state(),
     targets: [
       target("local", "storm", [
-        agent("w1:waits", { runner: { ...runner, waits: [wait] } }),
+        agent(
+          "w1:waits",
+          { runner: { ...runner, waits: [wait] } },
+          { summary: summary("in_progress") },
+        ),
         agent("w1:none"),
       ]),
     ],
@@ -818,6 +862,9 @@ test("the waits filter keeps the agents with a wait", () => {
     NOW,
   ).shown.map((r) => r.agent.record.id);
   expect(shown).toEqual(["w1:waits"]);
+  expect(
+    buildView(s, { ...DEFAULT_FILTERS, checkOnly: true }, NOW).shown,
+  ).toHaveLength(0);
 });
 
 test("the JSON carries the session reference without its source", () => {

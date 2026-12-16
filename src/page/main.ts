@@ -1004,6 +1004,11 @@ export function openOverview(
         ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
         : "";
       const next = asking || summary?.next || "";
+      const advisory =
+        row.target.status !== "online" ? "State unknown" : row.advisory;
+      const warning = advisory
+        ? `<span class="advisory">${esc(advisory)}</span>`
+        : "";
       const lead = forRobert
         ? attention + (next ? ` · ${fmt(next)}` : "")
         : waitLead ||
@@ -1023,7 +1028,10 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(details)}">${shortAge(row.date, Date.now())}</span>`;
-        const what = at?.node.listed === false ? unlisted : lead;
+        const what =
+          at?.node.listed === false
+            ? unlisted
+            : [warning, lead].filter(Boolean).join(" · ");
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
@@ -1062,6 +1070,7 @@ export function openOverview(
       // else what it waits for, else its work. Its title holds all in full.
       const full = [
         summary?.work,
+        advisory,
         details,
         asking,
         summary?.next && `Next: ${summary.next}`,
@@ -1071,7 +1080,7 @@ export function openOverview(
         .join("\n");
       const text = workLink(
         questionUrl,
-        `${merges.tag}${goneTag}${foldedInLink}${lead}`,
+        `${merges.tag}${goneTag}${foldedInLink}${warning ? `${warning} · ` : ""}${lead}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
@@ -1080,7 +1089,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${change}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${change}${note}${failed}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
@@ -1674,6 +1683,8 @@ export function openOverview(
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
       if (view.cacheOnly)
         chips.push(chipHtml("cache", "warm", { remove: "remove-cache" }));
+      if (view.checkOnly)
+        chips.push(chipHtml("check", "Check on", { remove: "remove-check" }));
       if (view.waitsOnly)
         chips.push(chipHtml("waits", "waits", { remove: "remove-waits" }));
       if (store.settings.showSubAgents)
@@ -2261,6 +2272,8 @@ export function openOverview(
 
     const CACHE_FILTER_LABEL =
       "cache: only the idle agents whose prompt cache holds";
+    const CHECK_FILTER_LABEL =
+      "Check on · quiet turns and unfinished idle work";
     const WAITS_FILTER_LABEL = "waits: only the agents with a wait";
 
     function staleFilterLabel(): string {
@@ -2314,6 +2327,11 @@ export function openOverview(
           label: WAITS_FILTER_LABEL,
           key: keyOf("waits-only"),
           run: () => setView({ waitsOnly: true }),
+        });
+      if (!view.checkOnly)
+        items.push({
+          label: CHECK_FILTER_LABEL,
+          run: () => setView({ checkOnly: true }),
         });
       if (!store.settings.showSubAgents)
         items.push({
@@ -2373,6 +2391,11 @@ export function openOverview(
           run: () => setView({ waitsOnly: !view.waitsOnly }),
         },
         {
+          label: CHECK_FILTER_LABEL,
+          checked: view.checkOnly,
+          run: () => setView({ checkOnly: !view.checkOnly }),
+        },
+        {
           label: "sub-agents: show them",
           checked: store.settings.showSubAgents,
           run: () => setSetting("showSubAgents", !store.settings.showSubAgents),
@@ -2415,6 +2438,7 @@ export function openOverview(
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
       waits: () => setView({ waitsOnly: !view.waitsOnly }),
+      check: () => setView({ checkOnly: !view.checkOnly }),
       routines: () => go(root, "/routines"),
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
@@ -2433,6 +2457,7 @@ export function openOverview(
       "remove-unread": () => setView({ unreadOnly: false }),
       "remove-cache": () => setView({ cacheOnly: false }),
       "remove-waits": () => setView({ waitsOnly: false }),
+      "remove-check": () => setView({ checkOnly: false }),
       "remove-sub-agents": () => setSetting("showSubAgents", false),
       "new-workspace": () => askNewWorkspace(),
       commands: () => runCommand("palette"),
@@ -2474,6 +2499,7 @@ export function openOverview(
       unread: "unreadOnly",
       cache: "cacheOnly",
       waits: "waitsOnly",
+      check: "checkOnly",
       label: "labels",
       sort: "sort",
       group: "group",
@@ -3648,6 +3674,8 @@ export function openOverview(
             !workspaceRows.some((r) => cacheLeft(r.agent, Date.now()) !== null)
           )
             patch.cacheOnly = false;
+          if (view.checkOnly && !workspaceRows.some((r) => r.advisory))
+            patch.checkOnly = false;
           if (view.waitsOnly && !workspaceRows.some((r) => hasWaits(r.agent)))
             patch.waitsOnly = false;
           if (view.hideStale && workspaceRows.every((r) => r.stale))

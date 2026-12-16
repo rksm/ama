@@ -241,6 +241,10 @@
   #agents b.unread {
     color: var(--unread);
   }
+  #agents .advisory {
+    color: var(--needs);
+    font-weight: 500;
+  }
   #agents .action {
     display: block;
     white-space: normal;

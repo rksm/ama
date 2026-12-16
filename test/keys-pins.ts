@@ -15,6 +15,8 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { setAgentSummary } from "../src/runner/meta.ts";
+import { sessionPaths } from "../src/runner/paths.ts";
 import type { ClosedAgentJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -122,6 +124,30 @@ beforeAll(async () => {
     join(session.dir, "config.yaml"),
     `clippy-profile: fake\nemacs-selection: true\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
   );
+  for (const [id, conversation, lines] of [
+    ["work", workSession, WORK],
+    ["old", oldSession, OLD],
+  ] as const) {
+    await setAgentSummary(sessionPaths(session.name, process.env), id, {
+      conversation,
+      summary: {
+        work: "Review the list",
+        status: "done",
+        next: "Finished",
+        links: [],
+      },
+      milestone: {
+        at: Date.parse(JSON.parse(lines[1] as string).timestamp),
+        block: addressOf(lines, 1),
+        text: "First answer received",
+      },
+      ranAt: Date.now(),
+      lastActivity: null,
+      stateChangeSeq: 1,
+      effort: "low",
+      runMs: 1,
+    });
+  }
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   await waitFor(async () => {
@@ -172,6 +198,26 @@ const keyWith = (words: string) =>
 const pinLine = () => text("#dock .pin-box .pin-line .pin-name");
 const boxOpen = () =>
   js<boolean>(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
+
+test("progress history opens its source, including older pages and closed conversations", async () => {
+  for (const [path, block] of [
+    ["/agents/local/work", addressOf(WORK, 1)],
+    [closedPage, oldPinBlock],
+  ] as const) {
+    await load(new URL(path, base).href);
+    await until(
+      `document.querySelector("#progress-history summary")?.checkVisibility()`,
+    );
+    await js(`document.querySelector("#progress-history summary").click()`);
+    await until(
+      `document.querySelector("#milestones button")?.textContent.includes("First answer received")`,
+    );
+    await js(`document.querySelector("#milestones button").click()`);
+    await until(
+      `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
+    );
+  }
+});
 
 test("C-x r m pins the selected block, its gutter says so, and the pin box names it", async () => {
   await load(new URL("/agents/local/work", base).href);
