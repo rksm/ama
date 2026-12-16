@@ -41,7 +41,7 @@ import { errorResponse } from "./checks.ts";
 import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
-import { lineKey, type Store } from "./state.ts";
+import type { Store } from "./state.ts";
 
 /** Answers a start. The caller has checked the request. */
 export async function startRoute(
@@ -51,7 +51,6 @@ export async function startRoute(
   store: Store,
   targets: Target[],
   machines: Map<string, MachineClient>,
-  save: () => void,
 ): Promise<Response> {
   const target = findMachine(targets, path.machine);
   const machine = target && machines.get(target.id);
@@ -138,17 +137,6 @@ export async function startRoute(
   const blocked = await checkEnvrc(target, cwd, body?.allowEnvrc === true);
   if (blocked) return blocked;
   const workspace: string = newWorkspace ? workspaceId : path.workspace;
-  const machineMeta = store.isMetaCapable(target.id);
-  // For older machines without machine-side metadata, keep labels in the
-  // dashboard store before the start (the watch can list the agent before the
-  // start answers). For meta-capable machines, pass labels directly to the
-  // machine's `workspace create` / `agent start`.
-  if (!machineMeta && labels.length > 0 && newWorkspace) {
-    store.changeLabels(lineKey(target.id, workspace), labels, []);
-    save();
-  } else if (!machineMeta && labels.length > 0) {
-    store.labelStarted(target.id, id, labels);
-  }
   return startAgent(machine, store, {
     id,
     // A start without a session has the profile.
@@ -157,7 +145,7 @@ export async function startRoute(
     cwd,
     workspace,
     agentName,
-    ...(machineMeta && !newWorkspace && labels.length > 0 && { labels }),
+    ...(!newWorkspace && labels.length > 0 && { labels }),
     ...(found &&
       (found.fork
         ? { fork: found.conversation }
@@ -168,7 +156,7 @@ export async function startRoute(
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
         // A workspace that went in the meantime leaves the new one last.
         ...(listed.some((w) => w.id === after) && { after }),
-        ...(machineMeta && labels.length > 0 && { labels }),
+        ...(labels.length > 0 && { labels }),
       },
     }),
   });
@@ -191,7 +179,7 @@ export async function startAgent(
     workspace: string;
     /** The agent's own name. Without one, the machine names it. */
     agentName?: string;
-    /** Hand-set labels to attach to the new agent on meta-capable machines. */
+    /** Hand-set labels to attach to the new agent. */
     labels?: string[];
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
     create?: {

@@ -106,7 +106,7 @@ export type FeedLine =
       unset: string[];
     }
   | { type: "remove"; table: Table; key: string }
-  | { type: "closed"; record: AgentRecord; meta?: AgentMeta }
+  | { type: "closed"; record: AgentRecord; meta: AgentMeta }
   | { type: "gone"; id: string }
   | { type: "routines-error"; error: string }
   | { type: "metrics"; sample: MachineMetricSample };
@@ -200,7 +200,6 @@ export async function feed(
     routines: new Map(),
     meta: new Map(),
   };
-  const sendMeta = have.meta !== undefined;
   /** Sends the change of the row to `value`, or its removal for undefined. */
   function put<T extends Table>(
     table: T,
@@ -274,15 +273,10 @@ export async function feed(
       "unreadable",
       new Map(look.unreadable().map(({ id, reason }) => [id, { reason }])),
     );
-    if (sendMeta) sync("meta", look.openMeta());
+    sync("meta", look.openMeta());
     print({
       type: "ready",
-      tables: [
-        "agents",
-        "workspaces",
-        "unreadable",
-        ...(sendMeta ? (["meta"] as const) : []),
-      ],
+      tables: ["agents", "workspaces", "unreadable", "meta"],
     });
     for (const record of look.open()) tracker.update(record);
     void tracker.firstReads().then(() => {
@@ -361,43 +355,36 @@ export async function feed(
         if (record?.closed) {
           put("unreadable", id, undefined);
           sent.agents.delete(id);
-          if (sendMeta) sent.meta.delete(id);
-          const meta = sendMeta ? (look.meta(id) ?? {}) : undefined;
-          print({
-            type: "closed",
-            record,
-            ...(meta !== undefined ? { meta } : {}),
-          });
+          sent.meta.delete(id);
+          print({ type: "closed", record, meta: look.meta(id) ?? {} });
           closedSent.add(id);
           forget(id);
         } else if (record) {
           put("unreadable", id, undefined);
           put("agents", id, openRow(record));
-          if (sendMeta) put("meta", id, look.meta(id) ?? undefined);
+          put("meta", id, look.meta(id) ?? undefined);
           tracker.update(record);
         } else if (reason !== null) {
           put("agents", id, undefined);
-          if (sendMeta) put("meta", id, undefined);
+          put("meta", id, undefined);
           put("unreadable", id, { reason });
           forget(id);
         }
       }
-      if (sendMeta) {
-        for (const id of changes.meta) {
-          if (sent.agents.has(id)) put("meta", id, look.meta(id) ?? undefined);
-        }
-        for (const id of changes.closedMeta) {
-          if (closedSent.has(id)) continue;
-          const record = look.record(id);
-          if (record?.closed) {
-            print({ type: "closed", record, meta: look.meta(id) ?? {} });
-          }
+      for (const id of changes.meta) {
+        if (sent.agents.has(id)) put("meta", id, look.meta(id) ?? undefined);
+      }
+      for (const id of changes.closedMeta) {
+        if (closedSent.has(id)) continue;
+        const record = look.record(id);
+        if (record?.closed) {
+          print({ type: "closed", record, meta: look.meta(id) ?? {} });
         }
       }
       for (const id of changes.gone) {
         put("agents", id, undefined);
         put("unreadable", id, undefined);
-        if (sendMeta) put("meta", id, undefined);
+        put("meta", id, undefined);
         forget(id);
         print({ type: "gone", id });
       }

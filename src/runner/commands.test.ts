@@ -925,7 +925,7 @@ test("the feed sends only the groups that the dashboard lacks, and then each cha
   };
   expect(await first.next(take)).toEqual({
     type: "ready",
-    tables: ["agents", "workspaces", "unreadable"],
+    tables: ["agents", "workspaces", "unreadable", "meta"],
   });
   expect(tables.agents?.a1).toMatchObject({ id: "a1", activity: "idle" });
   expect(tables.agents?.a1).not.toHaveProperty("handled");
@@ -972,6 +972,7 @@ test("the feed sends only the groups that the dashboard lacks, and then each cha
   await ama(["agent", "close", "a1"]);
   const closed = await first.next((line) => line.type === "closed");
   expect(closed.record.closed.by).toBe("request");
+  expect(closed.meta).toEqual({});
   expect(closed.record).toHaveProperty("handled");
   expect(await first.next((line) => line.type === "remove")).toEqual({
     type: "remove",

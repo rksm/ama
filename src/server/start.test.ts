@@ -74,7 +74,6 @@ function setup(
     stream: () => ({ stop() {} }),
     stop() {},
   };
-  let saves = 0;
   const route = (body: unknown, workspace?: string) =>
     startRoute(
       new Request("http://127.0.0.1/", {
@@ -86,15 +85,12 @@ function setup(
       store,
       [local],
       new Map([["local", machine]]),
-      () => {
-        saves += 1;
-      },
     );
-  return { store, runs, route, saves: () => saves };
+  return { store, runs, route };
 }
 
 test("a start in a new workspace creates it after the selected one, and starts the whole profile", async () => {
-  const { store, runs, route, saves } = setup();
+  const { runs, route } = setup();
   const res = await route({
     profile: "work",
     id: "a1",
@@ -110,7 +106,7 @@ test("a start in a new workspace creates it after the selected one, and starts t
   expect(runs).toEqual([
     {
       args: ["workspace", "create", "--json"],
-      stdin: { id: "w2", name: "two", folder, after: "w1" },
+      stdin: { id: "w2", name: "two", folder, after: "w1", labels: ["urgent"] },
     },
     {
       args: ["agent", "start", "--json"],
@@ -132,9 +128,6 @@ test("a start in a new workspace creates it after the selected one, and starts t
       },
     },
   ]);
-  // The new workspace keeps its labels in the dashboard.
-  expect(store.saved().labels).toEqual({ "local workspace w2": ["urgent"] });
-  expect(saves()).toBe(1);
 });
 
 test("a start in a workspace names no new one, and a workspace that went leaves the new one last", async () => {
@@ -199,7 +192,6 @@ test("a start checks its profile, its IDs, and its folder", async () => {
     new Store([local]),
     [local],
     new Map(),
-    () => {},
   );
   expect(none.status).toBe(404);
 });
@@ -485,7 +477,7 @@ test.if(Bun.which("direnv") !== null)(
     writeFileSync(rc, "export START_ENVRC_TEST=1\n");
     process.env.XDG_DATA_HOME = xdg;
     try {
-      const { store, runs, route, saves } = setup();
+      const { runs, route } = setup();
       const body = {
         profile: "work",
         id: "a9",
@@ -511,8 +503,6 @@ test.if(Bun.which("direnv") !== null)(
       });
       // Nothing was created or labeled yet.
       expect(runs).toEqual([]);
-      expect(saves()).toBe(0);
-      expect(store.saved().labels).toEqual({});
 
       // Retrying with allowEnvrc allows the file and starts the agent.
       const ok = await route({ ...body, allowEnvrc: true });

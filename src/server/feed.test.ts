@@ -54,6 +54,7 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
     agents: [a1, a2],
     workspaces: [w1],
     unreadable: [],
+    meta: {},
   });
   const facts = {
     lastActivity: "2026-12-16T10:00:00.000Z",
@@ -97,8 +98,8 @@ test("the copy turns the feed's groups and changes into the watch's events, and 
     { type: "workspace-gone", id: "w1" },
   ]);
   const closed = { ...a2, closed: { by: "request" }, handled: [] };
-  expect(take({ type: "closed", record: closed as never })).toEqual([
-    { type: "agent", agent: closed },
+  expect(take({ type: "closed", record: closed as never, meta: {} })).toEqual([
+    { type: "agent", agent: closed, meta: {} },
   ]);
 
   // The next connection's digests are the machine's of the same rows.

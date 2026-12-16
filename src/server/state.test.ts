@@ -3,13 +3,7 @@ import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { agentOf, type RecordView, type RunnerFields } from "./records.ts";
-import {
-  type Change,
-  isOutdated,
-  lineKey,
-  Store,
-  summaryKey,
-} from "./state.ts";
+import { type Change, isOutdated, Store, summaryKey } from "./state.ts";
 
 function agent(paneId: string, patch: Partial<RecordView> = {}): RecordView {
   return {
@@ -111,17 +105,13 @@ test("a move in the machine's list pushes the agents with their new places", () 
 
 test("a poll pushes only the agent whose status changed, without a last activity", () => {
   const { store, changes } = storeWithLog();
-  store.applySnapshot("local", snapshot, 1_000);
+  store.applySnapshot("local", snapshot);
   changes.length = 0;
 
-  store.applyAgents(
-    "local",
-    [
-      agent("w1:p1", { status: "working", seq: 2 }),
-      agent("w2:p1", { workspaceId: "w2" }),
-    ],
-    5_000,
-  );
+  store.applyAgents("local", [
+    agent("w1:p1", { status: "working", seq: 2 }),
+    agent("w2:p1", { workspaceId: "w2" }),
+  ]);
 
   expect(changes).toHaveLength(1);
   const change = changes[0];
@@ -135,15 +125,11 @@ test("a poll pushes only the agent whose status changed, without a last activity
 
 test("a changed record pushes the agent but keeps its last activity", () => {
   const { store, changes } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1")]);
   store.addActivity("local", agent("w1:p1"), 2_000);
   changes.length = 0;
 
-  store.applyAgents(
-    "local",
-    [agent("w1:p1", { seq: 2, name: "Other" })],
-    3_000,
-  );
+  store.applyAgents("local", [agent("w1:p1", { seq: 2, name: "Other" })]);
 
   const change = changes[0];
   if (change?.type !== "agents") throw new Error("expected an agents change");
@@ -271,55 +257,46 @@ test("a summary is outdated when the agent did something after it ran", () => {
 test("a saved summary hangs on its agent's ID", () => {
   const key = summaryKey("local", agent("w1:p9"));
   expect(key).toBe("local w1:p9");
-  const store = new Store([{ id: "local", label: "storm" }], {
-    summaries: { [key]: stored(5) },
-    lines: {},
-    manualStatuses: {},
-    silences: {},
-    labels: {},
-    removedLabels: {},
-    pins: {},
-  });
+  const { store } = storeWithLog();
+  store.applyAgentMeta("local", "w1:p9", { summary: stored(5) });
   store.applySnapshot("local", { workspaces: [], agents: [agent("w1:p9")] });
   expect(store.agent("local", "w1:p9")?.summary?.summary.work).toBe("w");
 });
 
-test("a status set by hand shows until the next summary, and is saved", () => {
+test("a status set by hand shows until the next summary", () => {
   const { store, changes } = storeWithLog();
   store.applyAgents("local", [agent("w1:p1", { status: "working" })]);
   const key = summaryKey("local", agent("w1:p1"));
   changes.length = 0;
 
-  store.setManualStatus(key, "done");
+  store.applyAgentMeta("local", "w1:p1", { manualStatus: "done" });
   expect(store.agent("local", "w1:p1")?.manualStatus).toBe("done");
-  expect(store.saved().manualStatuses).toEqual({ [key]: "done" });
   expect(changes).toHaveLength(1);
 
   store.setSummary(key, stored(null));
   expect(store.agent("local", "w1:p1")?.manualStatus).toBeNull();
-  expect(store.saved().manualStatuses).toEqual({});
 });
 
 /** Silences w1:p1 at `now`. */
 function silence(store: Store, now: number): void {
   const view = store.agent("local", "w1:p1");
   if (!view) throw new Error("no agent w1:p1");
-  store.silence(summaryKey("local", view.record), view, now);
+  store.applyAgentMeta("local", view.record.id, {
+    summary: view.summary ?? undefined,
+    silence: { at: now, stateChangeSeq: view.record.seq },
+  });
 }
 const silenced = (store: Store) => store.agent("local", "w1:p1")?.silenced;
 
 test("a silence holds through a summary and ends with newer activity", () => {
   const { store, changes } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1")]);
   store.addActivity("local", agent("w1:p1"), 2_000);
   const key = summaryKey("local", agent("w1:p1"));
   changes.length = 0;
 
   silence(store, 3_000);
   expect(silenced(store)).toBe(true);
-  expect(store.saved().silences).toEqual({
-    [key]: { at: 3_000, stateChangeSeq: 1 },
-  });
   expect(changes).toHaveLength(1);
   store.setSummary(key, stored(null));
   expect(silenced(store)).toBe(true);
@@ -329,57 +306,52 @@ test("a silence holds through a summary and ends with newer activity", () => {
 
   store.addActivity("local", agent("w1:p1"), 4_000);
   expect(silenced(store)).toBe(false);
-  expect(store.saved().silences).toEqual({});
 });
 
 test("hides ignore activity and expire even when the agent is idle", () => {
   const { store, changes } = storeWithLog();
   const record = agent("w1:p1");
-  const key = summaryKey("local", record);
-  store.applyAgents("local", [record], 1000);
+  store.applyAgents("local", [record]);
   const view = store.agent("local", record.id);
   if (!view) throw new Error("missing agent");
   const now = Date.now();
-  store.silence(key, view, now, now + 60000);
-  store.applyAgents("local", [agent(record.id, { seq: 2 })], now + 1);
+  store.applyAgentMeta("local", record.id, {
+    silence: { at: now, stateChangeSeq: view.record.seq, until: now + 60000 },
+  });
+  store.applyAgents("local", [agent(record.id, { seq: 2 })]);
   store.expireSilences(now + 59999);
   expect(silenced(store)).toBe(true);
   changes.length = 0;
   store.expireSilences(now + 60000);
   expect(silenced(store)).toBe(false);
   expect(changes).toHaveLength(1);
-  store.silence(key, view, now, "forever");
+  store.applyAgentMeta("local", record.id, {
+    silence: { at: now, stateChangeSeq: view.record.seq, until: "forever" },
+  });
   store.expireSilences(now + 86400000);
   expect(silenced(store)).toBe(true);
 });
 
 test("a new status count ends a silence, and so does a status set by hand", () => {
   const { store } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1", { unread: true })], 1_000);
+  store.applyAgents("local", [agent("w1:p1", { unread: true })]);
   silence(store, 2_000);
   // Robert reads the finished agent, which turns it idle. The watch's
   // clock runs behind the silence, so only the count ends it.
-  store.applyAgents("local", [agent("w1:p1", { seq: 2 })], 1_500);
+  store.applyAgents("local", [agent("w1:p1", { seq: 2 })]);
   expect(silenced(store)).toBe(false);
 
   silence(store, 3_000);
   expect(silenced(store)).toBe(true);
-  store.setManualStatus(summaryKey("local", agent("w1:p1")), "done");
+  store.applyAgentMeta("local", "w1:p1", { manualStatus: "done" });
   expect(silenced(store)).toBe(false);
-  expect(store.saved().silences).toEqual({});
 });
 
 test("a saved silence holds after a restart until the agent did something", () => {
-  const key = summaryKey("local", agent("w1:p1"));
   const restart = (seq: number) => {
-    const store = new Store([{ id: "local", label: "storm" }], {
-      summaries: {},
-      lines: {},
-      manualStatuses: {},
-      silences: { [key]: { at: 2_000, stateChangeSeq: 1 } },
-      labels: {},
-      removedLabels: {},
-      pins: {},
+    const { store } = storeWithLog();
+    store.applyAgentMeta("local", "w1:p1", {
+      silence: { at: 2000, stateChangeSeq: 1 },
     });
     store.applySnapshot("local", {
       workspaces: [],
@@ -399,15 +371,15 @@ test("a saved silence holds after a restart until the agent did something", () =
 test("a close and a resume keep a summary up to date and a silence, and a turn ends both", () => {
   const { store } = storeWithLog();
   const key = summaryKey("local", agent("w1:p1"));
-  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1")]);
   store.addActivity("local", agent("w1:p1"), 2_000);
   store.setSummary(key, stored(2_000));
   silence(store, 3_000);
   const view = () => store.agent("local", "w1:p1");
   // The runner closes and resumes without a change of its status count, and
   // the activity tracker reads the same transcript again.
-  store.applyAgents("local", [], 4_000);
-  store.applyAgents("local", [agent("w1:p1")], 5_000);
+  store.applyAgents("local", []);
+  store.applyAgents("local", [agent("w1:p1")]);
   store.addActivity("local", agent("w1:p1"), 2_000);
   expect(view()).toMatchObject({ outdated: false, silenced: true });
 
@@ -418,13 +390,13 @@ test("a close and a resume keep a summary up to date and a silence, and a turn e
 test("the resume of an agent whose runner died in a turn makes its summary outdated", () => {
   const { store } = storeWithLog();
   const key = summaryKey("local", agent("w1:p1"));
-  store.applyAgents("local", [agent("w1:p1", { status: "working" })], 1_000);
+  store.applyAgents("local", [agent("w1:p1", { status: "working" })]);
   store.setSummary(key, stored(null));
   silence(store, 2_000);
   expect(store.agent("local", "w1:p1")?.outdated).toBe(false);
   // The runner counts the cut turn at the resume.
-  store.applyAgents("local", [], 3_000);
-  store.applyAgents("local", [agent("w1:p1", { seq: 2 })], 4_000);
+  store.applyAgents("local", []);
+  store.applyAgents("local", [agent("w1:p1", { seq: 2 })]);
   expect(store.agent("local", "w1:p1")).toMatchObject({
     outdated: true,
     silenced: false,
@@ -435,17 +407,17 @@ test("unsilence all ends every silence, also of gone agents, and keeps statuses 
   const { store } = storeWithLog();
   store.applySnapshot("local", snapshot);
   const w2 = agent("w2:p1", { workspaceId: "w2" });
-  store.setManualStatus(summaryKey("local", w2), "done");
   silence(store, 1_000);
   const view = store.agent("local", "w2:p1");
   if (!view) throw new Error("no agent w2:p1");
-  store.silence(summaryKey("local", w2), view, 1_000);
+  store.applyAgentMeta("local", w2.id, {
+    manualStatus: "done",
+    silence: { at: 1000, stateChangeSeq: view.record.seq },
+  });
   // w1:p1 goes, and its silence stays saved.
   store.applyAgents("local", [w2]);
-  expect(Object.keys(store.saved().silences)).toHaveLength(2);
-
-  expect(store.unsilenceAll()).toBe(1);
-  expect(store.saved().silences).toEqual({});
+  store.clearSilence("local", "w1:p1");
+  store.clearSilence("local", "w2:p1");
   expect(store.agent("local", "w2:p1")).toMatchObject({
     silenced: false,
     manualStatus: "done",
@@ -454,7 +426,7 @@ test("unsilence all ends every silence, also of gone agents, and keeps statuses 
 
 test("transcript activity moves last activity forward and marks the summary outdated", () => {
   const { store, changes } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1")]);
   const key = summaryKey("local", agent("w1:p1"));
   store.setSummary(key, stored(null, 2_000));
   changes.length = 0;
@@ -505,12 +477,11 @@ test("progress, errors, and lines reach the views and the SSE stream", () => {
     "agents",
     "target",
   ]);
-  expect(Object.keys(store.saved().lines)).toEqual(["local workspace w1"]);
 });
 
 test("another conversation of the agent starts without the old last activity", () => {
   const { store } = storeWithLog();
-  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.applyAgents("local", [agent("w1:p1")]);
   store.addActivity("local", agent("w1:p1"), 5_000);
   expect(store.agent("local", "w1:p1")?.lastActivity).toBe(5_000);
 
@@ -518,7 +489,7 @@ test("another conversation of the agent starts without the old last activity", (
     seq: 2,
     conversation: { source: "s", agent: "claude", kind: "id", value: "old" },
   });
-  store.applyAgents("local", [restored], 6_000);
+  store.applyAgents("local", [restored]);
   expect(store.agent("local", "w1:p1")?.lastActivity).toBeNull();
 });
 
@@ -526,16 +497,16 @@ test("labels stay with an agent and with a workspace, and a rename reaches agent
   const { store, changes } = storeWithLog();
   const first = agent("w1:p1");
   store.applySnapshot("local", { ...snapshot, agents: [first] });
-  const key = summaryKey("local", first);
   changes.length = 0;
 
-  expect(store.changeLabels(key, ["urgent", "herdr"], [])).toEqual([
-    "herdr",
-    "urgent",
-  ]);
-  expect(store.changeLabels(lineKey("local", "w1"), ["topic"], [])).toEqual([
-    "topic",
-  ]);
+  store.applyAgentMeta("local", first.id, { labels: ["herdr", "urgent"] });
+  store.applyWorkspaceMeta("local", {
+    id: "w1",
+    name: "one",
+    folder: "/work",
+    order: 0,
+    labels: ["topic"],
+  });
   expect(changes.map((c) => c.type)).toEqual(["agents", "target"]);
   const labels = () => {
     const [target] = store.state().targets;
@@ -553,30 +524,8 @@ test("labels stay with an agent and with a workspace, and a rename reaches agent
   store.applyAgents("local", [first]);
   expect(labels()).toEqual([["herdr"], ["herdr"]]);
 
-  // Without its last label, an entry leaves the file.
   expect(store.renameLabel("herdr", null)).toBe(2);
   expect(labels()).toEqual([[], []]);
-  expect(store.saved().labels).toEqual({});
-});
-
-test("a started agent gets its start's labels once its machine lists it, for a minute at most", () => {
-  const { store } = storeWithLog();
-  const labels = () => store.state().targets[0]?.agents[0]?.labels;
-  store.labelStarted("local", "w1:p1", ["urgent"], 0);
-  store.labelStarted("local", "w1:p2", ["herdr"], 0);
-  // The machine lists the agent only once its runner wrote the record.
-  store.applyAgents("local", [], 1000);
-  store.applyAgents("local", [agent("w1:p1")], 2000);
-  expect(labels()).toEqual(["urgent"]);
-  // They are the agent's own from then on, and Robert can take them off.
-  store.changeLabels(summaryKey("local", agent("w1:p1")), [], ["urgent"]);
-  store.applyAgents("local", [agent("w1:p1")], 3000);
-  expect(labels()).toEqual([]);
-
-  // No agent came within the minute.
-  store.applyAgents("local", [], 61_000);
-  store.applyAgents("local", [agent("w1:p2")], 62_000);
-  expect(labels()).toEqual([]);
 });
 
 test("a rule's label follows the agent's folder, its workspace's name, and config.yaml", () => {
@@ -683,19 +632,23 @@ test("a label of the AI stays off once taken off, comes back when added by hand,
 
   summarize("herdr", "urgent");
   expect(view()?.aiLabels).toEqual(["herdr", "urgent"]);
-  store.changeLabels(key, [], ["urgent"]);
+  store.applyAgentMeta("local", "w1:p1", {
+    removedLabels: ["urgent"],
+    summary: view()?.summary ?? undefined,
+  });
   // The next summary gives it again, and it stays off.
   summarize("herdr", "urgent");
   expect(view()?.aiLabels).toEqual(["herdr"]);
-  expect(store.saved().removedLabels).toEqual({ [key]: ["urgent"] });
 
   // Added by hand, it is the agent's own, and the AI's again.
-  store.changeLabels(key, ["urgent"], []);
+  store.applyAgentMeta("local", "w1:p1", {
+    labels: ["urgent"],
+    summary: view()?.summary ?? undefined,
+  });
   expect([view()?.labels, view()?.aiLabels]).toEqual([
     ["urgent"],
     ["herdr", "urgent"],
   ]);
-  expect(store.saved().removedLabels).toEqual({});
 
   // A rename reaches the summary's labels, and a removal takes them off.
   expect(store.renameLabel("herdr", "dashboard")).toBe(1);
@@ -899,33 +852,9 @@ test("runnerAgents gives closed runners a cacheKey and leaves open runners uncac
   expect(runners[1]?.cacheKey).toContain("/home/r/.claude");
 });
 
-test("machine-side metadata syncs open/closed agents, derives closed labels dynamically, and clears migrated keys from saved()", () => {
+test("machine-side metadata syncs open/closed agents, derives closed labels dynamically, and stays out of saved()", () => {
   const closed = new ClosedList([]);
-  const store = new Store(
-    [
-      { id: "local", label: "storm" },
-      { id: "old", label: "oldbox" },
-    ],
-    {
-      summaries: {},
-      lines: {},
-      manualStatuses: {},
-      silences: {},
-      labels: {
-        "local a1": ["legacy"],
-        "old b1": ["keep-local"],
-      },
-      removedLabels: {},
-      pins: {},
-    },
-    closed,
-  );
-  expect(store.hasPendingBackfill("local")).toBe(true);
-  expect(store.pendingBackfillFor("local")).toEqual({
-    agents: { a1: { labels: ["legacy"] } },
-  });
-
-  // While backfill is pending, saved() keeps legacy keys; once cleared on a meta-capable target, saved() omits them.
+  const store = new Store([{ id: "local", label: "storm" }], undefined, closed);
   store.applyMachineSnapshotMeta(
     "local",
     ["a1"],
@@ -945,12 +874,7 @@ test("machine-side metadata syncs open/closed agents, derives closed labels dyna
   });
   expect(store.agent("local", "a1")?.labels).toEqual(["machine"]);
   expect(store.agent("local", "a1")?.manualStatus).toBe("done");
-  expect(store.saved().labels["local a1"]).toEqual(["machine"]);
-
-  store.clearBackfill("local");
-  expect(store.saved().labels["local a1"]).toBeUndefined();
-  expect(store.saved().labels["local workspace w1"]).toBeUndefined();
-  expect(store.saved().labels["old b1"]).toEqual(["keep-local"]);
+  expect(store.saved()).toEqual({ autoSummaries: false, clippy: null });
 
   // Closed agent derives labels dynamically from meta + workspace labels + rules
   store.recordClosedRunner(
@@ -973,7 +897,7 @@ test("machine-side metadata syncs open/closed agents, derives closed labels dyna
     { labels: ["own"], pins: [{ block: "10.0.abc1", name: "Note" }] },
   );
   expect(closed.find("local", "c1")?.labels).toEqual(["own", "ws-tag"]);
-  expect(store.pinsOf("local c1")).toEqual([
+  expect(closed.find("local", "c1")?.meta?.pins).toEqual([
     { block: "10.0.abc1", name: "Note" },
   ]);
 

@@ -118,10 +118,8 @@ export function codexOptions(store: Store): CodexOptions | null {
 export interface RefreshOptions {
   client: RefreshClient;
   concurrency: number;
-  /** Saves the store's summaries. */
-  save: () => void;
   /** Machine clients for machine-side metadata persistence and summary leases. */
-  machines?: Map<string, MachineClient>;
+  machines: Map<string, MachineClient>;
   /** Unique lease owner ID for this dashboard instance. */
   owner?: string;
   /** Optional log buffer for summary job starts, finishes, and errors. */
@@ -348,11 +346,10 @@ export class Refresher {
         : null;
     };
     const free = await this.slot();
-    const machine = this.store.isMetaCapable(target.id)
-      ? this.options.machines?.get(target.id)
-      : undefined;
+    const machine = this.options.machines.get(target.id);
     let leaseHeld = false;
     try {
+      if (!machine) throw new Error("no such machine");
       const first = current(null);
       if (signal.aborted || !first) return;
       store.setProgress(key, "running");
@@ -377,7 +374,7 @@ export class Refresher {
       if (!view || !codex) return;
       const agent = view.record;
       // Coordinate with other dashboards via a machine-side lease for non-forced refreshes.
-      if (machine && !job.force) {
+      if (!job.force) {
         const claimed = JSON.parse(
           await machine.run(
             ["agent", "meta", "claim"],
@@ -445,24 +442,19 @@ export class Refresher {
         effort: codex.effort,
         runMs,
       };
-      if (machine) {
-        const meta = JSON.parse(
-          await machine.run(
-            ["agent", "meta", "set", paneId],
-            JSON.stringify({
-              action: "summary",
-              summary: stored,
-              ...(leaseHeld ? { owner: this.owner } : {}),
-            }),
-          ),
-        ) as AgentMeta;
-        leaseHeld = false;
-        store.applyAgentMeta(target.id, paneId, meta);
-        store.setError(key, null);
-      } else {
-        store.setSummary(key, stored);
-        this.options.save();
-      }
+      const meta = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "set", paneId],
+          JSON.stringify({
+            action: "summary",
+            summary: stored,
+            ...(leaseHeld ? { owner: this.owner } : {}),
+          }),
+        ),
+      ) as AgentMeta;
+      leaseHeld = false;
+      store.applyAgentMeta(target.id, paneId, meta);
+      store.setError(key, null);
       this.options.log?.info(
         "refresh",
         `Summarized agent ${target.id}:${paneId} in ${runMs} ms (${summary.status})`,
@@ -552,11 +544,10 @@ export class Refresher {
     const { client } = this.options;
     const signal = this.abort.signal;
     const free = await this.slot();
-    const machine = this.store.isMetaCapable(target.id)
-      ? this.options.machines?.get(target.id)
-      : undefined;
+    const machine = this.options.machines.get(target.id);
     let leaseHeld = false;
     try {
+      if (!machine) throw new Error("no such machine");
       const codex = this.codex();
       if (signal.aborted || !codex) return;
       // Collected with the slot in hand, and the line is stamped with this
@@ -583,7 +574,7 @@ export class Refresher {
       if (!force && line && latestAgentRanAt <= line.ranAt) {
         return;
       }
-      if (machine && !force) {
+      if (!force) {
         const claimed = JSON.parse(
           await machine.run(
             ["agent", "meta", "claim"],
@@ -622,23 +613,18 @@ export class Refresher {
         effort: codex.effort,
         runMs,
       };
-      if (machine) {
-        const ws = JSON.parse(
-          await machine.run(
-            ["agent", "meta", "line", workspaceId],
-            JSON.stringify({
-              line: storedLine,
-              ...(leaseHeld ? { owner: this.owner } : {}),
-            }),
-          ),
-        ) as Workspace;
-        leaseHeld = false;
-        store.applyWorkspaceMeta(target.id, ws);
-        store.setError(key, null);
-      } else {
-        store.setLine(key, storedLine);
-        this.options.save();
-      }
+      const ws = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "line", workspaceId],
+          JSON.stringify({
+            line: storedLine,
+            ...(leaseHeld ? { owner: this.owner } : {}),
+          }),
+        ),
+      ) as Workspace;
+      leaseHeld = false;
+      store.applyWorkspaceMeta(target.id, ws);
+      store.setError(key, null);
       this.options.log?.info(
         "refresh",
         `Summarized workspace ${target.id}:${workspaceId} in ${runMs} ms`,

@@ -146,14 +146,10 @@ export function feedCopy() {
                 id,
                 reason: (row as { reason: string }).reason,
               })),
-              ...(line.tables.includes("meta")
-                ? {
-                    meta: Object.fromEntries(tables.meta) as Record<
-                      string,
-                      AgentMeta
-                    >,
-                  }
-                : {}),
+              meta: Object.fromEntries(tables.meta) as Record<
+                string,
+                AgentMeta
+              >,
             });
           }
           if (line.tables.includes("facts")) {
@@ -199,7 +195,7 @@ export function feedCopy() {
             {
               type: "agent",
               agent: line.record,
-              ...(line.meta !== undefined ? { meta: line.meta } : {}),
+              meta: line.meta,
             },
           ];
         case "gone":

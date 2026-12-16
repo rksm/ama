@@ -18,7 +18,7 @@ import {
 } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { searchMachines } from "./search.ts";
-import { lineKey, Store, summaryKey } from "./state.ts";
+import { Store, summaryKey } from "./state.ts";
 
 const storm: Target = { id: "local", label: "storm", ssh: null };
 const agent1: Target = { id: "agent-1", label: "agent-1", ssh: ["ssh"] };
@@ -340,8 +340,14 @@ test("a machine gets the query, the agent to leave out, and the profiles' folder
 
 test("an open agent's match links its page and block, with its status, work, and labels", async () => {
   const { store, closed, openKey: key } = setup();
-  store.changeLabels(key, ["urgent"], []);
-  store.changeLabels(lineKey("local", "w1"), ["topic"], []);
+  store.applyAgentMeta("local", "open-1", { labels: ["urgent"] });
+  store.applyWorkspaceMeta("local", {
+    id: "w1",
+    name: "one",
+    order: 0,
+    folder: "/work",
+    labels: ["topic"],
+  });
   // "urgent" comes from the AI too, but Robert gave it: only "deploy" is the AI's alone.
   const { summary: stored, ...rest } = summary("Fixes the deploy.");
   store.setSummary(key, {

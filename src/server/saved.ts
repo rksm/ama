@@ -1,18 +1,8 @@
-// The JSON files in --state-dir: how they load and save, and the summaries
-// file with the stored agent summaries and workspace lines. closed.ts keeps
-// the list of closed agents in a file of its own.
+// Dashboard settings and the JSON files in --state-dir.
 
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  isLabels,
-  isManualStatus,
-  isSilence,
-  isStoredLine,
-  isStoredSummary,
-  isTime,
-} from "../view/meta.ts";
-import { isPins } from "../view/pins.ts";
+import { isManualStatus, isStoredSummary, isTime } from "../view/meta.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { Clippy, Saved } from "./state.ts";
 
@@ -23,37 +13,10 @@ export function savedFile(stateDir: string): string {
 }
 
 export function loadSaved(file: string): Promise<Saved> {
-  const empty: Saved = {
-    summaries: {},
-    lines: {},
-    manualStatuses: {},
-    silences: {},
-    labels: {},
-    removedLabels: {},
-    pins: {},
-  };
-  return loadJson(file, empty, (data) => {
-    const saved = data as Partial<Saved> | null;
-    if (!isRecord(saved?.summaries) || !isRecord(saved.lines)) {
-      throw new Error("summaries or lines missing");
-    }
+  return loadJson(file, {}, (data) => {
+    if (!isRecord(data)) throw new Error("expected dashboard settings");
+    const saved: Saved = data;
     return {
-      summaries: keep(saved.summaries, isStoredSummary),
-      lines: keep(saved.lines, isStoredLine),
-      // Files from before manual statuses have none.
-      manualStatuses: isRecord(saved.manualStatuses)
-        ? keep(saved.manualStatuses, isManualStatus)
-        : {},
-      // Files from before silences have none.
-      silences: isRecord(saved.silences) ? keep(saved.silences, isSilence) : {},
-      // Files from before labels have none.
-      labels: isRecord(saved.labels) ? keep(saved.labels, isLabels) : {},
-      removedLabels: isRecord(saved.removedLabels)
-        ? keep(saved.removedLabels, isLabels)
-        : {},
-      // Files from before pins have none.
-      pins: isRecord(saved.pins) ? keep(saved.pins, isPins) : {},
-      // Files from before these have none.
       ...(typeof saved.autoSummaries === "boolean" && {
         autoSummaries: saved.autoSummaries,
       }),
@@ -142,17 +105,6 @@ export function saver(file: string, read: () => unknown) {
     },
     flushed: (): Promise<void> => running,
   };
-}
-
-function keep<T>(
-  entries: Record<string, unknown>,
-  valid: (value: unknown) => value is T,
-): Record<string, T> {
-  return Object.fromEntries(
-    Object.entries(entries).filter((entry): entry is [string, T] =>
-      valid(entry[1]),
-    ),
-  );
 }
 
 function isClippy(value: unknown): value is Clippy {

@@ -302,7 +302,7 @@ function setup(opts: SetupOptions = {}) {
   const refresher = new Refresher(store, targets, {
     client: {} as RefreshClient,
     concurrency: 2,
-    save: () => {},
+    machines: new Map(),
     log: logs.subsystems.auto,
   });
   const mcp = new McpManager(

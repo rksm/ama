@@ -16,40 +16,12 @@ async function withDir(run: (dir: string) => Promise<void>) {
 }
 
 const saved = (work: string): Saved => ({
-  summaries: {
-    "local pane w1:p1": {
-      summary: { work, status: "done", next: "n", links: [] },
-      ranAt: 1,
-      lastActivity: null,
-      stateChangeSeq: 1,
-      effort: "low",
-      runMs: 1,
-    },
-  },
-  lines: {},
-  manualStatuses: { "local pane w1:p1": "needs_you" },
-  silences: { "local pane w1:p1": { at: 5, stateChangeSeq: 2 } },
-  labels: { "local pane w1:p1": ["herdr"], "local workspace w1": ["urgent"] },
-  removedLabels: { "local pane w1:p1": ["today"] },
-  pins: {
-    "local pane w1:p1": [
-      { block: "81234.0.mif3k2l9", name: "The plan" },
-      { block: "90000.2.mif3k2la", name: null },
-    ],
-  },
+  clippy: { target: "local", agent: work },
 });
 
-test("a missing file means no summaries", async () => {
+test("a missing file means default settings", async () => {
   await withDir(async (dir) => {
-    expect(await loadSaved(join(dir, "summaries.json"))).toEqual({
-      summaries: {},
-      lines: {},
-      manualStatuses: {},
-      silences: {},
-      labels: {},
-      removedLabels: {},
-      pins: {},
-    });
+    expect(await loadSaved(join(dir, "summaries.json"))).toEqual({});
   });
 });
 
@@ -74,15 +46,7 @@ test("an unreadable file is moved aside, not overwritten", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
     await Bun.write(file, '{"summaries": {"half');
-    expect(await loadSaved(file)).toEqual({
-      summaries: {},
-      lines: {},
-      manualStatuses: {},
-      silences: {},
-      labels: {},
-      removedLabels: {},
-      pins: {},
-    });
+    expect(await loadSaved(file)).toEqual({});
     const names = readdirSync(dir);
     expect(names).toHaveLength(1);
     expect(names[0]).toStartWith("summaries.json.corrupt-");
@@ -98,77 +62,29 @@ test("a file that cannot be read stops the server instead of being replaced", as
   });
 });
 
-test("entries of the wrong shape are dropped", async () => {
+test("only dashboard settings survive a read of an old summaries file", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
-    const good = saved("good").summaries;
     await Bun.write(
       file,
       JSON.stringify({
-        summaries: {
-          ...good,
-          "local pane w1:p2": { ranAt: 1 },
-          "local pane w1:p3": {
-            ...Object.values(good)[0],
-            summary: { work: "w", next: "n", status: "maybe", links: [] },
-          },
-          "local pane w1:p4": { ...Object.values(good)[0], ranAt: 1e100 },
-          "local pane w1:p5": { ...Object.values(good)[0], ranAt: 1.5 },
-        },
-        lines: {
-          "local workspace w1": { line: 1, ranAt: 1 },
-          "local workspace w2": { line: "l", ranAt: -1e300 },
-        },
-        manualStatuses: {
-          "local pane w1:p1": "done",
-          "local pane w1:p2": "working",
-        },
-        silences: {
-          "local pane w1:p1": { at: 5, stateChangeSeq: 2 },
-          "local pane w1:p2": { at: 5.5, stateChangeSeq: 2 },
-          "local pane w1:p3": { at: 5 },
-        },
-        labels: {
-          "local pane w1:p1": ["herdr"],
-          "local pane w1:p2": ["Herdr"],
-          "local pane w1:p3": [],
-          "local pane w1:p4": "herdr",
-        },
+        autoSummaries: false,
+        staleDaysOverride: -1,
+        labels: { "local a": ["old"] },
+        summaries: {},
+        lines: {},
+        cleanups: [null],
       }),
     );
     expect(await loadSaved(file)).toEqual({
-      summaries: good,
-      lines: {},
-      manualStatuses: { "local pane w1:p1": "done" },
-      silences: { "local pane w1:p1": { at: 5, stateChangeSeq: 2 } },
-      labels: { "local pane w1:p1": ["herdr"] },
-      removedLabels: {},
-      pins: {},
+      autoSummaries: false,
+      cleanups: [],
     });
   });
 });
-
-test("a file from before manual statuses loads", async () => {
-  await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
-    const { summaries } = saved("old");
-    await Bun.write(file, JSON.stringify({ summaries, lines: {} }));
-    expect(await loadSaved(file)).toEqual({
-      summaries,
-      lines: {},
-      manualStatuses: {},
-      silences: {},
-      labels: {},
-      removedLabels: {},
-      pins: {},
-    });
-  });
-});
-
 test("the auto switch and the pending cleanups load, without the cleanups of the wrong shape", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
-    const { summaries } = saved("now");
     const cleanup = {
       target: "local",
       pane: "a1",
@@ -181,8 +97,6 @@ test("the auto switch and the pending cleanups load, without the cleanups of the
     await Bun.write(
       file,
       JSON.stringify({
-        summaries,
-        lines: {},
         autoSummaries: true,
         cleanups: [cleanup, { ...cleanup, turns: "2" }, "a1"],
       }),
@@ -197,14 +111,10 @@ test("the auto switch and the pending cleanups load, without the cleanups of the
 test("Clippy's mark loads, and a mark of the wrong shape counts as none", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
-    const { summaries } = saved("now");
     const clippy = { target: "local", agent: "clippy-k7m2x" };
-    await Bun.write(file, JSON.stringify({ summaries, lines: {}, clippy }));
+    await Bun.write(file, JSON.stringify({ clippy }));
     expect((await loadSaved(file)).clippy).toEqual(clippy);
-    await Bun.write(
-      file,
-      JSON.stringify({ summaries, lines: {}, clippy: { agent: 3 } }),
-    );
+    await Bun.write(file, JSON.stringify({ clippy: { agent: 3 } }));
     expect((await loadSaved(file)).clippy).toBeUndefined();
   });
 });
@@ -212,17 +122,10 @@ test("Clippy's mark loads, and a mark of the wrong shape counts as none", async 
 test("staleDaysOverride loads when positive and ignores invalid values", async () => {
   await withDir(async (dir) => {
     const file = join(dir, "summaries.json");
-    const { summaries } = saved("now");
-    await Bun.write(
-      file,
-      JSON.stringify({ summaries, lines: {}, staleDaysOverride: 2.5 }),
-    );
+    await Bun.write(file, JSON.stringify({ staleDaysOverride: 2.5 }));
     expect((await loadSaved(file)).staleDaysOverride).toBe(2.5);
     for (const bad of [0, -1, "2", null]) {
-      await Bun.write(
-        file,
-        JSON.stringify({ summaries, lines: {}, staleDaysOverride: bad }),
-      );
+      await Bun.write(file, JSON.stringify({ staleDaysOverride: bad }));
       expect((await loadSaved(file)).staleDaysOverride).toBeUndefined();
     }
   });

@@ -156,7 +156,6 @@ function setup(
       machines,
       cleaner,
       switcher,
-      () => {},
       {
         lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null,
         newestPage: async () => newestPage ?? null,
@@ -244,7 +243,6 @@ test("an unknown action or agent answers 404, and the cleanup's wait ends with c
     new Map(),
     new Cleaner(store),
     new Switcher(store, new Map()),
-    () => {},
     {
       lineEntries: async () => null,
       newestPage: async () => null,
@@ -474,7 +472,6 @@ test("close-and-cleanup reads an Antigravity transcript and closes once Codex re
       machines,
       cleaner,
       new Switcher(store, machines),
-      () => {},
       {
         lineEntries: async () => [],
         newestPage: async () => null,
@@ -953,7 +950,10 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence a
   const view = store.agent("local", "a1");
   if (!view) throw new Error("no agent");
   expect(view.outdated).toBe(false);
-  store.silence("local a1", view);
+  store.applyAgentMeta("local", "a1", {
+    summary: summary(4),
+    silence: { at: Date.now(), stateChangeSeq: 4 },
+  });
   const res = await route("restart");
   expect(res?.status).toBe(200);
   expect(await res?.json()).toEqual({
@@ -1335,7 +1335,6 @@ test("an Antigravity resume checks the runner's session list and switches in the
         machines,
       ),
       new Switcher(store, machines),
-      () => {},
       {
         lineEntries: async () => [],
         newestPage: async () => null,

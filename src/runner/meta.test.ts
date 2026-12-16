@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StoredLine, StoredSummary } from "../view/meta.ts";
 import {
-  backfillSessionMeta,
   changeAgentLabels,
   changeAgentPins,
   changeWorkspaceLabels,
@@ -208,39 +207,6 @@ describe("runner/meta", () => {
     expect(res.cleared).toEqual(["a1"]);
     expect((await readAgentMeta(d1)).silence).toBeUndefined();
     expect((await readAgentMeta(d2)).silence).toBeUndefined();
-  });
-
-  test("backfillSessionMeta creates meta.json only when absent and never overwrites existing", async () => {
-    await seedWorkspace("w1");
-    const d1 = await seedAgent("a1");
-    const d2 = await seedAgent("a2");
-    // a2 already has meta.json (even empty after removing its last label)
-    await changeAgentLabels(paths, "a2", ["x"], []);
-    await changeAgentLabels(paths, "a2", [], ["x"]);
-
-    const line: StoredLine = {
-      line: "Summary",
-      ranAt: 500,
-      effort: "low",
-      runMs: 50,
-    };
-    const res = await backfillSessionMeta(paths, {
-      agents: {
-        a1: { labels: ["migrated"] },
-        a2: { labels: ["stale-deleted"] },
-        nonexistent: { labels: ["ignored"] },
-      },
-      workspaces: {
-        w1: { labels: ["ws-migrated"], line },
-      },
-    });
-    expect(res).toEqual({ agents: 1, workspaces: 1 });
-    expect((await readAgentMeta(d1)).labels).toEqual(["migrated"]);
-    expect((await readAgentMeta(d2)).labels).toBeUndefined();
-    expect((await readWorkspace(paths.workspaces, "w1"))?.labels).toEqual([
-      "ws-migrated",
-    ]);
-    expect((await readWorkspace(paths.workspaces, "w1"))?.line).toEqual(line);
   });
 
   test("agent summary leases coordinate across dashboards and respect force and expiry", async () => {

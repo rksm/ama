@@ -181,8 +181,7 @@ test("labels, silences, and statuses hang on the agent's ID, also in another con
   if (!view) throw new Error("no agent");
   const key = summaryKey("box", view.record);
   expect(key).toBe("box a1");
-  store.changeLabels(key, ["mine"], []);
-  store.setManualStatus(key, "done");
+  store.applyAgentMeta("box", "a1", { labels: ["mine"], manualStatus: "done" });
   store.applySnapshot(
     "box",
     machineSnapshot(
@@ -256,22 +255,6 @@ test("the row of an agent whose runner is older than the dashboard offers Restar
   expect(store.agent("box", "a1")?.restart).toBe(
     "Its runner is too old for an action.",
   );
-});
-
-test("a dashboard that learns of a close after its restart keeps the agent's silence for a resume", () => {
-  const store = storeWith([record("a1", { seq: 3 })]);
-  const view = store.agent("box", "a1");
-  if (!view) throw new Error("no agent");
-  store.silence("box a1", view);
-  const restarted = new Store([{ id: "box", label: "box" }], store.saved());
-  // The close raised the record's count, as each close does.
-  const closed = record("a1", {
-    seq: 4,
-    activity: "closed",
-    closed: { at: 5, by: "request", reason: "", turn: false, call: null },
-  });
-  restarted.recordClosedRunner("box", agentOf(closed), "one");
-  expect(restarted.silenceOf("box a1")).toBeDefined();
 });
 
 const feedHello = JSON.stringify({
@@ -865,7 +848,6 @@ test("a feed that fails before its snapshot runs live sync and reconnects on tak
       { retryMs: 60_000 },
       undefined,
       undefined,
-      undefined,
       async () => {
         syncCalls++;
         if (syncCalls === 1) {
@@ -909,7 +891,6 @@ esac`,
       { retryMs: 60_000 },
       undefined,
       undefined,
-      undefined,
       async () => {
         failSyncs++;
         return "abc1234 is already live";
@@ -938,7 +919,6 @@ esac`,
       store3,
       list3,
       { retryMs: 60_000 },
-      undefined,
       undefined,
       undefined,
       async () => {
@@ -982,7 +962,6 @@ esac`,
       { retryMs: 60_000 },
       undefined,
       undefined,
-      undefined,
       async () => {
         postSnapSyncs++;
         return "abc1234 is already live";
@@ -1016,7 +995,6 @@ esac`,
       { retryMs: 30 },
       undefined,
       undefined,
-      undefined,
       async () => {
         slowSyncCalls++;
         await new Promise<void>((resolve) => {
@@ -1048,7 +1026,6 @@ esac`,
       store6,
       list6,
       { retryMs: 60_000 },
-      undefined,
       undefined,
       undefined,
       async () => {

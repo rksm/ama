@@ -206,7 +206,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.saved()).toEqual([]);
 });
 
-test("the store records a runner's close with its view, or else with its saved state, and hides sub-agents and runs from query", () => {
+test("the store records a runner's close with machine metadata, and hides sub-agents and runs from query", () => {
   const closed = new ClosedList([]);
   const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
@@ -214,15 +214,20 @@ test("the store records a runner's close with its view, or else with its saved s
     workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [open],
   });
-  store.changeLabels("local a1", ["mine"], []);
-  store.setManualStatus("local a1", "done");
+  const meta = { labels: ["mine"], manualStatus: "done" as const };
   // The transcript names the model, which the record leaves to the profile.
   store.setModel("local", open, { model: "claude-opus-5-5", effort: "high" });
   // The agent leaves the open agents. Only its final record makes an entry.
   store.applySnapshot("local", { workspaces: [], agents: [] });
   expect(closed.saved()).toEqual([]);
 
-  store.recordClosedRunner("local", closedRunner(NOW - 1_000), "one");
+  store.recordClosedRunner(
+    "local",
+    closedRunner(NOW - 1_000),
+    "one",
+    undefined,
+    meta,
+  );
   expect(closed.saved()).toEqual([
     {
       closedAt: NOW - 1_000,
@@ -230,6 +235,7 @@ test("the store records a runner's close with its view, or else with its saved s
       machine: "storm",
       record: closedRunner(NOW - 1_000),
       workspaceLabel: "one",
+      meta,
       labels: ["mine"],
       summary: null,
       manualStatus: "done",
@@ -471,7 +477,7 @@ test("closed.json loads like the summaries file", async () => {
     expect(await loadClosed(file)).toEqual(kept);
 
     // A status set by hand that is missing, as in files from before it, or
-    // wrong counts as none, as in summaries.json.
+    // wrong counts as none.
     const old = [entry(), entry(), entry({ manualStatus: "done" })];
     const { manualStatus: _, ...withoutField } = old[0] as ClosedEntry;
     await writeFile(
@@ -726,7 +732,10 @@ function setup(
   machines = new Map<string, MachineClient>(
     targets.map((t) => [
       t.id,
-      { run: async () => "" } as unknown as MachineClient,
+      {
+        run: async (_args: string[], input: string) =>
+          input ? JSON.stringify({ summary: JSON.parse(input).summary }) : "",
+      } as unknown as MachineClient,
     ]),
   ),
 ) {
@@ -737,7 +746,7 @@ function setup(
   const refresher = new Refresher(store, targets, {
     client,
     concurrency: 1,
-    save: () => {},
+    machines,
   });
   const server = serve({
     port: 0,
@@ -951,6 +960,16 @@ test("GET /api/closed filters, pages, and names each bad parameter", async () =>
   ).toBe(405);
 });
 
+test("cached pins stay visible when the machine skips an unchanged closed group", async () => {
+  const pins = [{ block: "10.0.abc1", name: "Note" }];
+  const a = entry({ meta: { pins } });
+  const { get } = setup([a]);
+  expect((await (await get(apiOf(a))).json()).pins).toEqual(pins);
+  expect((await (await get("/api/pins")).json()).pins).toMatchObject([
+    { ...pins[0], closed: true },
+  ]);
+});
+
 test("one entry, and forget with the checks of an action", async () => {
   const [a, b] = [entry(), entry()];
   const { get, post } = setup([a, b]);
@@ -1018,7 +1037,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
       if (fails) throw new Error(fails);
       if (args[0] === "workspace") creates.push(JSON.parse(String(stdin)));
       if (args[1] === "log") return "the log\n";
-      return args[1] === "resume" ? JSON.stringify(record({ seq: 5 })) : "";
+      return args[1] === "resume" ? JSON.stringify(record({ seq: 1 })) : "";
     },
     stream: () => ({ stop() {} }),
     stop() {},
@@ -1065,14 +1084,14 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   expect(answered).toBe(false);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
-    agents: [agentOf(record({ seq: 5 }))],
+    agents: [agentOf(record({ seq: 1 }))],
   });
   expect(await (await resumed).json()).toEqual({
     workspace: "w1",
     agentId: "a1",
     conversation: "/agents/storm/a1",
   });
-  // Its summary was up to date, so it stays so, at the new status count.
+  // An idle resume keeps the status count and the summary current.
   expect(store.agent("local", "a1")?.outdated).toBe(false);
   // A workspace that is gone comes back under its ID, with the old name.
   expect(runs).toEqual([

@@ -108,9 +108,6 @@ import {
   readUnitJournal,
 } from "./logs.ts";
 import {
-  type BackfillPayload,
-  backfillSessionMeta,
-  carryAgentSummarySeq,
   changeAgentLabels,
   changeAgentPins,
   changeWorkspaceLabels,
@@ -444,7 +441,7 @@ export const USAGE = `Usage:
   ama agent label ID [--add NAME]... [--remove NAME]... [--json]
       Reads or updates an agent's hand-set labels in its meta.json.
       With --json, reads {"add": [...], "remove": [...]} from stdin.
-  ama agent meta get|set|line|claim|release|rename-label|unsilence-all|backfill
+  ama agent meta get|set|line|claim|release|rename-label|unsilence-all
       Reads or updates machine-side agent/workspace metadata and summary leases.
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID] [--label NAME]...
       Creates a workspace after the workspace ID, or after the last one, and
@@ -1096,7 +1093,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const [action, ...rest] = positionals;
     if (!action) {
       throw new UsageError(
-        "give an action: get, set, line, claim, release, rename-label, unsilence-all, or backfill",
+        "give an action: get, set, line, claim, release, rename-label, or unsilence-all",
       );
     }
     switch (action) {
@@ -1148,16 +1145,6 @@ const AGENT_COMMANDS: Record<string, Command> = {
             const owner =
               typeof data.owner === "string" ? data.owner : undefined;
             meta = await setAgentSummary(paths, id, data.summary, owner);
-            break;
-          }
-          case "carrySummary": {
-            if (
-              typeof data.stateChangeSeq !== "number" ||
-              !Number.isInteger(data.stateChangeSeq)
-            ) {
-              throw new UsageError("carrySummary needs integer stateChangeSeq");
-            }
-            meta = await carryAgentSummarySeq(paths, id, data.stateChangeSeq);
             break;
           }
           default:
@@ -1251,16 +1238,6 @@ const AGENT_COMMANDS: Record<string, Command> = {
       case "unsilence-all": {
         noPositionals(rest);
         console.log(JSON.stringify(await unsilenceSession(paths)));
-        return 0;
-      }
-      case "backfill": {
-        noPositionals(rest);
-        const data = await readStdinJson("meta backfill");
-        const res = await backfillSessionMeta(
-          paths,
-          data as unknown as BackfillPayload,
-        );
-        console.log(JSON.stringify(res));
         return 0;
       }
       default:

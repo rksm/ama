@@ -178,7 +178,7 @@ function setup(machines?: Map<string, MachineClient>) {
   const refresher = new Refresher(store, [local, remote], {
     client: {} as RefreshClient,
     concurrency: 1,
-    save: () => {},
+    machines: new Map(),
   });
   const server = serve({
     port: 0,

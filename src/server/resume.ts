@@ -19,7 +19,7 @@ import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
-import { type Store, summaryKey } from "./state.ts";
+import type { Store } from "./state.ts";
 
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
@@ -28,17 +28,14 @@ const LISTED_WAIT_MS = 10_000;
  * `restart` for an open one, whose runner may hang or be too old, and `cd`
  * for an open one that moves to `folder` once its turn ended. Answers
  * where the agent runs, with its conversation page's path, or the reason
- * with the end of the runner's log. `summaryCurrent` says whether the
- * agent's summary was up to date.
+ * with the end of the runner's log.
  */
 export async function reopenRunner(
   how: "resume" | "restart" | "cd",
   agent: RecordView,
-  summaryCurrent: boolean,
   target: Target,
   machine: MachineClient,
   store: Store,
-  save: () => void,
   /** The agent's new folder: for a resume whose old one is gone, and for cd. */
   folder?: string,
   /** Whether the user confirmed allowing an unallowed .envrc in the target folder. */
@@ -50,8 +47,6 @@ export async function reopenRunner(
     if (blocked) return blocked;
   }
   const id = agent.id;
-  const key = summaryKey(target.id, agent);
-  const silence = store.silenceOf(key);
   const name = agent.runner.profile;
   // Without one, the record's own profile stays.
   const current = currentProfile(agent, store.getConfig().profiles);
@@ -70,39 +65,6 @@ export async function reopenRunner(
     record = JSON.parse(output);
   } catch (err) {
     return failedStart(machine, id, err);
-  }
-  // Only for the old runners of agent-1 and tuxedo: goes after their next deploy.
-  if (target.ssh !== null) {
-    if (store.isMetaCapable(target.id)) {
-      if (silence) {
-        await machine
-          .run(
-            ["agent", "meta", "set", id],
-            JSON.stringify({
-              action: "silence",
-              silence: { ...silence, stateChangeSeq: record.seq },
-            }),
-          )
-          .catch(() => {});
-        store.carrySilence(key, silence, record.seq);
-      }
-      if (summaryCurrent) {
-        await machine
-          .run(
-            ["agent", "meta", "set", id],
-            JSON.stringify({
-              action: "carrySummary",
-              stateChangeSeq: record.seq,
-            }),
-          )
-          .catch(() => {});
-        store.carrySummary(key, record.seq);
-      }
-    } else {
-      if (silence) store.carrySilence(key, silence, record.seq);
-      if (summaryCurrent) store.carrySummary(key, record.seq);
-      if (silence || summaryCurrent) save();
-    }
   }
   return started(store, target, record.workspace.id, id);
 }

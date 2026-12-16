@@ -10,12 +10,9 @@ import {
   clearSilence,
   isEmptyMeta,
   isSummaryCurrent,
-  mergeMissingAgentMeta,
-  mergeMissingWorkspaceMeta,
   normalizeAgentMeta,
   renameLabelInMeta,
   renameLabelInWorkspace,
-  type StoredLine,
   type StoredSummary,
 } from "./meta.ts";
 
@@ -166,23 +163,6 @@ describe("view/meta", () => {
       labels: undefined,
       changed: true,
     });
-  });
-
-  test("mergeMissingAgentMeta and mergeMissingWorkspaceMeta preserve existing fields", () => {
-    const merged = mergeMissingAgentMeta(
-      { labels: ["machine"] },
-      { labels: ["old"], manualStatus: "done" },
-    );
-    expect(merged.changed).toBe(true);
-    expect(merged.meta).toEqual({ labels: ["machine"], manualStatus: "done" });
-
-    const line: StoredLine = { line: "ws", ranAt: 10, effort: "low", runMs: 5 };
-    const ws = mergeMissingWorkspaceMeta(
-      { labels: ["keep"] },
-      { labels: ["old"], line },
-    );
-    expect(ws.changed).toBe(true);
-    expect(ws.meta).toEqual({ labels: ["keep"], line });
   });
 
   test("isSummaryCurrent matches seq, conversation, and lastActivity", () => {

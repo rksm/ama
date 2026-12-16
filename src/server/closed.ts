@@ -49,12 +49,7 @@ import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
-import {
-  type ManualStatus,
-  type Store,
-  type StoredSummary,
-  summaryKey,
-} from "./state.ts";
+import type { ManualStatus, Store, StoredSummary } from "./state.ts";
 
 /** An agent that closed, with what the store knew about it then. */
 export interface ClosedEntry {
@@ -85,7 +80,7 @@ export interface ClosedEntry {
    * which makes their group differ once on connect.
    */
   tag?: string;
-  /** Machine-side metadata (`agents/<id>/meta.json`) when the machine supports it. */
+  /** Machine-side metadata (`agents/<id>/meta.json`) when cached. */
   meta?: AgentMeta;
 }
 
@@ -436,7 +431,7 @@ export function closedFile(stateDir: string): string {
 export function loadClosed(file: string): Promise<ClosedEntry[]> {
   return loadJson<ClosedEntry[]>(file, [], (data) => {
     if (!Array.isArray(data)) throw new Error("not a list");
-    // As in summaries.json, a status set by hand that is missing, as in
+    // A status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => {
       const {
@@ -542,7 +537,6 @@ export async function resumeClosed(
   store: Store,
   targets: Target[],
   machines: Map<string, MachineClient>,
-  save: () => void,
 ): Promise<Response> {
   const entry = closed.findByName(path.machine, path.pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
@@ -604,11 +598,9 @@ export async function resumeClosed(
   return reopenRunner(
     "resume",
     entry.record,
-    entry.summary !== null && !entry.outdated,
     target,
     machine,
     store,
-    save,
     cwd !== old ? cwd : undefined,
     allowEnvrc,
   );
@@ -648,27 +640,20 @@ export async function refreshClosed(
       target,
       req.signal,
     );
-    const machine = store.isMetaCapable(entry.target)
-      ? machines.get(entry.target)
-      : undefined;
-    if (machine) {
-      const meta = JSON.parse(
-        await machine.run(
-          ["agent", "meta", "set", entry.record.id],
-          JSON.stringify({ action: "summary", summary }),
-        ),
-      ) as AgentMeta;
-      if (
-        !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
-      ) {
-        return errorResponse(404, "no such closed agent");
-      }
-      store.applyAgentMeta(entry.target, entry.record.id, meta);
-    } else if (
+    const machine = machines.get(entry.target);
+    if (!machine) return errorResponse(404, "no such machine");
+    const meta = JSON.parse(
+      await machine.run(
+        ["agent", "meta", "set", entry.record.id],
+        JSON.stringify({ action: "summary", summary }),
+      ),
+    ) as AgentMeta;
+    if (
       !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
     ) {
       return errorResponse(404, "no such closed agent");
     }
+    store.applyAgentMeta(entry.target, entry.record.id, meta);
   } catch (err) {
     return errorResponse(
       err instanceof SummariesOff ? 409 : 502,
@@ -908,7 +893,7 @@ async function entriesJson(
       name: record.name ?? null,
       cwd: record.cwd ?? null,
       labels: e.labels,
-      pins: store.pinsOf(summaryKey(e.target, record)),
+      pins: e.meta?.pins ?? [],
       session: sessionJson(record.conversation),
       work: summary?.summary.work ?? null,
       status: e.manualStatus ?? summary?.summary.status ?? null,

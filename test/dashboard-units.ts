@@ -1201,7 +1201,7 @@ test("an agent whose harness died in a turn names the turn and the call in the c
   });
 }, 60_000);
 
-test("labels, pins, status, silences, closed meta, and backfill sync across two independent dashboards", async () => {
+test("labels, pins, status, silences, closed meta sync across two independent dashboards", async () => {
   await start("shared", "w1", ["--label", "init-tag"]);
   await waitFor(
     async () =>
@@ -1310,43 +1310,5 @@ test("labels, pins, status, silences, closed meta, and backfill sync across two 
     );
   } finally {
     await dash2.stop();
-  }
-
-  // Legacy backfill test: start an agent without meta.json, seed legacy summaries.json on dashboard 3
-  await start("legacy-a", "w1");
-  await waitFor(async () => (await status("legacy-a")) === "idle", "legacy-a");
-  const dash3Dir = join(root, "dashboard-3");
-  await mkdir(dash3Dir, { recursive: true });
-  await writeFile(
-    join(dash3Dir, "summaries.json"),
-    JSON.stringify({
-      summaries: {},
-      lines: {},
-      manualStatuses: { "local legacy-a": "needs_you" },
-      silences: {},
-      labels: { "local legacy-a": ["from-legacy"] },
-      removedLabels: {},
-      pins: {},
-    }),
-  );
-  const dash3 = await openDashboard(dash3Dir);
-  try {
-    // Dashboard 1 (already running) sees the backfilled metadata appear live from the machine!
-    await waitFor(async () => {
-      const a = await agentView("legacy-a");
-      return Boolean(
-        a?.labels.includes("from-legacy") && a.manualStatus === "needs_you",
-      );
-    }, "legacy backfill propagated to dashboard 1");
-
-    // Dashboard 3 cleared migrated keys from its summaries.json
-    await waitFor(async () => {
-      const saved = JSON.parse(
-        await readFile(join(dash3Dir, "summaries.json"), "utf8"),
-      );
-      return Object.keys(saved.labels).length === 0;
-    }, "dashboard 3 pruned migrated keys from summaries.json");
-  } finally {
-    await dash3.stop();
   }
 }, 60_000);

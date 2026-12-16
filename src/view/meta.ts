@@ -339,49 +339,6 @@ export function renameLabelInWorkspace(
 }
 
 /**
- * Fills any fields missing in `existing` from `backfill` without overwriting
- * existing machine-side state.
- */
-export function mergeMissingAgentMeta(
-  existing: AgentMeta,
-  backfill: AgentMeta,
-): { meta: AgentMeta; changed: boolean } {
-  const next: AgentMeta = { ...existing };
-  let changed = false;
-  const fill = <K extends keyof AgentMeta>(key: K) => {
-    if (next[key] === undefined && backfill[key] !== undefined) {
-      next[key] = backfill[key];
-      changed = true;
-    }
-  };
-  fill("labels");
-  fill("removedLabels");
-  fill("summary");
-  fill("manualStatus");
-  fill("silence");
-  fill("pins");
-  return { meta: changed ? next : existing, changed };
-}
-
-/** Fills missing `labels` or `line` on a workspace from `backfill`. */
-export function mergeMissingWorkspaceMeta(
-  existing: WorkspaceMeta,
-  backfill: WorkspaceMeta,
-): { meta: WorkspaceMeta; changed: boolean } {
-  const next: WorkspaceMeta = { ...existing };
-  let changed = false;
-  if (next.labels === undefined && backfill.labels !== undefined) {
-    next.labels = backfill.labels;
-    changed = true;
-  }
-  if (next.line === undefined && backfill.line !== undefined) {
-    next.line = backfill.line;
-    changed = true;
-  }
-  return { meta: changed ? next : existing, changed };
-}
-
-/**
  * Whether `summary` is already up to date for `(stateChangeSeq, conversation,
  * lastActivity)`. Used by the machine-side summary lease to skip duplicate
  * Codex runs across dashboards.

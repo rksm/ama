@@ -130,11 +130,10 @@ export type MachineEvent =
       agents: OpenRow[];
       workspaces: Workspace[];
       unreadable?: Unreadable[];
-      /** Present when the machine's feed supports machine-side agent/workspace metadata. */
-      meta?: Record<string, AgentMeta>;
+      meta: Record<string, AgentMeta>;
       problem: string | null;
     }
-  /** An open agent that is new or changed, or the whole record of a closed one (with its meta when supported). */
+  /** An open agent that is new or changed, or the whole record of a closed one (with its metadata). */
   | { type: "agent"; agent: OpenRow; meta?: AgentMeta }
   | ({ type: "unreadable" } & Unreadable)
   | { type: "agent-gone"; id: string }

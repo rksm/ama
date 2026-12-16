@@ -18,17 +18,14 @@ import {
   applySilence,
   applyWorkspaceLabels,
   clearSilence,
-  isEmptyMeta,
   isSummaryCurrent,
   type ManualStatus,
-  mergeMissingWorkspaceMeta,
   normalizeAgentMeta,
   renameLabelInMeta,
   renameLabelInWorkspace,
   type Silence,
   type StoredLine,
   type StoredSummary,
-  type WorkspaceMeta,
 } from "../view/meta.ts";
 import type { PinChange } from "../view/pins.ts";
 import { agentDir, isName, type SessionPaths } from "./paths.ts";
@@ -56,7 +53,7 @@ function pidAlive(pid: number): boolean {
 
 /**
  * Atomic POSIX `O_CREAT | O_EXCL` file lock in `dir` without spawning `flock`.
- * Fast for bulk operations (rename-label, backfill) and independent of PATH.
+ * Fast for bulk operations like rename-label and independent of PATH.
  */
 async function withLock<T>(
   dir: string,
@@ -125,24 +122,16 @@ export async function touchMetaStamp(paths: SessionPaths): Promise<void> {
 
 /** Reads `agents/<id>/meta.json`, returning `{}` when missing or unreadable. */
 export async function readAgentMeta(dir: string): Promise<AgentMeta> {
-  const { meta } = await readAgentMetaFile(dir);
-  return meta;
-}
-
-/** Reads `agents/<id>/meta.json` and reports whether the file exists on disk. */
-export async function readAgentMetaFile(
-  dir: string,
-): Promise<{ exists: boolean; meta: AgentMeta }> {
   try {
     const text = await readFile(join(dir, META), "utf8");
     try {
-      return { exists: true, meta: normalizeAgentMeta(JSON.parse(text)) };
+      return normalizeAgentMeta(JSON.parse(text));
     } catch {
-      return { exists: true, meta: {} };
+      return {};
     }
   } catch (err) {
     if ((err as { code?: string }).code === "ENOENT") {
-      return { exists: false, meta: {} };
+      return {};
     }
     throw err;
   }
@@ -304,19 +293,6 @@ export function setAgentSilence(
   return updateAgentMeta(paths, id, (meta) => applySilence(meta, silence));
 }
 
-/** Carries an agent's summary forward to a new `stateChangeSeq` (e.g. old runner resume). */
-export function carryAgentSummarySeq(
-  paths: SessionPaths,
-  id: string,
-  stateChangeSeq: number,
-): Promise<AgentMeta> {
-  return updateAgentMeta(paths, id, (meta) =>
-    meta.summary
-      ? { ...meta, summary: { ...meta.summary, stateChangeSeq } }
-      : meta,
-  );
-}
-
 /** Clears silences from every agent in the session that holds one. */
 export async function unsilenceSession(
   paths: SessionPaths,
@@ -378,79 +354,6 @@ export async function renameSessionLabel(
   }
 
   return { changed };
-}
-
-export interface BackfillPayload {
-  agents?: Record<string, AgentMeta>;
-  workspaces?: Record<string, WorkspaceMeta>;
-}
-
-/**
- * One-time backfill from a dashboard's `summaries.json`:
- * - For each agent ID whose folder exists and has no `meta.json` yet, writes
- *   the normalized metadata. Existing `meta.json` files are left untouched so
- *   an older dashboard never resurrects deleted labels, pins, or silences.
- * - For each workspace ID whose file exists, fills missing `labels` / `line`.
- */
-export async function backfillSessionMeta(
-  paths: SessionPaths,
-  payload: BackfillPayload,
-): Promise<{ agents: number; workspaces: number }> {
-  let agents = 0;
-  let workspaces = 0;
-  let wroteAgentMeta = false;
-
-  for (const [id, raw] of Object.entries(payload.agents ?? {})) {
-    if (!isName(id)) continue;
-    const dir = agentDir(paths, id);
-    if (!(await dirExists(dir))) continue;
-    const incoming = normalizeAgentMeta(raw);
-    if (isEmptyMeta(incoming)) continue;
-    const wrote = await withLock(
-      dir,
-      async () => {
-        const { exists } = await readAgentMetaFile(dir);
-        if (exists) return false;
-        await writeWhole(join(dir, META), incoming);
-        return true;
-      },
-      "meta.lock",
-    );
-    if (wrote) {
-      agents++;
-      wroteAgentMeta = true;
-    }
-  }
-  if (wroteAgentMeta) await touchMetaStamp(paths);
-
-  for (const [id, raw] of Object.entries(payload.workspaces ?? {})) {
-    if (!isName(id)) continue;
-    const file = join(paths.workspaces, `${id}.json`);
-    if (!(await stat(file).catch(() => null))?.isFile()) continue;
-    const incoming: WorkspaceMeta = {};
-    if (Array.isArray(raw?.labels) && raw.labels.length > 0) {
-      const labels = applyWorkspaceLabels(undefined, raw.labels, []);
-      if (labels) incoming.labels = labels;
-    }
-    if (raw?.line) incoming.line = raw.line;
-    if (incoming.labels === undefined && incoming.line === undefined) continue;
-    let didChange = false;
-    await updateWorkspace(paths, id, (cur) => {
-      const merged = mergeMissingWorkspaceMeta(
-        { labels: cur.labels, line: cur.line },
-        incoming,
-      );
-      didChange = merged.changed;
-      if (!merged.changed) return cur;
-      const next: Workspace = { ...cur };
-      if (merged.meta.labels) next.labels = merged.meta.labels;
-      if (merged.meta.line) next.line = merged.meta.line;
-      return next;
-    }).catch(() => {});
-    if (didChange) workspaces++;
-  }
-
-  return { agents, workspaces };
 }
 
 // ---------------------------------------------------------------------------

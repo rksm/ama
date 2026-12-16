@@ -97,7 +97,7 @@ export function changePins(pins: readonly Pin[], change: PinChange): Pin[] {
   return pins.map((p) => (p.block === change.block ? { ...p, name } : p));
 }
 
-/** Whether `value` is a list of pins, as summaries.json keeps it. */
+/** Whether `value` is a list of pins, as meta.json keeps it. */
 export function isPins(value: unknown): value is Pin[] {
   return (
     Array.isArray(value) &&
