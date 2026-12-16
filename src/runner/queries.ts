@@ -5,13 +5,25 @@
 
 import { chainLine, chainPage } from "../conversation/chain.ts";
 import type { Agent } from "../conversation/read.ts";
-import { readTurns } from "../conversation/turns.ts";
+import { type LineTurns, readTurns } from "../conversation/turns.ts";
 
 export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
-  /** The turns of an agent's conversation, for its family (src/server/branches.ts). */
-  turns(input) {
-    const { agent, rewind } = input as { agent: Agent; rewind: string | null };
-    return readTurns((before) => chainPage(agent, null, before), rewind);
+  /**
+   * The turns of each member's conversation, for their family
+   * (src/server/branches.ts). It reads one at a time, so that the process
+   * holds one whole conversation at once.
+   */
+  async turns(input) {
+    const members = input as { agent: Agent; rewind: string | null }[];
+    const answers: (LineTurns | null)[] = [];
+    for (const { agent, rewind } of members) {
+      answers.push(
+        agent.conversation
+          ? await readTurns((before) => chainPage(agent, null, before), rewind)
+          : null,
+      );
+    }
+    return answers;
   },
   /** A page of the conversation page (machinePage in chain.ts). */
   page(input) {
