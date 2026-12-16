@@ -922,6 +922,8 @@
 
   .cap-name {
     font: 600 13px / 18px var(--prose);
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -930,7 +932,11 @@
   .cap-sub {
     color: var(--dim);
     font-size: 11px;
+    line-height: 14px;
+    margin-top: -3px;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .cap-pill {

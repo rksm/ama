@@ -761,9 +761,9 @@ export function renderCapacityCardHtml(
       <div class="cap-head">
         <span class="dot ${dotCls}" aria-hidden="true"></span>
         <span class="cap-name">${esc(machine.label)}</span>
-        <span class="cap-sub">${esc(subMeta)}</span>
         <span class="stat-pill cap-pill ${pillCls}">${esc(cap.label)}</span>
       </div>
+      ${subMeta ? `<div class="cap-sub">${esc(subMeta)}</div>` : ""}
       <div class="cap-meters">
         <div class="cap-meter">
           <span class="cap-k">CPU</span>
