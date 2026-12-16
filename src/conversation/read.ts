@@ -1250,6 +1250,34 @@ exit 1`,
 export const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 /**
+ * Keys of the conversations whose transcript is gone on the machine, checked
+ * in one batch script. Entries whose conversation has no transcript finder are
+ * skipped.
+ */
+export async function missingTranscripts(
+  checks: readonly { key: string; conversation: ConversationRef }[],
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const found = checks.flatMap((c) => {
+    const find = findTranscript(c.conversation);
+    return find ? [{ key: c.key, find }] : [];
+  });
+  if (!found.length) return [];
+  // Each lookup runs in a subshell, which exits with 1 when it finds no
+  // file, and the script prints that exit code.
+  const script = found.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
+  const output = await runScript(
+    script,
+    ssh,
+    signal,
+    "checking closed transcripts",
+  );
+  const codes = output?.split("\n") ?? [];
+  return found.flatMap((c, i) => (codes[i] === "1" ? [c.key] : []));
+}
+
+/**
  * The items of the lines in `text`, a part of a transcript in `format`, each
  * parsed without the line before it. A line that does not parse, such as a
  * cut one, gives none. Pi lines stay in file order so stats count every

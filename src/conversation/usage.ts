@@ -104,7 +104,42 @@ function total(key,   counts) {
 const CODEX_MARK = "--- codex";
 
 /** How long the read of a machine may take: on 2026-11-28 storm took 4 s, and agent-1 more than 30 s before Codex's counts were cut. */
-const READ_MS = 5 * 60_000;
+export const CALLS_TIMEOUT_MS = 5 * 60_000;
+
+/** Bucket width for quota-seed token sums (5 minutes). */
+export const CALL_BUCKET_MS = 5 * 60_000;
+
+/** Sums model calls by harness, model, and 5-minute interval. */
+export function sumCalls(calls: readonly Call[]): Call[] {
+  const buckets = new Map<string, Call>();
+  for (const call of calls) {
+    const at = Math.floor(call.at / CALL_BUCKET_MS) * CALL_BUCKET_MS;
+    const key = `${call.harness}\0${call.model}\0${at}`;
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.input += call.input;
+      existing.cacheRead += call.cacheRead;
+      existing.cacheWrite += call.cacheWrite;
+      existing.output += call.output;
+    } else {
+      buckets.set(key, {
+        harness: call.harness,
+        at,
+        model: call.model,
+        input: call.input,
+        cacheRead: call.cacheRead,
+        cacheWrite: call.cacheWrite,
+        output: call.output,
+      });
+    }
+  }
+  return [...buckets.values()].sort(
+    (a, b) =>
+      a.at - b.at ||
+      a.harness.localeCompare(b.harness) ||
+      a.model.localeCompare(b.model),
+  );
+}
 
 /**
  * The folder of a lean profile of the routines (src/runner/profiles.ts) in
@@ -138,7 +173,7 @@ exit 0`,
     ssh,
     signal,
     "reading the transcripts' token counts",
-    READ_MS,
+    CALLS_TIMEOUT_MS,
   );
   if (!text) return [];
   const mark = text.indexOf(`${CODEX_MARK}\n`);

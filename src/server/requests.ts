@@ -47,10 +47,14 @@
 
 import { existsSync } from "node:fs";
 import { newestOffset } from "../conversation/chain.ts";
-import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
+import {
+  EditRefused,
+  tryWriteEditedCopy,
+} from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
 import type { MergeSource } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
+import { onMachine } from "../conversation/query.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -760,10 +764,21 @@ export async function runnerRoute(
           }
           copy = result.session;
         } else {
-          copy = await writeEditedCopy(record, found.target.ssh, {
-            ...edit,
-            at: place.at,
-          });
+          const edited = await onMachine(
+            found.target.ssh,
+            "edit-copy",
+            {
+              conversation: own,
+              edit: { at: place.at, n: edit.n, text: edit.text },
+            },
+            () =>
+              tryWriteEditedCopy(record, found.target.ssh, {
+                ...edit,
+                at: place.at,
+              }),
+          );
+          if (!edited.ok) throw new EditRefused(edited.error);
+          copy = edited.session;
         }
       } catch (err) {
         return errorResponse(

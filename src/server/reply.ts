@@ -5,11 +5,11 @@
 // The page inserts the reply at the cursor.
 
 import type { ReplyInput, ReplyOptions } from "../ai/reply.ts";
-import { readTranscript } from "../ai/transcript.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { Target } from "./machine.ts";
+import { readExcerpt } from "./refresh.ts";
 import type { Store } from "./state.ts";
 
 /** Writes a reply. Tests pass a stand-in, so no harness runs. */
@@ -42,11 +42,7 @@ export async function recommendReply(
   // for a request without traffic.
   server.timeout(req, 0);
   try {
-    const transcript = await readTranscript(
-      agent.record,
-      target.ssh,
-      req.signal,
-    );
+    const transcript = await readExcerpt(agent.record, target.ssh, req.signal);
     if (!transcript.excerpt) {
       return errorResponse(409, "the agent has no transcript yet");
     }

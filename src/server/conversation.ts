@@ -26,12 +26,16 @@
 
 import type { Server } from "bun";
 import type { Entry } from "../conversation/entries.ts";
-import type {
-  PastPrompt,
-  RunnerConversation,
-  readPromptHistory,
+import {
+  mergePromptHistory,
+  type PastPrompt,
+  type PromptHistoryAnswer,
+  type RunnerConversation,
+  type readPromptHistory,
+  splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   type Agent,
   type follow,
@@ -265,9 +269,20 @@ export async function handleConversationRequest(
     try {
       const harness =
         agent.record.harness ?? agent.record.conversation?.agent ?? "";
-      const subagents = (
-        await reader.listSubagents(agent.record, target.ssh, req.signal)
-      ).map((s) => fillSubagentWindow(s, harness, store));
+      const { conversation } = agent.record;
+      const foundSubagents =
+        conversation && reader.readsTranscript(agent.record)
+          ? await onMachine(
+              target.ssh,
+              "subagents",
+              { conversation },
+              () => reader.listSubagents(agent.record, target.ssh, req.signal),
+              req.signal,
+            )
+          : await reader.listSubagents(agent.record, target.ssh, req.signal);
+      const subagents = foundSubagents.map((s) =>
+        fillSubagentWindow(s, harness, store),
+      );
       const list: SubagentList = {
         machine: target.label,
         ...store.labels(target.id, agent.record),
@@ -285,15 +300,35 @@ export async function handleConversationRequest(
     const runners = store.runnerAgents(target.id);
     const cache = promptCache(store, target.id, runners);
     try {
+      const { cached, misses } = splitRunnerCache(runners, folder, cache);
+      const result =
+        target.ssh === null
+          ? await reader.readPromptHistory(
+              folder,
+              target.ssh,
+              req.signal,
+              runners,
+              cache,
+            )
+          : await onMachine<PromptHistoryAnswer | PastPrompt[]>(
+              target.ssh,
+              "prompt-history",
+              { folder, runners: misses },
+              () =>
+                reader.readPromptHistory(
+                  folder,
+                  target.ssh,
+                  req.signal,
+                  runners,
+                  cache,
+                ),
+              req.signal,
+            );
       const history: PromptHistory = {
         folder,
-        prompts: await reader.readPromptHistory(
-          folder,
-          target.ssh,
-          req.signal,
-          runners,
-          cache,
-        ),
+        prompts: Array.isArray(result)
+          ? result
+          : mergePromptHistory(folder, result, cached, cache),
       };
       return Response.json(history, { headers: NO_STORE });
     } catch (err) {
@@ -306,14 +341,15 @@ export async function handleConversationRequest(
     const task = agent.tasks?.background.find((t) => t.id === id);
     if (!task) return errorResponse(404, "no such background task");
     try {
-      const answer: TaskOutput = {
-        output: await reader.readTaskOutput(
-          task,
-          target.ssh,
-          req.signal,
-          agent.record.conversation ?? undefined,
-        ),
-      };
+      const session = agent.record.conversation ?? undefined;
+      const output = await onMachine(
+        target.ssh,
+        "task-output",
+        { task: { id: task.id, output: task.output }, session },
+        () => reader.readTaskOutput(task, target.ssh, req.signal, session),
+        req.signal,
+      );
+      const answer: TaskOutput = { output };
       return Response.json(answer, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));

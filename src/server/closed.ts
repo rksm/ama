@@ -13,11 +13,12 @@
 import { basename, dirname, join } from "node:path";
 import type { Server } from "bun";
 import type { ModelSetting } from "../conversation/model.ts";
+import { onMachine } from "../conversation/query.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
+  missingTranscripts,
   readsTranscript,
-  runScript,
   shellQuote,
 } from "../conversation/read.ts";
 import { AGENT_FOLDERS } from "../runner/antigravity.ts";
@@ -571,27 +572,25 @@ export async function deletedTranscripts(
     targets.map(async (target) => {
       const checks = entries.flatMap((e) => {
         const session = e.record.conversation;
-        const find =
-          e.target === target.id && session && findTranscript(session);
-        return find
-          ? [{ key: closedEntryKey(e.target, e.record.id), find }]
+        return e.target === target.id && session && findTranscript(session)
+          ? [
+              {
+                key: closedEntryKey(e.target, e.record.id),
+                conversation: session,
+              },
+            ]
           : [];
       });
       if (!checks.length) return;
-      // Each lookup runs in a subshell, which exits with 1 when it finds no
-      // file, and the script prints that exit code.
-      const script = checks.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
       try {
-        const output = await runScript(
-          script,
+        const missing = await onMachine(
           target.ssh,
+          "closed-transcripts",
+          { checks },
+          () => missingTranscripts(checks, target.ssh, signal),
           signal,
-          "checking closed transcripts",
         );
-        const codes = output?.split("\n") ?? [];
-        checks.forEach((c, i) => {
-          if (codes[i] === "1") deleted.add(c.key);
-        });
+        for (const key of missing) deleted.add(key);
       } catch {
         // The machine did not answer.
       }
