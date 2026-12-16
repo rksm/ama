@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chainPage } from "../conversation/chain.ts";
+import { chainLine, chainPage } from "../conversation/chain.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
@@ -2034,7 +2034,7 @@ if (process.env.FAIL_SYSTEMD_RUN) {
   expect(badDetach.stderr).toContain("could not schedule restart");
 });
 
-test("ama agent query turns answers what the family reads here, and an unknown query is a usage error", async () => {
+test("ama agent query answers what the family and the conversation page read here, and an unknown query is a usage error", async () => {
   const agent = {
     conversation: {
       agent: "claude",
@@ -2058,6 +2058,18 @@ test("ama agent query turns answers what the family reads here, and an unknown q
   );
   expect(here?.turns.length).toBeGreaterThan(0);
   expect(res.json()).toEqual({ answer: JSON.parse(JSON.stringify(here)) });
+  // The conversation page's newest page and a line, as the machine sends them.
+  for (const [kind, input, read] of [
+    ["page", { agent, before: null }, chainPage(agent, null, null)],
+    ["line", { agent, at: 0 }, chainLine(agent, null, 0)],
+  ] as const) {
+    const answer = await ama(["agent", "query", kind], JSON.stringify(input), {
+      PATH: process.env.PATH,
+    });
+    expect(answer.json()).toEqual({
+      answer: JSON.parse(JSON.stringify(await read)),
+    });
+  }
   expect((await ama(["agent", "query", "nope"], "{}")).code).toBe(2);
   expect((await ama(["agent", "query", "turns"], "not json")).code).toBe(2);
 });
