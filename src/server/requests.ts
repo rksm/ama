@@ -55,6 +55,7 @@ import { rewindRanges } from "../conversation/entries.ts";
 import type { MergeSource } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
 import { onMachine } from "../conversation/query.ts";
+import { READ_TIMEOUT_MS } from "../conversation/read.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -776,6 +777,8 @@ export async function runnerRoute(
                 ...edit,
                 at: place.at,
               }),
+            undefined,
+            4 * READ_TIMEOUT_MS,
           );
           if (!edited.ok) throw new EditRefused(edited.error);
           copy = edited.session;
