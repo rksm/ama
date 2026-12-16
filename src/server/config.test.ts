@@ -720,6 +720,22 @@ test("resume-after-restart is off by default", () => {
   );
 });
 
+test("message-hold takes seconds, 0 or more, 30 by default", () => {
+  expect(DEFAULT_CONFIG.messageHold).toBe(30);
+  expect(parseConfig("message-hold: 0\n").messageHold).toBe(0);
+  expect(() => parseConfig("message-hold: -1\n")).toThrow(
+    "message-hold must be a number of seconds, 0 or more, such as 30, not -1",
+  );
+});
+
+test("mid-turn takes steer or notice, steer by default", () => {
+  expect(DEFAULT_CONFIG.midTurn).toBe("steer");
+  expect(parseConfig("mid-turn: notice\n").midTurn).toBe("notice");
+  expect(() => parseConfig("mid-turn: off\n")).toThrow(
+    'mid-turn must be steer or notice, not "off"',
+  );
+});
+
 test("stale-days takes a number of days above 0, 7 by default", () => {
   expect(DEFAULT_CONFIG.staleDays).toBe(7);
   expect(parseConfig("stale-days: 0.5\n").staleDays).toBe(0.5);
@@ -1209,4 +1225,29 @@ test("routines.keeper names how a new keeper starts, each key on its own", () =>
   expect(() => parseConfig("routines:\n  keeper: opus\n")).toThrow(
     /routines\.keeper must hold keys/,
   );
+});
+
+test("live.snapshot-days sets how many days to keep old live code snapshots, 5 by default and 0 for active only", () => {
+  expect(DEFAULT_CONFIG.live).toEqual({ snapshotDays: 5 });
+  expect(parseConfig("live:\n  snapshot-days: 0\n").live).toEqual({
+    snapshotDays: 0,
+  });
+  expect(parseConfig("live:\n  snapshot-days: 14\n").live).toEqual({
+    snapshotDays: 14,
+  });
+  expect(parseConfig("live:\n  snapshot-days: 0.5\n").live).toEqual({
+    snapshotDays: 0.5,
+  });
+  expect(parseConfig("live:\n").live).toEqual({ snapshotDays: 5 });
+  for (const [text, problem] of [
+    ["live: 5", "live must hold keys"],
+    ["live: [5]", "live must hold keys"],
+    ["live: {snapshot-days: -1}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: five}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: .inf}", "live.snapshot-days must be"],
+    ["live: {snapshot-days: .nan}", "live.snapshot-days must be"],
+    ["live: {keep: 5}", 'unknown key "live.keep"'],
+  ] as const) {
+    expect(() => parseConfig(`${text}\n`)).toThrow(problem);
+  }
 });

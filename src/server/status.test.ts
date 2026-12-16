@@ -2506,6 +2506,16 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
       logLink: "ama:log:routines:agent-1",
     },
   ]);
+  expect(snap.issues).toContainEqual(
+    expect.objectContaining({
+      id: "tick-timer-missing:local",
+      kind: "tick-timer-missing",
+      severity: "warn",
+      persistent: true,
+      machine: "storm",
+      logLink: "ama:log:routines:storm",
+    }),
+  );
 
   // A timer that came after the last probe, as by a deploy, counts at the next read.
   localRoutines = {
@@ -2519,6 +2529,13 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
     await ctx.get("/api/status/logs/routines/storm")
   ).json()) as LogChunk;
   expect(later.note ?? "").not.toContain("no routines' timer");
+  ctx.advanceTime(60_000);
+  const healthy = (await (
+    await ctx.get("/api/status?probe=1")
+  ).json()) as StatusSnapshot;
+  expect(healthy.issues.some((i) => i.kind === "tick-timer-missing")).toBe(
+    false,
+  );
 
   // Older ama leaves the field out, and a unit name that is none is refused:
   // no row, and the log says why.

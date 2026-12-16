@@ -69,6 +69,8 @@ export interface AdapterOptions {
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
+  /** The agent's auto-compact window, which Codex and Pi take at a start. */
+  compactWindow?: number | null;
   /** A routine's walls and limits, which only the Claude adapter knows. */
   guard?: Guard;
   /** Gets every event, in order. */
@@ -235,6 +237,8 @@ export interface Settings {
   model?: string | null;
   effort?: string | null;
   permissionMode?: string | null;
+  /** The auto-compact window that an /autocompact set, or null for auto. */
+  compactWindow?: number | null;
 }
 
 /** A command that a harness announces in its session, without a leading "/". */

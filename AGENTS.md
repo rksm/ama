@@ -111,7 +111,11 @@ Quick directory map and hard module boundaries:
 - `src/ai/`: transcript excerpts, Codex summaries/cleanup, recommended replies. **Imports nothing from `src/server/` or `src/page/`.**
 - `nix/`: package, Electron app, home-manager module, flake check, `deploy.sh`, launcher/rollback scripts.
 - `test/`: integration/smoke/browser (`keys*.ts`)/Electron (`app*.ts`)/live-harness suites; unit tests live next to source as `*.test.ts`.
-- `docs/`: `backlog.org`, `flaky-tests.org`, `keys.org`, `snippets.org`, `layout.md`, `lessons.md`, `antigravity/SHORTCOMINGS.org`, `clippy/`, `pi-questionnaire/`.
+- `docs/`: `backlog.org`, `deploying.md`, `flaky-tests.org`, `keys.org`, `snippets.org`, `layout.md`, `lessons.md`, `antigravity/SHORTCOMINGS.org`, `clippy/`, `pi-questionnaire/`.
+
+## Deploying
+
+Read [`docs/deploying.md`](docs/deploying.md) before adding a new machine, changing `nix/module.nix` or `nix/deploy.sh`, or configuring `services.all-my-agents` in `/etc/nixos`. Every machine running agents needs `agents.enable`, `routines.enable`, or `enable` in home-manager (so `ama-routine-tick.timer` runs `ama wait` and `linger` is checked), plus `linger = true` and `MaxSessions = 64`.
 
 ## Lessons
 

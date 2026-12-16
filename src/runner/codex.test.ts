@@ -216,6 +216,65 @@ test("a new thread from /clear reports its first call, though it bills less than
   }
 });
 
+test("a window goes in at the start, and /autocompact resumes the thread without a subscriber, with no turn", async () => {
+  // new-thread.jsonl up to the thread's start, then the unsubscribe and a
+  // resume, which answers as the start did.
+  const lines = (
+    await readFile(
+      new URL("fixtures/codex/new-thread.jsonl", import.meta.url),
+      "utf8",
+    )
+  )
+    .trim()
+    .split("\n");
+  const started = JSON.parse(lines[6] as string);
+  const dir = await mkdtemp(join(tmpdir(), "codex-window-"));
+  const file = join(dir, "window.jsonl");
+  await writeFile(
+    file,
+    [
+      ...lines.slice(0, 8),
+      { dir: "in", msg: { id: 90, method: "thread/unsubscribe" } },
+      { dir: "out", msg: { id: 90, result: { status: "unsubscribed" } } },
+      { dir: "in", msg: { id: 91, method: "thread/resume" } },
+      { dir: "out", msg: { ...started.msg, id: 91 } },
+    ]
+      .map((line) => (typeof line === "string" ? line : JSON.stringify(line)))
+      .join("\n"),
+  );
+  try {
+    const { adapter, events, sent, sentAfter } = await replay(file, {
+      compactWindow: 300_000,
+    });
+    expect(sent()[2].params.config).toEqual({
+      model_auto_compact_token_limit: 300_000,
+    });
+    const before = events.length;
+    await adapter.prompt({ text: "/autocompact auto", images: [] });
+    const [unsubscribe, resume] = await sentAfter(3, 2);
+    expect(unsubscribe).toMatchObject({
+      method: "thread/unsubscribe",
+      params: { threadId: THREAD },
+    });
+    expect(resume.method).toBe("thread/resume");
+    expect(resume.params).toMatchObject({
+      threadId: THREAD,
+      excludeTurns: true,
+    });
+    expect(resume.params.config).toBeUndefined();
+    expect(events.slice(before)).toEqual([
+      { type: "settings", settings: { compactWindow: null } },
+      { type: "activity", activity: "idle" },
+    ]);
+    await expect(
+      adapter.prompt({ text: "/autocompact 5", images: [] }),
+    ).rejects.toThrow("at least 100k");
+    await adapter.stop();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a resume continues the thread without loading its turns", async () => {
   const { adapter, events, sent, until } = await replay("resume-thread", {
     from: from(false),

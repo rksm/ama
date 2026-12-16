@@ -23,12 +23,14 @@ import {
   git,
   isAncestor,
   liveRepo,
+  lockFile,
   movePointer,
   readPointer,
   snapshot,
   tryRun,
 } from "./code.ts";
 import { gate } from "./gate.ts";
+import { pruneSnapshotsLocked, pruneSummary } from "./prune.ts";
 import { moveRunners, moveRunnersBack } from "./runners.ts";
 
 /** Where an apply finds the service that it restarts and checks. */
@@ -268,6 +270,7 @@ async function applyLocked(
   await git(dir, ["update-ref", "refs/heads/live", commit, oldRef], env);
   await passed(dir, commit, here, env);
   await log(env, { ...entry, result: "live", detail: "" });
+  await pruneAfterLive(env, commit, say);
   say(
     base.exists
       ? `${short(commit)} is live`
@@ -317,6 +320,7 @@ export async function take(
     }
     await passed(repo, taken, false, env);
     await log(env, { ...entry, result: "live", detail: "" });
+    await pruneAfterLive(env, taken, say);
     say(`${short(taken)} is live`);
     return 0;
   } finally {
@@ -565,6 +569,21 @@ export async function health(
   return problem;
 }
 
+async function pruneAfterLive(
+  env: Env,
+  commit: string,
+  say: (line: string) => void,
+): Promise<void> {
+  try {
+    const result = await pruneSnapshotsLocked(env, { keep: [commit] });
+    if (result.snapshots.length > 0 || result.modules.length > 0) {
+      say(pruneSummary(result));
+    }
+  } catch (err) {
+    say(`warning: could not prune old live snapshots: ${errorMessage(err)}`);
+  }
+}
+
 /**
  * Holds the machine's live lock until the returned function releases it. A
  * flock child holds the lock and lives until its stdin closes, so the kernel
@@ -576,7 +595,7 @@ async function lock(
 ): Promise<() => void> {
   await mkdir(codeDir(env), { recursive: true });
   const holder = Bun.spawn(
-    ["flock", join(codeDir(env), "lock"), "sh", "-c", "echo locked; exec cat"],
+    ["flock", lockFile(env), "sh", "-c", "echo locked; exec cat"],
     {
       ...(env.PATH ? { env: env as Record<string, string> } : {}),
       stdin: "pipe",

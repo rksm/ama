@@ -3435,6 +3435,32 @@ export class StatusService {
       });
     }
 
+    // 5. Persistent: tick-timer-missing (online machines whose probe explicitly reports no active tick timer)
+    for (const target of this.opts.targets) {
+      const machine = onlineMachines.get(target.id);
+      if (!machine) continue;
+      const routines = this.probes.get(target.id)?.probe?.routines;
+      if (routines === undefined || routines?.active) continue;
+      const timerName = routines
+        ? routines.unit.replace(/\.service$/, ".timer")
+        : "ama-routine-tick.timer";
+      issues.push({
+        id: `tick-timer-missing:${target.id}`,
+        kind: "tick-timer-missing",
+        severity: "warn",
+        persistent: true,
+        machine: machine.label,
+        title: routines
+          ? `Tick timer is inactive on ${machine.label}`
+          : `No tick timer on ${machine.label}`,
+        detail: routines
+          ? `${timerName} is not active; ama wait will not fire there`
+          : `${timerName} is not installed; ama wait will not fire there (enable services.all-my-agents.agents.enable)`,
+        at: 0,
+        logLink: logLink({ kind: "routines", machine: machine.label }),
+      });
+    }
+
     // 5–7. Transient errors strictly newer than ackedAt (ts > ackedAt)
     const sinceMs = Math.floor(this.opts.logs.ackedAt) + 1;
 
@@ -3879,7 +3905,7 @@ function noteChunk(note: string): LogChunk {
 /** Why a machine shows no tick's log: it has no routines' timer, or runs older ama. */
 function routinesNote(target: Target, routines: null | undefined): string {
   return routines === null
-    ? `${target.label} has no routines' timer: services.all-my-agents.routines is off there`
+    ? `${target.label} has no routines' timer: enable services.all-my-agents.agents.enable, enable, or routines.enable there`
     : `${target.label} runs older ama or did not answer; ${OLD_REMOTE_NOTE}`;
 }
 

@@ -35,6 +35,7 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import { contextWithin } from "../view/compact-window.ts";
 import { groupDigests, groupOf, isGroup, rowTag } from "../view/table.ts";
 import type { Wait } from "../view/waits.ts";
 import type { ClosedEntry, ClosedList } from "./closed.ts";
@@ -111,7 +112,10 @@ export interface RunnerFields {
   permissionMode: string | null;
   /** Whether the permission mode may stop the agent for a permission (asksPermission). */
   asks: boolean;
-  /** How full the context is, from the harness's own count. */
+  /**
+   * How full the context is, from the harness's own count, with the window
+   * where the harness compacts (BRIEF.org, "The compact window").
+   */
   context: AgentRecord["context"];
   /** The agent's last model call, for the prompt cache's state. */
   cache?: AgentRecord["cache"];
@@ -533,7 +537,8 @@ export function agentOf(record: OpenRow): RecordView {
       effort: record.effort,
       permissionMode: record.permissionMode,
       asks: asksPermission(record.harness, record.permissionMode),
-      context: record.context,
+      // Where the harness compacts, also for an agent with a compact window.
+      context: contextWithin(record.context, record.compactWindow),
       ...(record.cache && { cache: record.cache }),
       ...(record.keepWarm && { keepWarm: record.keepWarm }),
       ...(record.cost && { cost: record.cost }),

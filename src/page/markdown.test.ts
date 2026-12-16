@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { links, paths, prompt, reply, sections } from "./markdown.ts";
+import {
+  alignTables,
+  links,
+  paths,
+  prompt,
+  reply,
+  sections,
+} from "./markdown.ts";
 
 test("raw HTML stays text", () => {
   const html = reply('<script>alert(1)</script> <img src="https://x.test/a">');
@@ -205,7 +212,7 @@ test("sections are the code blocks, quotes, and tables, without fences and quote
     { label: "Code block · ts", text: "const a = 1;" },
     { label: "Quote", text: "A quote\n> nested" },
     { label: "Code block", text: "indented code" },
-    { label: "Table", text: "| a | b |\n|---|---|\n| 1 | 2 |" },
+    { label: "Table", text: "| a   | b   |\n| --- | --- |\n| 1   | 2   |" },
   ]);
   expect(sections("Just text, with `code`.")).toEqual([]);
 });
@@ -213,5 +220,44 @@ test("sections are the code blocks, quotes, and tables, without fences and quote
 test("each block names the line of the text where it starts, for the block editor", () => {
   expect(reply("# A\n\nOne\ntwo\n\n- x\n- y\n\n```\ncode\n```")).toMatch(
     /<h1 data-line="0">.*<p data-line="2">.*<ul data-line="5">\s*<li data-line="5">.*<li data-line="6">.*<code data-line="8">/s,
+  );
+});
+
+test("a copy pads a table's cells to their column, by its alignment, also in a quote", () => {
+  const text = [
+    "Before.",
+    "",
+    "Name | Size | Mid",
+    ":-|-:|:-:",
+    "`a\\|b` | 1 | x",
+    "longer name | 1234",
+    "",
+    "> | k | v |",
+    "> |---|---|",
+    "> | key | value |",
+    "",
+    "```",
+    "| not | a table |",
+    "|---|---|",
+    "```",
+  ].join("\n");
+  expect(alignTables(text)).toBe(
+    [
+      "Before.",
+      "",
+      "| Name        | Size | Mid |",
+      "| :---------- | ---: | :-: |",
+      "| `a\\|b`      |    1 |  x  |",
+      "| longer name | 1234 |     |",
+      "",
+      "> | k   | v     |",
+      "> | --- | ----- |",
+      "> | key | value |",
+      "",
+      "```",
+      "| not | a table |",
+      "|---|---|",
+      "```",
+    ].join("\n"),
   );
 });

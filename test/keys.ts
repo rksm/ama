@@ -1593,6 +1593,28 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("C-t");
   expect(await value()).toBe("baba\ncd\ncd\nef");
   expect(await selection()).toEqual([4, 4]);
+  // M-t swaps words around the cursor as Emacs's transpose-words, with
+  // positive/negative prefix arguments, one-step undo, and error echo when
+  // there are not two words to transpose.
+  await press("C-x h");
+  await js(`document.execCommand("insertText", false, "one, two three four")`);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(3, 3)`);
+  await press("M-t");
+  expect(await value()).toBe("two, one three four");
+  expect(await selection()).toEqual([8, 8]);
+  await press("C-z");
+  expect(await value()).toBe("one, two three four");
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(1, 1)`);
+  await press("C-u 2 M-t");
+  expect(await value()).toBe("two three, one four");
+  expect(await selection()).toEqual([14, 14]);
+  await press("M-- M-t");
+  expect(await value()).toBe("two one, three four");
+  expect(await selection()).toEqual([7, 7]);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(19, 19)`);
+  await press("M-t");
+  expect(await value()).toBe("two one, three four");
+  expect(await text("#echo")).toBe("Don't have two things to transpose");
   // TAB nests a numbered item under the one above it, as its first, and
   // S-TAB moves it back out. The box keeps the focus.
   await press("C-x h");

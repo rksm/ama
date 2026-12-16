@@ -12,6 +12,7 @@ import {
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -26,7 +27,7 @@ import type {
   History,
   Prompt,
 } from "./adapter.ts";
-import { startClaude } from "./claude.ts";
+import { keptFile, startClaude } from "./claude.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { holderHere } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
@@ -433,6 +434,18 @@ test("a conversation to continue keeps its ID", async () => {
     type: "conversation",
     conversation: claudeConversation(RECORDED),
   });
+});
+
+test("a start drops a compact window from a stint of another harness, since Claude starts on its own", async () => {
+  const { events } = await start(await lines([[1, 7]]), null, undefined, {
+    compactWindow: 300_000,
+  });
+  expect(events).toContainEqual({
+    type: "settings",
+    settings: { compactWindow: null },
+  });
+  // Nor does Claude get the window at its start, which would block /autocompact.
+  expect((await args()).join(" ")).not.toContain("autoCompactWindow");
 });
 
 test("the prompt cache's lifetime is the profile's own, when it names one", async () => {
@@ -2100,4 +2113,23 @@ test("stopping Claude right on turn-end logs no state or MCP close race", async 
   await until(() => stopPromise !== null);
   await stopPromise;
   expect(logs.filter((l) => l.includes("cannot read Claude's"))).toEqual([]);
+});
+
+test("a kept settings file goes back as it was, through its symlink, or away when it was none", async () => {
+  const real = join(root, "real.json");
+  const file = join(root, "settings.json");
+  await writeFile(real, '{ "model": "opus" }\n');
+  await symlink(real, file);
+  const restore = keptFile(file, () => {});
+  // As Claude's /autocompact saves the window.
+  await writeFile(file, '{"modelSettings": {"opus": 300000}}');
+  restore();
+  expect(await readFile(real, "utf8")).toBe('{ "model": "opus" }\n');
+  expect((await realpath(file)) === (await realpath(real))).toBe(true);
+
+  const none = join(root, "none.json");
+  const removing = keptFile(none, () => {});
+  await writeFile(none, "{}");
+  removing();
+  expect(await readdir(root)).not.toContain("none.json");
 });

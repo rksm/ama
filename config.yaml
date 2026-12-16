@@ -374,6 +374,22 @@ machines: []
 # overview's "Hide stale" hides. Fractions work too, such as 0.5 for 12 hours.
 stale-days: 7
 
+# For how many seconds an idle agent's runner holds a message from another
+# agent before it starts a turn, so that a burst of messages starts one turn
+# instead of one each. Your own prompt, or a sender's --steer, ends the hold
+# and takes the waiting messages along. 0 holds none. Each machine's runners
+# read their machine's file.
+message-hold: 30
+
+# How a message from another agent reaches an agent whose turn runs, about
+# 30 seconds after it came: "steer" sends the waiting messages into the turn,
+# under a line that says to finish the current step first; "notice" sends one
+# line that names their senders, and the agent fetches them with
+# `ama agent steer-queue` when it decides to. Either way, what still waits
+# goes as one prompt at the turn's end. Each machine's runners read their
+# machine's file.
+mid-turn: steer
+
 # Whether the dashboard resumes the agents that a reboot closed, by itself
 # and once per boot. Without it, the palette's "Resume all that the restart
 # closed" does that.
@@ -459,6 +475,17 @@ app:
   # The languages for the app's spellchecker, as BCP 47 tags, or [] to turn
   # spellcheck off.
   spellcheck: [en-US, de-DE]
+
+# Live code snapshots (BRIEF.org, "The live commit, the snapshots, and the
+# apply"). Each machine reads its own config.yaml; without one, the defaults
+# apply.
+live:
+  # How many days to keep old live code snapshots under
+  # ~/.local/state/all-my-agents/code/ before pruning them (and any
+  # code/modules/<hash> folders no kept snapshot links to). 0 keeps only the
+  # active and pointer-referenced snapshots (current, last-good, here, running
+  # server, and live runners). Fractions work too, such as 0.5 for 12 hours.
+  snapshot-days: 5
 
 # This machine's routines (ROUTINES.org). The tick reads this section from
 # the machine's own config.yaml, where no run can change it.
@@ -788,6 +815,7 @@ keys:
     open-space: [S-SPC]
     delete-char: [C-d]
     transpose-chars: [C-t]
+    transpose-words: [M-t]
     kill-line: [C-k]
     kill-word: [M-d]
     backward-kill-word: [M-Backspace]
@@ -942,6 +970,7 @@ keys:
     show-context: [t c]
     show-tools: [t t]
     show-thinking: [t T]
+    collapse-agent-messages: [t m]
     prompt: [RET]
     agent-link-other-window: [M-RET]
     back: [q]
@@ -953,6 +982,7 @@ keys:
     rewind: [r]
     mark-unread: [C-M-u]
     mark-unread-stay: []
+    compact-window: []
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]

@@ -124,6 +124,7 @@ export interface MachineProbe {
 export type HealthIssueKind =
   | "runner-crashed"
   | "live-sync-diverged"
+  | "tick-timer-missing"
   | "app-bootstrap-old"
   | "apply-failed"
   | "server-error"

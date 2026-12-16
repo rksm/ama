@@ -539,7 +539,9 @@ export function mapMarkdown(root: HTMLElement, source: string): SourceMap {
   for (let current = walker.nextNode(); current; current = walker.nextNode()) {
     const node = current as Text;
     const parent = node.parentElement;
-    if (!parent || parent.closest("button")) continue;
+    // A button's text, and text that a page adds with no source, such as
+    // an agent's message's head (conversation.ts's messagesNode), map nowhere.
+    if (!parent || parent.closest("button, [data-no-source]")) continue;
     const pre = !!parent.closest("pre");
     if (
       !pre &&

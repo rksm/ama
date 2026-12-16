@@ -63,15 +63,25 @@ import type {
   ManualStatus,
   State,
 } from "../server/state.ts";
-import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
+import {
+  artifactsIn,
+  artifactUrl,
+  type FrameMessage,
+} from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
+import {
+  isNotice,
+  type ReadMessage,
+  readAgentMessages,
+} from "../view/agent-messages.ts";
 import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
   closedApiPath,
   cutOffText,
 } from "../view/closed.ts";
+import { setsCompactWindow } from "../view/compact-window.ts";
 import {
   canKeepWarm,
   formatKeepWarmLeft,
@@ -189,6 +199,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { compactWindowAgent } from "./compact-window-dialog.ts";
 import { askConfirm } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import {
@@ -358,7 +369,8 @@ const MARKUP = `
       <button type="button" class="segment mcp-issues" id="mcp" data-command="manage-mcp" title="Manage the agent's MCP servers" hidden>MCP<span class="mcp-detail"></span></button>
       <!-- The agent's notes (cards.ts): a click shows them beside their blocks, or hides them. -->
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
-      <span class="segment" id="context" hidden></span>
+      <!-- A click sets a Claude agent's auto-compact window (compact-window-dialog.ts). -->
+      <button type="button" class="segment" id="context" data-command="compact-window" hidden></button>
       <button type="button" class="segment" id="cache" data-command="keep-warm" hidden></button>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
@@ -1205,6 +1217,13 @@ export function openConversation(
   let showThinking = !address.searchParams.has("box") && savedShowThinking();
   function toggleThinking(): void {
     showThinking = !showThinking;
+    update();
+  }
+
+  /** Whether agents' messages in prompts show only their sender's line and first line (messagesNode): t m and the name's menu switch it, and each load starts with them collapsed. */
+  let collapseMessages = true;
+  function toggleMessages(): void {
+    collapseMessages = !collapseMessages;
     update();
   }
 
@@ -2291,7 +2310,7 @@ export function openConversation(
         ...(agent ? [el("span", "drop", "▾")] : []),
       );
 
-      const context = byId("context");
+      const context = byId<HTMLButtonElement>("context");
       const use = agent
         ? agent.context
         : closedEntry
@@ -2303,8 +2322,11 @@ export function openConversation(
         const counts = use.window
           ? `${k(use.tokens)} of ${k(use.window)}`
           : `${k(use.tokens)} tokens`;
+        const settable =
+          !!agent && !readOnly && setsCompactWindow(agent.record.harness);
+        context.disabled = !settable;
         // The title holds what a narrow line hides (fitBar).
-        context.title = `Context: ${counts}. ${contextTitle(use)}`;
+        context.title = `Context: ${counts}. ${contextTitle(use)}${settable ? " Click to set the auto-compact window." : ""}`;
         // Narrower than the frame, the gauge says it alone, so the line fits.
         const parts: (Node | string)[] = [
           el("span", "context-label wide", "context"),
@@ -2533,6 +2555,11 @@ export function openConversation(
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
+            toggle(
+              "collapse-agent-messages",
+              "Collapse agent messages",
+              collapseMessages,
+            ),
             {
               ...command(
                 "toggle-fold-all",
@@ -2955,6 +2982,8 @@ export function openConversation(
 
     function renderEntries(): void {
       holdEditorFocus();
+      // A class, since a render keeps the nodes of entries that did not change.
+      root.classList.toggle("collapse-messages", collapseMessages);
       // A prompt shows the button for its image line, so that line's own
       // large block would be a second one.
       const imageLines = new Set(
@@ -3305,6 +3334,43 @@ export function openConversation(
     }
 
     /**
+     * A prompt with agents' messages (readAgentMessages): its own text, then
+     * each message under a line with its sender, when it came, and how long
+     * it waited, in place of the "From" line that the agent got. All of it is
+     * one .markdown, so that the cursor, notes, and the editor find the
+     * prompt's text as in any prompt: each message renders after as many
+     * empty lines as come before it in the prompt, so its blocks' data-line
+     * is the prompt's, and the sender's line has no source (mapMarkdown).
+     * With t m, a message shows only that line and its first line.
+     */
+    function messagesNode(mine: string, messages: ReadMessage[]): HTMLElement {
+      const node = html("markdown", mine && markdown.prompt(mine, machine));
+      for (const message of messages) {
+        const part = el("section", "message");
+        const top = el("div", "message-head");
+        top.dataset.noSource = "";
+        const sender = html(
+          "",
+          markdown.prompt(`[${message.from}](ama:${message.from})`, machine),
+        ).querySelector("a");
+        const waited = message.waited ? `, waited ${message.waited} min` : "";
+        const first = message.text.trimStart().split("\n")[0] ?? "";
+        top.append(
+          sender ?? message.from,
+          el("span", "", ` · sent ${message.sent}${waited}`),
+          el("span", "preview", ` ${first}`),
+        );
+        const body = html(
+          "",
+          markdown.prompt("\n".repeat(message.line) + message.text, machine),
+        );
+        part.append(top, ...body.childNodes);
+        node.append(part);
+      }
+      return node;
+    }
+
+    /**
      * A page that the agent showed with ama show, in a frame that the
      * server's policy sandboxes (src/server/artifacts.ts). The frame's script
      * posts its page's height (see the message listener below).
@@ -3340,7 +3406,18 @@ export function openConversation(
       switch (entry.kind) {
         case "prompt": {
           const wake = wakeDetails(entry.text);
-          const node = el("article", wake.length ? "prompt wake" : "prompt");
+          const notice = !wake.length && isNotice(entry.text);
+          const read = wake.length ? null : readAgentMessages(entry.text);
+          const node = el(
+            "article",
+            wake.length
+              ? "prompt wake"
+              : notice
+                ? "prompt notice"
+                : read
+                  ? "prompt agents"
+                  : "prompt",
+          );
           node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
@@ -3352,7 +3429,15 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length ? "wait" : "you",
+              wake.length
+                ? "wait"
+                : notice
+                  ? "ama"
+                  : read && !read.mine
+                    ? read.messages.length === 1
+                      ? "agent"
+                      : "agents"
+                    : "you",
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.
@@ -3362,7 +3447,11 @@ export function openConversation(
             ...viewDetails(entry.view),
             ...(wake.length
               ? wake
-              : [html("markdown", markdown.prompt(entry.text, machine))]),
+              : [
+                  read
+                    ? messagesNode(read.mine, read.messages)
+                    : html("markdown", markdown.prompt(entry.text, machine)),
+                ]),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -5409,7 +5498,7 @@ export function openConversation(
     }
 
     /**
-     * The selected block's text (see copyText), or the text of the block with
+     * The selected block's text (see copyText) with aligned tables, or the text of the block with
      * the key `key`, or null once the echo area said why there is none. The
      * page holds long texts other than prompts and replies clipped, so it
      * first loads their lines in full, as "Show all" does.
@@ -5418,7 +5507,11 @@ export function openConversation(
       key = selectedItem()?.key,
     ): Promise<string | null> {
       const side = sideBlock(key);
-      if (side) return exchangeText(side);
+      if (side)
+        return exchangeText({
+          ...side,
+          response: markdown.alignTables(side.response),
+        });
       let shown = selectedEntries(key);
       if (!shown) {
         echo("No block selected");
@@ -5444,7 +5537,14 @@ export function openConversation(
           )
           .filter((entry) => entry.kind !== "context" || showContext);
       }
-      const text = copyText(shown);
+      // A prompt's or a reply's tables come aligned (markdown.ts).
+      const text = copyText(
+        shown.map((entry) =>
+          entry.kind === "prompt" || entry.kind === "reply"
+            ? { ...entry, text: markdown.alignTables(entry.text) }
+            : entry,
+        ),
+      );
       if (!text) echo("The block has no text");
       return text || null;
     }
@@ -6859,13 +6959,27 @@ export function openConversation(
 
     /**
      * The links that o offers: the summary's, then those of the loaded prompts
-     * and replies, newest first, each address once. A subagent has no summary.
+     * and replies and the pages that the agent showed with ama show, newest
+     * first, each address once. A subagent has no summary.
      */
     function conversationLinks(): Link[] {
       const summary =
         closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
-      const said = messageTexts()
-        .flatMap((text) => markdown.links(text))
+      const said = [...entries.values()]
+        .sort((a, b) => a.at - b.at || a.n - b.n)
+        .flatMap((e) =>
+          e.kind === "prompt" || e.kind === "reply"
+            ? markdown.links(e.text)
+            : e.kind === "result"
+              ? artifactsIn(e.output).map((artifact) => ({
+                  label: `Page: ${artifact.title}`,
+                  url: new URL(
+                    artifactUrl(fileMachine(), artifact),
+                    location.href,
+                  ).href,
+                }))
+              : [],
+        )
         .reverse();
       const byUrl = new Map<string, Link>();
       for (const link of [...summary, ...said]) {
@@ -7159,6 +7273,7 @@ export function openConversation(
       "show-context": toggleContext,
       "show-tools": toggleTools,
       "show-thinking": toggleThinking,
+      "collapse-agent-messages": toggleMessages,
       "refresh-summary": () => void refreshSummary(),
       "fetch-quota": () => void fetchQuota(),
       "quota-window": () => {
@@ -7315,6 +7430,10 @@ export function openConversation(
       "keep-warm": () =>
         withLiveAgent("keeps its cache warm", (a) =>
           keepWarmAgent(lastingNotice, signal, machine, a),
+        ),
+      "compact-window": () =>
+        withLiveAgent("sets the compact window of", (a) =>
+          compactWindowAgent(lastingNotice, signal, machine, a),
         ),
       "branch-menu": () => branchMenu(openBranchMenu),
       "reset-branch": () => branchMenu(resetBranch),

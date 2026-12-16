@@ -51,6 +51,7 @@ import {
 } from "../conversation/received.ts";
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
+import { type Config, DEFAULT_CONFIG, readConfig } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractMcpIssues,
@@ -58,6 +59,7 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
+import { noticeText } from "../view/agent-messages.ts";
 import {
   CODEX_KEEP_WARM_PROMPT,
   canKeepWarm,
@@ -91,6 +93,7 @@ import {
 import { type Exit, type HarnessSpec, HOLDER_PROTO, hold } from "./holder.ts";
 import {
   agentDir,
+  configFile,
   type Env,
   sessionPaths,
   sessionsDir,
@@ -98,6 +101,15 @@ import {
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
 import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
+import {
+  batchText,
+  isCommand,
+  MID_TURN_MS,
+  midTurnMessages,
+  nextBatch,
+  readSender,
+  steerText,
+} from "./queue.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1013,74 +1025,177 @@ export async function startRunner(
   }
 
   /**
-   * The prompt of the queue to send now, when the agent is idle and nothing
-   * waits on Robert. A request that the next prompt ends waits on nothing.
-   * A prompt from before this runner stays.
+   * The prompts of the queue to send now as one (queue.ts), when the agent
+   * is idle and nothing waits on Robert. A request that the next prompt ends
+   * waits on nothing. A prompt from before this runner stays. With `hold`,
+   * agents' messages wait out their hold (holdLeft); a --steer sends them
+   * at once.
    */
-  function nextPrompt(): QueuedPrompt | undefined {
+  function nextPrompts(hold = true): QueuedPrompt[] {
     if (!adapter || closing || reloading || record.activity !== "idle") {
-      return undefined;
+      return [];
     }
-    if (record.requests.some((r) => !r.endsWithPrompt)) return undefined;
-    return record.queue.find((prompt) => !prompt.held);
+    if (record.requests.some((r) => !r.endsWithPrompt)) return [];
+    if (hold && holdLeft() > 0) return [];
+    return nextBatch(record.queue);
   }
 
   /**
-   * Sends the next prompt of the queue. A prompt that the harness does not
-   * take stays in the queue as held, so that the page offers it again, and
-   * the next one goes.
+   * How many ms the queue's agents' messages still wait before they start a
+   * turn: config.yaml's message-hold after the first of them came, so that
+   * a burst of messages starts one turn, not one each. A prompt of Robert's,
+   * or of ama's, such as a fired wait, ends the hold, and the messages go
+   * along with it.
+   */
+  function holdLeft(): number {
+    let first = Infinity;
+    for (const prompt of record.queue) {
+      if (prompt.held) continue;
+      if (!prompt.from) return 0;
+      first = Math.min(first, prompt.from.at);
+    }
+    if (first === Infinity) return 0;
+    return first + machineConfig().messageHold * 1000 - Date.now();
+  }
+
+  /** This machine's config.yaml, read each time, so a change counts at once. */
+  function machineConfig(): Config {
+    try {
+      return readConfig(configFile(env));
+    } catch (err) {
+      log(`cannot read config.yaml: ${errorMessage(err)}`);
+      return DEFAULT_CONFIG;
+    }
+  }
+
+  /** The timer that pumps when the hold of agents' messages ends. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  function pumpAfterHold(): void {
+    if (holdTimer || nextPrompts(false).length === 0) return;
+    const left = holdLeft();
+    if (left <= 0) return;
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      pump();
+    }, left);
+    holdTimer.unref?.();
+  }
+
+  /**
+   * Sends the next prompts of the queue. Prompts that the harness does not
+   * take stay in the queue as held, so that the page offers them again, and
+   * the next ones go.
    */
   function pump(): void {
     void inOrder(async () => {
-      for (let next = nextPrompt(); next; next = nextPrompt()) {
-        if (next.merge) {
-          await mergeHistory(next, next.merge).catch((err) =>
-            note(`the merge ${next.merge?.id} failed: ${errorMessage(err)}`),
+      for (let next = nextPrompts(); next.length; next = nextPrompts()) {
+        const [first] = next;
+        if (first?.merge) {
+          await mergeHistory(first, first.merge).catch((err) =>
+            note(`the merge ${first.merge?.id} failed: ${errorMessage(err)}`),
           );
           continue;
         }
         const failure = await send(next, "prompt");
         if (failure === null) continue;
-        next.held = true;
-        note(`the prompt ${next.id} was not sent: ${failure}`);
+        for (const prompt of next) prompt.held = true;
+        const ids = next.map((p) => p.id).join(", ");
+        note(
+          next.length > 1
+            ? `the prompts ${ids} were not sent: ${failure}`
+            : `the prompt ${ids} was not sent: ${failure}`,
+        );
         await saveAndLog();
       }
+      pumpAfterHold();
     });
   }
 
   /**
-   * Hands a queued prompt to the harness, and then takes it out of the
-   * queue. Returns why the harness did not take it, or null. A harness that
-   * died closes the agent through its exit, which keeps the prompt queued.
+   * Hands queued prompts to the harness as one, and then takes them out of
+   * the queue. Returns why the harness did not take them, or null. A harness
+   * that died closes the agent through its exit, which keeps them queued.
    */
   async function send(
-    prompt: QueuedPrompt,
+    prompts: QueuedPrompt[],
     how: "prompt" | "steer",
+    text = batchText(prompts, Date.now()),
   ): Promise<string | null> {
     const harness = adapter;
     if (!harness) return null;
+    const ids = prompts.map((p) => p.id).join(", ");
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
-    const start = how === "prompt" ? await branchStart(prompt.text) : null;
+    const start = how === "prompt" ? await branchStart(text) : null;
     try {
       await harness[how]({
-        text: start ? `${start}\n\n${prompt.text}` : prompt.text,
-        images: prompt.images,
+        text: start ? `${start}\n\n${text}` : text,
+        images: prompts.flatMap((p) => p.images),
       });
     } catch (err) {
-      log(`cannot send the prompt ${prompt.id}: ${errorMessage(err)}`);
+      log(`cannot send the prompt ${ids}: ${errorMessage(err)}`);
       if (closing) return null;
       // The harness lives and refused the prompt, so no turn runs for it.
       if (how === "prompt") setActivity("idle");
       return errorMessage(err);
     }
-    record.queue = record.queue.filter((p) => p !== prompt);
+    if (prompts.length > 1) log(`sent the prompts ${ids} as one`);
+    record.queue = record.queue.filter((p) => !prompts.includes(p));
     if (start && record.branch) record.branch.told = true;
     // A merge as a prompt went in.
-    const merged = readMergeMarker(prompt.text);
-    if (merged) await noteMerge(merged.marker.source);
+    for (const prompt of prompts) {
+      const merged = readMergeMarker(prompt.text);
+      if (merged) await noteMerge(merged.marker.source);
+    }
     await saveAndLog();
     return null;
+  }
+
+  /** The timer of deliverSoon, and the waiting messages that a notice named. */
+  let midTurnTimer: ReturnType<typeof setTimeout> | null = null;
+  const noticed = new Set<string>();
+
+  /**
+   * Delivers agents' messages that wait while the turn runs, MID_TURN_MS
+   * after the first of a burst came, as config.yaml's mid-turn says: into
+   * the turn, or as a notice. Robert's prompts and a sender's --steer go as
+   * before. An agent of Antigravity gets neither, since a steer there ends
+   * its running answer.
+   */
+  function deliverSoon(): void {
+    if (midTurnTimer || record.harness === "antigravity") return;
+    midTurnTimer = setTimeout(() => {
+      midTurnTimer = null;
+      void inOrder(deliverMidTurn);
+    }, MID_TURN_MS);
+    midTurnTimer.unref?.();
+  }
+
+  async function deliverMidTurn(): Promise<void> {
+    const harness = adapter;
+    // A turn that ended sends them as one (pump), and one that waits on
+    // Robert gets nothing in between.
+    if (!harness || closing || reloading || record.activity !== "working")
+      return;
+    if (record.requests.length > 0) return;
+    const waiting = midTurnMessages(record.queue);
+    if (machineConfig().midTurn === "steer") {
+      if (waiting.length > 0)
+        await send(waiting, "steer", steerText(waiting, Date.now()));
+      return;
+    }
+    for (const id of noticed) {
+      if (!waiting.some((p) => p.id === id)) noticed.delete(id);
+    }
+    if (waiting.every((p) => noticed.has(p.id))) return;
+    try {
+      const senders = waiting.flatMap((p) => (p.from ? [p.from] : []));
+      await harness.steer({ text: noticeText(senders, record.id), images: [] });
+      for (const p of waiting) noticed.add(p.id);
+      log(`noticed ${waiting.length} waiting messages`);
+    } catch (err) {
+      log(`cannot send a notice: ${errorMessage(err)}`);
+    }
   }
 
   /**
@@ -1094,7 +1209,7 @@ export async function startRunner(
    */
   async function branchStart(text: string): Promise<string | null> {
     const branch = record.branch;
-    if (branch?.told !== false || /^\s*[/$]/.test(text)) return null;
+    if (branch?.told !== false || isCommand(text)) return null;
     const parent = await readRecord(agentDir(paths, branch.parent)).catch(
       () => null,
     );
@@ -1355,6 +1470,7 @@ export async function startRunner(
       model: as.model,
       effort: as.effort,
       permissionMode: as.permissionMode,
+      compactWindow: record.compactWindow ?? null,
       guard: record.guard,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.
@@ -1625,25 +1741,30 @@ export async function startRunner(
    */
   async function enqueue(
     r: Request,
-    text: string,
-    images: string[],
+    content: Pick<QueuedPrompt, "text" | "images" | "from">,
     mode: "queue" | "steer",
     fields: Record<string, unknown> = {},
   ): Promise<Answer | Refusal> {
-    const prompt = { id: r.id as string, text, images, held: false };
+    const prompt: QueuedPrompt = {
+      id: r.id as string,
+      ...content,
+      held: false,
+    };
     record.queue.push(prompt);
     const answer = await accept(r, ok(fields));
     // From this write on, the record's queue holds the prompt.
     const rev = record.rev;
     // A prompt that goes to the harness now gets the harness's refusal
-    // as its answer. A later one becomes held, with a note.
+    // as its answer. A later one becomes held, with a note. A steer to an
+    // idle agent ends the hold of agents' messages.
+    const next = nextPrompts(mode !== "steer");
     const how =
       mode === "steer" && record.activity === "working"
         ? "steer"
-        : nextPrompt() === prompt
+        : next.includes(prompt)
           ? "prompt"
           : null;
-    const failure = how && (await send(prompt, how));
+    const failure = how && (await send(how === "steer" ? [prompt] : next, how));
     if (failure) {
       record.queue = record.queue.filter((p) => p !== prompt);
       return accept(
@@ -1652,6 +1773,7 @@ export async function startRunner(
       );
     }
     pump();
+    if (!how && prompt.from) deliverSoon();
     // A prompt that waits in the queue says so, so that the page shows
     // it as sent only once a newer record's queue no longer holds it.
     return how
@@ -1838,23 +1960,31 @@ export async function startRunner(
       },
     },
     prompt: {
-      fields: ["text", "mode", "images"],
+      fields: ["text", "mode", "images", "from"],
       run: async (r) => {
         const mode = r.mode ?? "queue";
         const images = r.images ?? [];
         if (
           typeof r.text !== "string" ||
           (mode !== "queue" && mode !== "steer") ||
-          !isTextList(images)
+          !isTextList(images) ||
+          (r.from !== undefined &&
+            (typeof r.from !== "string" || !readSender(r.from)))
         ) {
           return refuse(
             "bad_request",
-            "a prompt takes a text, the mode queue or steer, and image files",
+            "a prompt takes a text, the mode queue or steer, image files, and the ID of the agent that sends it",
           );
         }
         const bad = await badImage(images);
         if (bad) return refuse("bad_request", bad);
-        return enqueue(r, r.text, images, mode);
+        const sender = typeof r.from === "string" && readSender(r.from);
+        const from = sender ? { ...sender, at: Date.now() } : null;
+        return enqueue(
+          r,
+          { text: r.text, images, ...(from && { from }) },
+          mode,
+        );
       },
     },
     dequeue: {
@@ -1895,11 +2025,11 @@ export async function startRunner(
           const how =
             record.activity === "working"
               ? "steer"
-              : nextPrompt() === prompt
+              : nextPrompts()[0] === prompt
                 ? "prompt"
                 : null;
           if (!how) break;
-          const failure = await send(prompt, how);
+          const failure = await send([prompt], how);
           if (closing || detached) break;
           if (failure === null) {
             sent.push(prompt);
@@ -2416,8 +2546,10 @@ export async function startRunner(
         const prompt = (body: string) =>
           enqueue(
             r,
-            `${mergeMarkerText({ id, way, source: named, upto: read.upto })}\n\n${body}`,
-            [],
+            {
+              text: `${mergeMarkerText({ id, way, source: named, upto: read.upto })}\n\n${body}`,
+              images: [],
+            },
             "queue",
             { merge: id, as: "prompt" },
           );
@@ -2457,7 +2589,7 @@ export async function startRunner(
           0,
           queued,
         );
-        if (nextPrompt() !== queued) {
+        if (nextPrompts()[0] !== queued) {
           return accept(r, ok({ merge: id, as, queued: true }));
         }
         await save();

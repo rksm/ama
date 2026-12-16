@@ -14,7 +14,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
 import { FAKE_HARNESS } from "./fake.ts";
@@ -533,7 +533,7 @@ test("the short forms reach the runner", async () => {
   await ama(["agent", "prompt", id], "one");
   await ama(["agent", "prompt", id], "two");
   const steered = (await ama(["agent", "steer-queue", id])).json();
-  expect(steered.prompts.map((p: { text: string }) => p.text)).toEqual([
+  expect(steered.prompts.map((p: { preview: string }) => p.preview)).toEqual([
     "one",
     "two",
   ]);
@@ -747,6 +747,22 @@ exec $LOGIN_SHELL -c "$*"`,
     },
   );
   expect(get.json().record.id).toBe("a1");
+
+  // An agent's message names its sender and this machine there, where ssh
+  // brings no AMA_AGENT. The runner, which reads the env that it started
+  // with, holds no message for this check.
+  await writeFile(config, "message-hold: 0\n", { flag: "a" });
+  env.AMA_CONFIG = config;
+  await ama(["agent", "prompt", "a1", "--machine", "m1", "hi"], "", {
+    ...here,
+    LOGIN_SHELL: "/bin/sh",
+    AMA_AGENT: "lead-x",
+  });
+  await until("a1", (r) => r.turns === 1 && r.activity === "idle");
+  const sender = `${hostname()}:lead-x`;
+  expect((await ama(["agent", "log", "a1"])).stdout).toContain(
+    `got: From [${sender}](ama:${sender}), sent `,
+  );
 
   // Every word arrives as it was, in sh, in zsh, macOS's login shell, and in
   // fish, Robert's. Without their config, which can set another PATH.

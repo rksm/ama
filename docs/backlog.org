@@ -89,6 +89,13 @@ Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope")
 - [ ] *Earlier stints in summaries (H5.5):* read earlier stints for a Codex stint's summary and last activity.
 - [ ] *View the imported part (H5.6):* open what the next model got behind a switch divider, read-only. For Codex, this needs a reader of a rollout's ~response_item~ messages.
 
+* The compact window
+
+Carried over from the compact window of 2026-12-15 (see =BRIEF.org=, "The compact window"):
+
+- [ ] *Keep Claude's window across a start:* a resume, a restart, a harness switch, or a reboot starts Claude on its default window (Codex and Pi keep theirs in the record). Queue ~/autocompact~ again at such a start, from a window that the record keeps, if a turn more per resumed agent is worth it.
+- [ ] *Antigravity:* agy 1.5.30 offers only ~model~, ~thought_level~, and ~mode~ as ACP config options, and no setting of its compaction. Check again with a newer agy.
+
 * MCP servers
 
 Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):

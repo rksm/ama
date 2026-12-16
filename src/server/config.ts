@@ -238,6 +238,18 @@ export interface Config {
   /** Whether the dashboard resumes the agents that a reboot closed, once per boot. */
   resumeAfterRestart: boolean;
   /**
+   * For how many seconds an idle agent's runner holds other agents'
+   * messages before they start a turn, so that a burst starts one turn; 0
+   * holds none (src/runner/runner.ts's holdLeft).
+   */
+  messageHold: number;
+  /**
+   * How another agent's message that waits reaches an agent whose turn
+   * runs (src/runner/runner.ts's deliverMidTurn): "steer" sends the
+   * messages into the turn, "notice" a line that names their senders.
+   */
+  midTurn: "steer" | "notice";
+  /**
    * The app's own git repo, in which a meta agent gets a worktree, or null
    * for no meta agents (see src/server/meta.ts).
    */
@@ -282,6 +294,15 @@ export interface Config {
    * "Config and ama app").
    */
   app: AppSettings;
+  /**
+   * Live code snapshots (BRIEF.org, "The live commit, the snapshots, and the
+   * apply"): how many days to keep old snapshots under code/ before pruning
+   * them along with unreferenced code/modules/<hash> folders. 0 keeps only
+   * currently active or pointer-referenced snapshots.
+   */
+  live: {
+    snapshotDays: number;
+  };
   /**
    * This machine's routines (ROUTINES.org). share is the percent of each
    * quota pool's week that they may take together (D20, D35). The messages to Robert go
@@ -399,6 +420,8 @@ export const DEFAULT_CONFIG: Config = {
   profiles: DEFAULT_PROFILES,
   staleDays: 7,
   resumeAfterRestart: false,
+  messageHold: 30,
+  midTurn: "steer",
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   notesDir: null,
@@ -414,6 +437,9 @@ export const DEFAULT_CONFIG: Config = {
   app: {
     url: null,
     spellcheck: ["en-US", "de-DE"],
+  },
+  live: {
+    snapshotDays: 5,
   },
   routines: {
     share: 10,
@@ -534,6 +560,18 @@ export function parseConfig(text: string): Config {
         problems.push(
           `stale-days must be a number of days above 0, such as 7 or 0.5, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "message-hold") {
+      if (typeof value === "number" && value >= 0) config.messageHold = value;
+      else
+        problems.push(
+          `message-hold must be a number of seconds, 0 or more, such as 30, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "mid-turn") {
+      if (value === "steer" || value === "notice") config.midTurn = value;
+      else
+        problems.push(
+          `mid-turn must be steer or notice, not ${JSON.stringify(value)}`,
+        );
     } else if (key === "resume-after-restart") {
       if (typeof value === "boolean") config.resumeAfterRestart = value;
       else problems.push("resume-after-restart must be true or false");
@@ -572,6 +610,8 @@ export function parseConfig(text: string): Config {
       config.quota = parseQuota(value, problems);
     } else if (key === "app") {
       config.app = parseApp(value, problems);
+    } else if (key === "live") {
+      config.live = parseLive(value, problems);
     } else if (key === "routines") {
       config.routines = parseRoutines(value, problems);
     } else {
@@ -696,6 +736,30 @@ function parseApp(value: unknown, problems: string[]): AppSettings {
     }
   }
   return app;
+}
+
+/** The live section: snapshot retention in days. A missing key keeps its default. */
+function parseLive(value: unknown, problems: string[]): Config["live"] {
+  const live = { ...DEFAULT_CONFIG.live };
+  if (value === null) return live;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("live must hold keys, such as snapshot-days: 5");
+    return live;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "snapshot-days") {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+        live.snapshotDays = v;
+      } else {
+        problems.push(
+          `live.snapshot-days must be a number of days, 0 or more, such as 5 or 0, not ${JSON.stringify(v)}`,
+        );
+      }
+    } else {
+      problems.push(`unknown key "live.${key}"`);
+    }
+  }
+  return live;
 }
 
 /** The quota section. A missing key keeps its default. */

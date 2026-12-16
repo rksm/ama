@@ -70,6 +70,13 @@ export interface AgentRecord {
   handled: HandledRequest[];
   context: { tokens: number; window: number } | null;
   /**
+   * The auto-compact window that ama set for a Codex or Pi agent, in tokens
+   * (BRIEF.org, "The compact window"), which its adapter applies at each
+   * start. Absent or null for the harness's own window. A Claude agent's
+   * context names its window itself, and Claude takes no window at its start.
+   */
+  compactWindow?: number | null;
+  /**
    * The agent's last model call, for the prompt cache's state (BRIEF.org,
    * "The record"). A branch starts with its parent's last call, when the
    * fork kept all of the parent's turns. Absent before the first call, after
@@ -328,6 +335,13 @@ export interface QueuedPrompt {
    * it, and the page offers it for the prompt box.
    */
   held: boolean;
+  /**
+   * The agent that sent the prompt with `ama agent prompt`, its machine's
+   * host name when it sent from another machine, and when the prompt came.
+   * The harness gets the prompt under a line that names them (queue.ts). A
+   * prompt from the page or from Robert's shell has none.
+   */
+  from?: { agent: string; machine?: string; at: number };
   /**
    * A merge of turns as history that waits for the turn's end, ahead of the
    * prompts (BRIEF.org, "Merges"). Its text says what it brings. A new
@@ -659,6 +673,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
   context: orNull(hasFields({ tokens: isNumber, window: isNumber })),
+  compactWindow: (v) => isAbsent(v) || v === null || isCount(v),
   cache: (v) =>
     isAbsent(v) ||
     hasFields({
