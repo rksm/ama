@@ -108,6 +108,7 @@ export function fixtureRoutinesBackend(
       open?.verdict ?? null,
       view.changes.filter((c) => c.state === "asks").length +
         view.unknown.length,
+      view.error,
     );
   }
 

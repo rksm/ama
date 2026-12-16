@@ -1535,6 +1535,34 @@ export function routineViewFromRow(
   };
 }
 
+/** Builds a broken RoutineRow for a routine whose record or run files could not be read. */
+export function errorRoutineRow(
+  name: string,
+  folder: string,
+  error: string,
+): RoutineRow {
+  return {
+    name,
+    folder,
+    workspace: null,
+    error,
+    changed: [],
+    trigger: "none",
+    approver: null,
+    zone: null,
+    hasMemory: false,
+    settings: null,
+    record: null,
+    nextCheck: null,
+    openRun: null,
+    asking: { changes: 0, tidies: 0, unknown: 0, firstUnknown: null },
+    unread: 0,
+    lastActivity: 0,
+    funnel: { fresh: 0, passed: 0, dropped: 0, runs: 0 },
+    weekCost: { dollars: 0, unpriced: [] },
+  };
+}
+
 /**
  * What the rules of `may` do for a routine's runs: "rules" when they decide
  * what runs without a question, "nothing" when the runs ask nothing anyway,
@@ -1621,8 +1649,9 @@ export function routineState(
   now: number,
   openVerdict: Verdict | null = null,
   changesAsking = 0,
+  error: string | null = null,
 ): RoutineState {
-  if (!record) return "off";
+  if (!record) return error ? "broken" : "off";
   if (record.ended) return "ended";
   if (isPaused(record, now)) return "paused";
   if (isSilent(record, now)) return "silent";

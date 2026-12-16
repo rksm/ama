@@ -368,6 +368,35 @@ test("corrupt per-routine JSON emits an error row without killing the table", as
   expect(bad.record).toBeNull();
   expect(routineRowState(bad, clock)).toBe("broken");
 
+  // ama routine list --json also isolates the corrupt routine and emits both views.
+  const listChild = Bun.spawn(
+    [...SELF, "routine", "list", "--json", "--session", session],
+    { env: env as Record<string, string>, stdout: "pipe", stderr: "pipe" },
+  );
+  const [listOut, listCode] = await Promise.all([
+    new Response(listChild.stdout).text(),
+    listChild.exited,
+  ]);
+  expect(listCode).toBe(0);
+  const listed = listOut
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map(
+      (l) =>
+        JSON.parse(l) as {
+          name: string;
+          state: string;
+          error: string | null;
+          indicator?: unknown;
+        },
+    );
+  expect(listed.map((v) => v.name)).toEqual(["bad", "good"]);
+  expect(listed[0]?.state).toBe("broken");
+  expect(listed[0]?.error).toBeTruthy();
+  expect(listed[0]?.indicator).toBeUndefined();
+  expect(listed[1]?.error).toBeNull();
+
   // Fixing the corrupt routine.json recovers the row on the next look.
   await writeRoutineRecord(badState, baseRecord("bad", clock));
   const afterFix = await look.next();

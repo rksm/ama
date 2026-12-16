@@ -269,4 +269,9 @@ test("routineRowFromView and routineViewFromRow match full fixture routines for 
     );
   }
   expect(removedFeedKey({ name: "old", at: 123 })).toBe(".removed/old.123");
+  // routineState and routineRowState agree: an off routine with an error is "broken".
+  expect(routineState(null, null, now, null, 0, "bad ROUTINE.md")).toBe(
+    "broken",
+  );
+  expect(routineState(null, null, now, null, 0, null)).toBe("off");
 });

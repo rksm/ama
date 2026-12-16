@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
+  errorRoutineRow,
   type RemovedRoutine,
   type RoutineFeedRow,
   type RoutineRow,
@@ -140,7 +141,7 @@ export function routinesLook(
     try {
       return routineRowFromView(await routineView(m, name, t, snapshot), t);
     } catch (err) {
-      return errorRow(name, join(m.repo, name), errorMessage(err));
+      return errorRoutineRow(name, join(m.repo, name), errorMessage(err));
     }
   }
 
@@ -271,29 +272,6 @@ export function routinesLook(
 
       return { changed, gone };
     },
-  };
-}
-
-function errorRow(name: string, folder: string, error: string): RoutineRow {
-  return {
-    name,
-    folder,
-    workspace: null,
-    error,
-    changed: [],
-    trigger: "none",
-    approver: null,
-    zone: null,
-    hasMemory: false,
-    settings: null,
-    record: null,
-    nextCheck: null,
-    openRun: null,
-    asking: { changes: 0, tidies: 0, unknown: 0, firstUnknown: null },
-    unread: 0,
-    lastActivity: 0,
-    funnel: { fresh: 0, passed: 0, dropped: 0, runs: 0 },
-    weekCost: { dollars: 0, unpriced: [] },
   };
 }
 
