@@ -223,55 +223,61 @@ export async function feed(
     putFacts(id, undefined);
   };
 
-  const look = sessionLook(session, env);
-  await look.first();
-  print({ type: "hello", proto: PROTO, feed: FEED, session });
-  sync("agents", new Map(look.open().map((r) => [r.id, openRow(r)])));
-  sync("workspaces", new Map(look.workspaces().map((w) => [w.id, w])));
-  sync(
-    "unreadable",
-    new Map(look.unreadable().map(({ id, reason }) => [id, { reason }])),
-  );
-  print({ type: "ready", tables: ["agents", "workspaces", "unreadable"] });
-  for (const record of look.open()) tracker.update(record);
-  void tracker.firstReads().then(() => {
-    if (ended) return;
-    sync("facts", facts);
-    factsReady = true;
-    print({ type: "ready", tables: ["facts"] });
-  });
+  // A failed look ends the feed, and its tracker stops with it, so no late
+  // read writes while ama exits.
+  try {
+    const look = sessionLook(session, env);
+    await look.first();
+    print({ type: "hello", proto: PROTO, feed: FEED, session });
+    sync("agents", new Map(look.open().map((r) => [r.id, openRow(r)])));
+    sync("workspaces", new Map(look.workspaces().map((w) => [w.id, w])));
+    sync(
+      "unreadable",
+      new Map(look.unreadable().map(({ id, reason }) => [id, { reason }])),
+    );
+    print({ type: "ready", tables: ["agents", "workspaces", "unreadable"] });
+    for (const record of look.open()) tracker.update(record);
+    void tracker.firstReads().then(() => {
+      if (ended) return;
+      sync("facts", facts);
+      factsReady = true;
+      print({ type: "ready", tables: ["facts"] });
+    });
 
-  while (!ended) {
-    await Bun.sleep(lookMs(env));
-    const changes = await look.next();
-    for (const id of changes.agents) {
-      const record = look.record(id);
-      const reason = look.reason(id);
-      if (record?.closed) {
-        put("unreadable", id, undefined);
-        sent.agents.delete(id);
-        print({ type: "closed", record });
-        forget(id);
-      } else if (record) {
-        put("unreadable", id, undefined);
-        put("agents", id, openRow(record));
-        tracker.update(record);
-      } else if (reason !== null) {
-        put("agents", id, undefined);
-        put("unreadable", id, { reason });
-        forget(id);
+    while (!ended) {
+      await Bun.sleep(lookMs(env));
+      const changes = await look.next();
+      for (const id of changes.agents) {
+        const record = look.record(id);
+        const reason = look.reason(id);
+        if (record?.closed) {
+          put("unreadable", id, undefined);
+          sent.agents.delete(id);
+          print({ type: "closed", record });
+          forget(id);
+        } else if (record) {
+          put("unreadable", id, undefined);
+          put("agents", id, openRow(record));
+          tracker.update(record);
+        } else if (reason !== null) {
+          put("agents", id, undefined);
+          put("unreadable", id, { reason });
+          forget(id);
+        }
       }
+      for (const id of changes.gone) {
+        put("agents", id, undefined);
+        put("unreadable", id, undefined);
+        forget(id);
+        print({ type: "gone", id });
+      }
+      for (const w of changes.workspaces) put("workspaces", w.id, w);
+      for (const id of changes.workspacesGone) put("workspaces", id, undefined);
     }
-    for (const id of changes.gone) {
-      put("agents", id, undefined);
-      put("unreadable", id, undefined);
-      forget(id);
-      print({ type: "gone", id });
-    }
-    for (const w of changes.workspaces) put("workspaces", w.id, w);
-    for (const id of changes.workspacesGone) put("workspaces", id, undefined);
+  } finally {
+    ended = true;
+    tracker.stop();
   }
-  tracker.stop();
 }
 
 function print(line: FeedLine): void {

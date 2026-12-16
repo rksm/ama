@@ -105,7 +105,9 @@ export function feedCopy() {
               for (const key of tables[table].keys()) {
                 if (groupOf(key) !== group) continue;
                 tables[table].delete(key);
-                if (table === "facts" && !(key in rows)) goneFacts.push(key);
+                if (table === "facts" && !Object.hasOwn(rows, key)) {
+                  goneFacts.push(key);
+                }
               }
               for (const [key, row] of Object.entries(rows)) {
                 tables[table].set(key, row);

@@ -393,7 +393,12 @@ export function followMachine(
       switch (event.type) {
         case "snapshot":
           if (event.facts) fed.add(target.id);
-          else fed.delete(target.id);
+          else {
+            // The tracker reads for a machine on the watch; facts of an
+            // earlier feed would win over its reads once the feed is back.
+            fed.delete(target.id);
+            facts.clear();
+          }
           records.clear();
           for (const record of event.agents) records.set(record.id, record);
           workspaces.clear();
