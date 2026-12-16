@@ -45,10 +45,10 @@ interface Family extends FamilyState {
   /** The timer of the next ask, or undefined. */
   timer: ReturnType<typeof setTimeout> | undefined;
   /**
-   * Whether the next ask reads every member's transcript again: the first
-   * ask, and one after a change that the store may not show (askFamilyOf).
-   * The server otherwise keeps the turns of a member whose record and last
-   * activity did not change.
+   * Whether the next ask reads every member's transcript again, as after a
+   * change that the store may not show (askFamilyOf). The server otherwise
+   * keeps the turns of a member whose record and last activity did not
+   * change; the last activity follows a transcript within seconds.
    */
   fresh: boolean;
 }
@@ -195,7 +195,7 @@ export function watchFamily(
       asking: null,
       asked: 0,
       timer: undefined,
-      fresh: true,
+      fresh: false,
     };
     families.add(family);
     ask(family);

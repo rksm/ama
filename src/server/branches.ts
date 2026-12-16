@@ -166,8 +166,8 @@ export async function readFamily(
   );
   // A member keeps the turns of the last read while its conversation, its
   // rewind, its seq, and its last activity stay the same, unless the ask is
-  // `fresh`: a page's first ask, one after a change that only the transcript
-  // shows (the last activity follows it seconds later), and a merge. One
+  // `fresh`: an ask after a change that only the transcript shows (the last
+  // activity follows it seconds later), and a merge. One
   // query reads the others on the machine, one at a time, each in the time
   // of one read.
   const { reader, turns: kept } = deps;
