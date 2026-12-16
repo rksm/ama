@@ -28,7 +28,6 @@ const agent = (
   extra: Partial<FollowAgent> & Record<string, unknown> = {},
 ): FollowAgent => ({
   conversation: { agent: "claude", kind: "id", value },
-  runner: { model: "claude-opus-5-5" },
   ...extra,
 });
 
@@ -218,7 +217,6 @@ test("different keys start separate followers while equivalent keys share", () =
     shared(
       {
         conversation: { value: "s1", kind: "id", agent: "claude" },
-        runner: { model: "claude-opus-5-5" },
       },
       null,
       0,
@@ -240,6 +238,7 @@ test("different keys start separate followers while equivalent keys share", () =
     ),
     shared(agent("s1", { subagent: "a1" }), null, 0, noop),
     shared(agent("s1", { own: { start: 10 } }), null, 0, noop),
+    // A record's other fields, such as its model, read nothing -> shares with base.
     shared(agent("s1", { runner: { model: "gpt-6.2-sol" } }), null, 0, noop),
     shared(agent(), null, 0, noop, ["root"]),
     shared(agent(), null, 0, noop, ["root", "r2"]),
@@ -248,7 +247,7 @@ test("different keys start separate followers while equivalent keys share", () =
     // Equal ssh array -> shares with agent-1.
     shared(agent(), ["ssh", "agent-1"], 0, noop),
   ];
-  expect(started).toHaveLength(10);
+  expect(started).toHaveLength(9);
   for (const h of handles) h.stop();
 });
 
@@ -366,4 +365,24 @@ test("underlying end settles all subscribers with the same result and forgets th
   const ok = guarded(agent(), null, 0, noop);
   expect(started).toHaveLength(1);
   ok.stop();
+});
+
+test("until its first batch, a follower that a resume started takes only callers with the same check", () => {
+  const { follow, started } = fakeFollow();
+  const shared = shareFollows(follow);
+  // A resume with a check that the machine has not confirmed yet.
+  const resumed = shared(agent(), null, 100, noop, undefined, "old");
+  const fresh = collect();
+  const page = shared(agent(), null, 100, fresh.on);
+  expect(started).toHaveLength(2);
+  const again = shared(agent(), null, 100, noop, undefined, "old");
+  expect(started).toHaveLength(2);
+  // The first batch confirms it: a caller without a check joins and learns it.
+  at(started, 0).send([], 100, "old");
+  const late = collect();
+  const joined = shared(agent(), null, 100, late.on);
+  expect(started).toHaveLength(2);
+  expect(late.got).toEqual([[[], 100, "old"]]);
+  expect(fresh.got).toEqual([]);
+  for (const f of [resumed, page, again, joined]) f.stop();
 });

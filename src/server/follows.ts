@@ -5,8 +5,7 @@ import type { Entry } from "../conversation/entries.ts";
 import type { Agent, Follower, Ssh } from "../conversation/read.ts";
 import { canonical } from "../view/table.ts";
 
-/** The agent fields that following depends on (chainAgent in src/conversation/chain.ts). */
-export type FollowAgent = Agent & { runner?: { model: string | null } };
+export type FollowAgent = Agent;
 
 export type FollowOnEntries = (
   entries: Entry[],
@@ -75,6 +74,9 @@ export function shareFollows(
     const subscribers = new Set<Subscriber>();
     let underlying: Follower | null = null;
     let done = false;
+    // Until the follower's first batch, `base.check` is the first caller's,
+    // which the machine may still find wrong: only the same check joins.
+    let verified = false;
 
     const forget = () => {
       done = true;
@@ -110,7 +112,7 @@ export function shareFollows(
     ): Follower | null => {
       if (done) return null;
       const ok = (c: Cursor) =>
-        callerCheck === undefined || c.check === callerCheck;
+        c.check === callerCheck || (verified && callerCheck === undefined);
       let cursor: Cursor | null = null;
       let after = 0;
       for (let i = batches.length - 1; i >= 0; i--) {
@@ -142,6 +144,7 @@ export function shareFollows(
 
     const onBatch: FollowOnEntries = (entries, end, batchCheck) => {
       if (done) return;
+      verified = true;
       const tip = batches.at(-1) ?? base;
       if (entries.length === 0 && end === tip.end) {
         if (batchCheck !== undefined) tip.check = batchCheck;
@@ -204,7 +207,6 @@ function followKey(
     own: agent.own
       ? { start: agent.own.start, end: agent.own.end ?? null }
       : null,
-    model: agent.runner?.model ?? null,
     chain: chain ?? null,
   });
 }
