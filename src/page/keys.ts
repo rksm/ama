@@ -1499,6 +1499,32 @@ export const OVERVIEW = [
     ],
   },
   {
+    title: "Marking",
+    context: "list",
+    commands: [
+      {
+        name: "mark-row",
+        label: "Toggle mark on agent or group and step down",
+        keys: ["C-SPC", "C-@", "m"],
+      },
+      {
+        name: "mark-all",
+        label: "Mark all visible agents (C-x h)",
+        keys: [],
+      },
+      {
+        name: "unmark-all",
+        label: "Clear all marks",
+        keys: ["U"],
+      },
+      {
+        name: "invert-marks",
+        label: "Invert marks on visible agents",
+        keys: ["* t"],
+      },
+    ],
+  },
+  {
     title: "Folding",
     context: "list",
     commands: [

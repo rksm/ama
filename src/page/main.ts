@@ -114,7 +114,9 @@ import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import {
   askClose,
+  askCloseAgents,
   askCloseWorkspace,
+  cancelAgentsCleanup,
   cancelCleanup,
   cancelWorkspaceCleanup,
   closeDialogKey,
@@ -163,7 +165,12 @@ import {
   setEchoBottom,
 } from "./keyboard.ts";
 import { hasPrefixArg, move, OVERVIEW, type PrefixArg } from "./keys.ts";
-import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import {
+  editLabels,
+  editMarkedLabels,
+  removeLabel,
+  renameLabel,
+} from "./labels.ts";
 import { showLogNext } from "./log.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -183,16 +190,21 @@ import { openResume, resumeCommand } from "./resume.ts";
 import { counts as routineCounts, runNeedsYou } from "./routines-text.ts";
 import {
   changeFolder,
+  changeFolderAgents,
   keepWarmAgent,
+  keepWarmAgents,
   moveAgent,
+  moveAgents,
   moveWorkspace,
   newConversation,
   renameAgent,
   renameWorkspace,
   restartAgent,
+  restartAgents,
   restartAllThatNeedIt,
   resumeAfterRestart,
   switchMode,
+  switchModeAgents,
 } from "./runner-actions.ts";
 import { openStaleDialog, resetStaleAge } from "./stale-dialog.ts";
 import {
@@ -831,11 +843,22 @@ export function openOverview(
       const summary = stored?.summary;
       const stale = row.stale;
       const unread = isUnread(row.agent);
+      const { closed } = record.runner;
+      const key = agentKey(row);
+      if (!closed) visibleOpen.set(key, { row, group });
+      const isMarked = !closed && marked.has(key);
       const classes = [
         "agent",
         stale ? "stale" : "",
         row.target.status === "offline" ? "offline" : "",
-      ].join(" ");
+        isMarked ? "marked" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const markedAttr = isMarked ? " data-marked" : "";
+      const rowMark = isMarked
+        ? `<span class="row-mark" aria-hidden="true">✓</span>`
+        : "";
       const work = summary ? fmt(summary.work) : `<span class="muted">—</span>`;
       const note = stored
         ? noteHtml(
@@ -901,7 +924,6 @@ export function openOverview(
       const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
       // A slim row says why it shows though no filter lists it: a closed
       // parent of an open agent, or an open one that the filters hide.
-      const { closed } = record.runner;
       const unlisted = closed
         ? `<span class="muted" title="Closed ${esc(when(closed.at))}">closed ${esc(age(closed.at, now))}</span>`
         : UNLISTED;
@@ -960,7 +982,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -978,8 +1000,8 @@ export function openOverview(
       const name = record.name || record.id;
       // An ancestor that the filters hide: one dim line that keeps the tree's shape.
       if (at?.node.listed === false)
-        return `<tr class="${classes} slim" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}>
-      <td data-label="Status" class="status"><span class="badge s-${closed ? "closed" : row.status}">${closed ? "Closed" : status}</span></td>
+        return `<tr class="${classes} slim" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}>
+      <td data-label="Status" class="status">${rowMark}<span class="badge s-${closed ? "closed" : row.status}">${closed ? "Closed" : status}</span></td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}</td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${goneTag}${folded}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -1007,8 +1029,8 @@ export function openOverview(
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
-      return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${waiting}>
-      <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
+      return `<tr class="${classes}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${waiting}>
+      <td data-label="Status" class="status">${rowMark}<button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
@@ -1252,6 +1274,7 @@ export function openOverview(
     }
 
     function bodyHtml(groups: RowGroup[], all: readonly Row[]): string {
+      visibleOpen = new Map();
       placed = new Map();
       parentOf = parents(all);
       familyRoots = new Map();
@@ -1459,7 +1482,10 @@ export function openOverview(
               return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
             })()
           : "";
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${waitsToggle}${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      const markedSegment = marked.size
+        ? `<button type="button" class="segment marked-segment" data-ctl="marked" aria-haspopup="menu" aria-expanded="false" title="Actions on ${marked.size} marked ${marked.size === 1 ? "agent" : "agents"} (C-g or U to clear)"><span class="mark-check" aria-hidden="true">✓</span>${marked.size} marked <span class="drop">▾</span></button>`
+        : "";
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${markedSegment}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${waitsToggle}${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1773,6 +1799,14 @@ export function openOverview(
           .length,
         queued: table.rows.filter((r) => r.agent.progress === "queued").length,
       };
+      const rows = byId("rows");
+      // Build the rows first so visibleOpen is current and any marks hidden by
+      // filters, search, or folding are pruned before the mode line counts them.
+      const html = bodyHtml(table.groups, [...table.rows, ...table.kin]);
+      for (const key of marked) {
+        if (!visibleOpen.has(key)) marked.delete(key);
+      }
+      if (markAnchor && !visibleOpen.has(markAnchor)) markAnchor = null;
       setHtml(byId("mode-line"), modeLineHtml());
       setHtml(byId("chips"), chipsHtml());
       setHtml(byId("tools"), toolsHtml());
@@ -1789,8 +1823,6 @@ export function openOverview(
         byId("footer"),
         `Showing ${table.shown.length} of ${table.rows.length} agents.`,
       );
-      const rows = byId("rows");
-      const html = bodyHtml(table.groups, [...table.rows, ...table.kin]);
       // A render that changes no row leaves the rows and their running
       // animations alone, so a live update does not restart a slide.
       if (shownHtml.get(rows) !== html) {
@@ -2325,6 +2357,7 @@ export function openOverview(
       stale: { items: staleItems },
       "add-filter": { items: addFilterItems },
       filters: { items: filterItems },
+      marked: { items: markedActionItems },
     };
 
     function openChip(ctl: string): void {
@@ -2466,8 +2499,11 @@ export function openOverview(
     // ---------------------------------------------------------------------------
     // Agent actions and the agent panel
 
-    /** The agent the panel shows. */
-    let panel: { machine: string; pane: string } | null = null;
+    /** The agent the panel shows, or broadcast mode for marked agents. */
+    let panel:
+      | { kind: "agent"; machine: string; pane: string }
+      | { kind: "broadcast" }
+      | null = null;
     /** The panel's prompt form and answer view, shared with the conversation page. */
     const agentPanel = createAgentPanel({
       notice,
@@ -2485,7 +2521,7 @@ export function openOverview(
     signal.addEventListener("abort", () => clearTimeout(copiedTimer));
 
     function openPanel(machine: string, pane: string): void {
-      panel = { machine, pane };
+      panel = { kind: "agent", machine, pane };
       // The conversation page names the machine by its label, as in its URL.
       const label = targets.get(machine)?.info.label ?? machine;
       agentPanel.open({ machine: label, pane });
@@ -2495,6 +2531,18 @@ export function openOverview(
       byId<HTMLDialogElement>("panel").open = true;
       updatePanel();
       // A restore in a window that is not active takes no focus (frame.ts).
+      if (inActiveWindow(root)) agentPanel.focus();
+    }
+
+    function openBroadcastPanel(): void {
+      const rows = markedRows();
+      if (!rows.length) {
+        echo("No agents marked");
+        return;
+      }
+      panel = { kind: "broadcast" };
+      byId<HTMLDialogElement>("panel").open = true;
+      updatePanel();
       if (inActiveWindow(root)) agentPanel.focus();
     }
 
@@ -2524,9 +2572,33 @@ export function openOverview(
       byId<HTMLDialogElement>("panel").close();
     }
 
-    /** Shows the panel's agent as it is now. Runs on every render. */
+    /** Shows the panel's agent (or broadcast targets) as they are now. Runs on every render. */
     function updatePanel(): void {
       if (!panel) return;
+      if (panel.kind === "broadcast") {
+        const rows = markedRows();
+        if (!rows.length) {
+          closePanel();
+          return;
+        }
+        const names = rows.map((r) => r.agent.record.name || r.agent.record.id);
+        const shownNames =
+          names.length <= 6
+            ? names.join(", ")
+            : `${names.slice(0, 5).join(", ")} +${names.length - 5} more`;
+        byId("panel-title").textContent =
+          `Prompt ${rows.length} marked ${rows.length === 1 ? "agent" : "agents"}`;
+        byId("panel-sub").textContent = shownNames;
+        byId("panel-mcp").hidden = true;
+        agentPanel.openBroadcast(
+          rows.map((r) => ({
+            machine: r.target.label,
+            pane: r.agent.record.id,
+            name: r.agent.record.name ?? undefined,
+          })),
+        );
+        return;
+      }
       const target = targets.get(panel.machine);
       const agent = target?.agents.get(panel.pane);
       const workspace = target?.info.workspaces.find(
@@ -2577,6 +2649,27 @@ export function openOverview(
         const target = e.target as Element;
         const button = target.closest<HTMLElement>("button[data-act]");
         const { act: action, machine, pane, workspace } = button?.dataset ?? {};
+        // Ctrl/Cmd-click toggles a row's mark; Shift-click marks a range of
+        // visible open rows from the anchor/cursor to the clicked row.
+        const agentTr = target.closest<HTMLElement>("tr.agent[data-key]");
+        if (
+          agentTr &&
+          !button?.dataset.copy &&
+          (e.ctrlKey || e.metaKey || e.shiftKey)
+        ) {
+          const key = agentTr.dataset.key ?? "";
+          if (visibleOpen.has(key)) {
+            e.preventDefault();
+            if (e.shiftKey) {
+              markRangeTo(key);
+              window.getSelection()?.removeAllRanges();
+            } else {
+              toggleMarkKey(key);
+            }
+            select(key);
+            return;
+          }
+        }
         // A click anywhere on a group header, except on its buttons, collapses or expands the group.
         const group = target.closest<HTMLElement>("tr.group")?.dataset.group;
         if (group && (!button || action === "toggle")) {
@@ -2786,13 +2879,21 @@ export function openOverview(
      * and takes the text from the program's prompt box.
      */
     function stopAgent(machine: string, pane: string): void {
-      if (panel?.machine !== machine || panel.pane !== pane)
+      if (
+        panel?.kind !== "agent" ||
+        panel.machine !== machine ||
+        panel.pane !== pane
+      )
         openPanel(machine, pane);
       agentPanel.stop();
     }
 
     function steerQueuedAgent(machine: string, pane: string): void {
-      if (panel?.machine !== machine || panel.pane !== pane)
+      if (
+        panel?.kind !== "agent" ||
+        panel.machine !== machine ||
+        panel.pane !== pane
+      )
         openPanel(machine, pane);
       agentPanel.steerQueued();
     }
@@ -3558,7 +3659,7 @@ export function openOverview(
     byId("panel-close").addEventListener("click", closePanel, { signal });
     byId("panel-mcp").addEventListener(
       "click",
-      () => panel && openMcp(panel.machine, panel.pane),
+      () => panel?.kind === "agent" && openMcp(panel.machine, panel.pane),
       { signal },
     );
 
@@ -3581,6 +3682,519 @@ export function openOverview(
     let closedBranches = new Map<string, Row[]>();
     /** All listed agents of the last render, also those that the filters hide. */
     let listedRows: Row[] = [];
+    /** Currently visible open agent rows of the last render, in table order, by their data-key. */
+    let visibleOpen = new Map<string, { row: Row; group: string }>();
+    /** Keys of marked open agents in this overview window (pruned whenever hidden or closed). */
+    const marked = new Set<string>();
+    /** Last marked/toggled row key for Shift+click range marking. */
+    let markAnchor: string | null = null;
+
+    /** All currently visible marked open agent rows, in table order. */
+    function markedRows(): Row[] {
+      if (!marked.size) return [];
+      const rows: Row[] = [];
+      for (const [key, entry] of visibleOpen) {
+        if (marked.has(key)) rows.push(entry.row);
+      }
+      return rows;
+    }
+
+    /** Refuses a single-agent-only command while agents are marked. Returns true when blocked. */
+    function refuseMarked(action: string): boolean {
+      const n = markedRows().length;
+      if (!n) return false;
+      echo(
+        `${action} is not supported for ${n} marked ${n === 1 ? "agent" : "agents"} (C-g to clear)`,
+      );
+      return true;
+    }
+
+    /** Toggles the mark on one visible open agent key and updates the view. */
+    function toggleMarkKey(key: string): void {
+      if (!visibleOpen.has(key)) return;
+      if (!marked.delete(key)) marked.add(key);
+      markAnchor = key;
+      render();
+    }
+
+    /** Marks every visible open agent between the anchor/cursor and `toKey` (inclusive). */
+    function markRangeTo(toKey: string): void {
+      const keys = [...visibleOpen.keys()];
+      const end = keys.indexOf(toKey);
+      if (end < 0) return;
+      const fromKey = markAnchor ?? selectedItem()?.key ?? toKey;
+      const start = keys.indexOf(fromKey);
+      const lo = start < 0 ? end : Math.min(start, end);
+      const hi = start < 0 ? end : Math.max(start, end);
+      for (let i = lo; i <= hi; i++) {
+        const k = keys[i];
+        if (k !== undefined) marked.add(k);
+      }
+      markAnchor = toKey;
+      render();
+    }
+
+    /** C-SPC / m: toggles mark on the selected agent (or all visible open agents in a group) and steps down. */
+    function markCurrentRow(): void {
+      const item = selectedItem();
+      if (!item) {
+        echo("No row selected");
+        return;
+      }
+      if (item.header) {
+        const inGroup = [...visibleOpen.entries()]
+          .filter(([, entry]) => entry.group === item.group)
+          .map(([key]) => key);
+        if (!inGroup.length) {
+          echo("No visible open agents in this group");
+          moveSelection("next-row");
+          return;
+        }
+        const allMarked = inGroup.every((k) => marked.has(k));
+        for (const k of inGroup) {
+          if (allMarked) marked.delete(k);
+          else marked.add(k);
+        }
+        markAnchor = inGroup.at(-1) ?? null;
+        render();
+        moveSelection("next-row");
+        return;
+      }
+      if (!visibleOpen.has(item.key)) {
+        echo("Closed agents cannot be marked");
+        moveSelection("next-row");
+        return;
+      }
+      toggleMarkKey(item.key);
+      moveSelection("next-row");
+    }
+
+    /** C-x h / M-x overview-mark-all: marks all currently visible open agents. */
+    function markAllVisible(): void {
+      if (!visibleOpen.size) {
+        echo("No open agents to mark");
+        return;
+      }
+      for (const key of visibleOpen.keys()) marked.add(key);
+      markAnchor = null;
+      render();
+      echo(
+        `Marked all ${marked.size} visible ${marked.size === 1 ? "agent" : "agents"}`,
+      );
+    }
+
+    /** U / C-g: clears all marks. Returns whether any marks were cleared. */
+    function clearAllMarks(announce = true): boolean {
+      if (!marked.size) return false;
+      marked.clear();
+      markAnchor = null;
+      if (panel?.kind === "broadcast") closePanel();
+      render();
+      if (announce) echo("Cleared marks");
+      return true;
+    }
+
+    /** * t: inverts marks across all currently visible open agents. */
+    function invertVisibleMarks(): void {
+      if (!visibleOpen.size) {
+        echo("No open agents to mark");
+        return;
+      }
+      for (const key of visibleOpen.keys()) {
+        if (!marked.delete(key)) marked.add(key);
+      }
+      markAnchor = null;
+      render();
+      echo(
+        marked.size
+          ? `${marked.size} ${marked.size === 1 ? "agent" : "agents"} marked`
+          : "Cleared marks",
+      );
+    }
+
+    /** Menu items for the mode line's "N marked ▾" segment. */
+    function markedActionItems(): MenuItem[] {
+      const batch = markedRows();
+      if (!batch.length) return [];
+      const targetsOf = () =>
+        batch.map((r) => ({ machine: r.target.id, agent: r.agent }));
+      const working = batch.filter((r) => r.agent.record.status === "working");
+      const allCleaning = batch.every((r) => Boolean(r.agent.cleanup));
+      return [
+        {
+          label: `Prompt ${batch.length} marked`,
+          key: keyOf("open"),
+          section: "Actions",
+          run: () => openBroadcastPanel(),
+        },
+        {
+          label: "Labels…",
+          key: keyOf("edit-labels"),
+          section: "Actions",
+          run: () => editMarkedLabels(notice, batch, labelsInUse(), signal),
+        },
+        {
+          label: "Refresh summaries",
+          key: keyOf("refresh"),
+          section: "Actions",
+          run: () => void refreshMarked(batch, false),
+        },
+        {
+          label: STATUS.needs_you.label,
+          key: keyOf("status-needs_you"),
+          section: "Status",
+          run: () => void setMarkedStatus(batch, "needs_you"),
+        },
+        {
+          label: STATUS.in_progress.label,
+          key: keyOf("status-in_progress"),
+          section: "Status",
+          run: () => void setMarkedStatus(batch, "in_progress"),
+        },
+        {
+          label: STATUS.done.label,
+          key: keyOf("status-done"),
+          section: "Status",
+          run: () => void setMarkedStatus(batch, "done"),
+        },
+        {
+          label: "Silence until next activity",
+          key: keyOf("status-silenced"),
+          section: "Status",
+          run: () => void setMarkedStatus(batch, "silenced"),
+        },
+        {
+          label: "Mark unread",
+          key: keyOf("mark-unread"),
+          section: "Status",
+          run: () => void markMarkedUnread(batch),
+        },
+        ...(working.length
+          ? [
+              {
+                label: `Stop ${working.length} working`,
+                key: keyOf("stop"),
+                section: "Runner",
+                run: () => void stopMarked(batch),
+              },
+            ]
+          : []),
+        {
+          label: "Keep cache warm…",
+          key: keyOf("keep-warm"),
+          section: "Runner",
+          run: () => keepWarmAgents(notice, signal, targetsOf()),
+        },
+        {
+          label: "Move to workspace…",
+          section: "Runner",
+          run: () => void moveAgents(notice, signal, targetsOf()),
+        },
+        {
+          label: "Change folder…",
+          section: "Runner",
+          run: () => void changeFolderAgents(notice, signal, targetsOf()),
+        },
+        {
+          label: "Permission mode…",
+          section: "Runner",
+          run: () => void switchModeAgents(notice, signal, targetsOf()),
+        },
+        {
+          label: "Restart runners",
+          section: "Runner",
+          run: () => restartAgents(notice, signal, targetsOf()),
+        },
+        {
+          label: "Copy agent IDs",
+          key: keyOf("copy-agent-id"),
+          section: "Copy",
+          run: () => copyMarked("id", batch),
+        },
+        {
+          label: "Copy agent links",
+          key: keyOf("copy-agent-link"),
+          section: "Copy",
+          run: () => copyMarked("link", batch),
+        },
+        {
+          label: allCleaning ? "Cancel cleanup" : "Clean up and close…",
+          key: keyOf("close-and-cleanup"),
+          section: "Close",
+          run: () => closeOrCleanupMarked(batch, "cleanup", false),
+        },
+        {
+          label: "Close…",
+          key: keyOf("close"),
+          className: "danger",
+          section: "Close",
+          run: () => closeOrCleanupMarked(batch, "close", false),
+        },
+        {
+          label: "Invert marks",
+          key: keyOf("invert-marks"),
+          section: "Selection",
+          run: invertVisibleMarks,
+        },
+        {
+          label: "Clear marks",
+          key: keyOf("unmark-all"),
+          section: "Selection",
+          run: () => {
+            clearAllMarks();
+          },
+        },
+      ];
+    }
+
+    async function refreshMarked(rows: Row[], forced: boolean): Promise<void> {
+      echo(
+        `Refreshing ${rows.length} marked ${rows.length === 1 ? "agent" : "agents"}…`,
+      );
+      await Promise.all(
+        rows.map((r) =>
+          refresh(
+            {
+              scope: "agent",
+              machine: r.target.id,
+              agent_id: r.agent.record.id,
+            },
+            forced,
+          ),
+        ),
+      );
+    }
+
+    async function setMarkedStatus(
+      rows: Row[],
+      status: ManualStatus | "silenced",
+    ): Promise<void> {
+      const results = await Promise.all(
+        rows.map(async (r) => {
+          const error = await post(
+            agentUrl(r.target.id, r.agent.record.id, "status"),
+            { status },
+          );
+          return error
+            ? `${r.agent.record.name ?? r.agent.record.id}: ${error}`
+            : undefined;
+        }),
+      );
+      if (signal.aborted) return;
+      const failed = results.filter((e): e is string => e !== undefined);
+      const ok = rows.length - failed.length;
+      if (failed.length)
+        notice(`Setting the status failed: ${failed.join("; ")}`);
+      if (ok > 0) {
+        echo(
+          `Status set to ${STATUS[status].label} for ${ok} marked ${ok === 1 ? "agent" : "agents"}`,
+        );
+      }
+    }
+
+    async function markMarkedUnread(rows: Row[]): Promise<void> {
+      const eligible = rows.filter(
+        (r) => r.agent.record.status === "idle" && !isUnread(r.agent),
+      );
+      const skipped = rows.length - eligible.length;
+      if (!eligible.length) {
+        echo(
+          `None of the ${rows.length} marked ${rows.length === 1 ? "agent is" : "agents are"} idle and read`,
+        );
+        return;
+      }
+      const results = await Promise.all(
+        eligible.map(async (r) => {
+          const error = await act(r.target.id, r.agent.record.id, "unread");
+          return error
+            ? `${r.agent.record.name ?? r.agent.record.id}: ${error}`
+            : undefined;
+        }),
+      );
+      if (signal.aborted) return;
+      const failed = results.filter((e): e is string => e !== undefined);
+      const ok = eligible.length - failed.length;
+      if (failed.length) notice(`Marking unread failed: ${failed.join("; ")}`);
+      if (ok > 0) {
+        const extra = skipped > 0 ? ` (${skipped} skipped)` : "";
+        echo(`Marked ${ok} ${ok === 1 ? "agent" : "agents"} unread${extra}`);
+      }
+    }
+
+    async function stopMarked(rows: Row[]): Promise<void> {
+      const working = rows.filter((r) => r.agent.record.status === "working");
+      const skipped = rows.length - working.length;
+      if (!working.length) {
+        echo(
+          `None of the ${rows.length} marked ${rows.length === 1 ? "agent is" : "agents are"} working`,
+        );
+        return;
+      }
+      const results = await Promise.all(
+        working.map(async (r) => {
+          const error = await post(
+            agentUrl(r.target.id, r.agent.record.id, "stop"),
+            {},
+          );
+          return error
+            ? `${r.agent.record.name ?? r.agent.record.id}: ${error}`
+            : undefined;
+        }),
+      );
+      if (signal.aborted) return;
+      const failed = results.filter((e): e is string => e !== undefined);
+      const ok = working.length - failed.length;
+      if (failed.length) notice(`Stop failed: ${failed.join("; ")}`);
+      if (ok > 0) {
+        const extra = skipped > 0 ? ` (${skipped} idle skipped)` : "";
+        echo(`Stopped ${ok} marked ${ok === 1 ? "agent" : "agents"}${extra}`);
+      }
+    }
+
+    async function steerQueuedMarked(rows: Row[]): Promise<void> {
+      const eligible = rows.filter(
+        (r) =>
+          r.agent.record.status === "working" &&
+          (r.agent.record.runner.queue?.length ?? 0) > 0,
+      );
+      const skipped = rows.length - eligible.length;
+      if (!eligible.length) {
+        echo(
+          `None of the ${rows.length} marked ${rows.length === 1 ? "agent has" : "agents have"} queued prompts while working`,
+        );
+        return;
+      }
+      const results = await Promise.all(
+        eligible.map(async (r) => {
+          const error = await post(
+            agentUrl(r.target.id, r.agent.record.id, "steer-queued"),
+            {},
+          );
+          return error
+            ? `${r.agent.record.name ?? r.agent.record.id}: ${error}`
+            : undefined;
+        }),
+      );
+      if (signal.aborted) return;
+      const failed = results.filter((e): e is string => e !== undefined);
+      const ok = eligible.length - failed.length;
+      if (failed.length) notice(`Steer queued failed: ${failed.join("; ")}`);
+      if (ok > 0) {
+        const extra = skipped > 0 ? ` (${skipped} skipped)` : "";
+        echo(
+          `Steered queued prompts for ${ok} marked ${ok === 1 ? "agent" : "agents"}${extra}`,
+        );
+      }
+    }
+
+    function closeOrCleanupMarked(
+      rows: Row[],
+      mode: "close" | "cleanup",
+      forget: boolean,
+    ): void {
+      if (mode === "cleanup") {
+        const toClean = rows.filter((r) => !r.agent.cleanup);
+        if (!toClean.length) {
+          void cancelAgentsCleanup(
+            notice,
+            signal,
+            rows.map((r) => ({
+              machine: r.target.id,
+              id: r.agent.record.id,
+            })),
+          );
+          return;
+        }
+        askCloseAgents(
+          notice,
+          signal,
+          toClean.map((r) => ({
+            machine: r.target.id,
+            machineLabel: r.target.label,
+            workspaceLabel: r.workspaceLabel,
+            id: r.agent.record.id,
+            name: r.agent.record.name ?? null,
+            agent: r.agent.record.harness ?? null,
+            work: r.agent.summary?.summary.work ?? null,
+            waits: r.agent.record.runner.waits?.length ?? 0,
+          })),
+          "cleanup",
+          false,
+          rows.length - toClean.length,
+        );
+        return;
+      }
+      askCloseAgents(
+        notice,
+        signal,
+        rows.map((r) => ({
+          machine: r.target.id,
+          machineLabel: r.target.label,
+          workspaceLabel: r.workspaceLabel,
+          id: r.agent.record.id,
+          name: r.agent.record.name ?? null,
+          agent: r.agent.record.harness ?? null,
+          work: r.agent.summary?.summary.work ?? null,
+          waits: r.agent.record.runner.waits?.length ?? 0,
+        })),
+        "close",
+        forget,
+      );
+    }
+
+    function copyMarked(
+      kind: "id" | "link" | "session" | "folder" | "name",
+      rows: Row[],
+    ): void {
+      const labels: Record<typeof kind, [singular: string, plural: string]> = {
+        id: ["agent ID", "agent IDs"],
+        link: ["agent link", "agent links"],
+        session: ["session ID", "session IDs"],
+        folder: ["folder", "folders"],
+        name: ["agent name", "agent names"],
+      };
+      const values: string[] = [];
+      for (const r of rows) {
+        if (kind === "id") values.push(r.agent.record.id);
+        else if (kind === "link")
+          values.push(
+            agentMarkdownLink({
+              machine: r.target.label,
+              id: r.agent.record.id,
+              workspace: r.workspaceLabel,
+              name: r.agent.record.name,
+            }),
+          );
+        else if (kind === "session") {
+          const s = r.agent.record.conversation?.value;
+          if (s) values.push(s);
+        } else if (kind === "folder") {
+          if (r.agent.record.cwd) values.push(r.agent.record.cwd);
+        } else if (kind === "name") {
+          if (r.agent.record.name) values.push(r.agent.record.name);
+        }
+      }
+      const [sing, plur] = labels[kind];
+      if (!values.length) {
+        echo(`None of the ${rows.length} marked agents has a ${sing}`);
+        return;
+      }
+      const skipped = rows.length - values.length;
+      const text = values.join("\n");
+      void copyToClipboard(text).then(
+        () => {
+          if (signal.aborted) return;
+          const extra = skipped > 0 ? ` (${skipped} skipped)` : "";
+          echo(
+            `Copied ${values.length} ${values.length === 1 ? sing : plur}${extra}`,
+          );
+        },
+        (err) => {
+          if (signal.aborted) return;
+          notice(`Could not copy ${plur}: ${err}`);
+        },
+      );
+    }
 
     /** The rows stand flat, each at its place in the sort: in the grouping by status, and with Keep branches off. */
     const flatRows = () => view.group === "status" || !view.keepBranches;
@@ -3829,8 +4443,13 @@ export function openOverview(
       else echo("No agent selected");
     }
 
-    /** Sets the status by hand of the selected agent, or of every agent of the selected workspace header. */
+    /** Sets the status by hand of the marked agents, the selected agent, or every agent of the selected workspace header. */
     function setSelectedStatus(status: ManualStatus | "silenced"): void {
+      const batch = markedRows();
+      if (batch.length) {
+        void setMarkedStatus(batch, status);
+        return;
+      }
       const agent = selectedAgent();
       const workspace = selectedWorkspaceHeader();
       if (agent) {
@@ -3935,6 +4554,10 @@ export function openOverview(
     ): void {
       if (!panel) {
         echo("No agent panel");
+        return;
+      }
+      if (panel.kind !== "agent") {
+        echo("Not available while broadcasting to marked agents");
         return;
       }
       const count = checkedCount(arg);
@@ -4045,6 +4668,13 @@ export function openOverview(
       recenter: () => recenter(),
       jump,
 
+      "mark-row": markCurrentRow,
+      "mark-all": markAllVisible,
+      "unmark-all": () => {
+        if (!clearAllMarks()) echo("No agents marked");
+      },
+      "invert-marks": invertVisibleMarks,
+
       "toggle-fold": () => {
         // On a group's header, TAB folds the group. On a row with branches
         // or workers, it folds those, as in the log. Another agent's row
@@ -4083,11 +4713,21 @@ export function openOverview(
       "branch-log": () => withRow(openBranchLog),
 
       open: () => {
+        const batch = markedRows();
+        if (batch.length) {
+          openBroadcastPanel();
+          return;
+        }
         if (selectedItem()?.header) foldGroup();
         else withAgent((r) => openPanel(r.target.id, r.agent.record.id));
       },
       refresh: (arg) => {
         const forced = hasPrefixArg(arg);
+        const batch = markedRows();
+        if (batch.length) {
+          void refreshMarked(batch, forced);
+          return;
+        }
         const agent = selectedAgent();
         const workspace = selectedWorkspaceHeader();
         if (agent) {
@@ -4110,9 +4750,17 @@ export function openOverview(
       "status-in_progress": () => setSelectedStatus("in_progress"),
       "status-done": () => setSelectedStatus("done"),
       "status-silenced": () => setSelectedStatus("silenced"),
-      "mark-unread": () =>
-        withAgent((r) => markUnread(r.target.id, r.agent.record.id)),
+      "mark-unread": () => {
+        const batch = markedRows();
+        if (batch.length) return void markMarkedUnread(batch);
+        withAgent((r) => markUnread(r.target.id, r.agent.record.id));
+      },
       "edit-labels": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          editMarkedLabels(notice, batch, labelsInUse(), signal);
+          return;
+        }
         const agent = selectedAgent();
         const row = agent ?? selectedWorkspaceHeader();
         if (!row) return echo("Select an agent or a workspace header first");
@@ -4135,6 +4783,11 @@ export function openOverview(
       "new-workspace": () => askNewWorkspace(),
       close: (arg) => {
         const forget = hasPrefixArg(arg);
+        const batch = markedRows();
+        if (batch.length) {
+          closeOrCleanupMarked(batch, "close", forget);
+          return;
+        }
         const agent = selectedAgent();
         const workspace = selectedWorkspaceHeader();
         if (agent) {
@@ -4170,17 +4823,29 @@ export function openOverview(
           echo("Only agents and workspace headers close");
         else echo("No row selected");
       },
-      // The panel's agent while the focus is in the panel, else the selected one.
+      // The panel's agent while the focus is in the panel, else the marked or selected one.
       stop: () => {
-        if (byId("panel").contains(document.activeElement)) agentPanel.stop();
-        else withAgent((r) => stopAgent(r.target.id, r.agent.record.id));
+        if (byId("panel").contains(document.activeElement)) {
+          if (panel?.kind === "broadcast") void stopMarked(markedRows());
+          else agentPanel.stop();
+          return;
+        }
+        const batch = markedRows();
+        if (batch.length) return void stopMarked(batch);
+        withAgent((r) => stopAgent(r.target.id, r.agent.record.id));
       },
       "steer-queued": () => {
-        if (byId("panel").contains(document.activeElement))
-          agentPanel.steerQueued();
-        else withAgent((r) => steerQueuedAgent(r.target.id, r.agent.record.id));
+        if (byId("panel").contains(document.activeElement)) {
+          if (panel?.kind === "broadcast") void steerQueuedMarked(markedRows());
+          else agentPanel.steerQueued();
+          return;
+        }
+        const batch = markedRows();
+        if (batch.length) return void steerQueuedMarked(batch);
+        withAgent((r) => steerQueuedAgent(r.target.id, r.agent.record.id));
       },
-      "new-branch": () =>
+      "new-branch": () => {
+        if (refuseMarked("Branching")) return;
         withAgent((r) =>
           askFork({
             show: (address) => go(root, address),
@@ -4194,10 +4859,22 @@ export function openOverview(
             },
             where: `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
           }),
-        ),
-      "keep-warm": () =>
-        withAgent((r) => keepWarmAgent(notice, signal, r.target.id, r.agent)),
-      resume: () =>
+        );
+      },
+      "keep-warm": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          keepWarmAgents(
+            notice,
+            signal,
+            batch.map((r) => ({ machine: r.target.id, agent: r.agent })),
+          );
+          return;
+        }
+        withAgent((r) => keepWarmAgent(notice, signal, r.target.id, r.agent));
+      },
+      resume: () => {
+        if (refuseMarked("Resume")) return;
         withAgent((r) =>
           resumeCommand(
             notice,
@@ -4206,31 +4883,87 @@ export function openOverview(
             r.agent.record.id,
             r.agent.record.harness,
           ),
-        ),
-      restart: () =>
-        withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
-      "manage-mcp": () =>
-        withAgent((r) => openMcp(r.target.id, r.agent.record.id)),
-      "new-conversation": () =>
-        withAgent((r) => newConversation(notice, signal, r.target.id, r.agent)),
-      "change-folder": () =>
-        withAgent((r) => changeFolder(notice, signal, r.target.id, r.agent)),
-      "rename-agent": () =>
-        withAgent((r) => renameAgent(notice, r.target.id, r.agent)),
-      "move-agent": () =>
-        withAgent((r) => moveAgent(notice, signal, r.target.id, r.agent)),
-      "permission-mode": () =>
-        withAgent((r) => switchMode(notice, signal, r.target.id, r.agent)),
-      "rename-workspace": () =>
-        withWorkspace((machine, w) => renameWorkspace(notice, machine, w)),
-      "move-workspace": () =>
+        );
+      },
+      restart: () => {
+        const batch = markedRows();
+        if (batch.length) {
+          restartAgents(
+            notice,
+            signal,
+            batch.map((r) => ({ machine: r.target.id, agent: r.agent })),
+          );
+          return;
+        }
+        withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent));
+      },
+      "manage-mcp": () => {
+        if (refuseMarked("MCP management")) return;
+        withAgent((r) => openMcp(r.target.id, r.agent.record.id));
+      },
+      "new-conversation": () => {
+        if (refuseMarked("Starting a fresh conversation")) return;
+        withAgent((r) => newConversation(notice, signal, r.target.id, r.agent));
+      },
+      "change-folder": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          void changeFolderAgents(
+            notice,
+            signal,
+            batch.map((r) => ({ machine: r.target.id, agent: r.agent })),
+          );
+          return;
+        }
+        withAgent((r) => changeFolder(notice, signal, r.target.id, r.agent));
+      },
+      "rename-agent": () => {
+        if (refuseMarked("Renaming")) return;
+        withAgent((r) => renameAgent(notice, r.target.id, r.agent));
+      },
+      "move-agent": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          void moveAgents(
+            notice,
+            signal,
+            batch.map((r) => ({ machine: r.target.id, agent: r.agent })),
+          );
+          return;
+        }
+        withAgent((r) => moveAgent(notice, signal, r.target.id, r.agent));
+      },
+      "permission-mode": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          void switchModeAgents(
+            notice,
+            signal,
+            batch.map((r) => ({ machine: r.target.id, agent: r.agent })),
+          );
+          return;
+        }
+        withAgent((r) => switchMode(notice, signal, r.target.id, r.agent));
+      },
+      "rename-workspace": () => {
+        if (refuseMarked("Renaming a workspace")) return;
+        withWorkspace((machine, w) => renameWorkspace(notice, machine, w));
+      },
+      "move-workspace": () => {
+        if (refuseMarked("Reordering a workspace")) return;
         withWorkspace((machine, w, all) =>
           moveWorkspace(notice, machine, w, all),
-        ),
+        );
+      },
       "restart-all": () =>
         restartAllThatNeedIt(notice, signal, targets.values()),
       "resume-after-restart": () => resumeAfterRestart(notice),
       "close-and-cleanup": () => {
+        const batch = markedRows();
+        if (batch.length) {
+          closeOrCleanupMarked(batch, "cleanup", false);
+          return;
+        }
         const agent = selectedAgent();
         const workspace = selectedWorkspaceHeader();
         if (agent) {
@@ -4281,9 +5014,14 @@ export function openOverview(
           echo("Only agents and workspace headers clean up and close");
         else echo("No row selected");
       },
-      "copy-agent-id": () =>
-        withRow((r) => copy(r.agent.record.id, copyButtonOf("copy-agent-id"))),
-      "copy-agent-link": () =>
+      "copy-agent-id": () => {
+        const batch = markedRows();
+        if (batch.length) return copyMarked("id", batch);
+        withRow((r) => copy(r.agent.record.id, copyButtonOf("copy-agent-id")));
+      },
+      "copy-agent-link": () => {
+        const batch = markedRows();
+        if (batch.length) return copyMarked("link", batch);
         withRow((r) =>
           copy(
             agentMarkdownLink({
@@ -4293,15 +5031,21 @@ export function openOverview(
               name: r.agent.record.name,
             }),
           ),
-        ),
-      "copy-session": () =>
+        );
+      },
+      "copy-session": () => {
+        const batch = markedRows();
+        if (batch.length) return copyMarked("session", batch);
         withAgent((r) => {
           const session = r.agent.record.conversation;
           if (session) copy(session.value, copyButtonOf("copy-session"));
           else echo("This agent has no session");
-        }),
+        });
+      },
       // On a workspace header, w d and w n copy the workspace's folder and name.
       "copy-folder": () => {
+        const batch = markedRows();
+        if (batch.length) return copyMarked("folder", batch);
         if (selectedItem()?.header)
           return withWorkspace((_, workspace) => copy(workspace.folder));
         withAgent((r) => {
@@ -4311,6 +5055,8 @@ export function openOverview(
         });
       },
       "copy-name": () => {
+        const batch = markedRows();
+        if (batch.length) return copyMarked("name", batch);
         if (selectedItem()?.header)
           return withWorkspace((_, workspace) => copy(workspace.label));
         withRow((r) => {
@@ -4595,6 +5341,8 @@ export function openOverview(
           closePanel();
           return true;
         },
+        clearMarks: () => clearAllMarks(),
+        selectAll: markAllVisible,
         // The Start dialog: an agent button's key presses it, but not in a text
         // field, where letters type. C-g cancels.
         // The Close dialog: y confirms, n and C-g cancel. The Fork dialog: C-g
@@ -4680,7 +5428,12 @@ export function openOverview(
 
     return {
       restored: restoredView.promise,
-      snapshot: (): Saved => ({ panel }),
+      snapshot: (): Saved => ({
+        panel:
+          panel?.kind === "agent"
+            ? { machine: panel.machine, pane: panel.pane }
+            : null,
+      }),
     };
   }
 
