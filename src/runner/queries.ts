@@ -5,6 +5,7 @@
 
 import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
+import { tryWriteEditedCopy } from "../conversation/edited-copy.ts";
 import {
   type RunnerConversation,
   readPromptHistoryParts,
@@ -92,5 +93,14 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       session?: ConversationRef;
     };
     return readTaskOutput(task, null, undefined, session);
+  },
+
+  /** Writes an edited copy of a Claude, Codex, or Pi transcript on its machine (src/server/requests.ts). */
+  "edit-copy"(input) {
+    const { conversation, edit } = input as {
+      conversation: ConversationRef;
+      edit: { at: number; n: number; text: string };
+    };
+    return tryWriteEditedCopy({ conversation }, null, edit);
   },
 };

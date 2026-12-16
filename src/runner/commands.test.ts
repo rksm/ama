@@ -2357,6 +2357,39 @@ test("ama agent query task-output matches readTaskOutput", async () => {
   expect(res.json()).toEqual({ answer: here });
 });
 
+test("ama agent query edit-copy writes an edited copy and reports EditRefused as JSON", async () => {
+  const projDir = join(root, ".claude/projects/-tmp-edit");
+  await mkdir(projDir, { recursive: true });
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const src = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/edit.jsonl",
+  );
+  await writeFile(join(projDir, `${id}.jsonl`), await readFile(src));
+  const conversation = { agent: "claude", kind: "id" as const, value: id };
+  const ok = await ama(
+    ["agent", "query", "edit-copy"],
+    JSON.stringify({
+      conversation,
+      edit: { at: 0, n: 0, text: "Edited prompt" },
+    }),
+    { PATH: process.env.PATH },
+  );
+  expect(ok.stderr).toBe("");
+  const ans = ok.json().answer as { ok: true; session: string };
+  expect(ans.ok).toBe(true);
+  const copied = await readFile(join(projDir, `${ans.session}.jsonl`), "utf8");
+  expect(copied).toContain("Edited prompt");
+
+  const refused = await ama(
+    ["agent", "query", "edit-copy"],
+    JSON.stringify({ conversation, edit: { at: 0, n: 99, text: "nope" } }),
+    { PATH: process.env.PATH },
+  );
+  expect(refused.code).toBe(0);
+  expect(refused.json().answer).toMatchObject({ ok: false, refused: true });
+});
+
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {
   const paths = sessionPaths(env.AMA_SESSION as string, env);
   const base: AgentRecord = {
