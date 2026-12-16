@@ -180,7 +180,7 @@ import {
   pickOption,
 } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
-import { counts as routineCounts, runOf } from "./routines-text.ts";
+import { counts as routineCounts, runNeedsYou } from "./routines-text.ts";
 import {
   changeFolder,
   keepWarmAgent,
@@ -399,11 +399,9 @@ function runMark(
   // The harness's state, which no status set by hand overrides.
   const { status } = agent.record;
   if (status === "blocked") return "waits";
-  const found = runOf(store.routines, target.label, link);
+  const found = runNeedsYou(store.routines, target.label, link);
   if (!found) return null;
-  return status !== "working" && found.run.verdict === "needs-you"
-    ? "waits"
-    : "hides";
+  return status !== "working" && found.needsYou ? "waits" : "hides";
 }
 
 /**

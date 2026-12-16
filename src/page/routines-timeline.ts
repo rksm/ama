@@ -46,6 +46,7 @@ import {
   routineOf,
   runNow,
   talkToKeeper,
+  watchRoutinesDetail,
 } from "./routines-actions.ts";
 import { askCorrection } from "./routines-prompts.ts";
 import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
@@ -1954,6 +1955,7 @@ export function openRoutinesTimeline(
   _address: URL,
   bufferSignal: AbortSignal,
 ): BufferHandle {
+  watchRoutinesDetail(bufferSignal);
   const views = new Set<TimelinePane>();
   const events = createTimelineEventStore(bufferSignal, () => {
     for (const v of views) v.render();

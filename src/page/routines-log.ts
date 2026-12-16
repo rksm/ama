@@ -87,6 +87,7 @@ import {
   markAction,
   reloadRoutines,
   routineAction,
+  watchRoutinesDetail,
 } from "./routines-actions.ts";
 import { askCorrection } from "./routines-prompts.ts";
 import {
@@ -295,6 +296,7 @@ export function routinesPage(
   handle: ViewHandle;
 } {
   const overview = options?.overview === true;
+  watchRoutinesDetail(signal);
   root.classList.add("routines-page");
   if (overview) root.classList.add("routines-overview");
 
@@ -731,7 +733,7 @@ function mountLogBook(
     }
     rows.innerHTML =
       html ||
-      `<p class="empty">${lines.length && kept.filter.trim() ? `No entry matches “${esc(kept.filter.trim())}”.` : scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
+      `<p class="empty">${lines.length && kept.filter.trim() ? `No entry matches “${esc(kept.filter.trim())}”.` : scope !== null && !one ? `No routine ${esc(scope)}.` : shown.length && shown.every((v) => v.indicator) ? "Reading the log book…" : "Nothing in the log book yet."}</p>`;
     markLong();
     updateSelection();
     // A filter hides entries, which stay unread until it goes.
