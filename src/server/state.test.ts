@@ -877,3 +877,92 @@ test("runnerAgents gives closed runners a cacheKey and leaves open runners uncac
   expect(runners[1]?.cacheKey).toContain("2000");
   expect(runners[1]?.cacheKey).toContain("/home/r/.claude");
 });
+
+test("machine-side metadata syncs open/closed agents, derives closed labels dynamically, and clears migrated keys from saved()", () => {
+  const closed = new ClosedList([]);
+  const store = new Store(
+    [
+      { id: "local", label: "storm" },
+      { id: "old", label: "oldbox" },
+    ],
+    {
+      summaries: {},
+      lines: {},
+      manualStatuses: {},
+      silences: {},
+      labels: {
+        "local a1": ["legacy"],
+        "old b1": ["keep-local"],
+      },
+      removedLabels: {},
+      pins: {},
+    },
+    closed,
+  );
+  expect(store.hasPendingBackfill("local")).toBe(true);
+  expect(store.pendingBackfillFor("local")).toEqual({
+    agents: { a1: { labels: ["legacy"] } },
+  });
+
+  // While backfill is pending, saved() keeps legacy keys; once cleared on a meta-capable target, saved() omits them.
+  store.applyMachineSnapshotMeta(
+    "local",
+    ["a1"],
+    { a1: { labels: ["machine"], manualStatus: "done" } },
+    [{ id: "w1", name: "one", folder: "/p", order: 0, labels: ["ws-tag"] }],
+  );
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/p" }],
+    agents: [
+      agentOf(
+        record({
+          id: "a1",
+          workspace: { id: "w1", name: "one", folder: "/p" },
+        }),
+      ),
+    ],
+  });
+  expect(store.agent("local", "a1")?.labels).toEqual(["machine"]);
+  expect(store.agent("local", "a1")?.manualStatus).toBe("done");
+  expect(store.saved().labels["local a1"]).toEqual(["machine"]);
+
+  store.clearBackfill("local");
+  expect(store.saved().labels["local a1"]).toBeUndefined();
+  expect(store.saved().labels["local workspace w1"]).toBeUndefined();
+  expect(store.saved().labels["old b1"]).toEqual(["keep-local"]);
+
+  // Closed agent derives labels dynamically from meta + workspace labels + rules
+  store.recordClosedRunner(
+    "local",
+    agentOf(
+      record({
+        id: "c1",
+        workspace: { id: "w1", name: "one", folder: "/p" },
+        closed: {
+          at: 3000,
+          by: "request",
+          reason: "done",
+          turn: false,
+          call: null,
+        },
+      }),
+    ),
+    "one",
+    "tag1",
+    { labels: ["own"], pins: [{ block: "10.0.abc1", name: "Note" }] },
+  );
+  expect(closed.find("local", "c1")?.labels).toEqual(["own", "ws-tag"]);
+  expect(store.pinsOf("local c1")).toEqual([
+    { block: "10.0.abc1", name: "Note" },
+  ]);
+
+  // Changing workspace labels updates closed agent labels dynamically
+  store.applyWorkspaceMeta("local", {
+    id: "w1",
+    name: "one",
+    folder: "/p",
+    order: 0,
+    labels: ["ws-new"],
+  });
+  expect(closed.find("local", "c1")?.labels).toEqual(["own", "ws-new"]);
+});

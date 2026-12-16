@@ -865,6 +865,7 @@ test("a feed that fails before its snapshot runs live sync and reconnects on tak
       { retryMs: 60_000 },
       undefined,
       undefined,
+      undefined,
       async () => {
         syncCalls++;
         if (syncCalls === 1) {
@@ -908,6 +909,7 @@ esac`,
       { retryMs: 60_000 },
       undefined,
       undefined,
+      undefined,
       async () => {
         failSyncs++;
         return "abc1234 is already live";
@@ -936,6 +938,7 @@ esac`,
       store3,
       list3,
       { retryMs: 60_000 },
+      undefined,
       undefined,
       undefined,
       async () => {
@@ -979,6 +982,7 @@ esac`,
       { retryMs: 60_000 },
       undefined,
       undefined,
+      undefined,
       async () => {
         postSnapSyncs++;
         return "abc1234 is already live";
@@ -1012,6 +1016,7 @@ esac`,
       { retryMs: 30 },
       undefined,
       undefined,
+      undefined,
       async () => {
         slowSyncCalls++;
         await new Promise<void>((resolve) => {
@@ -1043,6 +1048,7 @@ esac`,
       store6,
       list6,
       { retryMs: 60_000 },
+      undefined,
       undefined,
       undefined,
       async () => {

@@ -73,9 +73,36 @@ export async function reopenRunner(
   }
   // Only for the old runners of agent-1 and tuxedo: goes after their next deploy.
   if (target.ssh !== null) {
-    if (silence) store.carrySilence(key, silence, record.seq);
-    if (summaryCurrent) store.carrySummary(key, record.seq);
-    if (silence || summaryCurrent) save();
+    if (store.isMetaCapable(target.id)) {
+      if (silence) {
+        await machine
+          .run(
+            ["agent", "meta", "set", id],
+            JSON.stringify({
+              action: "silence",
+              silence: { ...silence, stateChangeSeq: record.seq },
+            }),
+          )
+          .catch(() => {});
+        store.carrySilence(key, silence, record.seq);
+      }
+      if (summaryCurrent) {
+        await machine
+          .run(
+            ["agent", "meta", "set", id],
+            JSON.stringify({
+              action: "carrySummary",
+              stateChangeSeq: record.seq,
+            }),
+          )
+          .catch(() => {});
+        store.carrySummary(key, record.seq);
+      }
+    } else {
+      if (silence) store.carrySilence(key, silence, record.seq);
+      if (summaryCurrent) store.carrySummary(key, record.seq);
+      if (silence || summaryCurrent) save();
+    }
   }
   return started(store, target, record.workspace.id, id);
 }

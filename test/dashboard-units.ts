@@ -126,12 +126,12 @@ async function start(id: string, workspace: string, more: string[] = []) {
  * that a second one finds what the first saved. A stand-in answers the
  * cleanup's check, so no Codex runs.
  */
-function openDashboard() {
+function openDashboard(stateDir = join(root, "dashboard")) {
   return startDashboard({
     targets: [{ id: "local", label: "box", session, ssh: null }],
     port: 0,
     concurrency: 1,
-    stateDir: join(root, "dashboard"),
+    stateDir,
     configFile: join(root, "config.yaml"),
     mcp: testMcpBackend(join(root, "mcp-home")),
     cleanup: {
@@ -1199,4 +1199,154 @@ test("an agent whose harness died in a turn names the turn and the call in the c
   expect(await cutOff("agent cut-call")).toEqual({
     call: { tool: "Bash", title: "make deploy", harnessId: "fake-1" },
   });
+}, 60_000);
+
+test("labels, pins, status, silences, closed meta, and backfill sync across two independent dashboards", async () => {
+  await start("shared", "w1", ["--label", "init-tag"]);
+  await waitFor(
+    async () =>
+      (await agentView("shared"))?.labels.includes("init-tag") ?? false,
+    "initial --label on dashboard 1",
+  );
+
+  // Mutate labels, workspace label, pin, and silence on dashboard 1
+  expect(
+    (await post("api/agents/box/shared/labels", { add: ["urgent"] })).status,
+  ).toBe(200);
+  expect(
+    (await post("api/workspaces/box/w1/labels", { add: ["ws-shared"] })).status,
+  ).toBe(200);
+  expect(
+    (
+      await post("api/agents/box/shared/pins", {
+        action: "pin",
+        block: "10.0.abc1",
+        title: "Keep",
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (await post("api/agents/box/shared/status", { status: "silenced" })).status,
+  ).toBe(200);
+
+  // Start a brand-new second dashboard with a fresh empty stateDir
+  const dash2 = await openDashboard(join(root, "dashboard-2"));
+  const get2 = async <T>(path: string): Promise<T> => {
+    const res = await fetch(new URL(path, dash2.url));
+    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    return res.json() as Promise<T>;
+  };
+  const post2 = (path: string, body: unknown) => {
+    const url = new URL(path, dash2.url);
+    return fetch(url, {
+      method: "POST",
+      headers: { origin: url.origin, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  };
+  const view2 = async (id: string) =>
+    (await get2<State>("api/state")).targets[0]?.agents.find(
+      (a) => a.record.id === id,
+    );
+  try {
+    await waitFor(async () => {
+      const a = await view2("shared");
+      return Boolean(
+        a?.labels.includes("init-tag") &&
+          a.labels.includes("urgent") &&
+          a.pins.length === 1 &&
+          a.silenced === true,
+      );
+    }, "dashboard 2 sees all metadata from machine");
+
+    const ws2 = (await get2<State>("api/state")).targets[0]?.workspaces.find(
+      (w) => w.id === "w1",
+    );
+    expect(ws2?.labels).toContain("ws-shared");
+
+    // Mutate from dashboard 2: unsilence + rename label -> dashboard 1 sees it live
+    expect((await post2("api/unsilence", {})).status).toBe(200);
+    expect(
+      (await post2("api/labels/rename", { from: "urgent", to: "p0" })).status,
+    ).toBe(200);
+    await waitFor(async () => {
+      const a = await agentView("shared");
+      return (
+        a !== undefined &&
+        a.silenced === false &&
+        a.labels.includes("p0") &&
+        !a.labels.includes("urgent")
+      );
+    }, "dashboard 1 receives unsilence and label rename live");
+
+    // Close the agent -> both dashboards see closed labels + pins, and closed pin edit syncs live
+    expect((await post("api/agents/box/shared/close", {})).status).toBe(200);
+    const closedEntry2 = async () =>
+      (await get2<ClosedAgentsJson>("api/closed")).entries.find(
+        (e) => e.agentId === "shared",
+      );
+    await waitFor(async () => {
+      const e = await closedEntry2();
+      return Boolean(
+        e?.labels.includes("init-tag") &&
+          e.labels.includes("p0") &&
+          e.labels.includes("ws-shared") &&
+          e.pins.length === 1,
+      );
+    }, "dashboard 2 sees closed agent metadata");
+
+    // Unpin on closed agent from dashboard 1 -> dashboard 2 sees it removed live
+    expect(
+      (
+        await post("api/agents/box/shared/pins", {
+          action: "unpin",
+          block: "10.0.abc1",
+        })
+      ).status,
+    ).toBe(200);
+    await waitFor(
+      async () => ((await closedEntry2())?.pins.length ?? -1) === 0,
+      "dashboard 2 receives closed agent unpin live",
+    );
+  } finally {
+    await dash2.stop();
+  }
+
+  // Legacy backfill test: start an agent without meta.json, seed legacy summaries.json on dashboard 3
+  await start("legacy-a", "w1");
+  await waitFor(async () => (await status("legacy-a")) === "idle", "legacy-a");
+  const dash3Dir = join(root, "dashboard-3");
+  await mkdir(dash3Dir, { recursive: true });
+  await writeFile(
+    join(dash3Dir, "summaries.json"),
+    JSON.stringify({
+      summaries: {},
+      lines: {},
+      manualStatuses: { "local legacy-a": "needs_you" },
+      silences: {},
+      labels: { "local legacy-a": ["from-legacy"] },
+      removedLabels: {},
+      pins: {},
+    }),
+  );
+  const dash3 = await openDashboard(dash3Dir);
+  try {
+    // Dashboard 1 (already running) sees the backfilled metadata appear live from the machine!
+    await waitFor(async () => {
+      const a = await agentView("legacy-a");
+      return Boolean(
+        a?.labels.includes("from-legacy") && a.manualStatus === "needs_you",
+      );
+    }, "legacy backfill propagated to dashboard 1");
+
+    // Dashboard 3 cleared migrated keys from its summaries.json
+    await waitFor(async () => {
+      const saved = JSON.parse(
+        await readFile(join(dash3Dir, "summaries.json"), "utf8"),
+      );
+      return Object.keys(saved.labels).length === 0;
+    }, "dashboard 3 pruned migrated keys from summaries.json");
+  } finally {
+    await dash3.stop();
+  }
 }, 60_000);

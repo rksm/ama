@@ -31,6 +31,7 @@ import {
   cursorText,
   parseClosedQuery,
 } from "../view/closed.ts";
+import { type AgentMeta, normalizeAgentMeta } from "../view/meta.ts";
 import {
   closedAddress,
   findMachine,
@@ -84,6 +85,8 @@ export interface ClosedEntry {
    * which makes their group differ once on connect.
    */
   tag?: string;
+  /** Machine-side metadata (`agents/<id>/meta.json`) when the machine supports it. */
+  meta?: AgentMeta;
 }
 
 /** The stable key of a closed entry within ClosedList and cursors. */
@@ -166,6 +169,38 @@ export class ClosedList {
         saved = true;
         notified = true;
       }
+      if (entry.meta !== undefined) {
+        if (!Bun.deepEquals(existing.meta, entry.meta)) {
+          existing.meta = entry.meta;
+          saved = true;
+          notified = true;
+        }
+        if (!Bun.deepEquals(existing.labels, entry.labels)) {
+          existing.labels = entry.labels;
+          saved = true;
+          notified = true;
+        }
+        if (!Bun.deepEquals(existing.summary, entry.summary)) {
+          existing.summary = entry.summary;
+          saved = true;
+          notified = true;
+        }
+        if (existing.manualStatus !== entry.manualStatus) {
+          existing.manualStatus = entry.manualStatus;
+          saved = true;
+          notified = true;
+        }
+        if (existing.outdated !== entry.outdated) {
+          existing.outdated = entry.outdated;
+          saved = true;
+          notified = true;
+        }
+        if (existing.workspaceLabel !== entry.workspaceLabel) {
+          existing.workspaceLabel = entry.workspaceLabel;
+          saved = true;
+          notified = true;
+        }
+      }
       if (saved) this.save();
       if (notified) this.notify();
       return;
@@ -236,11 +271,81 @@ export class ClosedList {
   }
 
   /**
+   * Recomputes dynamic labels on closed entries of `target` that carry
+   * machine-side metadata (e.g. after a workspace label or config.yaml rule change).
+   */
+  refreshLabels(
+    target: string,
+    compute: (entry: ClosedEntry) => string[],
+  ): void {
+    let changed = false;
+    for (const entry of this.entries) {
+      if (entry.target !== target || entry.meta === undefined) continue;
+      const next = compute(entry);
+      if (Bun.deepEquals(entry.labels, next)) continue;
+      entry.labels = next;
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      this.notify();
+    }
+  }
+
+  /** Updates machine-side metadata (and derived fields) on one closed entry. */
+  updateMeta(
+    target: string,
+    agentId: string,
+    meta: AgentMeta,
+    derived: {
+      labels: string[];
+      summary: StoredSummary | null;
+      manualStatus: ManualStatus | null;
+      outdated: boolean;
+    },
+  ): boolean {
+    const entry = this.find(target, agentId);
+    if (!entry) return false;
+    let changed = false;
+    if (!Bun.deepEquals(entry.meta, meta)) {
+      entry.meta = meta;
+      changed = true;
+    }
+    if (!Bun.deepEquals(entry.labels, derived.labels)) {
+      entry.labels = derived.labels;
+      changed = true;
+    }
+    if (!Bun.deepEquals(entry.summary, derived.summary)) {
+      entry.summary = derived.summary;
+      changed = true;
+    }
+    if (entry.manualStatus !== derived.manualStatus) {
+      entry.manualStatus = derived.manualStatus;
+      changed = true;
+    }
+    if (entry.outdated !== derived.outdated) {
+      entry.outdated = derived.outdated;
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      this.notify();
+    }
+    return true;
+  }
+
+  /**
    * Gives the label `from` the name `to` in every entry, or with `to` null
    * takes it off. Returns how many entries had it.
    */
-  renameLabel(from: string, to: string | null): number {
-    const having = this.entries.filter((e) => e.labels.includes(from));
+  renameLabel(
+    from: string,
+    to: string | null,
+    skipTargets?: ReadonlySet<string>,
+  ): number {
+    const having = this.entries.filter(
+      (e) => !skipTargets?.has(e.target) && e.labels.includes(from),
+    );
     for (const entry of having) {
       const kept = entry.labels.filter((l) => l !== from);
       entry.labels = [...new Set(to ? [...kept, to] : kept)].sort();
@@ -334,10 +439,18 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
     // As in summaries.json, a status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => {
-      const { id: _legacy, tag, ...rest } = e as ClosedEntry & { id?: unknown };
+      const {
+        id: _legacy,
+        tag,
+        meta,
+        ...rest
+      } = e as ClosedEntry & {
+        id?: unknown;
+      };
       return {
         ...rest,
         ...(typeof tag === "string" && { tag }),
+        ...(meta !== undefined && { meta: normalizeAgentMeta(meta) }),
         manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
         labels: Array.isArray(e.labels)
           ? e.labels.filter((l) => labelError(l) === null)
@@ -535,10 +648,27 @@ export async function refreshClosed(
       target,
       req.signal,
     );
-    if (
+    const machine = store.isMetaCapable(entry.target)
+      ? machines.get(entry.target)
+      : undefined;
+    if (machine) {
+      const meta = JSON.parse(
+        await machine.run(
+          ["agent", "meta", "set", entry.record.id],
+          JSON.stringify({ action: "summary", summary }),
+        ),
+      ) as AgentMeta;
+      if (
+        !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
+      ) {
+        return errorResponse(404, "no such closed agent");
+      }
+      store.applyAgentMeta(entry.target, entry.record.id, meta);
+    } else if (
       !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
-    )
+    ) {
       return errorResponse(404, "no such closed agent");
+    }
   } catch (err) {
     return errorResponse(
       err instanceof SummariesOff ? 409 : 502,

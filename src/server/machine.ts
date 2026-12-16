@@ -24,6 +24,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
 import type { MachineMetricSample } from "../shared/status.ts";
 import { countTraffic } from "../shared/traffic.ts";
+import type { AgentMeta } from "../view/meta.ts";
 import type { RoutineFeedRow } from "../view/routines.ts";
 import { type FeedEvent, feedCopy, parseFeedLine } from "./feed.ts";
 import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
@@ -129,14 +130,18 @@ export type MachineEvent =
       agents: OpenRow[];
       workspaces: Workspace[];
       unreadable?: Unreadable[];
+      /** Present when the machine's feed supports machine-side agent/workspace metadata. */
+      meta?: Record<string, AgentMeta>;
       problem: string | null;
     }
-  /** An open agent that is new or changed, or the whole record of a closed one. */
-  | { type: "agent"; agent: OpenRow }
+  /** An open agent that is new or changed, or the whole record of a closed one (with its meta when supported). */
+  | { type: "agent"; agent: OpenRow; meta?: AgentMeta }
   | ({ type: "unreadable" } & Unreadable)
   | { type: "agent-gone"; id: string }
   | { type: "workspace"; workspace: Workspace }
   | { type: "workspace-gone"; id: string }
+  /** An open agent's metadata from its machine's feed, or null when empty/removed. */
+  | { type: "meta"; id: string; meta: AgentMeta | null }
   /** An agent's facts from its machine's feed, or null when they went. */
   | { type: "facts"; id: string; facts: FeedFacts | null }
   /** Initial sync of the machine's routines table from its feed. */

@@ -257,14 +257,17 @@ async function changeEverywhere(
   done: () => void,
 ): Promise<void> {
   try {
-    const { changed } = await postJson<{ changed: number }>(
-      `/api/labels/${action}`,
-      body,
-    );
+    const { changed, skipped } = await postJson<{
+      changed: number;
+      skipped?: string[];
+    }>(`/api/labels/${action}`, body);
     done();
-    echo(
-      `${action === "rename" ? "Renamed" : "Removed"} the label in ${changed} ${changed === 1 ? "place" : "places"}`,
-    );
+    const verb = action === "rename" ? "Renamed" : "Removed";
+    const base = `${verb} the label in ${changed} ${changed === 1 ? "place" : "places"}`;
+    const suffix = skipped?.length
+      ? ` (skipped offline: ${skipped.join(", ")})`
+      : "";
+    echo(`${base}${suffix}`);
   } catch (err) {
     notice(`The label's ${action} failed: ${(err as Error).message}`);
   }
