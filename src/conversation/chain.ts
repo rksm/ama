@@ -406,9 +406,11 @@ export const FOLLOW_SILENCE_MS = 120_000;
 
 /**
  * Follows the agent's transcript on its machine through `ama agent follow`,
- * so only clipped entries cross the network. Falls back to `chainFollow` for
- * this machine, for agents whose transcript the dashboard does not read, and
- * for older machines without `ama agent follow` (exit 2 or 127 before hello).
+ * so only clipped entries cross the network. Runs `chainFollow` directly on
+ * this machine and for agents whose transcript the dashboard does not read.
+ * When a remote machine's ama lacks `ama agent follow` (exit 2 or 127 before
+ * hello), ends non-fresh so the page reconnects once the next live sync
+ * brings the command.
  */
 export function machineFollow(
   agent: ChainAgent,
@@ -426,7 +428,6 @@ export function machineFollow(
 
   let stopped = false;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
-  let fallback: Follower | undefined;
   const stopProc = () => {
     if (!proc) return;
     try {
@@ -497,13 +498,18 @@ export function machineFollow(
       const code = await proc.exited;
       if (stopped) return { reason: "stopped", fresh: false };
       if (end) return end;
-      if (sawHello || (code !== 2 && code !== 127)) {
-        const errText = (await stderr).trim();
+      const errText = (await stderr).trim();
+      if (stopped) return { reason: "stopped", fresh: false };
+      if (!sawHello && (code === 2 || code === 127)) {
         return {
-          reason: `${op} ended (${code})${errText ? `: ${errText}` : ""}`,
+          reason: `${machine}'s ama has no agent follow; the next live sync brings it`,
           fresh: false,
         };
       }
+      return {
+        reason: `${op} ended (${code})${errText ? `: ${errText}` : ""}`,
+        fresh: false,
+      };
     } catch (error) {
       stopProc();
       return {
@@ -524,17 +530,6 @@ export function machineFollow(
         0,
       );
     }
-    if (stopped) return { reason: "stopped", fresh: false };
-    fallback = chainFollow(
-      agent,
-      ssh,
-      from,
-      onEntries,
-      chain,
-      lookEvery,
-      check,
-    );
-    return fallback.ended;
   })();
 
   return {
@@ -543,7 +538,6 @@ export function machineFollow(
       if (stopped) return;
       stopped = true;
       stopProc();
-      fallback?.stop();
     },
   };
 }
