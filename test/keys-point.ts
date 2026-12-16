@@ -244,7 +244,8 @@ test("a copy of text in a reply gives its Markdown: the browser's copy, w <, and
   const rich = [
     "Run **just test**, see [the docs](https://example.com/docs) and [the reviewer](ama:storm:quiet-otter-k7m2x).",
     "1. first `step`\n2. second *step*\n   - nested",
-    "| Name | Size |\n| :--- | ---: |\n| a \\| b | 1 |",
+    // A table comes back aligned (alignTables in src/page/markdown.ts).
+    "| Name   | Size |\n| :----- | ---: |\n| a \\| b |    1 |",
     "> quoted **line**",
     "```ts\nconst x = 1;\n```",
   ].join("\n\n");

@@ -65,7 +65,7 @@ import {
 import { amaCommand } from "./routines/runs.ts";
 import { withLock } from "./routines/store.ts";
 import { say } from "./routines/tick.ts";
-import { shownRecord } from "./units.ts";
+import { shownRecord, type TickStatus, tickStatus } from "./units.ts";
 
 /** A wait as its file holds it, with what only the tick reads. */
 export interface StoredWait extends Wait {
@@ -193,9 +193,11 @@ export const USAGE = `Usage:
       Without --check, the wait is a reminder that fires at --by.
       A run of a routine, an agent under a guard, and a Codex agent in a
       mode with a sandbox cannot set a wait, since its check runs outside
-      every sandbox. An agent may have several waits, and keeps them when
-      it closes, except at a close-and-cleanup and at a close that removes
-      its folder, as of a scratch agent. It prints the wait's ID.
+      every sandbox. Setting a wait also fails when this machine's tick
+      timer (ama-routine-tick.timer) is missing or inactive. An agent may
+      have several waits, and keeps them when it closes, except at a
+      close-and-cleanup and at a close that removes its folder, as of a
+      scratch agent. It prints the wait's ID.
   ama wait list [--all] [--json]
       Lists the waits of the agent that runs it, or with --all or outside
       an agent all waits of the session.
@@ -226,7 +228,11 @@ const OPTIONS = {
 } as const;
 
 /** Runs `ama wait …`. Returns the exit code. */
-export async function waitCommand(args: string[], env: Env): Promise<number> {
+export async function waitCommand(
+  args: string[],
+  env: Env,
+  checkTick?: () => Promise<TickStatus | null>,
+): Promise<number> {
   try {
     const { machine, args: given } = machineFlag(args);
     const [first] = given;
@@ -274,7 +280,7 @@ export async function waitCommand(args: string[], env: Env): Promise<number> {
       throw new UsageError(
         "a wait is for the agent that sets it, in $AMA_SESSION: give no --session",
       );
-    return await setCommand(session, values, positionals, env);
+    return await setCommand(session, values, positionals, env, checkTick);
   } catch (err) {
     if (err instanceof UsageError) {
       console.error(`ama: ${err.message}\nRun ama wait --help for the usage.`);
@@ -300,6 +306,7 @@ async function setCommand(
   values: Values,
   positionals: string[],
   env: Env,
+  checkTick?: () => Promise<TickStatus | null>,
 ): Promise<number> {
   const prompt = positionals.join(" ").trim();
   if (!prompt) throw new UsageError("give the prompt");
@@ -340,6 +347,20 @@ async function setCommand(
     env,
   );
   if (refusal) throw new Error(refusal);
+  if (checkTick || !session.startsWith("ama-test-")) {
+    const timer = await (checkTick ? checkTick() : tickStatus(env));
+    if (!timer) {
+      throw new Error(
+        "this machine has no tick timer (ama-routine-tick.timer), so a wait would never fire. Enable services.all-my-agents.agents.enable (or enable / routines.enable) in home-manager; see docs/deploying.md",
+      );
+    }
+    if (!timer.active) {
+      const unit = timer.unit.replace(/\.service$/, ".timer");
+      throw new Error(
+        `this machine's tick timer (${unit}) is inactive, so a wait would never fire. Start it before setting a wait`,
+      );
+    }
+  }
 
   const dir = waitsDir(session, env);
   const wait: StoredWait = {

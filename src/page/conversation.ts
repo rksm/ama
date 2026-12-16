@@ -5498,7 +5498,7 @@ export function openConversation(
     }
 
     /**
-     * The selected block's text (see copyText), or the text of the block with
+     * The selected block's text (see copyText) with aligned tables, or the text of the block with
      * the key `key`, or null once the echo area said why there is none. The
      * page holds long texts other than prompts and replies clipped, so it
      * first loads their lines in full, as "Show all" does.
@@ -5507,7 +5507,11 @@ export function openConversation(
       key = selectedItem()?.key,
     ): Promise<string | null> {
       const side = sideBlock(key);
-      if (side) return exchangeText(side);
+      if (side)
+        return exchangeText({
+          ...side,
+          response: markdown.alignTables(side.response),
+        });
       let shown = selectedEntries(key);
       if (!shown) {
         echo("No block selected");
@@ -5533,7 +5537,14 @@ export function openConversation(
           )
           .filter((entry) => entry.kind !== "context" || showContext);
       }
-      const text = copyText(shown);
+      // A prompt's or a reply's tables come aligned (markdown.ts).
+      const text = copyText(
+        shown.map((entry) =>
+          entry.kind === "prompt" || entry.kind === "reply"
+            ? { ...entry, text: markdown.alignTables(entry.text) }
+            : entry,
+        ),
+      );
       if (!text) echo("The block has no text");
       return text || null;
     }

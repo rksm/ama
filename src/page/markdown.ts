@@ -323,11 +323,88 @@ export function sections(text: string): Section[] {
     } else if (token.type === "table_open" && quotes === 0) {
       found.push({
         label: "Table",
-        text: source(token.map).replace(/^[ \t]+/gm, ""),
+        text: alignTables(source(token.map).replace(/^[ \t]+/gm, "")),
       });
     }
   }
   return found;
+}
+
+// ---------------------------------------------------------------------------
+// Aligned tables
+//
+// A copy pads the cells of a Markdown table to the width of their column,
+// so the table reads as a grid also as plain text, in Slack or an editor.
+
+/** A column's alignment, as a table's delimiter row sets it. */
+type Align = "left" | "center" | "right" | "";
+
+/**
+ * `text` with each Markdown table in it aligned. A table in a quote or in a
+ * list keeps the start of its first line, such as "> " or the indent, on
+ * each of its lines.
+ */
+export function alignTables(text: string): string {
+  const lines = text.split("\n");
+  const tables: { map: [number, number]; rows: string[][]; aligns: Align[] }[] =
+    [];
+  for (const token of replies.parse(text, {})) {
+    const table = tables.at(-1);
+    if (token.type === "table_open" && token.map)
+      tables.push({ map: token.map, rows: [], aligns: [] });
+    else if (!table) continue;
+    else if (token.type === "tr_open") table.rows.push([]);
+    else if (token.type === "th_open")
+      table.aligns.push(
+        (/text-align:(\w+)/.exec(String(token.attrGet("style") ?? ""))?.[1] ??
+          "") as Align,
+      );
+    // markdown-it drops the backslash of an escaped "|" in a cell.
+    else if (token.type === "inline")
+      table.rows.at(-1)?.push(token.content.replace(/\|/g, "\\|"));
+  }
+  // From the last table back, so the earlier tables' lines stay in place.
+  for (const { map, rows, aligns } of tables.reverse()) {
+    const start = /^[ \t>]*/.exec(lines[map[0]] ?? "")?.[0] ?? "";
+    const grid = tableText(rows, aligns).map((line) => start + line);
+    lines.splice(map[0], map[1] - map[0], ...grid);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The lines of a table whose first row is its head, each cell padded to its
+ * column's width. A row with fewer cells gets empty ones.
+ * lessismore: a width counts code points, so wide characters such as CJK or
+ * emoji shift their row. Revisit when such tables get copied.
+ */
+function tableText(rows: string[][], aligns: Align[]): string[] {
+  const columns = Math.max(aligns.length, ...rows.map((row) => row.length));
+  const width = (cell: string) => [...cell].length;
+  const widths = Array.from({ length: columns }, (_, i) =>
+    Math.max(3, ...rows.map((row) => width(row[i] ?? ""))),
+  );
+  const pad = (cell: string, i: number) => {
+    const space = (widths[i] ?? 0) - width(cell);
+    const before =
+      aligns[i] === "right"
+        ? space
+        : aligns[i] === "center"
+          ? Math.floor(space / 2)
+          : 0;
+    return " ".repeat(before) + cell + " ".repeat(space - before);
+  };
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const delimiter = widths.map((w, i) => {
+    const align = aligns[i];
+    const left = align === "left" || align === "center" ? ":" : "";
+    const right = align === "right" || align === "center" ? ":" : "";
+    return left + "-".repeat(w - left.length - right.length) + right;
+  });
+  const [head = "", ...body] = rows.map((row) =>
+    line(widths.map((_, i) => pad(row[i] ?? "", i))),
+  );
+  return [head, line(delimiter), ...body];
 }
 
 // ---------------------------------------------------------------------------
@@ -470,26 +547,15 @@ function tableOf(table: Element): string {
   const rows = [...table.querySelectorAll("tr")].map((row) => [
     ...row.children,
   ]);
-  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  const lines = rows.map((cells) =>
-    line(
-      cells.map((cell) =>
-        inlinesOf(cell).trim().replace(/\n/g, " ").replace(/\|/g, "\\|"),
-      ),
+  const cells = rows.map((row) =>
+    row.map((cell) =>
+      inlinesOf(cell).trim().replace(/\n/g, " ").replace(/\|/g, "\\|"),
     ),
   );
-  const align = (cell: Element) => {
-    const side = cell instanceof HTMLElement ? cell.style.textAlign : "";
-    return side === "center"
-      ? ":---:"
-      : side === "right"
-        ? "---:"
-        : side === "left"
-          ? ":---"
-          : "---";
-  };
-  if (rows[0]) lines.splice(1, 0, line(rows[0].map(align)));
-  return lines.join("\n");
+  const aligns = (rows[0] ?? []).map((cell) =>
+    cell instanceof HTMLElement ? (cell.style.textAlign as Align) : "",
+  );
+  return rows.length ? tableText(cells, aligns).join("\n") : "";
 }
 
 const inlinesOf = (node: Node) => [...node.childNodes].map(inlineOf).join("");
