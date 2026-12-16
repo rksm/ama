@@ -31,6 +31,7 @@ import {
 import {
   chainFollow,
   chainPage,
+  FOLLOW_SILENCE_MS,
   type FollowMessage,
   parseFollowRequest,
 } from "../conversation/chain.ts";
@@ -1124,7 +1125,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async follow(args) {
+  async follow(args, env) {
     const { positionals } = parse(args, {});
     noPositionals(positionals);
     const input = lines(Bun.stdin.stream());
@@ -1168,11 +1169,19 @@ const AGENT_COMMANDS: Record<string, Command> = {
         request.check,
       );
       void (async () => {
+        // The dashboard writes a line every FOLLOW_HEARTBEAT_MS; silence ends
+        // the follow, as EOF does. AMA_FOLLOW_SILENCE_MS shortens it for a test.
+        const silence = Number(env.AMA_FOLLOW_SILENCE_MS) || FOLLOW_SILENCE_MS;
+        let quiet = setTimeout(stop, silence);
         try {
-          for await (const _ of input);
+          for await (const _ of input) {
+            clearTimeout(quiet);
+            quiet = setTimeout(stop, silence);
+          }
         } catch {
           // A broken stdin ends the follow as EOF does.
         }
+        clearTimeout(quiet);
         follower?.stop();
       })();
       const result = await follower.ended;

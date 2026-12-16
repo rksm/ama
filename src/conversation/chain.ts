@@ -401,6 +401,15 @@ async function* counted(
  * this machine, for agents whose transcript the dashboard does not read, and
  * for older machines without `ama agent follow` (exit 2 or 127 before hello).
  */
+/**
+ * How often machineFollow writes an empty line to `ama agent follow`, and how
+ * long the command waits for one before it ends: a dashboard that slept or
+ * lost its network without closing the connection leaves no follow behind on
+ * the machine for longer than that.
+ */
+export const FOLLOW_HEARTBEAT_MS = 30_000;
+export const FOLLOW_SILENCE_MS = 120_000;
+
 export function machineFollow(
   agent: ChainAgent,
   ssh: Ssh,
@@ -439,6 +448,7 @@ export function machineFollow(
     const started = performance.now();
     let sawHello = false;
     let end: Awaited<Follower["ended"]> | undefined;
+    let beat: ReturnType<typeof setInterval> | undefined;
     try {
       proc = Bun.spawn([...ssh, "ama", "agent", "follow"], {
         stdin: "pipe",
@@ -446,15 +456,25 @@ export function machineFollow(
         stderr: "pipe",
       });
       countTraffic(machine, op, Buffer.byteLength(payload), 0, 0, 1);
-      try {
-        proc.stdin.write(payload);
-        Promise.resolve(proc.stdin.flush()).catch(() => {});
-      } catch {}
-      const stderr = new Response(proc.stderr).text().then((text) => {
-        const len = Buffer.byteLength(text);
-        if (len > 0) countTraffic(machine, op, 0, len, 0, 0);
-        return text;
-      });
+      const send = (text: string) => {
+        try {
+          proc?.stdin.write(text);
+          Promise.resolve(proc?.stdin.flush()).catch(() => {});
+        } catch {}
+      };
+      send(payload);
+      beat = setInterval(() => {
+        countTraffic(machine, op, 1, 0, 0, 0);
+        send("\n");
+      }, FOLLOW_HEARTBEAT_MS);
+      const stderr = new Response(proc.stderr)
+        .text()
+        .then((text) => {
+          const len = Buffer.byteLength(text);
+          if (len > 0) countTraffic(machine, op, 0, len, 0, 0);
+          return text;
+        })
+        .catch(() => "");
       for await (const line of lines(counted(proc.stdout, machine, op))) {
         if (!line) continue;
         const msg = JSON.parse(line) as FollowMessage;
@@ -475,14 +495,15 @@ export function machineFollow(
         if (stopped) break;
       }
       const code = await proc.exited;
-      const errText = (await stderr).trim();
       if (stopped) return { reason: "stopped", fresh: false };
       if (end) return end;
-      if (sawHello || (code !== 2 && code !== 127))
+      if (sawHello || (code !== 2 && code !== 127)) {
+        const errText = (await stderr).trim();
         return {
           reason: `${op} ended (${code})${errText ? `: ${errText}` : ""}`,
           fresh: false,
         };
+      }
     } catch (error) {
       stopProc();
       return {
@@ -490,6 +511,10 @@ export function machineFollow(
         fresh: false,
       };
     } finally {
+      clearInterval(beat);
+      try {
+        Promise.resolve(proc?.stdin.end()).catch(() => {});
+      } catch {}
       countTraffic(
         machine,
         op,

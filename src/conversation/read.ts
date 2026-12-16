@@ -1928,14 +1928,6 @@ export function readsTranscript(agent: Agent): boolean {
 }
 
 /**
- * The agent's transcript, or with `subagent` set, that subagent's: the
- * script lines that set $f to its newest file and $base to the byte offset
- * where its conversation starts, or exit with 1 without one and 3 when it
- * cannot be read, and the parser of its lines. Null for an agent whose
- * transcript the dashboard does not read, and for a subagent ID that fails
- * SUBAGENT_ID.
- */
-/**
  * Script lines that set `$f` to the agent's (or subagent's) newest transcript
  * file without computing `$base`, for the follower's watch loop.
  */
@@ -1949,6 +1941,14 @@ function findFile(agent: Agent): string | null {
   return `${find}\nid=${shellQuote(agent.subagent)}\n${findChild}`;
 }
 
+/**
+ * The agent's transcript, or with `subagent` set, that subagent's: the
+ * script lines that set $f to its newest file and $base to the byte offset
+ * where its conversation starts, or exit with 1 without one and 3 when it
+ * cannot be read, and the parser of its lines. Null for an agent whose
+ * transcript the dashboard does not read, and for a subagent ID that fails
+ * SUBAGENT_ID.
+ */
 export function transcript(
   agent: Agent,
 ): { find: string; parse: Parse } | null {

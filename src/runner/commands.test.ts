@@ -2773,3 +2773,42 @@ test("ama agent follow streams hello, batches with checks, and ends cleanly with
   });
   await waitFor(() => Bun.spawnSync(["pgrep", "-f", file]).exitCode === 1);
 });
+
+test("ama agent follow ends when the dashboard's heartbeat stops, with stdin still open", async () => {
+  const file = join(root, "follow-silent.jsonl");
+  await writeFile(
+    file,
+    `${JSON.stringify({ type: "message", id: "e0", parentId: null, timestamp: "2026-11-02T10:00:00.000Z", message: { role: "user", content: [{ type: "text", text: "first" }] } })}\n`,
+  );
+  const child = Bun.spawn([process.execPath, MAIN, "agent", "follow"], {
+    env: {
+      ...env,
+      PATH: process.env.PATH,
+      AMA_FOLLOW_SILENCE_MS: "300",
+    } as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const req = {
+    agent: { conversation: { agent: "pi", kind: "path", value: file } },
+    from: 0,
+  };
+  child.stdin.write(`${JSON.stringify(req)}\n`);
+  await child.stdin.flush();
+  // A heartbeat keeps it going past one silence.
+  await Bun.sleep(200);
+  child.stdin.write("\n");
+  await child.stdin.flush();
+  await Bun.sleep(200);
+  expect(child.exitCode).toBeNull();
+  // Then the dashboard falls silent without closing stdin.
+  const out = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  expect(JSON.parse(out.trimEnd().split("\n").at(-1) ?? "{}")).toEqual({
+    type: "end",
+    reason: "stopped",
+    fresh: false,
+  });
+  child.stdin.end();
+});
