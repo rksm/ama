@@ -14,6 +14,7 @@ import { readModel } from "../conversation/model.ts";
 import {
   type Agent,
   type ConversationRef,
+  missingTranscripts,
   newestPage,
   readTaskOutput,
 } from "../conversation/read.ts";
@@ -102,5 +103,13 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       edit: { at: number; n: number; text: string };
     };
     return tryWriteEditedCopy({ conversation }, null, edit);
+  },
+
+  /** Keys of closed entries whose transcripts no longer exist, in one batch (src/server/closed.ts). */
+  "closed-transcripts"(input) {
+    const { checks } = input as {
+      checks: { key: string; conversation: ConversationRef }[];
+    };
+    return missingTranscripts(checks, null);
   },
 };

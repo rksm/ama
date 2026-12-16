@@ -25,7 +25,11 @@ import {
   readPromptHistory,
 } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
-import { newestPage, readTaskOutput } from "../conversation/read.ts";
+import {
+  missingTranscripts,
+  newestPage,
+  readTaskOutput,
+} from "../conversation/read.ts";
 import {
   applyFoldDelta,
   emptyFold,
@@ -2388,6 +2392,37 @@ test("ama agent query edit-copy writes an edited copy and reports EditRefused as
   );
   expect(refused.code).toBe(0);
   expect(refused.json().answer).toMatchObject({ ok: false, refused: true });
+});
+
+test("ama agent query closed-transcripts checks a batch and matches missingTranscripts", async () => {
+  const fixtureHome = join(import.meta.dir, "../conversation/fixtures/home");
+  const checks = [
+    {
+      key: "kept",
+      conversation: {
+        agent: "claude",
+        kind: "id" as const,
+        value: "55555555-5555-4555-8555-555555555555",
+      },
+    },
+    {
+      key: "gone",
+      conversation: {
+        agent: "claude",
+        kind: "id" as const,
+        value: "00000000-0000-4000-8000-000000000000",
+      },
+    },
+  ];
+  const res = await ama(
+    ["agent", "query", "closed-transcripts"],
+    JSON.stringify({ checks }),
+    { PATH: process.env.PATH, HOME: fixtureHome },
+  );
+  expect(res.stderr).toBe("");
+  const here = await missingTranscripts(checks, ["env", `HOME=${fixtureHome}`]);
+  expect(here).toEqual(["gone"]);
+  expect(res.json()).toEqual({ answer: here });
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {
