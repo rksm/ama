@@ -332,7 +332,9 @@ export const USAGE = `Usage:
       follows the transcript locally with chainFollow, and prints JSON lines:
       first {"type":"hello"}, then {"type":"entries","entries":…,"end":…,
       "check":…} per batch, and finally {"type":"end","reason":…,"fresh":…,
-      "restart":…,"chain":…}. Ends and stops its follower when stdin closes.
+      "restart":…,"chain":…}. Ends and stops its follower when stdin closes,
+      or when no line came for 2 minutes: the dashboard writes an empty line
+      every 30 s.
   ama agent closed [--since TIME | --groups]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
@@ -1137,6 +1139,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       );
     }
     let done = false;
+    let silent = false;
     let follower: Follower | undefined;
     const write = (line: FollowMessage) => {
       if (done || process.stdout.writableEnded) return;
@@ -1172,11 +1175,15 @@ const AGENT_COMMANDS: Record<string, Command> = {
         // The dashboard writes a line every FOLLOW_HEARTBEAT_MS; silence ends
         // the follow, as EOF does. AMA_FOLLOW_SILENCE_MS shortens it for a test.
         const silence = Number(env.AMA_FOLLOW_SILENCE_MS) || FOLLOW_SILENCE_MS;
-        let quiet = setTimeout(stop, silence);
+        const fallSilent = () => {
+          silent = true;
+          stop();
+        };
+        let quiet = setTimeout(fallSilent, silence);
         try {
           for await (const _ of input) {
             clearTimeout(quiet);
-            quiet = setTimeout(stop, silence);
+            quiet = setTimeout(fallSilent, silence);
           }
         } catch {
           // A broken stdin ends the follow as EOF does.
@@ -1185,7 +1192,8 @@ const AGENT_COMMANDS: Record<string, Command> = {
         follower?.stop();
       })();
       const result = await follower.ended;
-      write({ type: "end", ...result });
+      const reason = silent ? "the dashboard's heartbeat stopped" : undefined;
+      write({ type: "end", ...result, ...(reason && { reason }) });
       done = true;
       return 0;
     } finally {

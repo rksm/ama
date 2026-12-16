@@ -2796,18 +2796,19 @@ test("ama agent follow ends when the dashboard's heartbeat stops, with stdin sti
   };
   child.stdin.write(`${JSON.stringify(req)}\n`);
   await child.stdin.flush();
-  // A heartbeat keeps it going past one silence.
-  await Bun.sleep(200);
-  child.stdin.write("\n");
-  await child.stdin.flush();
-  await Bun.sleep(200);
+  // Heartbeats every 100 ms keep it going for over three silences.
+  for (let i = 0; i < 10; i++) {
+    await Bun.sleep(100);
+    child.stdin.write("\n");
+    await child.stdin.flush();
+  }
   expect(child.exitCode).toBeNull();
   // Then the dashboard falls silent without closing stdin.
   const out = await new Response(child.stdout).text();
   expect(await child.exited).toBe(0);
   expect(JSON.parse(out.trimEnd().split("\n").at(-1) ?? "{}")).toEqual({
     type: "end",
-    reason: "stopped",
+    reason: "the dashboard's heartbeat stopped",
     fresh: false,
   });
   child.stdin.end();

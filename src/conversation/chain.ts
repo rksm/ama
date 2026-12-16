@@ -396,12 +396,6 @@ async function* counted(
 }
 
 /**
- * Follows the agent's transcript on its machine through `ama agent follow`,
- * so only clipped entries cross the network. Falls back to `chainFollow` for
- * this machine, for agents whose transcript the dashboard does not read, and
- * for older machines without `ama agent follow` (exit 2 or 127 before hello).
- */
-/**
  * How often machineFollow writes an empty line to `ama agent follow`, and how
  * long the command waits for one before it ends: a dashboard that slept or
  * lost its network without closing the connection leaves no follow behind on
@@ -410,6 +404,12 @@ async function* counted(
 export const FOLLOW_HEARTBEAT_MS = 30_000;
 export const FOLLOW_SILENCE_MS = 120_000;
 
+/**
+ * Follows the agent's transcript on its machine through `ama agent follow`,
+ * so only clipped entries cross the network. Falls back to `chainFollow` for
+ * this machine, for agents whose transcript the dashboard does not read, and
+ * for older machines without `ama agent follow` (exit 2 or 127 before hello).
+ */
 export function machineFollow(
   agent: ChainAgent,
   ssh: Ssh,
