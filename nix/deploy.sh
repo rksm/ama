@@ -100,15 +100,22 @@ if [ "$old" != "$new" ]; then
 fi
 
 for host in "${hosts[@]}"; do
+  # $USER expands on the target host.
+  # shellcheck disable=SC2016
+  linger=$(on "$host" 'loginctl show-user "$USER" -p Linger --value' || true)
+  [ "$linger" = yes ] ||
+    fail "$host: lingering is off ($linger); set users.users.<user>.linger = true"
+  on "$host" "systemctl --user is-active -q ama-routine-tick.timer" ||
+    fail "$host: ama-routine-tick.timer is not active; enable services.all-my-agents.agents.enable (or enable / routines.enable)"
   # A commit that leaves the package's files alone, such as one to the docs,
   # keeps the program, and the service keeps running.
   read -r oldId oldProgram <<<"${before[$host]}"
   read -r id program <<<"$(service "$host")"
   if [ -z "$program" ]; then
     # A machine without the dashboard's service, such as agent-1, gets only
-    # ama: a dashboard on another machine runs it there over SSH.
+    # ama and the tick timer: a dashboard on another machine runs it there over SSH.
     on "$host" "ama --help >/dev/null" || fail "$host: ama does not run"
-    echo "$host: ama is on the PATH, and no dashboard runs there"
+    echo "$host: ama is on the PATH, ama-routine-tick.timer is active, and no dashboard runs there"
     continue
   fi
   if [ "$program" != "$oldProgram" ] && [ "$id" = "$oldId" ]; then

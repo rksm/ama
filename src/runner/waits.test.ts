@@ -200,6 +200,29 @@ test("ama wait refuses what the spec refuses", async () => {
   expect(await waitCommand(["--by", "1h", "t"], env)).toBe(0);
 });
 
+test("ama wait refuses when the machine's tick timer is missing or inactive", async () => {
+  await writeAgent();
+  expect(await waitCommand(["--by", "1h", "t"], env, async () => null)).toBe(1);
+  expect(
+    await waitCommand(["--by", "1h", "t"], env, async () => ({
+      unit: "ama-routine-tick.service",
+      active: false,
+      lastAt: null,
+      lastResult: null,
+    })),
+  ).toBe(1);
+  expect(await readWaits(SESSION, env)).toEqual([]);
+  expect(
+    await waitCommand(["--by", "1h", "t"], env, async () => ({
+      unit: "ama-routine-tick.service",
+      active: true,
+      lastAt: null,
+      lastResult: null,
+    })),
+  ).toBe(0);
+  expect(await readWaits(SESSION, env)).toHaveLength(1);
+});
+
 test("cancel --agent takes all of an agent's waits", async () => {
   await addWait({ id: "w1" });
   await addWait({ id: "w2" });
