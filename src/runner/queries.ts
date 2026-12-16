@@ -14,6 +14,7 @@ import {
   type ConversationRef,
   newestPage,
 } from "../conversation/read.ts";
+import { type FoldSeed, scanTurns } from "../conversation/stats.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 
@@ -47,5 +48,17 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       runners?: RunnerConversation[];
     };
     return readPromptHistoryParts(folder, null, undefined, runners ?? [], true);
+  },
+
+  /** Incremental turn fold of one transcript from byte `from` on (src/server/stats.ts). */
+  stats(input) {
+    const { agent, from, version, seed, whole } = input as {
+      agent: Agent;
+      from: number;
+      version: number | null;
+      seed: FoldSeed | null;
+      whole?: boolean;
+    };
+    return scanTurns(agent, from, version, seed, whole ?? false, null);
   },
 };

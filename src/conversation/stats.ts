@@ -77,11 +77,130 @@ export interface TurnFold {
 /** A transcript line's items, with the line's byte offset. */
 export type TurnLine = { at: number; items: Item[] };
 
+/**
+ * The version of the turns' data. Bumped when the turns gain new data, so
+ * the server reads every transcript again once: v2 adds Pi's non-assistant
+ * spend and abandoned branches, v3 the cache misses, v4 shell commands, and
+ * v5 inner commands of `rtk` and `direnv exec`. For Codex, v6 reads
+ * `token_usage_record`, subtracts cache writes from fresh input and uses
+ * empirical cache lifetimes.
+ */
+export const STATS_VERSION = 6;
+
+/**
+ * The tail of a TurnFold needed to continue folding from byte `from`: only
+ * the unfinished last turn (if any) and the fold's running state, never the
+ * earlier completed turns.
+ */
+export interface FoldSeed {
+  lastTurn: Turn | null;
+  last: Spent | null;
+  named: { model: string; effort: string | null } | null;
+  merging?: boolean;
+  calls?: Calls;
+}
+
+/**
+ * The answer of scanning one transcript from `from` on its machine: the
+ * replaced unfinished last turn (when `replacesLast`) plus any newly started
+ * turns, the new running fold state, the byte positions reached, and the
+ * `STATS_VERSION` that produced it.
+ */
+export interface FoldDelta {
+  version: number;
+  /** True when the machine ignored `seed` (e.g. version mismatch) and rescanned from the start. */
+  fresh: boolean;
+  /** True when `turns[0]` replaces the previous unfinished last turn. */
+  replacesLast: boolean;
+  turns: Turn[];
+  last: Spent | null;
+  named: { model: string; effort: string | null } | null;
+  merging?: boolean;
+  calls?: Calls;
+  reached: number;
+  end: number;
+}
+
 export const emptyFold = (): TurnFold => ({
   turns: [],
   last: null,
   named: null,
 });
+
+/** Extracts the minimal tail state of `fold` needed to continue folding. */
+export function foldSeed(fold: TurnFold): FoldSeed {
+  return {
+    lastTurn: fold.turns.at(-1) ?? null,
+    last: fold.last,
+    named: fold.named,
+    ...(fold.merging !== undefined && { merging: fold.merging }),
+    ...(fold.calls !== undefined && { calls: fold.calls }),
+  };
+}
+
+/** Folds a `readTurnItems` result against `seed` into a compact `FoldDelta`. */
+export function deltaFromRead(
+  read: { lines: TurnLine[]; reached: number; end: number },
+  seed: FoldSeed | null,
+  whole = false,
+  fresh = false,
+): FoldDelta {
+  const work: TurnFold = seed
+    ? {
+        turns: seed.lastTurn ? [structuredClone(seed.lastTurn)] : [],
+        last: seed.last ? structuredClone(seed.last) : null,
+        named: seed.named ? { ...seed.named } : null,
+        ...(seed.merging !== undefined && { merging: seed.merging }),
+        ...(seed.calls !== undefined && { calls: structuredClone(seed.calls) }),
+      }
+    : emptyFold();
+  foldTurns(work, read.lines, whole);
+  return {
+    version: STATS_VERSION,
+    fresh,
+    replacesLast: Boolean(seed?.lastTurn),
+    turns: work.turns,
+    last: work.last,
+    named: work.named,
+    ...(work.merging !== undefined && { merging: work.merging }),
+    ...(work.calls !== undefined && { calls: work.calls }),
+    reached: read.reached,
+    end: read.end,
+  };
+}
+
+/** Applies a `FoldDelta` from the machine onto the dashboard's saved `TurnFold`. */
+export function applyFoldDelta(fold: TurnFold, delta: FoldDelta): void {
+  if (delta.fresh) fold.turns = [];
+  else if (delta.replacesLast && fold.turns.length > 0) fold.turns.pop();
+  fold.turns.push(...delta.turns);
+  fold.last = delta.last;
+  fold.named = delta.named;
+  if (delta.merging !== undefined) fold.merging = delta.merging;
+  else delete fold.merging;
+  if (delta.calls !== undefined) fold.calls = delta.calls;
+  else delete fold.calls;
+}
+
+/**
+ * Scans a transcript on its machine from `from` using `seed`, falling back to
+ * a fresh scan from the start when `version` does not match `STATS_VERSION`.
+ */
+export async function scanTurns(
+  agent: Agent,
+  from: number,
+  version: number | null,
+  seed: FoldSeed | null,
+  whole = false,
+  ssh: Ssh = null,
+  signal?: AbortSignal,
+): Promise<FoldDelta | null> {
+  const fresh = seed !== null && version !== STATS_VERSION;
+  const start = fresh ? (agent.own?.start ?? 0) : from;
+  const read = await readTurnItems(agent, start, ssh, signal);
+  if (!read) return null;
+  return deltaFromRead(read, fresh ? null : seed, whole, fresh);
+}
 
 /**
  * Adds the lines' items, in the transcript's order, to the fold. Items

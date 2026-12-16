@@ -25,6 +25,15 @@ import {
   readPromptHistory,
 } from "../conversation/history.ts";
 import { newestPage } from "../conversation/read.ts";
+import {
+  applyFoldDelta,
+  emptyFold,
+  type FoldDelta,
+  foldSeed,
+  foldTurns,
+  readTurnItems,
+  STATS_VERSION,
+} from "../conversation/stats.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
@@ -2153,6 +2162,74 @@ test("ama agent query prompt-history matches readPromptHistory and returns per-r
   expect(merged).toEqual(here);
   expect(queryCache.get("m1\0closed-1")).toEqual(hereCache.get("m1\0closed-1"));
   expect(merged.some((p) => p.text === "history prompt")).toBe(true);
+});
+
+test("ama agent query stats folds fresh, incremental, and version-mismatched scans identically to readTurnItems", async () => {
+  const fixture = join(
+    import.meta.dir,
+    "../conversation/fixtures/claude/conversation.jsonl",
+  );
+  const fullText = await readFile(fixture, "utf8");
+  const lines = fullText.trimEnd().split("\n");
+  const splitAt = Math.floor(lines.length / 2);
+  const transcript = join(root, "conv.jsonl");
+  await writeFile(transcript, `${lines.slice(0, splitAt).join("\n")}\n`);
+  const agent = {
+    conversation: { agent: "claude", kind: "path" as const, value: transcript },
+  };
+
+  // First half via query, then append second half and resume with seed.
+  const first = await ama(
+    ["agent", "query", "stats"],
+    JSON.stringify({ agent, from: 0, version: null, seed: null, whole: false }),
+    { PATH: process.env.PATH },
+  );
+  expect(first.stderr).toBe("");
+  const delta1 = first.json().answer as FoldDelta;
+  const incremental = emptyFold();
+  applyFoldDelta(incremental, delta1);
+
+  await appendFile(transcript, `${lines.slice(splitAt).join("\n")}\n`);
+  const second = await ama(
+    ["agent", "query", "stats"],
+    JSON.stringify({
+      agent,
+      from: delta1.reached,
+      version: STATS_VERSION,
+      seed: foldSeed(incremental),
+      whole: false,
+    }),
+    { PATH: process.env.PATH },
+  );
+  expect(second.stderr).toBe("");
+  const delta2 = second.json().answer as FoldDelta;
+  expect(delta2.fresh).toBe(false);
+  applyFoldDelta(incremental, delta2);
+
+  // Compare with one whole readTurnItems + foldTurns here.
+  const whole = await readTurnItems(agent, 0, null);
+  if (!whole) throw new Error("expected turn items");
+  const here = emptyFold();
+  foldTurns(here, whole.lines, false);
+  expect(incremental).toEqual(JSON.parse(JSON.stringify(here)));
+
+  // A stale version triggers a fresh rescan from 0.
+  const stale = await ama(
+    ["agent", "query", "stats"],
+    JSON.stringify({
+      agent,
+      from: delta2.reached,
+      version: STATS_VERSION - 1,
+      seed: foldSeed(incremental),
+      whole: false,
+    }),
+    { PATH: process.env.PATH },
+  );
+  const deltaStale = stale.json().answer as FoldDelta;
+  expect(deltaStale.fresh).toBe(true);
+  const rescanned = emptyFold();
+  applyFoldDelta(rescanned, deltaStale);
+  expect(rescanned).toEqual(JSON.parse(JSON.stringify(here)));
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {

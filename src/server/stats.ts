@@ -11,12 +11,18 @@
 // for its end: the page asks again until the read ended.
 
 import { readChain } from "../conversation/chain.ts";
-import type { ConversationRef, Stint } from "../conversation/read.ts";
+import { onMachine } from "../conversation/query.ts";
+import type { Agent, ConversationRef, Stint } from "../conversation/read.ts";
 import {
+  applyFoldDelta,
+  deltaFromRead,
   emptyFold,
-  foldTurns,
+  type FoldDelta,
+  type FoldSeed,
+  foldSeed,
   readsOn,
   readTurnItems,
+  STATS_VERSION,
   type Turn,
   type TurnFold,
 } from "../conversation/stats.ts";
@@ -62,15 +68,7 @@ interface Scan {
   bytes?: number;
 }
 
-/**
- * The version of the turns' data. Bumped when the turns gain new data, so
- * the server reads every transcript again once: v2 adds Pi's non-assistant
- * spend and abandoned branches, v3 the cache misses, v4 shell commands, and
- * v5 inner commands of `rtk` and `direnv exec`. For Codex, v6 reads
- * `token_usage_record`, subtracts cache writes from fresh input and uses
- * empirical cache lifetimes.
- */
-const SCAN_VERSION = 6;
+const SCAN_VERSION = STATS_VERSION;
 
 /** The scan, unless an older version wrote it: then a read starts anew. */
 const current = (scan: Scan | undefined) =>
@@ -257,6 +255,26 @@ export class Stats {
     }
   }
 
+  /** Scans one transcript on its machine (query `stats`), falling back to `this.read` over SSH. */
+  private scanTranscript(
+    agent: Agent,
+    from: number,
+    ssh: Target["ssh"],
+    seed: FoldSeed | null,
+    whole: boolean,
+  ): Promise<FoldDelta | null> {
+    const fallback = async (): Promise<FoldDelta | null> => {
+      const read = await this.read(agent, from, ssh);
+      return read ? deltaFromRead(read, seed, whole) : null;
+    };
+    return onMachine(
+      ssh,
+      "stats",
+      { agent, from, version: seed ? SCAN_VERSION : null, seed, whole },
+      fallback,
+    );
+  }
+
   /**
    * Reads what the agent's transcripts hold beyond the last read: of each
    * stint, its own part, and the transcripts of the subagents that the stint
@@ -285,10 +303,12 @@ export class Stats {
       const had = on ? current(this.scans.get(key)) : undefined;
       const from = Math.max(had?.reached ?? 0, part.start);
       if (!had || from < part.end) {
-        const read = await this.read(
+        const read = await this.scanTranscript(
           { conversation: part.conversation, own: part },
           from,
           target.ssh,
+          had ? foldSeed(had.fold) : null,
+          false,
         );
         if (!read || read.reached < read.end) complete = false;
         if (!read) continue;
@@ -300,11 +320,12 @@ export class Stats {
         const scan = had ?? {
           reached: from,
           fold: emptyFold(),
-          version: SCAN_VERSION,
+          version: read.version,
           ...(subagents && { subagents }),
         };
-        foldTurns(scan.fold, read.lines);
+        applyFoldDelta(scan.fold, read);
         scan.reached = read.reached;
+        scan.version = read.version;
         this.scans.set(key, scan);
       }
       // Each stint's subagents, also an earlier stint's: a subagent can
@@ -347,10 +368,12 @@ export class Stats {
       )
         continue;
       const on = readsOn(conversation.agent) ? current(had) : undefined;
-      const read = await this.read(
+      const read = await this.scanTranscript(
         { conversation, subagent: id },
         on?.reached ?? 0,
         target.ssh,
+        on ? foldSeed(on.fold) : null,
+        true,
       );
       const done = read !== null && read.reached >= read.end;
       if (!done) complete = false;
@@ -358,10 +381,11 @@ export class Stats {
       const next = on ?? {
         reached: 0,
         fold: emptyFold(),
-        version: SCAN_VERSION,
+        version: read.version,
       };
-      foldTurns(next.fold, read.lines, true);
+      applyFoldDelta(next.fold, read);
       next.reached = read.reached;
+      next.version = read.version;
       // A read that stopped before the end goes on at the next refresh.
       if (done) {
         next.written = lastWrite;
