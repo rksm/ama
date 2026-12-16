@@ -1228,35 +1228,26 @@ export interface RoutineRowSettings {
 }
 
 /** Slim record of a routine's feed row: without waiting/pending arrays or tick-internal fields. */
-export interface RoutineRowRecord {
-  name: string;
-  createdAt: number;
-  trial: { since: number } | null;
-  paused: { since: number; until: number | null } | null;
-  silent?: { since: number; until: number | null } | null;
-  broken: { since: number; reason: string } | null;
-  ended?: { at: number; reason: string } | null;
-  openRun: number | null;
-  runs: number;
-  keeper: string | null;
-  approver?: ModelEffort | null;
-  formerNames?: FormerName[];
-  namedSince?: number;
-  tidy?: TidySetting;
-  use: RoutineUse;
-  readUntil: number;
-  limit: string | null;
-  soft?: boolean;
-  over?: OverLimit[];
+export type RoutineRowRecord = Omit<
+  RoutineRecordView,
+  | "nextCheck"
+  | "lastCheck"
+  | "failures"
+  | "waiting"
+  | "pending"
+  | "unseen"
+  | "keeperTold"
+  | "plannedFor"
+  | "triggerOff"
+> & {
   waitingCount: number;
   pendingCount: number;
   firstWaitingAt: number | null;
   waitingHasDeadline: boolean;
-}
+};
 
 /** Indicator fields derived from heavy files (log, checks, runs, changes, actions, memory). */
 export interface RoutineIndicator {
-  /** The open run, if any, for state, asks note, waits count, and overview runMark. */
   openRun: {
     n: number;
     agent: string;
@@ -1264,31 +1255,16 @@ export interface RoutineIndicator {
     /** Count of needs-you log entries for this open run (matches counts() on full views). */
     waits: number;
   } | null;
-  /** What waits for Robert besides an open needs-you run. */
   asking: {
-    /** Non-tidy script changes with state "asks". */
     changes: number;
-    /** Memory tidies with state "asks". */
     tidies: number;
-    /** Unknown outside actions waiting for Robert's mark. */
     unknown: number;
-    /** Key of the first unknown outside action, for the Ledger's asks note. */
     firstUnknown: string | null;
   };
-  /** Unread done/failed run entries in log.jsonl (entry.at > record.readUntil). */
   unread: number;
-  /** Newest timestamp among runs, events, waiting/pending, and log (for "Last activity" sort). */
   lastActivity: number;
-  /** 7-day funnel counts for the Ledger row. */
-  funnel: {
-    fresh: number;
-    passed: number;
-    dropped: number;
-    runs: number;
-  };
-  /** Whether memory.md exists and is non-empty, for tidyNow on the Ledger. */
+  funnel: { fresh: number; passed: number; dropped: number; runs: number };
   hasMemory: boolean;
-  /** Waiting/pending counts and batch timing (without carrying the full EventRow arrays). */
   waitingCount: number;
   pendingCount: number;
   firstWaitingAt: number | null;
@@ -1299,10 +1275,14 @@ export interface RoutineIndicator {
  * A routine's slim indicator row in the machine's feed (DATA-FEED.org,
  * "Routines"): everything the overview and the Ledger show without opening
  * the routine. No field moves with the clock alone; the dashboard computes
- * state (paused/silent expiry, late grace) and relative times from the
- * absolute timestamps here.
+ * state (paused/silent expiry, late grace) and relative times from absolute
+ * timestamps here.
  */
-export interface RoutineRow {
+export interface RoutineRow
+  extends Pick<
+    RoutineIndicator,
+    "openRun" | "asking" | "unread" | "lastActivity" | "funnel" | "hasMemory"
+  > {
   name: string;
   folder: string;
   workspace: string | null;
@@ -1310,42 +1290,20 @@ export interface RoutineRow {
   changed: string[];
   trigger: "none" | "on" | "off";
   approver: ChosenApprover | null;
-  /** The zone of a routine with cron or by (its tz or the machine's), or null. */
   zone: string | null;
-  hasMemory: boolean;
   settings: RoutineRowSettings | null;
   record: RoutineRowRecord | null;
   /** Kept top-level so a quiet check sends only this field on the wire. */
   nextCheck: number | null;
-  openRun: RoutineIndicator["openRun"];
-  asking: RoutineIndicator["asking"];
-  unread: number;
-  lastActivity: number;
-  funnel: RoutineIndicator["funnel"];
-  weekCost: {
-    dollars: number;
-    unpriced: string[];
-  };
+  weekCost: { dollars: number; unpriced: string[] };
 }
 
 /** A row of the feed's `routines` table: an active routine or a removed routine. */
 export type RoutineFeedRow = RoutineRow | { removed: RemovedRoutine };
 
-/** Whether a routines feed row holds a removed routine. */
-export function isRemovedFeedRow(
-  row: RoutineFeedRow,
-): row is { removed: RemovedRoutine } {
-  return "removed" in row;
-}
-
-/**
- * The key of a removed routine in the feed's `routines` table. A valid
- * routine name never starts with ".", so this cannot collide with active
- * routines or with other removals of the same name at different times.
- */
-export function removedFeedKey(r: Pick<RemovedRoutine, "name" | "at">): string {
-  return `.removed/${r.name}.${r.at}`;
-}
+/** Key of a removed routine in the feed's `routines` table (never collides with a routine name). */
+export const removedFeedKey = (r: Pick<RemovedRoutine, "name" | "at">) =>
+  `.removed/${r.name}.${r.at}`;
 
 const FEED_WEEK = 7 * 24 * 60 * 60_000;
 
@@ -1381,57 +1339,46 @@ export function routineRowFromView(view: RoutineView, now: number): RoutineRow {
     passed += c.passed;
     dropped += sum(Object.values(c.dropped)) + sum(Object.values(c.triaged));
   }
-  const runsInWeek = view.runs.filter((r) => r.startedAt > cutoff).length;
   const r = view.record;
   const open =
     r?.openRun == null
       ? undefined
       : view.runs.find((run) => run.n === r.openRun);
-  const openRun = open
-    ? {
-        n: open.n,
-        agent: open.agent,
-        verdict: open.verdict,
-        waits: view.log.filter(
-          (e) =>
-            e.kind === "run" && e.verdict === "needs-you" && e.run === open.n,
-        ).length,
-      }
-    : null;
   const askingChanges = view.changes.filter((c) => c.state === "asks");
-  const asking = {
-    changes: askingChanges.filter((c) => !c.tidy).length,
-    tidies: askingChanges.filter((c) => Boolean(c.tidy)).length,
-    unknown: view.unknown.length,
-    firstUnknown: view.unknown[0]?.key ?? null,
-  };
   const readUntil = r?.readUntil ?? Infinity;
-  const unread = view.log.filter(
-    (e) =>
-      e.kind === "run" &&
-      (e.verdict === "done" || e.verdict === "failed") &&
-      e.at > readUntil,
-  ).length;
-  const lastActivity = Math.max(
-    0,
-    ...view.runs.flatMap((run) => [run.startedAt, run.endedAt ?? 0]),
-    ...view.events.map((e) => e.at),
-    ...(r?.waiting ?? []).map((e) => e.at),
-    ...(r?.pending ?? []).map((e) => e.at),
-    ...view.log.map((e) => e.at),
-  );
-  const trigger =
-    view.trigger ??
-    (view.files.some((f) => /\/(trigger|watch|listen)$/.test(f))
-      ? "on"
-      : "none");
+  let slimRecord: RoutineRowRecord | null = null;
+  if (r) {
+    const {
+      nextCheck: _nc,
+      lastCheck: _lc,
+      failures: _f,
+      waiting,
+      pending,
+      unseen: _u,
+      keeperTold: _kt,
+      plannedFor: _pf,
+      triggerOff: _to,
+      ...base
+    } = r;
+    slimRecord = {
+      ...base,
+      waitingCount: waiting.length,
+      pendingCount: pending.length,
+      firstWaitingAt: waiting[0]?.at ?? null,
+      waitingHasDeadline: waiting.some((e) => e.source === "deadline"),
+    };
+  }
   return {
     name: view.name,
     folder: view.folder,
     workspace: view.workspace ?? null,
     error: view.error,
     changed: view.changed,
-    trigger,
+    trigger:
+      view.trigger ??
+      (view.files.some((f) => /\/(trigger|watch|listen)$/.test(f))
+        ? "on"
+        : "none"),
     approver: view.approver ?? null,
     zone: view.schedule?.zone ?? null,
     hasMemory: Boolean(view.memory?.trim()),
@@ -1446,57 +1393,75 @@ export function routineRowFromView(view: RoutineView, now: number): RoutineRow {
           model: view.settings.run.model,
         }
       : null,
-    record: r
+    record: slimRecord,
+    nextCheck: r?.nextCheck ?? null,
+    openRun: open
       ? {
-          name: r.name,
-          createdAt: r.createdAt,
-          trial: r.trial,
-          paused: r.paused,
-          ...(r.silent !== undefined && { silent: r.silent }),
-          broken: r.broken,
-          ...(r.ended !== undefined && { ended: r.ended }),
-          openRun: r.openRun,
-          runs: r.runs,
-          keeper: r.keeper,
-          ...(r.approver !== undefined && { approver: r.approver }),
-          ...(r.formerNames !== undefined && { formerNames: r.formerNames }),
-          ...(r.namedSince !== undefined && { namedSince: r.namedSince }),
-          ...(r.tidy !== undefined && { tidy: r.tidy }),
-          use: r.use,
-          readUntil: r.readUntil,
-          limit: r.limit,
-          ...(r.soft !== undefined && { soft: r.soft }),
-          ...(r.over !== undefined && { over: r.over }),
-          waitingCount: r.waiting.length,
-          pendingCount: r.pending.length,
-          firstWaitingAt: r.waiting[0]?.at ?? null,
-          waitingHasDeadline: r.waiting.some((e) => e.source === "deadline"),
+          n: open.n,
+          agent: open.agent,
+          verdict: open.verdict,
+          waits: view.log.filter(
+            (e) =>
+              e.kind === "run" && e.verdict === "needs-you" && e.run === open.n,
+          ).length,
         }
       : null,
-    nextCheck: r?.nextCheck ?? null,
-    openRun,
-    asking,
-    unread,
-    lastActivity,
-    funnel: { fresh, passed, dropped, runs: runsInWeek },
-    weekCost: {
-      dollars: view.cost.week,
-      unpriced: view.cost.weekUnpriced,
+    asking: {
+      changes: askingChanges.filter((c) => !c.tidy).length,
+      tidies: askingChanges.filter((c) => Boolean(c.tidy)).length,
+      unknown: view.unknown.length,
+      firstUnknown: view.unknown[0]?.key ?? null,
     },
+    unread: view.log.filter(
+      (e) =>
+        e.kind === "run" &&
+        (e.verdict === "done" || e.verdict === "failed") &&
+        e.at > readUntil,
+    ).length,
+    lastActivity: Math.max(
+      0,
+      ...view.runs.flatMap((run) => [run.startedAt, run.endedAt ?? 0]),
+      ...view.events.map((e) => e.at),
+      ...(r?.waiting ?? []).map((e) => e.at),
+      ...(r?.pending ?? []).map((e) => e.at),
+      ...view.log.map((e) => e.at),
+    ),
+    funnel: {
+      fresh,
+      passed,
+      dropped,
+      runs: view.runs.filter((run) => run.startedAt > cutoff).length,
+    },
+    weekCost: { dollars: view.cost.week, unpriced: view.cost.weekUnpriced },
   };
 }
 
-/**
- * Builds a partial RoutineView from a feed RoutineRow for the dashboard's
- * RoutinesJson: heavy fields stay empty and `indicator` carries the
- * summary data for the overview and the Ledger.
- */
+/** Builds a partial RoutineView from a feed RoutineRow for the dashboard's RoutinesJson. */
 export function routineViewFromRow(
   row: RoutineRow,
   machine: string,
   now: number,
 ): RoutineView {
-  const r = row.record;
+  let record: RoutineRecordView | null = null;
+  if (row.record) {
+    const {
+      waitingCount: _wc,
+      pendingCount: _pc,
+      firstWaitingAt: _fw,
+      waitingHasDeadline: _wd,
+      ...base
+    } = row.record;
+    record = {
+      ...base,
+      nextCheck: row.nextCheck,
+      lastCheck: null,
+      failures: 0,
+      waiting: [],
+      pending: [],
+      unseen: [],
+      keeperTold: null,
+    };
+  }
   return {
     name: row.name,
     machine,
@@ -1533,36 +1498,7 @@ export function routineViewFromRow(
     changed: row.changed,
     error: row.error,
     sandbox: DEFAULT_SANDBOX,
-    record: r
-      ? {
-          name: r.name,
-          createdAt: r.createdAt,
-          trial: r.trial,
-          paused: r.paused,
-          ...(r.silent !== undefined && { silent: r.silent }),
-          nextCheck: row.nextCheck,
-          lastCheck: null,
-          failures: 0,
-          broken: r.broken,
-          ...(r.ended !== undefined && { ended: r.ended }),
-          waiting: [],
-          pending: [],
-          unseen: [],
-          openRun: r.openRun,
-          runs: r.runs,
-          keeper: r.keeper,
-          keeperTold: null,
-          ...(r.approver !== undefined && { approver: r.approver }),
-          ...(r.formerNames !== undefined && { formerNames: r.formerNames }),
-          ...(r.namedSince !== undefined && { namedSince: r.namedSince }),
-          ...(r.tidy !== undefined && { tidy: r.tidy }),
-          use: r.use,
-          readUntil: r.readUntil,
-          limit: r.limit,
-          ...(r.soft !== undefined && { soft: r.soft }),
-          ...(r.over !== undefined && { over: r.over }),
-        }
-      : null,
+    record,
     approver: row.approver,
     ...(row.zone !== null && { schedule: { zone: row.zone, next: [] } }),
     checks: [],
@@ -1591,10 +1527,10 @@ export function routineViewFromRow(
       lastActivity: row.lastActivity,
       funnel: row.funnel,
       hasMemory: row.hasMemory,
-      waitingCount: r?.waitingCount ?? 0,
-      pendingCount: r?.pendingCount ?? 0,
-      firstWaitingAt: r?.firstWaitingAt ?? null,
-      waitingHasDeadline: r?.waitingHasDeadline ?? false,
+      waitingCount: row.record?.waitingCount ?? 0,
+      pendingCount: row.record?.pendingCount ?? 0,
+      firstWaitingAt: row.record?.firstWaitingAt ?? null,
+      waitingHasDeadline: row.record?.waitingHasDeadline ?? false,
     },
   };
 }

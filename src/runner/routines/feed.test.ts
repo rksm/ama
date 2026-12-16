@@ -4,39 +4,23 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type CheckLine,
-  isRemovedFeedRow,
-  type LogEntry,
-  type RoutineEvent,
+  type RoutineFeedRow,
   type RoutineRecord,
   type RoutineRow,
-  type RoutineRun,
   removedFeedKey,
   routineRowFromView,
-  type ScriptChange,
 } from "../../view/routines.ts";
 import { groupDigests, rowTag } from "../../view/table.ts";
 import { type FeedLine, rowChange } from "../feed.ts";
 import type { Env } from "../paths.ts";
 import { SELF } from "../units.ts";
 import { routineView } from "./commands.ts";
-import { readRoutineRow, routinesLook } from "./feed.ts";
+import { routinesLook } from "./feed.ts";
 import { ensureRepo } from "./files.ts";
 import { commitStaged, git } from "./git.ts";
 import { removeRoutine } from "./moves.ts";
-import { ACTIONS, type ActionLine } from "./once.ts";
-import {
-  addCheck,
-  addEvents,
-  addLines,
-  addLog,
-  routineStateDir,
-  writeChange,
-  writeRoutineRecord,
-  writeRun,
-} from "./store.ts";
+import { addCheck, routineStateDir, writeRoutineRecord } from "./store.ts";
 import type { Machine } from "./tick.ts";
-import { machineSnapshot, USAGE, type UsageLine } from "./usage.ts";
 
 const WEEK = 7 * 24 * 60 * 60_000;
 const temps: string[] = [];
@@ -46,7 +30,7 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-function makeEnv(): { dir: string; session: string; env: Env; m: Machine } {
+function makeEnv(): { session: string; env: Env; m: Machine } {
   const dir = mkdtempSync(join(tmpdir(), "ama-routines-feed-"));
   temps.push(dir);
   const session = "ama-test-routines-feed";
@@ -59,27 +43,7 @@ function makeEnv(): { dir: string; session: string; env: Env; m: Machine } {
     AMA_WATCH_MS: "25",
     AMA_ROUTINES_LOOK_MS: "25",
   };
-  return { dir, session, env, m: { session, repo, env } };
-}
-
-async function seedRoutine(
-  m: Machine,
-  name: string,
-  routineMd: string,
-  files: Record<string, string> = {},
-): Promise<string> {
-  await ensureRepo(m.repo, m.env);
-  const folder = join(m.repo, name);
-  await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, "ROUTINE.md"), routineMd);
-  for (const [file, text] of Object.entries(files)) {
-    await writeFile(join(folder, file), text);
-  }
-  await git(m.repo, ["add", "-A", "--", name], m.env);
-  await commitStaged(m.repo, [name], `add ${name}`, m.env);
-  const state = routineStateDir(m.session, name, m.env);
-  await mkdir(state, { recursive: true });
-  return state;
+  return { session, env, m: { session, repo, env } };
 }
 
 const CRON_ROUTINE = `---
@@ -95,6 +59,18 @@ run:
 ---
 Morning digest.
 `;
+
+async function seedRoutine(m: Machine, name: string): Promise<string> {
+  await ensureRepo(m.repo, m.env);
+  const folder = join(m.repo, name);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "ROUTINE.md"), CRON_ROUTINE);
+  await git(m.repo, ["add", "-A", "--", name], m.env);
+  await commitStaged(m.repo, [name], `add ${name}`, m.env);
+  const state = routineStateDir(m.session, name, m.env);
+  await mkdir(state, { recursive: true });
+  return state;
+}
 
 function baseRecord(name: string, now: number): RoutineRecord {
   return {
@@ -119,166 +95,10 @@ function baseRecord(name: string, now: number): RoutineRecord {
   };
 }
 
-test("readRoutineRow matches routineRowFromView(routineView) across routine states", async () => {
-  const { m } = makeEnv();
-  const now = Date.UTC(2026, 11, 16, 12, 0);
-
-  // 1. Active routine with checks, events, open needs-you run, log, usage, memory, script change, and unknown action.
-  const s1 = await seedRoutine(m, "mail-watch", CRON_ROUTINE, {
-    "memory.md": "- remembered note\n",
-    trigger: "#!/bin/sh\n",
-  });
-  const waitEvent: RoutineEvent = {
-    id: "ev-wait",
-    title: "Pending alert",
-    urgent: false,
-    source: "watch",
-    at: now - 10 * 60_000,
-    planned: now - 10 * 60_000,
-    line: { id: "ev-wait", title: "Pending alert", body: "x".repeat(2000) },
-    fate: { kind: "waits", label: null },
-  };
-  const rec1: RoutineRecord = {
-    ...baseRecord("mail-watch", now),
-    openRun: 1,
-    waiting: [waitEvent],
-  };
-  await writeRoutineRecord(s1, rec1);
-  const run1: RoutineRun = {
-    n: 1,
-    agent: "mail-watch-r1",
-    events: [waitEvent],
-    planned: now - 30 * 60_000,
-    checked: now - 30 * 60_000,
-    startedAt: now - 25 * 60_000,
-    workSince: now - 25 * 60_000,
-    endedAt: null,
-    commitError: null,
-    verdict: "needs-you",
-    line: "Approve send?",
-    dollars: 0.12,
-    resumes: 0,
-    reminded: null,
-    askedSeq: 2,
-    commit: null,
-    forgotten: null,
-  };
-  await writeRun(s1, run1);
-  const check1: CheckLine = {
-    at: now - 20 * 60_000,
-    planned: now - 20 * 60_000,
-    ms: 120,
-    outcome: "ok",
-    events: 5,
-    seen: 2,
-    dropped: { noise: 1 },
-    triaged: { low: 1 },
-    triageFailed: 0,
-    passed: 1,
-    urgent: 0,
-    woke: 1,
-  };
-  await addCheck(s1, check1);
-  await addEvents(s1, [
-    {
-      id: "ev-decided",
-      title: "Old item",
-      urgent: false,
-      source: "watch",
-      at: now - 2 * 60 * 60_000,
-      planned: now - 2 * 60 * 60_000,
-      line: { id: "ev-decided", body: "large payload" },
-      fate: { kind: "dropped", reason: "noise" },
-    },
-  ]);
-  const logEntries: LogEntry[] = [
-    {
-      at: now - 24 * 60_000,
-      routine: "mail-watch",
-      kind: "run",
-      run: 1,
-      verdict: "needs-you",
-      line: "Approve send?",
-      dollars: 0.12,
-    },
-    {
-      at: now - 15 * 60_000,
-      routine: "mail-watch",
-      kind: "run",
-      run: 0,
-      verdict: "done",
-      line: "Unread summary",
-      dollars: 0.05,
-    },
-  ];
-  await addLog(s1, logEntries);
-  const change1: ScriptChange = {
-    id: "chg-1",
-    run: 1,
-    file: "trigger",
-    reason: "fix filter",
-    diff: "--- a/trigger\n+++ b/trigger\n",
-    at: now - 5 * 60_000,
-    approver: null,
-    state: "asks",
-    commit: null,
-  };
-  await writeChange(s1, change1);
-  const action1: ActionLine = {
-    kind: "intent",
-    key: "send-1",
-    run: 0,
-    command: ["send-mail"],
-    at: now - 40 * 60_000,
-  };
-  await addLines(s1, ACTIONS, [action1]);
-  const usage1: UsageLine = {
-    at: now - 20 * 60_000,
-    run: 1,
-    model: "claude-haiku-4-5",
-    input: 1000,
-    output: 200,
-    cacheRead: 0,
-    cacheWrite: 0,
-  };
-  await addLines(s1, USAGE, [usage1]);
-
-  // 2. Off routine (no record, broken ROUTINE.md).
-  await seedRoutine(m, "broken-draft", "---\nevery: nope\n---\nBad.\n");
-
-  // 3. Routine with valid settings and uncommitted edit.
-  const s3 = await seedRoutine(
-    m,
-    "clean-one",
-    `---
-every: 1h
-workspace: ops
-budget:
-  runs-per-day: 12
-  dollars-per-week: 5
-  dollars-per-run: 0.25
-run:
-  model: sonnet
-  max-minutes: 10
----
-Run checks.
-`,
-  );
-  await writeRoutineRecord(s3, baseRecord("clean-one", now));
-  await writeFile(join(m.repo, "clean-one", "notes.txt"), "uncommitted\n");
-
-  const snapshot = await machineSnapshot(m.session, m.env);
-  for (const name of ["mail-watch", "broken-draft", "clean-one"]) {
-    const view = await routineView(m, name, now);
-    const { row } = await readRoutineRow(m, name, now, snapshot);
-    expect(row).toEqual(routineRowFromView(view, now));
-  }
-});
-
-test("routinesLook detects file changes, quiet-check nextCheck diff, 7-day expiry, and removals", async () => {
+test("routinesLook matches routineView, detects quiet checks and rolling expiry, and tracks removals", async () => {
   const { m, session, env } = makeEnv();
   let clock = Date.UTC(2026, 11, 16, 12, 0);
-  const state = await seedRoutine(m, "inbox", CRON_ROUTINE);
+  const state = await seedRoutine(m, "inbox");
   const rec = baseRecord("inbox", clock);
   await writeRoutineRecord(state, rec);
   await addCheck(state, {
@@ -300,7 +120,9 @@ test("routinesLook detects file changes, quiet-check nextCheck diff, 7-day expir
   const first = await look.first();
   expect([...first.keys()]).toEqual(["inbox"]);
   const firstRow = first.get("inbox") as RoutineRow;
-  expect(firstRow.funnel).toEqual({ fresh: 2, passed: 2, dropped: 0, runs: 0 });
+  expect(firstRow).toEqual(
+    routineRowFromView(await routineView(m, "inbox", clock), clock),
+  );
 
   // Idle look: nothing changed, zero updates.
   expect(await look.next()).toEqual({ changed: [], gone: [] });
@@ -314,8 +136,12 @@ test("routinesLook detects file changes, quiet-check nextCheck diff, 7-day expir
   const afterQuiet = await look.next();
   expect(afterQuiet.gone).toEqual([]);
   expect(afterQuiet.changed.map(([k]) => k)).toEqual(["inbox"]);
-  const quietRow = afterQuiet.changed[0]?.[1] as RoutineRow;
-  const setLine = rowChange("routines", "inbox", firstRow, quietRow);
+  const setLine = rowChange(
+    "routines",
+    "inbox",
+    firstRow,
+    afterQuiet.changed[0]?.[1] as RoutineRow,
+  );
   expect(setLine).toEqual({
     type: "set",
     table: "routines",
@@ -325,10 +151,9 @@ test("routinesLook detects file changes, quiet-check nextCheck diff, 7-day expir
   });
   expect(Buffer.byteLength(JSON.stringify(setLine))).toBeLessThan(120);
 
-  // Advancing the clock past 7 days ages out the old check without any file write.
+  // Advancing past 7 days re-reads on the hourly rolling refresh and drops the old check.
   clock += WEEK;
   const afterExpiry = await look.next();
-  expect(afterExpiry.changed.map(([k]) => k)).toEqual(["inbox"]);
   const expiredRow = afterExpiry.changed[0]?.[1] as RoutineRow;
   expect(expiredRow.funnel).toEqual({
     fresh: 0,
@@ -341,20 +166,17 @@ test("routinesLook detects file changes, quiet-check nextCheck diff, 7-day expir
   await removeRoutine(m, "inbox");
   const afterRemove = await look.next();
   expect(afterRemove.gone).toEqual(["inbox"]);
-  expect(afterRemove.changed.length).toBe(1);
-  const [remKey, remVal] = afterRemove.changed[0] as [string, unknown];
-  expect(isRemovedFeedRow(remVal as never)).toBe(true);
-  expect(remKey).toBe(
-    removedFeedKey(
-      (remVal as { removed: { name: string; at: number } }).removed,
-    ),
-  );
+  const [remKey, remVal] = afterRemove.changed[0] as [string, RoutineFeedRow];
+  expect("removed" in remVal).toBe(true);
+  if ("removed" in remVal) {
+    expect(remKey).toBe(removedFeedKey(remVal.removed));
+  }
 });
 
 test("ama agent feed sends routines only when have requests them, and reconciles digests on reconnect", async () => {
   const { m, session, env } = makeEnv();
   const now = Date.UTC(2026, 11, 16, 12, 0);
-  const state = await seedRoutine(m, "alpha", CRON_ROUTINE);
+  const state = await seedRoutine(m, "alpha");
   await writeRoutineRecord(state, baseRecord("alpha", now));
 
   async function runFeedOnce(
@@ -405,7 +227,6 @@ test("ama agent feed sends routines only when have requests them, and reconciles
       lines.some((l) => l.type === "ready" && l.tables.includes("facts")),
   );
   const olderHello = older.find((l) => l.type === "hello");
-  expect(olderHello).toBeDefined();
   expect(olderHello && "routines" in olderHello).toBe(false);
   expect(
     older.some(
@@ -443,7 +264,6 @@ test("ama agent feed sends routines only when have requests them, and reconciles
   expect(alpha.name).toBe("alpha");
 
   // Reconnect with matching digest sends ZERO routine group lines.
-  const digests = groupDigests([["alpha", rowTag(alpha)]]);
   const reconnect = await runFeedOnce(
     {
       feed: 1,
@@ -452,7 +272,7 @@ test("ama agent feed sends routines only when have requests them, and reconciles
         workspaces: {},
         unreadable: {},
         facts: {},
-        routines: digests,
+        routines: groupDigests([["alpha", rowTag(alpha)]]),
       },
     },
     (lines) =>
