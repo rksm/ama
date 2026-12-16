@@ -300,36 +300,31 @@ export async function handleConversationRequest(
     const runners = store.runnerAgents(target.id);
     const cache = promptCache(store, target.id, runners);
     try {
-      const { cached, misses } = splitRunnerCache(runners, folder, cache);
-      const result =
-        target.ssh === null
-          ? await reader.readPromptHistory(
-              folder,
-              target.ssh,
-              req.signal,
-              runners,
-              cache,
-            )
-          : await onMachine<PromptHistoryAnswer | PastPrompt[]>(
-              target.ssh,
-              "prompt-history",
-              { folder, runners: misses },
-              () =>
-                reader.readPromptHistory(
-                  folder,
-                  target.ssh,
-                  req.signal,
-                  runners,
-                  cache,
-                ),
-              req.signal,
-            );
-      const history: PromptHistory = {
-        folder,
-        prompts: Array.isArray(result)
+      const read = () =>
+        reader.readPromptHistory(
+          folder,
+          target.ssh,
+          req.signal,
+          runners,
+          cache,
+        );
+      let prompts: PastPrompt[];
+      if (target.ssh === null) {
+        prompts = await read();
+      } else {
+        const { cached, misses } = splitRunnerCache(runners, folder, cache);
+        const result = await onMachine<PromptHistoryAnswer | PastPrompt[]>(
+          target.ssh,
+          "prompt-history",
+          { folder, runners: misses },
+          read,
+          req.signal,
+        );
+        prompts = Array.isArray(result)
           ? result
-          : mergePromptHistory(folder, result, cached, cache),
-      };
+          : mergePromptHistory(folder, result, cached, cache);
+      }
+      const history: PromptHistory = { folder, prompts };
       return Response.json(history, { headers: NO_STORE });
     } catch (err) {
       return errorResponse(502, errorMessage(err));

@@ -113,7 +113,7 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
     return sumCalls(await readCalls(null, days));
   },
 
-  /** The harness subagents of a conversation (src/server/conversation.ts, stats.ts). */
+  /** The harness subagents of a conversation (src/server/conversation.ts). */
   subagents(input) {
     const { conversation } = input as { conversation: ConversationRef };
     return listSubagents({ conversation }, null);

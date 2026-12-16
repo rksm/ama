@@ -198,7 +198,7 @@ Step 5 went in on 2026-12-16 via ~onMachine~ (=src/conversation/query.ts=), ~ama
 - ~words~ :: distinct words and inline-code symbols, newest first, batched per machine in one process (=src/conversation/words.ts=, =src/server/words.ts=); the dashboard merges per-conversation sets and serves ~{words, symbols}~ to the prompt box.
 - ~prompt-history~ :: past prompts of all harnesses and uncached runners, filtered by folder and deduplicated on the machine, returning per-runner cache buckets so the dashboard keeps its closed-runner cache (=src/conversation/history.ts=, =src/server/conversation.ts=).
 - ~quota-seed~ :: Claude Code and Codex model calls summed by harness, model, and 5-minute interval (=src/conversation/usage.ts=, =src/server/quota-seed.ts=).
-- ~subagents~ :: harness subagent listings (=src/server/conversation.ts=, =src/server/stats.ts=).
+- ~subagents~ :: harness subagent listings (=src/server/conversation.ts=).
 - ~model~ :: newest model and effort named in a transcript (=src/server/start.ts=).
 - ~task-output~ :: tail of a background task's output file (=src/server/conversation.ts=).
 - ~edit-copy~ :: writes an edited copy of a Claude, Codex, or Pi transcript on its machine and returns ~{ok, session}~ or a JSON-safe ~EditRefused~ (=src/conversation/edited-copy.ts=, =src/server/requests.ts=).
