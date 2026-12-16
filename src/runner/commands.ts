@@ -50,6 +50,13 @@ import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import { parseKeepWarmUntil } from "../view/keep-warm.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
+import {
+  differingGroups,
+  groupDigests,
+  groupOf,
+  isGroup,
+  rowTag,
+} from "../view/table.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
@@ -274,9 +281,13 @@ export const USAGE = `Usage:
       --once it prints the snapshot only.
   ama agent list
       The same as ama agent watch --once.
-  ama agent closed [--since TIME]
+  ama agent closed [--since TIME | --groups]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
+      With --groups, reads {"groups": {"3f": "<digest>", ...}} from stdin,
+      prints one line {"group": "3f", "rows": [...]} for each group whose
+      digest differs (with empty rows for a group that this machine no longer
+      has), and ends with {"end": true}.
   ama agent interrupted [--since TIME] [--format md|json]
       Read-only post-reboot audit of this machine's session (including
       subagents): boot health, /tmp persistence, failed user units, unreadable
@@ -971,9 +982,33 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async closed(args, env) {
-    const { values, positionals } = parse(args, { since: { type: "string" } });
+    const { values, positionals } = parse(args, {
+      since: { type: "string" },
+      groups: { type: "boolean" },
+    });
     noPositionals(positionals);
     const { session } = sessionOf(values, env);
+    if (values.groups) {
+      if (values.since !== undefined) {
+        throw new UsageError("--groups and --since do not go together");
+      }
+      const given = await readClosedGroups();
+      const byGroup = new Map<string, AgentRecord[]>();
+      const rows: [string, string][] = [];
+      for (const record of await closedAgents(session, 0, env)) {
+        const group = groupOf(record.id);
+        const list = byGroup.get(group);
+        if (list) list.push(record);
+        else byGroup.set(group, [record]);
+        rows.push([record.id, rowTag(record)]);
+      }
+      const mine = groupDigests(rows);
+      for (const group of differingGroups(given, mine)) {
+        console.log(JSON.stringify({ group, rows: byGroup.get(group) ?? [] }));
+      }
+      console.log(JSON.stringify({ end: true }));
+      return 0;
+    }
     const since = values.since === undefined ? 0 : timeOf(values.since);
     for (const record of await closedAgents(session, since, env)) {
       console.log(JSON.stringify(record));
@@ -1401,6 +1436,33 @@ async function searchFromStdin(
 
 function isTimeout(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+/** Reads the dashboard's closed-agent group digests from stdin for `ama agent closed --groups`. */
+async function readClosedGroups(): Promise<Record<string, string>> {
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("closed --groups needs a JSON object on stdin");
+  }
+  if (
+    !isObject(data) ||
+    !isObject(data.groups) ||
+    Object.keys(data).some((key) => key !== "groups")
+  ) {
+    throw new UsageError('closed --groups needs {"groups": {...}} on stdin');
+  }
+  const groups: Record<string, string> = {};
+  for (const [key, value] of Object.entries(data.groups)) {
+    if (!isGroup(key) || typeof value !== "string") {
+      throw new UsageError(
+        "groups must map two-digit hex group names to digest strings",
+      );
+    }
+    groups[key] = value;
+  }
+  return groups;
 }
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
