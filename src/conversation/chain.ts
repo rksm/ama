@@ -16,6 +16,7 @@
 
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
 import { branchStartPrefix, sideName } from "./marker.ts";
+import { onMachine } from "./query.ts";
 import {
   type Agent,
   branchReader,
@@ -290,6 +291,52 @@ export async function chainPage(
     n: 0,
   };
   return { entries: [divider], before: older, end, stints };
+}
+
+/**
+ * chainPage on the agent's machine (query.ts, src/runner/queries.ts), which
+ * sends the clipped page alone instead of the transcript's bytes and the
+ * seed's.
+ */
+export const machinePage = (
+  agent: ChainAgent,
+  ssh: Ssh,
+  before: number | null,
+  signal?: AbortSignal,
+): Promise<Page | null> =>
+  onMachine(
+    ssh,
+    "page",
+    { agent: chainAgent(agent), before },
+    () => chainPage(agent, ssh, before, signal),
+    signal,
+  );
+
+/** chainLine on the agent's machine, as machinePage. */
+export const machineLine = (
+  agent: Agent,
+  ssh: Ssh,
+  at: number,
+  signal?: AbortSignal,
+  previous?: number,
+): Promise<Entry[] | null> =>
+  onMachine(
+    ssh,
+    "line",
+    { agent: chainAgent(agent), at, previous },
+    () => chainLine(agent, ssh, at, signal, previous),
+    signal,
+  );
+
+/** What the machine's read needs of the agent: not the rest of its record, such as its profile's secrets. */
+function chainAgent(agent: ChainAgent): ChainAgent {
+  const { conversation, subagent, own, runner } = agent;
+  return {
+    conversation,
+    subagent,
+    own,
+    runner: runner && { model: runner.model },
+  };
 }
 
 /**

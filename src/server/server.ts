@@ -5,7 +5,11 @@
 import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
-import { chainFollow, chainLine, chainPage } from "../conversation/chain.ts";
+import {
+  chainFollow,
+  machineLine,
+  machinePage,
+} from "../conversation/chain.ts";
 import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
@@ -561,11 +565,12 @@ async function startDashboardWithLogs(
     switcher,
     conversations: {
       ...transcripts,
-      // The page reads the whole chain of a conversation that switched harnesses.
-      newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+      // The page reads the whole chain of a conversation that switched
+      // harnesses, on the agent's machine.
+      newestPage: (agent, ssh, signal) => machinePage(agent, ssh, null, signal),
       olderPage: (agent, ssh, before, signal) =>
-        chainPage(agent, ssh, before, signal),
-      lineEntries: chainLine,
+        machinePage(agent, ssh, before, signal),
+      lineEntries: machineLine,
       follow: chainFollow,
       readModel,
       listSubagents,
