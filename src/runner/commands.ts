@@ -28,11 +28,17 @@ import {
   removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
-import { chainPage } from "../conversation/chain.ts";
+import {
+  chainFollow,
+  chainPage,
+  type FollowMessage,
+  parseFollowRequest,
+} from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
 import type { Answer } from "../conversation/question.ts";
+import type { Follower } from "../conversation/read.ts";
 import {
   SearchQueryError,
   type SearchRecord,
@@ -319,6 +325,13 @@ export const USAGE = `Usage:
       (batched per machine), prompt-history, quota-seed, subagents, model,
       task-output, edit-copy, and closed-transcripts (batched per machine).
       src/runner/queries.ts has the queries.
+  ama agent follow
+      Reads one JSON line from stdin with agent, from (page byte offset),
+      and optional check and Codex chain, keeps stdin open until it closes,
+      follows the transcript locally with chainFollow, and prints JSON lines:
+      first {"type":"hello"}, then {"type":"entries","entries":…,"end":…,
+      "check":…} per batch, and finally {"type":"end","reason":…,"fresh":…,
+      "restart":…,"chain":…}. Ends and stops its follower when stdin closes.
   ama agent closed [--since TIME | --groups]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
@@ -1109,6 +1122,70 @@ const AGENT_COMMANDS: Record<string, Command> = {
     }
     console.log(JSON.stringify({ answer: await query(input) }));
     return 0;
+  },
+
+  async follow(args) {
+    const { positionals } = parse(args, {});
+    noPositionals(positionals);
+    const input = lines(Bun.stdin.stream());
+    const first = await input.next();
+    const request = first.done ? null : parseFollowRequest(first.value);
+    if (!request) {
+      throw new UsageError(
+        'ama agent follow reads {"agent":{…},"from":N,"check":…,"chain":…} from its first line of stdin',
+      );
+    }
+    let done = false;
+    let follower: Follower | undefined;
+    const write = (line: FollowMessage) => {
+      if (done || process.stdout.writableEnded) return;
+      try {
+        process.stdout.write(`${JSON.stringify(line)}\n`);
+      } catch {
+        follower?.stop();
+      }
+    };
+    const stop = () => follower?.stop();
+    process.stdout.on("error", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      write({ type: "hello" });
+      follower = chainFollow(
+        request.agent,
+        null,
+        request.from,
+        (entries, end, check) => {
+          write({
+            type: "entries",
+            entries,
+            end,
+            ...(check !== undefined && { check }),
+          });
+        },
+        request.chain,
+        request.lookEvery,
+        request.check,
+      );
+      void (async () => {
+        try {
+          for await (const _ of input);
+        } catch {
+          // A broken stdin ends the follow as EOF does.
+        }
+        follower?.stop();
+      })();
+      const result = await follower.ended;
+      write({ type: "end", ...result });
+      done = true;
+      return 0;
+    } finally {
+      done = true;
+      follower?.stop();
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      process.stdout.off("error", stop);
+    }
   },
 
   async closed(args, env) {

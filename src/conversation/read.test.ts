@@ -423,9 +423,9 @@ test("follow keeps the start of a line above 1 MB, written in parts, and the off
   const { path, end } = await transcript("live-large.jsonl", [
     piLine(0, "first"),
   ]);
-  const batches: { entries: Entry[]; after: number }[] = [];
-  const follower = follow(pi(path), machine, end, (entries, after) => {
-    batches.push({ entries, after });
+  const batches: { entries: Entry[]; after: number; check?: string }[] = [];
+  const follower = follow(pi(path), machine, end, (entries, after, check) => {
+    if (entries.length) batches.push({ entries, after, check });
   });
   const big = piLine(1, "y".repeat(3 * MB));
   const part = Math.ceil(big.length / 3);
@@ -448,6 +448,25 @@ test("follow keeps the start of a line above 1 MB, written in parts, and the off
     ["after", afterAt],
   ]);
   follower.stop();
+  await follower.ended;
+
+  // The rolling check after a >1 MB line matches a fresh resume at that offset.
+  const resumed: string[] = [];
+  const checkResume = follow(
+    pi(path),
+    machine,
+    afterAt,
+    (_entries, _end, check) => {
+      if (check) resumed.push(check);
+    },
+    undefined,
+    3,
+    batches[0]?.check,
+  );
+  await until(() => resumed.length > 0);
+  expect(resumed[0]).toBe(batches[0]?.check);
+  checkResume.stop();
+  await checkResume.ended;
 });
 
 test("a Codex child starts after the copy of its parent's history", async () => {
@@ -2258,6 +2277,7 @@ test("Antigravity prompt and tool-result images load from the brain folder with 
     resolveLive = r;
   });
   const follower = follow(agent, machine, page?.end ?? 0, (entries) => {
+    if (!entries.length) return;
     liveEntries.push(...entries);
     resolveLive();
   });
@@ -3435,5 +3455,234 @@ test("a branch's first call misses for the branch on real-shaped Claude and Anti
       page?.entries.flatMap((e) => (e.kind === "divider" && e.miss) || []),
       fold.turns.flatMap((t) => t.misses),
     ]).toMatchObject([shape.agent, [cause], [cause], [{ cause: "branch" }]]);
+  }
+});
+
+test("follow emits an initial cursor check, updates it per batch, and ends fresh on check mismatch", async () => {
+  const { path, end } = await transcript("cursor-check.jsonl", [
+    piLine(0, "first"),
+  ]);
+  const calls: { entries: Entry[]; end: number; check?: string }[] = [];
+  const follower = follow(pi(path), null, end, (entries, after, check) => {
+    calls.push({ entries, end: after, check });
+  });
+  await until(() => calls.length === 1);
+  expect(calls[0]).toMatchObject({ entries: [], end });
+  expect(calls[0]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  const second = piLine(1, "Grüße 🎉");
+  await appendFile(path, `${second}\n`);
+  await until(() => calls.length === 2);
+  const end2 = end + Buffer.byteLength(second) + 1;
+  expect(calls[1]?.end).toBe(end2);
+  expect(calls[1]?.check).toMatch(/^[0-9a-f]{16}$/);
+  expect(calls[1]?.check).not.toBe(calls[0]?.check);
+  follower.stop();
+  await follower.ended;
+
+  // Resuming with the matching check succeeds and continues following.
+  const resumed: { entries: Entry[]; end: number; check?: string }[] = [];
+  const good = follow(
+    pi(path),
+    null,
+    end2,
+    (entries, after, check) => resumed.push({ entries, end: after, check }),
+    undefined,
+    3,
+    calls[1]?.check,
+  );
+  await until(() => resumed.length === 1);
+  expect(resumed[0]).toEqual({
+    entries: [],
+    end: end2,
+    check: calls[1]?.check,
+  });
+  const third = piLine(2, "third");
+  await appendFile(path, `${third}\n`);
+  await until(() => resumed.length === 2);
+  expect(resumed[1]?.entries.map(text)).toEqual(["third"]);
+  good.stop();
+  await good.ended;
+
+  // Resuming with a wrong check ends fresh without emitting any entries.
+  const badCalls: Entry[] = [];
+  const bad = follow(
+    pi(path),
+    null,
+    end2,
+    (entries) => badCalls.push(...entries),
+    undefined,
+    3,
+    "0000000000000000",
+  );
+  expect(await bad.ended).toMatchObject({ fresh: true });
+  expect(badCalls).toEqual([]);
+});
+
+test("follow ends fresh without wrong-offset entries on truncation, empty shrink, or regrow past the old end", async () => {
+  // 1. Truncated and rewritten shorter than the cursor before the next look.
+  {
+    const { path, end } = await transcript("trunc-shorter.jsonl", [
+      piLine(0, "one"),
+      piLine(1, "two"),
+      piLine(2, "three"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      null,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      30,
+    );
+    await until(() => started);
+    await writeFile(path, `${piLine(0, "rewritten")}\n`);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+
+  // 2. Truncated and immediately regrown past the old end before the next look.
+  {
+    const { path, end } = await transcript("trunc-regrow.jsonl", [
+      piLine(0, "original alpha"),
+      piLine(1, "original beta"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      null,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      30,
+    );
+    await until(() => started);
+    const regrown = [
+      piLine(0, "regrown one with extra text"),
+      piLine(1, "regrown two with extra text"),
+      piLine(2, "regrown three with extra text"),
+      piLine(3, "regrown four with extra text"),
+    ].join("\n");
+    expect(Buffer.byteLength(`${regrown}\n`)).toBeGreaterThan(end);
+    await writeFile(path, `${regrown}\n`);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+
+  // 3. Truncated to 0 bytes with no new writes (local and remote fallback).
+  for (const ssh of [null, machine] as const) {
+    const empty = await transcript(
+      `trunc-empty-${ssh ? "remote" : "local"}.jsonl`,
+      [piLine(0, "one"), piLine(1, "two")],
+    );
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(empty.path),
+      ssh,
+      empty.end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      0.1,
+    );
+    await until(() => started);
+    await writeFile(empty.path, "");
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+});
+
+test("follow ends fresh without wrong-offset entries when the file is replaced at the same path", async () => {
+  for (const ssh of [null, machine] as const) {
+    const label = ssh ? "remote" : "local";
+    const { path, end } = await transcript(`replace-${label}.jsonl`, [
+      piLine(0, "original one"),
+      piLine(1, "original two"),
+    ]);
+    let started = false;
+    const wrong: Entry[] = [];
+    const follower = follow(
+      pi(path),
+      ssh,
+      end,
+      (entries) => {
+        if (!entries.length) started = true;
+        else wrong.push(...entries);
+      },
+      undefined,
+      0.1,
+    );
+    await until(() => started);
+    const replacement = resolve(home, `replace-new-${label}.jsonl`);
+    await writeFile(replacement, `${piLine(0, "replaced")}\n`);
+    await rename(replacement, path);
+    expect(await follower.ended).toMatchObject({ fresh: true });
+    expect(wrong).toEqual([]);
+  }
+});
+
+test("follow ignores tail stderr messages without shifting offsets or checks", async () => {
+  const realTail = Bun.which("tail");
+  if (!realTail) throw new Error("tail not found on PATH");
+  const bin = join(home, "bin-noisy-tail");
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, "tail"),
+    `#!/bin/sh\necho "tail: inotify cannot be used, reverting to polling" >&2\nexec ${shellQuote(realTail)} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const noisy = ["env", `HOME=${home}`, `PATH=${bin}:${process.env.PATH}`];
+  const { path, end } = await transcript("tail-stderr.jsonl", [
+    piLine(0, "first"),
+  ]);
+  const batches: { entries: Entry[]; end: number; check?: string }[] = [];
+  let started = false;
+  const follower = follow(pi(path), noisy, end, (entries, after, check) => {
+    if (!entries.length) started = true;
+    else batches.push({ entries, end: after, check });
+  });
+  try {
+    await until(() => started);
+    const second = piLine(1, "second");
+    await appendFile(path, `${second}\n`);
+    await until(() => batches.length === 1);
+    const end2 = end + Buffer.byteLength(second) + 1;
+    expect(batches[0]?.entries.map((e) => [text(e), e.at])).toEqual([
+      ["second", end],
+    ]);
+    expect(batches[0]?.end).toBe(end2);
+
+    // The check computed across the noisy-stderr follow validates on a clean resume.
+    const resumed: string[] = [];
+    const verify = follow(
+      pi(path),
+      null,
+      end2,
+      (_entries, _end, check) => {
+        if (check) resumed.push(check);
+      },
+      undefined,
+      3,
+      batches[0]?.check,
+    );
+    await until(() => resumed.length === 1);
+    expect(resumed[0]).toBe(batches[0]?.check);
+    verify.stop();
+    await verify.ended;
+  } finally {
+    follower.stop();
+    await follower.ended;
   }
 });

@@ -2671,3 +2671,105 @@ test("ama agent closed --groups sends only differing groups and ends with end", 
   );
   expect(positional.code).toBe(2);
 });
+
+test("ama agent follow streams hello, batches with checks, and ends cleanly with no child left when stdin closes", async () => {
+  // Bad first lines and extra arguments are UsageError (exit 2).
+  for (const stdin of [
+    "",
+    "{bad",
+    "[]",
+    "{}",
+    JSON.stringify({ agent: "not-an-object", from: 0 }),
+    JSON.stringify({ agent: {}, from: -1 }),
+    JSON.stringify({ agent: {}, from: 1.5 }),
+  ]) {
+    const bad = await ama(["agent", "follow"], stdin);
+    expect(bad.code).toBe(2);
+  }
+  const extra = await ama(
+    ["agent", "follow", "extra"],
+    `${JSON.stringify({ agent: {}, from: 0 })}\n`,
+  );
+  expect(extra.code).toBe(2);
+
+  // Write a Pi transcript and follow it while keeping stdin open.
+  const file = join(root, "follow-cmd.jsonl");
+  const line1 = JSON.stringify({
+    type: "message",
+    id: "e0",
+    parentId: null,
+    timestamp: "2026-11-02T10:00:00.000Z",
+    message: { role: "user", content: [{ type: "text", text: "first" }] },
+  });
+  const line2 = JSON.stringify({
+    type: "message",
+    id: "e1",
+    parentId: "e0",
+    timestamp: "2026-11-02T10:00:01.000Z",
+    message: { role: "user", content: [{ type: "text", text: "second" }] },
+  });
+  await writeFile(file, `${line1}\n`);
+  const end1 = Buffer.byteLength(line1) + 1;
+
+  const child = Bun.spawn([process.execPath, MAIN, "agent", "follow"], {
+    env: { ...env, PATH: process.env.PATH } as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const received: Record<string, unknown>[] = [];
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    let buf = "";
+    for await (const chunk of child.stdout) {
+      buf += decoder.decode(chunk, { stream: true });
+      let nl = buf.indexOf("\n");
+      while (nl >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line) received.push(JSON.parse(line) as Record<string, unknown>);
+        nl = buf.indexOf("\n");
+      }
+    }
+  })();
+
+  const req = {
+    agent: { conversation: { agent: "pi", kind: "path", value: file } },
+    from: end1,
+  };
+  child.stdin.write(`${JSON.stringify(req)}\n`);
+  await child.stdin.flush();
+
+  const waitFor = async (cond: () => boolean) => {
+    for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(20);
+    expect(cond()).toBe(true);
+  };
+  await waitFor(() => received.length >= 2);
+  expect(received[0]).toEqual({ type: "hello" });
+  expect(received[1]).toMatchObject({
+    type: "entries",
+    entries: [],
+    end: end1,
+  });
+  expect(received[1]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  await appendFile(file, `${line2}\n`);
+  await waitFor(() => received.length >= 3);
+  expect(received[2]).toMatchObject({
+    type: "entries",
+    end: end1 + Buffer.byteLength(line2) + 1,
+    entries: [{ kind: "prompt", text: "second", at: end1 }],
+  });
+  expect(received[2]?.check).toMatch(/^[0-9a-f]{16}$/);
+
+  // Closing stdin stops the follower, exits 0, and leaves no tail/sh child behind.
+  await child.stdin.end();
+  await reading;
+  expect(await child.exited).toBe(0);
+  expect(received.at(-1)).toEqual({
+    type: "end",
+    reason: "stopped",
+    fresh: false,
+  });
+  await waitFor(() => Bun.spawnSync(["pgrep", "-f", file]).exitCode === 1);
+});

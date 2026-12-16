@@ -744,7 +744,9 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   appendFileSync(file, line("assistant", "Done."));
   await waitFor(() => find("entries") !== undefined, "the new entry");
   expect(find("entries")).toMatchObject({
-    id: `${sessionId} ${statSync(file).size}`,
+    id: expect.stringMatching(
+      new RegExp(`^${sessionId} ${statSync(file).size} [0-9a-f]{16}$`),
+    ),
     message: { entries: [{ kind: "reply", text: "Done." }] },
   });
 

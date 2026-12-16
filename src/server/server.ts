@@ -6,8 +6,8 @@ import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import {
-  chainFollow,
   chainPage,
+  machineFollow,
   machineLine,
   machinePage,
 } from "../conversation/chain.ts";
@@ -592,9 +592,9 @@ async function startDashboardWithLogs(
       olderPage: (agent, ssh, before, signal) =>
         machinePage(agent, ssh, before, signal),
       lineEntries: machineLine,
-      // Wrap chainFollow without forwarding check until machineFollow replaces it.
-      follow: shareFollows((agent, ssh, from, onEntries, chain) =>
-        chainFollow(agent, ssh, from, onEntries, chain),
+      // One follower per agent for all its pages, on the agent's machine.
+      follow: shareFollows((agent, ssh, from, onEntries, chain, check) =>
+        machineFollow(agent, ssh, from, onEntries, chain, undefined, check),
       ),
       readModel,
       listSubagents,
