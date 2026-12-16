@@ -2,10 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, readlinkSync } from "node:fs";
 import {
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -83,10 +85,13 @@ test("a snapshot holds the commit's source, names its commit, and links the modu
   expect(readlinkSync(join(other, "node_modules"))).toBe(
     readlinkSync(join(dir, "node_modules")),
   );
-  // A snapshot that is there stays as it is.
+  // A snapshot that is there stays as it is, with its timestamp refreshed.
   await writeFile(join(dir, "src", "main.ts"), "changed");
+  const oldTime = new Date(Date.now() - 10 * 86_400_000);
+  await utimes(dir, oldTime, oldTime);
   await snapshot(repo, first, env);
   expect(await readFile(join(dir, "src", "main.ts"), "utf8")).toBe("changed");
+  expect((await lstat(dir)).mtimeMs).toBeGreaterThan(oldTime.getTime());
 });
 
 test("launchd-serve rolls current back on a failed exit, and leaves it alone on a clean stop", async () => {

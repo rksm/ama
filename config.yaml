@@ -476,6 +476,17 @@ app:
   # spellcheck off.
   spellcheck: [en-US, de-DE]
 
+# Live code snapshots (BRIEF.org, "The live commit, the snapshots, and the
+# apply"). Each machine reads its own config.yaml; without one, the defaults
+# apply.
+live:
+  # How many days to keep old live code snapshots under
+  # ~/.local/state/all-my-agents/code/ before pruning them (and any
+  # code/modules/<hash> folders no kept snapshot links to). 0 keeps only the
+  # active and pointer-referenced snapshots (current, last-good, here, running
+  # server, and live runners). Fractions work too, such as 0.5 for 12 hours.
+  snapshot-days: 5
+
 # This machine's routines (ROUTINES.org). The tick reads this section from
 # the machine's own config.yaml, where no run can change it.
 routines:

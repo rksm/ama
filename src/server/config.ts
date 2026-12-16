@@ -295,6 +295,15 @@ export interface Config {
    */
   app: AppSettings;
   /**
+   * Live code snapshots (BRIEF.org, "The live commit, the snapshots, and the
+   * apply"): how many days to keep old snapshots under code/ before pruning
+   * them along with unreferenced code/modules/<hash> folders. 0 keeps only
+   * currently active or pointer-referenced snapshots.
+   */
+  live: {
+    snapshotDays: number;
+  };
+  /**
    * This machine's routines (ROUTINES.org). share is the percent of each
    * quota pool's week that they may take together (D20, D35). The messages to Robert go
    * through one Telegram bot and one chat (D5, D18): the bot's token is in
@@ -428,6 +437,9 @@ export const DEFAULT_CONFIG: Config = {
   app: {
     url: null,
     spellcheck: ["en-US", "de-DE"],
+  },
+  live: {
+    snapshotDays: 5,
   },
   routines: {
     share: 10,
@@ -598,6 +610,8 @@ export function parseConfig(text: string): Config {
       config.quota = parseQuota(value, problems);
     } else if (key === "app") {
       config.app = parseApp(value, problems);
+    } else if (key === "live") {
+      config.live = parseLive(value, problems);
     } else if (key === "routines") {
       config.routines = parseRoutines(value, problems);
     } else {
@@ -722,6 +736,30 @@ function parseApp(value: unknown, problems: string[]): AppSettings {
     }
   }
   return app;
+}
+
+/** The live section: snapshot retention in days. A missing key keeps its default. */
+function parseLive(value: unknown, problems: string[]): Config["live"] {
+  const live = { ...DEFAULT_CONFIG.live };
+  if (value === null) return live;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("live must hold keys, such as snapshot-days: 5");
+    return live;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "snapshot-days") {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+        live.snapshotDays = v;
+      } else {
+        problems.push(
+          `live.snapshot-days must be a number of days, 0 or more, such as 5 or 0, not ${JSON.stringify(v)}`,
+        );
+      }
+    } else {
+      problems.push(`unknown key "live.${key}"`);
+    }
+  }
+  return live;
 }
 
 /** The quota section. A missing key keeps its default. */
