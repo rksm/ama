@@ -19,6 +19,7 @@ import { foldTasks, type Tasks } from "../conversation/tasks.ts";
 import { record } from "../server/fixtures/record.ts";
 import { until } from "../server/fixtures/until.ts";
 import { type AgentFacts, trackFacts } from "./facts.ts";
+import { observations } from "./observations.ts";
 import type { AgentRecord, Conversation } from "./record.ts";
 
 function conv(agent: string, value: string, configDir = "/cfg"): Conversation {
@@ -744,6 +745,21 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
     tracker.update(
       claudeRecord("real-1", {
         activity: "working",
+        requests: [
+          {
+            id: "waiting",
+            harnessId: "waiting",
+            kind: "choice",
+            endsAt: null,
+            endsWithPrompt: true,
+            question: {
+              agent: "claude",
+              tool: "AskUserQuestion",
+              callId: "waiting",
+              questions: [],
+            },
+          },
+        ],
         conversation: conv("claude", sessionId, dir),
       }),
     );
@@ -752,6 +768,17 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
     expect(reads).toBe(1);
     expect(emitted[0]).toEqual({
       lastActivity: "2026-11-10T13:00:00.000Z",
+      actions: [
+        {
+          at: Date.parse("2026-11-10T13:02:00.000Z"),
+          text: "Tool returned",
+          block: expect.any(String),
+        },
+      ],
+      lastPrompt: {
+        at: Date.parse("2026-11-10T13:00:00.000Z"),
+        origin: "user",
+      },
       model: { model: "claude-opus-5-5", effort: "high" },
       tasks: {
         list: [
@@ -785,12 +812,73 @@ test("real Claude transcript fixture: derives lastActivity, model, tasks, and de
         },
       }),
     ];
+    const offset =
+      Buffer.byteLength([...initialLines, ...appended].join("\n")) + 1;
+    const time = "2026-11-10T13:07:00.000Z";
+    appended.push(
+      JSON.stringify({
+        type: "assistant",
+        uuid: "r2",
+        parentUuid: "r1",
+        timestamp: time,
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "call",
+              name: "Bash",
+              input: { command: "just test --token private" },
+            },
+          ],
+        },
+      }),
+    );
     appendFileSync(file, `${appended.join("\n")}\n`);
 
     await until(() => emitted.length === 2, "poll read after append");
     expect(reads).toBe(2);
     expect(emitted[1]?.lastActivity).toBe("2026-11-10T13:06:30.000Z");
+    expect(emitted[1]?.lastMessage).toBe(
+      Date.parse("2026-11-10T13:06:30.000Z"),
+    );
+    expect(emitted[1]?.actions?.slice(-1)).toEqual([
+      {
+        at: Date.parse(time),
+        text: "Test command requested",
+        block: `${offset}.0.${Date.parse(time).toString(36)}`,
+      },
+    ]);
     expect(emitted[1]?.tasks?.list[0]?.status).toBe("in_progress");
+
+    // A request waits throughout. A large line pushes every prior event
+    // out of the window, then another tool appears without a seq change.
+    const tool = JSON.stringify({
+      type: "assistant",
+      uuid: "r3",
+      parentUuid: "r2",
+      timestamp: "2026-11-10T13:08:00.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "js",
+            name: "exec",
+            input: { code: "private" },
+          },
+        ],
+      },
+    });
+    appendFileSync(
+      file,
+      `${JSON.stringify({ padding: "x".repeat(130_000) })}\n${tool}\n`,
+    );
+    await until(() => emitted.length === 3, "poll after a long line");
+    expect(emitted[2]?.lastPrompt).toEqual(emitted[1]?.lastPrompt);
+    expect(emitted[2]?.lastMessage).toEqual(emitted[1]?.lastMessage);
+    expect(emitted[2]?.actions?.slice(0, -1)).toEqual(emitted[1]?.actions);
+    expect(emitted[2]?.actions?.at(-1)?.text).toBe("Tool requested");
   } finally {
     tracker.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -924,4 +1012,80 @@ test("a new conversation's first facts go out even when they equal the last ones
   } finally {
     tracker.stop();
   }
+});
+
+test("observations distinguish waits, workers and mixed prompts and ignore queue notices", () => {
+  const wait =
+    "Your wait ab1, which you set at 10:00 with ama wait, fired: done";
+  const worker = "From [helper](ama:helper), sent 10:12:\nDone";
+  const prompt = (text: string, at = 1) => ({
+    kind: "prompt" as const,
+    text,
+    at,
+    n: 0,
+    time: new Date(at).toISOString(),
+    images: [],
+    absorbed: false,
+  });
+  const notice = prompt("ama: a message waits in your queue, from helper.", 2);
+  expect(observations([prompt(wait), notice]).lastPrompt).toEqual({
+    at: 1,
+    origin: "wait",
+  });
+  expect(
+    observations([prompt(`${worker}\n\n${wait}`)]).lastPrompt?.origin,
+  ).toBe("worker");
+  expect(
+    observations([prompt(`Continue\n\n${worker}\n\n${wait}`)]).lastPrompt
+      ?.origin,
+  ).toBe("user");
+});
+
+test("actions link results to calls, omit private data and dropped history, and keep the latest eight by time", () => {
+  const call = (at: number) => ({
+    kind: "call" as const,
+    tool: "shell",
+    input: "just build secret",
+    title: "secret",
+    id: String(at),
+    at,
+    n: 0,
+    time: new Date(at).toISOString(),
+  });
+  const facts = observations([
+    ...Array.from({ length: 10 }, (_, i) => call(10 - i)),
+    {
+      kind: "result",
+      id: "1",
+      at: 11,
+      n: 0,
+      time: new Date(11).toISOString(),
+      error: true,
+      output: "private",
+      images: [],
+      diff: null,
+    },
+    call(12),
+    { kind: "rewind", after: 11, at: 13, n: 0, time: null },
+    { ...call(14), byUser: "seen" },
+  ]);
+  expect(facts.actions?.map((a) => a.at)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+  expect(facts.actions?.at(-1)).toEqual({
+    at: 11,
+    text: "Build command failed",
+    block: "1.0.1",
+  });
+  expect(JSON.stringify(facts)).not.toMatch(/secret|private/);
+  const edit = {
+    ...call(15),
+    tool: "Edit",
+    arguments: { file_path: "/private/src/app.ts" },
+  };
+  expect(observations([edit]).actions?.[0]?.text).toBe(
+    "Edit of app.ts requested",
+  );
+  expect(
+    observations([{ ...edit, arguments: { path: "/private/.env" } }])
+      .actions?.[0]?.text,
+  ).toBe("File edit requested");
 });

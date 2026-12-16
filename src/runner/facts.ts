@@ -26,11 +26,16 @@ import {
 import { foldTasks, TASK_AGENTS, type Tasks } from "../conversation/tasks.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { canonical } from "../view/table.ts";
+import { readObservations } from "./observations.ts";
 import type { AgentRecord } from "./record.ts";
 
 export interface AgentFacts {
   /** ISO time of the newest real message, or null. */
   lastActivity: string | null;
+  /** Recent tool evidence in time order. All observation times are epoch ms. */
+  actions?: { at: number; text: string; block?: string }[];
+  lastMessage?: number;
+  lastPrompt?: { at: number; origin: "user" | "worker" | "wait" };
   /** The model and effort that the transcript names last. */
   model: ModelSetting;
   /** A Claude or Antigravity agent's tasks, or null for other harnesses or no transcript. */
@@ -222,10 +227,15 @@ export function trackFacts(
       const kept = hasTasks ? entry.kept : undefined;
       if (hasTasks) entry.kept = undefined;
 
-      const [lastActivity, model, found] = await Promise.all([
+      const [lastActivity, model, found, observed] = await Promise.all([
         readers.lastActivity(agent, null),
         needsModel ? readers.model(agent, null) : NO_MODEL,
         hasTasks ? readers.tasks(agent, null, kept) : null,
+        stamp && !options.transcriptStamp
+          ? readObservations(agent, stamp, entry.stamp, entry.facts).catch(
+              () => ({}),
+            )
+          : {},
       ]);
       if (stale()) return;
 
@@ -240,6 +250,7 @@ export function trackFacts(
         entry.kept = undefined;
       }
       facts = {
+        ...observed,
         lastActivity:
           lastActivity ??
           (entry.changedAt === null
@@ -453,7 +464,7 @@ async function transcriptStamp(record: AgentRecord): Promise<string | null> {
   const find = record.conversation && findTranscript(record.conversation);
   if (!find) return null;
   return runScript(
-    `${find}\nprintf '%s ' "$f"; wc -c < "$f"`,
+    `${find}\nprintf '%s\\n' "$f"; wc -c < "$f"`,
     null,
     undefined,
     "checking the transcript",
