@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readTranscript } from "../ai/transcript.ts";
 import { chainPage } from "../conversation/chain.ts";
 import { readTurns } from "../conversation/turns.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
@@ -2060,6 +2061,26 @@ test("ama agent query turns answers what the family reads here, and an unknown q
   expect(res.json()).toEqual({ answer: JSON.parse(JSON.stringify(here)) });
   expect((await ama(["agent", "query", "nope"], "{}")).code).toBe(2);
   expect((await ama(["agent", "query", "turns"], "not json")).code).toBe(2);
+});
+
+test("ama agent query excerpt answers what readTranscript reads here", async () => {
+  const conversation = {
+    agent: "claude",
+    kind: "path" as const,
+    value: join(
+      import.meta.dir,
+      "../conversation/fixtures/claude/conversation.jsonl",
+    ),
+  };
+  const res = await ama(
+    ["agent", "query", "excerpt"],
+    JSON.stringify({ conversation }),
+    { PATH: process.env.PATH },
+  );
+  expect(res.stderr).toBe("");
+  const here = await readTranscript({ id: "", status: "", conversation }, null);
+  expect(here.excerpt).not.toBeNull();
+  expect(res.json()).toEqual({ answer: here });
 });
 
 test("ama agent closed --groups sends only differing groups and ends with end", async () => {
