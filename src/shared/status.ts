@@ -5,6 +5,8 @@
 // This module uses no Node, Bun, Electron, or DOM APIs, so the server, CLI,
 // Electron desktop app, and browser pages can all import it.
 
+import type { TrafficCount } from "./traffic.ts";
+
 /** Severity of one log entry. */
 export type LogLevel = "info" | "warn" | "error";
 
@@ -273,6 +275,8 @@ export interface StatusSnapshot {
   subsystems: StatusSubsystemInfo[];
   runners: StatusRunnerInfo[];
   totalClosedRunners: number;
+  /** Dashboard traffic counts since server start, largest received bytes first. */
+  traffic: TrafficCount[];
 }
 
 /** Paginated runner list returned by GET /api/status/runners. */

@@ -567,7 +567,12 @@ export async function deletedTranscripts(
       // file, and the script prints that exit code.
       const script = checks.map((c) => `(\n${c.find}\n)\necho $?`).join("\n");
       try {
-        const output = await runScript(script, target.ssh, signal);
+        const output = await runScript(
+          script,
+          target.ssh,
+          signal,
+          "checking closed transcripts",
+        );
         const codes = output?.split("\n") ?? [];
         checks.forEach((c, i) => {
           if (codes[i] === "1") deleted.add(c.key);

@@ -9,6 +9,7 @@
 //
 // The server calls these functions; the page never names a file.
 
+import { countTraffic } from "../shared/traffic.ts";
 import {
   antigravityActiveWalk,
   antigravityItems,
@@ -294,6 +295,7 @@ while :; do
 done`,
     ssh,
     signal,
+    "reading the Codex chain",
   );
   if (output === null) return null;
   let size = 0;
@@ -427,6 +429,7 @@ async function previousBranch(
       `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
+      "finding the previous branch",
     );
     const rows = (text ?? "").trimEnd().split("\n");
     for (const row of rows.toReversed()) {
@@ -470,6 +473,7 @@ async function previousPlanner(
       `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -F 'PLANNER_RESPONSE' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
+      "finding the previous Antigravity planner",
     );
     const rows = (text ?? "").trimEnd().split("\n");
     for (const row of rows.toReversed()) {
@@ -507,6 +511,7 @@ async function findAntigravityStep(
       `${sourceScript(file)}\nbytes ${start} ${before - start} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-128`,
       ssh,
       signal,
+      "finding an Antigravity step",
     );
     for (const row of (text ?? "").trimEnd().split("\n").toReversed()) {
       const colon = row.indexOf(":");
@@ -545,6 +550,7 @@ export async function branchReader(
       `${sourceScript(file)}\nbytes 0 ${before} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
+      "finding a branch parent",
     );
     // lessismore: a parent above 1 MB cannot be verified after the
     // line cap. Revisit when rewinds name such parents in real sessions.
@@ -662,6 +668,7 @@ export async function branchReader(
                 `${sourceScript(file)}\nbytes "$base" ${at - file.base} | LC_ALL=C grep -a -b -E '"promptIndex"[[:space:]]*:[[:space:]]*1[[:space:]]*[,}]' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
                 ssh,
                 signal,
+                "finding the first prompt",
               );
           for (const row of (found ?? "").split("\n")) {
             const colon = row.indexOf(":");
@@ -778,6 +785,7 @@ echo "$base $floor $start"
 [ "$start" -ge ${end} ] || bytes "$start" "$((${end} - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
+      "seeding cache misses",
     );
     if (output === null) return calls;
     const [head = "", ...rows] = output.split("\n");
@@ -909,12 +917,15 @@ ${startsLine(before)} || exit 1
 bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
       ssh,
       signal,
+      "reading an older page",
     );
     if (line?.endsWith("\n")) {
       const text = line.slice(0, -1);
       collected.push({ at: before, text, bytes: Buffer.byteLength(text) });
     }
   }
+  const pageWhat =
+    before === null ? "reading the newest page" : "reading an older page";
   for (;;) {
     // grep needs -a, or a file with a NUL byte, as a crash can leave, counts
     // as binary. The cut leaves room for grep's offset in front of the line.
@@ -928,6 +939,7 @@ echo "$size $start $complete $base"
 [ $start -gt $end ] || bytes "$start" "$((end - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
+      pageWhat,
     );
     if (output === null) return null;
     const [head = "", ...rows] = output.split("\n");
@@ -1006,6 +1018,7 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
   .join("\n")}`,
     ssh,
     signal,
+    "reading a transcript line",
   );
   if (output === null) return null;
   const header = output.indexOf("\n");
@@ -1067,6 +1080,7 @@ export async function promptsWith(
       : file.parts.map((p) => grep(shellQuote(p.path), p.start)).join("\n"),
     ssh,
     signal,
+    "searching prompts",
   );
   if (output === null) return null;
   // The prompts of each found line, or null for a line that does not parse.
@@ -1154,6 +1168,8 @@ end=$size
 printf '%s\\n%s %s\\n' "$id" "$from" "$end"
 bytes "$from" $((end - from)) | LC_ALL=C grep -a -F ${patterns}${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
     ssh,
+    undefined,
+    "reading the tasks",
   );
   if (output === null) return null;
   const idEnd = output.indexOf("\n");
@@ -1275,7 +1291,11 @@ export async function summaryItems(
   agent: Agent,
   ssh: Ssh,
   signal?: AbortSignal,
-  { tail: tailBytes = TAIL_BYTES, head: withHead = true } = {},
+  {
+    tail: tailBytes = TAIL_BYTES,
+    head: withHead = true,
+    what = "reading the summary tail",
+  } = {},
 ): Promise<{
   first: Item | undefined;
   recent: (Item & { at: number })[];
@@ -1316,6 +1336,7 @@ echo '--- tail ---'
 ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     ssh,
     signal,
+    what,
   );
   if (text === null) return null;
   const header = text.indexOf("\n");
@@ -1425,86 +1446,121 @@ ${startsLine(from)} || exit 2
 echo "$size $base"
 bytes ${from} "$((size - ${from}))"
 ${watch}`;
+      const machine = ssh?.at(-1) ?? "local";
+      const started = performance.now();
       proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
         stdin: new Blob([script]),
         stdout: "pipe",
         stderr: "pipe",
       });
+      countTraffic(
+        machine,
+        "following the transcript",
+        Buffer.byteLength(script),
+        0,
+        0,
+        1,
+      );
       const running = proc;
-      const stderr = new Response(running.stderr).text();
+      const stderr = new Response(running.stderr).text().then((text) => {
+        const len = Buffer.byteLength(text);
+        if (len > 0)
+          countTraffic(machine, "following the transcript", 0, len, 0, 0);
+        return text;
+      });
       let offset = from;
       let reader: Awaited<ReturnType<typeof branchReader>> | undefined;
       let kept: Uint8Array[] = [];
       let bytes = 0;
-      // lessismore: tail sends all bytes of a large line, though the server
-      // keeps only 1 MB. Revisit when screenshots slow a remote connection.
-      for await (const chunk of running.stdout) {
-        const entries: Entry[] = [];
-        const batch: { line: unknown; entries: Entry[] }[] = [];
-        let start = 0;
-        for (;;) {
-          const newline = chunk.indexOf(10, start);
-          const part = chunk.subarray(
-            start,
-            newline === -1 ? undefined : newline,
+      try {
+        // lessismore: tail sends all bytes of a large line, though the server
+        // keeps only 1 MB. Revisit when screenshots slow a remote connection.
+        for await (const chunk of running.stdout) {
+          countTraffic(
+            machine,
+            "following the transcript",
+            0,
+            chunk.byteLength,
+            0,
+            0,
           );
-          if (bytes < LINE_BYTES)
-            kept.push(part.subarray(0, LINE_BYTES - bytes));
-          bytes += part.length;
-          if (newline === -1) break;
-          const text = Buffer.concat(kept).toString();
-          if (!reader) {
-            [file.size, file.base] = text.split(" ").map(Number) as [
-              number,
-              number,
-            ];
-            reader = await branchReader(file, from, ssh, controller.signal);
-          } else {
-            const parsed = await reader(offset, text, bytes);
-            const clipped = parsed.entries.map(clip);
-            // A divider can name an earlier line, which the page sorts it before.
-            entries.push(
-              ...missDividers(misses, offset, parsed.items),
-              ...clipped,
+          const entries: Entry[] = [];
+          const batch: { line: unknown; entries: Entry[] }[] = [];
+          let start = 0;
+          for (;;) {
+            const newline = chunk.indexOf(10, start);
+            const part = chunk.subarray(
+              start,
+              newline === -1 ? undefined : newline,
             );
-            batch.push({ line: parsed.line, entries: clipped });
-            offset += bytes + 1;
-          }
-          kept = [];
-          bytes = 0;
-          start = newline + 1;
-        }
-        if (entries.length && !controller.signal.aborted) {
-          await loadAntigravityImages(file, batch, ssh, controller.signal, {
-            maxBytes: LINE_BYTES,
-            defer: true,
-          });
-          if (!controller.signal.aborted) onEntries(entries, offset);
-        }
-      }
-      const code = await running.exited;
-      if (controller.signal.aborted) return { reason: "stopped", fresh: false };
-      if (code === 4)
-        return last
-          ? {
-              reason: "Codex rollout changed",
-              fresh: false,
-              restart: true,
-              chain: file.chain,
+            if (bytes < LINE_BYTES)
+              kept.push(part.subarray(0, LINE_BYTES - bytes));
+            bytes += part.length;
+            if (newline === -1) break;
+            const text = Buffer.concat(kept).toString();
+            if (!reader) {
+              [file.size, file.base] = text.split(" ").map(Number) as [
+                number,
+                number,
+              ];
+              reader = await branchReader(file, from, ssh, controller.signal);
+            } else {
+              const parsed = await reader(offset, text, bytes);
+              const clipped = parsed.entries.map(clip);
+              // A divider can name an earlier line, which the page sorts it before.
+              entries.push(
+                ...missDividers(misses, offset, parsed.items),
+                ...clipped,
+              );
+              batch.push({ line: parsed.line, entries: clipped });
+              offset += bytes + 1;
             }
-          : // The other session's file has offsets of its own.
-            {
-              reason: "Claude changed sessions",
-              fresh: true,
-              restart: true,
-            };
-      if (code === 1) return { reason: "no transcript", fresh: true };
-      if (code === 2)
-        return { reason: `byte ${from} does not start a line`, fresh: true };
-      return {
-        reason: `following the transcript ended (${code}): ${(await stderr).trim()}`,
-        fresh: false,
-      };
+            kept = [];
+            bytes = 0;
+            start = newline + 1;
+          }
+          if (entries.length && !controller.signal.aborted) {
+            await loadAntigravityImages(file, batch, ssh, controller.signal, {
+              maxBytes: LINE_BYTES,
+              defer: true,
+            });
+            if (!controller.signal.aborted) onEntries(entries, offset);
+          }
+        }
+        const code = await running.exited;
+        if (controller.signal.aborted)
+          return { reason: "stopped", fresh: false };
+        if (code === 4)
+          return last
+            ? {
+                reason: "Codex rollout changed",
+                fresh: false,
+                restart: true,
+                chain: file.chain,
+              }
+            : // The other session's file has offsets of its own.
+              {
+                reason: "Claude changed sessions",
+                fresh: true,
+                restart: true,
+              };
+        if (code === 1) return { reason: "no transcript", fresh: true };
+        if (code === 2)
+          return { reason: `byte ${from} does not start a line`, fresh: true };
+        return {
+          reason: `following the transcript ended (${code}): ${(await stderr).trim()}`,
+          fresh: false,
+        };
+      } finally {
+        countTraffic(
+          machine,
+          "following the transcript",
+          0,
+          0,
+          Math.round(performance.now() - started),
+          0,
+        );
+      }
     } catch (error) {
       proc?.kill();
       return {
@@ -1803,6 +1859,7 @@ export async function piContextWindows(
     `cat ${file} 2>/dev/null || exit 1`,
     ssh,
     signal,
+    "reading Pi's model catalog",
   );
   const windows = new Map<string, number>();
   if (text === null) return windows;
@@ -1997,6 +2054,9 @@ export async function runScript(
   timeout = READ_TIMEOUT_MS,
 ): Promise<string | null> {
   signal?.throwIfAborted();
+  const machine = ssh?.at(-1) ?? "local";
+  const sent = Buffer.byteLength(script);
+  const started = performance.now();
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
@@ -2030,12 +2090,14 @@ export async function runScript(
   };
   arm();
   signal?.addEventListener("abort", stop);
+  let received = 0;
   try {
     const output = Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
     ]);
     const [text, stderr] = await Promise.race([output, late]);
+    received = Buffer.byteLength(text) + Buffer.byteLength(stderr);
     const code = await Promise.race([proc.exited, late]);
     if (code === 1) return null;
     if (code !== 0) {
@@ -2047,6 +2109,13 @@ export async function runScript(
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
+    countTraffic(
+      machine,
+      what,
+      sent,
+      received,
+      Math.round(performance.now() - started),
+    );
   }
 }
 

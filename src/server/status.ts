@@ -81,6 +81,7 @@ import {
   type StatusSubsystemName,
   SUBSYSTEM_NAMES,
 } from "../shared/status.ts";
+import { trafficCounts } from "../shared/traffic.ts";
 import { blockLink, logLink } from "../view/agent-links.ts";
 import type { QuotaPolicyEvent } from "../view/quota-policy.ts";
 import { findMachine } from "../view/view.ts";
@@ -996,6 +997,7 @@ export class StatusService {
       subsystems,
       runners,
       totalClosedRunners: allClosed.length,
+      traffic: trafficCounts(),
     };
   }
 

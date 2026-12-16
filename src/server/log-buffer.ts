@@ -65,7 +65,7 @@ export function truncateLogText(
  * `maxChars` characters, discarding any excess bytes until the next newline.
  */
 export async function readBoundedLines(
-  stream: ReadableStream<Uint8Array>,
+  stream: AsyncIterable<Uint8Array>,
   onLine: (line: string) => void,
   maxChars = MAX_LOG_ENTRY_CHARS,
 ): Promise<void> {

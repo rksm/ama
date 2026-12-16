@@ -19,6 +19,7 @@ import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
+import { countTraffic } from "../shared/traffic.ts";
 import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
 
 /** A machine and the way to reach it. */
@@ -399,6 +400,8 @@ export function connectMachine(
     },
     stream(id, onReply) {
       let ended = false;
+      const machine = sshTarget(target) ?? "local";
+      const started = performance.now();
       // stdin stays open: its end ends the stream on the machine.
       const child = Bun.spawn(amaCommand(target, ["agent", "stream", id]), {
         env: callerEnv(),
@@ -406,14 +409,28 @@ export function connectMachine(
         stdout: "pipe",
         stderr: "ignore",
       });
+      countTraffic(machine, "ama agent stream", 0, 0, 0, 1);
       void (async () => {
         try {
-          for await (const line of lines(child.stdout)) {
+          for await (const line of lines(
+            countChunks(child.stdout, (n) =>
+              countTraffic(machine, "ama agent stream", 0, n, 0, 0),
+            ),
+          )) {
             const parsed = parseReply(line);
             if (!ended && parsed) onReply(parsed.reply);
           }
         } catch {
           // A broken connection ends the stream as its end does.
+        } finally {
+          countTraffic(
+            machine,
+            "ama agent stream",
+            0,
+            0,
+            Math.round(performance.now() - started),
+            0,
+          );
         }
         if (!ended) onReply(null);
         ended = true;
@@ -428,6 +445,9 @@ export function connectMachine(
     },
     async runStream(args, onLine, signal) {
       if (signal.aborted) return { code: 0, stderr: "" };
+      const machine = sshTarget(target) ?? "local";
+      const op = operationName(args);
+      const started = performance.now();
       // stdin stays open: its end tells remote `ama --follow` to exit cleanly.
       const child = Bun.spawn(amaCommand(target, args), {
         env: callerEnv(),
@@ -435,6 +455,7 @@ export function connectMachine(
         stdout: "pipe",
         stderr: "pipe",
       });
+      countTraffic(machine, op, 0, 0, 0, 1);
       let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
       const terminate = () => {
         try {
@@ -461,19 +482,23 @@ export function connectMachine(
       signal.addEventListener("abort", terminate, { once: true });
       if (signal.aborted) terminate();
 
+      const addBytes = (n: number) => countTraffic(machine, op, 0, n, 0, 0);
       const stderrLines: string[] = [];
       const stderrDone = (async () => {
         try {
-          await readBoundedLines(child.stderr, (line) => {
-            if (stderrLines.length < 200) stderrLines.push(line);
-          });
+          await readBoundedLines(
+            countChunks(child.stderr, addBytes),
+            (line) => {
+              if (stderrLines.length < 200) stderrLines.push(line);
+            },
+          );
         } catch {
           // Closed when child exited or was killed.
         }
       })();
       try {
         await readBoundedLines(
-          child.stdout,
+          countChunks(child.stdout, addBytes),
           (line) => {
             if (!signal.aborted) onLine(line);
           },
@@ -487,6 +512,14 @@ export function connectMachine(
       }
       const [code] = await Promise.all([child.exited, stderrDone]);
       if (forceKillTimer !== null) clearTimeout(forceKillTimer);
+      countTraffic(
+        machine,
+        op,
+        0,
+        0,
+        Math.round(performance.now() - started),
+        0,
+      );
       return { code, stderr: stderrLines.join("\n").trim() };
     },
     reconnect() {
@@ -539,15 +572,32 @@ const WATCH_TYPES = [
   "workspace-gone",
 ];
 
+function operationName(args: string[]): string {
+  return `ama ${args.slice(0, 2).join(" ")}`.trimEnd();
+}
+
+async function* countChunks(
+  stream: AsyncIterable<Uint8Array>,
+  onBytes: (bytes: number) => void,
+): AsyncIterable<Uint8Array> {
+  for await (const chunk of stream) {
+    onBytes(chunk.byteLength);
+    yield chunk;
+  }
+}
+
 async function exec(
   target: Target,
   args: string[],
   stdin: string | Uint8Array,
   timeout: number,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  const input =
+    typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin;
+  const started = performance.now();
   const child = Bun.spawn(amaCommand(target, args), {
     env: callerEnv(),
-    stdin: typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin,
+    stdin: input,
     stdout: "pipe",
     stderr: "pipe",
     timeout,
@@ -557,6 +607,13 @@ async function exec(
     new Response(child.stderr).text(),
     child.exited,
   ]);
+  countTraffic(
+    sshTarget(target) ?? "local",
+    operationName(args),
+    input.byteLength,
+    Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
+    Math.round(performance.now() - started),
+  );
   return { code, stdout, stderr };
 }
 
