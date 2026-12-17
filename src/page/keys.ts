@@ -4327,7 +4327,7 @@ export const WORKERS = [
       },
       {
         name: "toggle-fold-all",
-        label: "Collapse every topic and worker",
+        label: "Cycle topic headings, worker rows and full details",
         keys: ["S-TAB"],
       },
       {

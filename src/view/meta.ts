@@ -69,6 +69,32 @@ export function progressKey(item: ProgressEntry): string {
   );
 }
 
+/** Older conversations may never get another summary. Fold adjacent
+ * near-duplicates in the view only, preserving the original evidence. */
+export function progressGroups(items: ProgressEntry[]) {
+  const groups = Map.groupBy(items, progressKey);
+  let previous: ProgressEntry[] | undefined;
+  let words = new Set<string>();
+  for (const [key, entries] of groups) {
+    const current = new Set(
+      entries[0]?.text.toLowerCase().match(/[#\p{L}\d]{3,}/gu),
+    );
+    const common = words.intersection(current).size;
+    if (
+      previous &&
+      common >= 5 &&
+      common >= 0.8 * Math.max(words.size, current.size)
+    ) {
+      previous.push(...entries);
+      groups.delete(key);
+    } else {
+      words = current;
+      previous = entries;
+    }
+  }
+  return groups;
+}
+
 function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }

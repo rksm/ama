@@ -250,7 +250,10 @@ describe("runner/meta", () => {
       conversation: "conv-a1",
       lastActivity: 4000,
     });
-    expect(claim).toEqual({ ok: true, progress: [outcome] });
+    expect(claim).toEqual({
+      ok: true,
+      progress: [{ ...outcome, title: teamMilestone.text }],
+    });
     await setAgentSummary(
       paths,
       "a1",

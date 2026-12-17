@@ -262,7 +262,6 @@ test("only new, cited findings advance history and a question keeps its own sour
 });
 
 test("one outcome can join nonadjacent reports and new evidence, with no invented or reused sources", async () => {
-  const title = "Connection restored after relay fix";
   const progress = [
     { key: "#11.0.a", title: "Relay patch merged" },
     { key: "#9.0.b", title: "New layout shipped" },
@@ -273,12 +272,11 @@ test("one outcome can join nonadjacent reports and new evidence, with no invente
     milestone: "Relay restored",
     milestoneSource: 1,
     outcomes: [
-      { title, entries: ["P2", "P6"] },
-      { title, entries: ["P2", "team"] },
-      { title, entries: ["P2", "P2"] },
-      { title: "a".repeat(65), entries: ["P1", "P2"] },
-      { title, entries: ["lead", "P1", "P3"] },
-      { title, entries: ["P3", "P2"] },
+      ["P2", "P6"],
+      ["P2", "team"],
+      ["P2", "P2"],
+      ["lead", "P1", "P3"],
+      ["P3", "P2"],
     ],
   });
   const result = await summarizeAgent(
@@ -301,7 +299,10 @@ test("one outcome can join nonadjacent reports and new evidence, with no invente
     DEFAULT_CODEX,
   );
   expect(result.outcomes).toEqual([
-    { title, keys: ["#11.0.a", "lab:agent#7.0.c", "#12.0.d"] },
+    {
+      title: "Relay patch merged",
+      keys: ["#11.0.a", "lab:agent#7.0.c", "#12.0.d"],
+    },
   ]);
   const prompt = await Bun.file(log).text();
   expect(prompt).toContain("P3 Relay timeout isolated");

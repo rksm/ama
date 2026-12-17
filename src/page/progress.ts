@@ -1,6 +1,6 @@
 // Each conversation window keeps its own position in the history. The
 // underlying request is shared across windows by the conversation buffer.
-import { type ProgressEntry, progressKey } from "../view/meta.ts";
+import { type ProgressEntry, progressGroups } from "../view/meta.ts";
 import { when } from "../view/view.ts";
 import { workerSource } from "./agent-links.ts";
 import { clock } from "./blocks.ts";
@@ -8,10 +8,10 @@ import { esc } from "./html.ts";
 import { sequencePending } from "./keyboard.ts";
 import { keyName } from "./keys.ts";
 
-function row(entry: ProgressEntry, title = entry.text): string {
+function row(entry: ProgressEntry): string {
   const { at, text, block } = entry;
   const time = `<time title="${esc(when(at))}">${clock(at)}</time>`;
-  const headline = `<span class="headline" title="${esc(text)}">${esc(title)}</span>`;
+  const headline = `<span class="headline" title="${esc(text)}">${esc(text)}</span>`;
   if (!("worker" in entry))
     return `<button type="button" class="milestone" data-block="${esc(block)}">${time}${headline}</button>`;
 
@@ -24,7 +24,7 @@ function row(entry: ProgressEntry, title = entry.text): string {
 }
 
 function outline(items: ProgressEntry[], expanded: Set<string>) {
-  const groups = Map.groupBy(items, progressKey);
+  const groups = progressGroups(items);
   const recent = 8;
   const lines: string[] = [];
   for (const [key, entries] of groups) {
@@ -37,7 +37,7 @@ function outline(items: ProgressEntry[], expanded: Set<string>) {
     }
     const first = entries[0];
     if (!first) continue;
-    const latest = row(first, first.outcome?.title);
+    const latest = row(first);
     if (entries.length === 1) {
       lines.push(latest);
       continue;
@@ -51,9 +51,22 @@ function outline(items: ProgressEntry[], expanded: Set<string>) {
   return lines.join("");
 }
 
+// Identify a report by its source, since a new summary can insert rows
+// before it. The newest source also appears on the folded headline.
+export interface ProgressPlace {
+  source: string;
+  report: boolean;
+  expanded: string[];
+  y: number;
+  prompt: boolean;
+}
+
+const source = (node: HTMLElement) =>
+  node.dataset.block ?? node.dataset.agent ?? node.dataset.expand;
+
 export function progressList(
   history: HTMLDetailsElement,
-  jump: (block: string) => void,
+  follow: (place: ProgressPlace, block?: string) => void,
 ) {
   const summary = history.querySelector("summary");
   const list = history.querySelector("#milestones") as HTMLElement;
@@ -64,6 +77,7 @@ export function progressList(
   ];
   const expanded = new Set<string>();
   let from: HTMLElement | null = null;
+  let returning: ProgressPlace | undefined;
   let items: ProgressEntry[] = [];
 
   function close() {
@@ -74,21 +88,33 @@ export function progressList(
     from = null;
   }
 
-  // Keep the selected source through an automatic refresh, even if a newer
-  // report put a different outcome at the top.
+  function place(target: HTMLElement): ProgressPlace {
+    return {
+      source: source(target) ?? "",
+      report: !!target.closest(".reports"),
+      expanded: [...expanded],
+      y: target.getBoundingClientRect().top - list.getBoundingClientRect().top,
+      prompt: !!from?.closest("#dock"),
+    };
+  }
+
   function render(selected: HTMLElement | null) {
-    const id = (node: HTMLElement) =>
-      node.dataset.block ?? node.dataset.agent ?? node.dataset.expand;
-    const focus = history.contains(selected);
-    const key = selected && id(selected);
-    const report = selected?.closest(".reports");
+    const at =
+      returning ??
+      (selected && history.contains(selected) ? place(selected) : undefined);
+    returning = undefined;
     list.innerHTML = outline(items, expanded);
-    if (!focus) return;
+    if (!at) return;
     const rows = targets();
     const saved = rows.find(
-      (r) => id(r) === key && !!r.closest(".reports") === !!report,
+      (r) => source(r) === at.source && !!r.closest(".reports") === at.report,
     );
-    (saved ?? rows[0])?.focus();
+    if (!saved) return rows[0]?.focus();
+    saved.focus({ preventScroll: true });
+    list.scrollTop +=
+      saved.getBoundingClientRect().top -
+      list.getBoundingClientRect().top -
+      at.y;
   }
 
   function fold(target: HTMLElement, all = false) {
@@ -119,12 +145,17 @@ export function progressList(
       rows[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
   });
   list.addEventListener("click", (event) => {
-    const button = (event.target as Element).closest("button");
-    if (button?.dataset.expand) return fold(button);
-    if (button?.dataset.block) {
-      close();
-      jump(button.dataset.block);
-    }
+    const target = (event.target as Element).closest<HTMLElement>("button, a");
+    if (
+      !target ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    if (target.dataset.expand) return fold(target);
+    follow(place(target), target.dataset.block);
   });
 
   return {
@@ -136,6 +167,13 @@ export function progressList(
           : null;
       history.open = true;
       summary?.focus({ preventScroll: true });
+    },
+    restore(saved: ProgressPlace, prompt: HTMLElement | null) {
+      if (!Array.isArray(saved.expanded) || !Number.isFinite(saved.y)) return;
+      for (const key of saved.expanded) expanded.add(key);
+      returning = saved;
+      from = saved.prompt ? prompt : null;
+      history.open = true;
     },
     render(entries: ProgressEntry[]) {
       items = entries;

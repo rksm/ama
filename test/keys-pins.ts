@@ -1079,5 +1079,13 @@ test("progress history opens its source, including older pages and closed conver
     await until(
       `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
     );
+    await js("history.back()");
+    await until(first);
+    expect(
+      await js<boolean>('document.querySelector("#progress-history").open'),
+    ).toBe(true);
+    await press("q");
+    if (path !== closedPage)
+      await until(`document.activeElement?.matches("#dock textarea")`);
   }
 });

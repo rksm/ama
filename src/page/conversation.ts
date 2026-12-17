@@ -190,7 +190,7 @@ import {
   sharedBefore,
   turnWords,
 } from "./branch-page.ts";
-import { bufferOf, hasTextSelection } from "./buffers.ts";
+import { bufferOf, hasTextSelection, readPlace } from "./buffers.ts";
 import { missText } from "./cache-miss.ts";
 import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
@@ -256,6 +256,7 @@ import {
   fieldText,
   openLinks,
   PASS,
+  placeOf,
   type Run,
   registerKeys,
   restoreDialog,
@@ -289,7 +290,7 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
-import { progressList } from "./progress.ts";
+import { type ProgressPlace, progressList } from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
@@ -1833,8 +1834,18 @@ export function openConversation(
     root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
-    // A reload or a copied link would count as a start again, and would go
-    // to the linked block again (goToBlock).
+    // A progress link can stay in this buffer. Keep its origin separate from
+    // the block's own place, which the frame saves on the way back.
+    const memory = start.memory as {
+      card?: SavedCardEdit;
+      progress?: ProgressPlace;
+      place?: unknown;
+      session?: string | null;
+    } | null;
+    const returning = start.address.hash === "#progress" && memory?.progress;
+    if (returning)
+      start = { ...start, place: readPlace(memory?.place) ?? start.place };
+    // Consume the arguments so reload does not follow the link again.
     const requested = start.address.searchParams.get("workers") === "1";
     if (start.address.hash || requested) {
       const url = new URL(start.address);
@@ -2221,7 +2232,17 @@ export function openConversation(
     const history = byId<HTMLDetailsElement>("progress-history");
     const milestones = byId("milestones");
     let progressKey = "";
-    const list = progressList(history, (block) => void goToPinned(block));
+    const list = progressList(history, (progress, block) => {
+      remember(root, {
+        card: cards.snapshot(),
+        progress,
+        session,
+        place: placeOf(root),
+      });
+      setAddress(root, "#progress");
+      // Worker links follow the frame's regular agent-link path.
+      if (block) go(root, `#block=${block}`, true);
+    });
     history.addEventListener("toggle", () => {
       byId("header-line").hidden = !summaryShown && !history.open;
       if (history.open) {
@@ -7770,9 +7791,19 @@ export function openConversation(
       await restoredState.promise;
       const last = start.saved as ViewSaved | undefined;
       if (signal.aborted) return;
-      // A card's edit from a reload, or from the window's memory after Back
-      // or a switch of the buffer, opens once its card shows.
-      const memory = start.memory as { card?: SavedCardEdit } | null;
+      if (
+        returning &&
+        memory?.session === session &&
+        !history.hidden &&
+        inActiveWindow(root)
+      ) {
+        byId("header-line").hidden = false;
+        list.restore(
+          returning,
+          agentPanel.node.querySelector("textarea.overtype-input"),
+        );
+      }
+      // A card from a reload or the window’s memory opens once its block shows.
       const card = last ? last.card : memory?.card;
       if (card) cards.restoreEdit(card);
       if (!last) return;
@@ -8036,7 +8067,14 @@ export function openConversation(
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");
     const restored = restoreView();
-    if (linked) void restored.then(() => goToBlock(linked));
+    if (linked) {
+      if (
+        start.from?.endsWith("#progress") &&
+        bufferOf(start.from) === bufferOf(start.address.pathname)
+      )
+        jumpBack = () => window.history.back();
+      void restored.then(() => goToBlock(linked));
+    }
     return {
       snapshot,
       restored,

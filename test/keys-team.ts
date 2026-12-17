@@ -119,7 +119,7 @@ test("dismiss a missed step and follow the saved progress link into the worker's
         milestone: {
           at: at - 1000,
           block: `0.0.${(at - 1000).toString(36)}`,
-          text: "Timeout traced",
+          text: "A long earlier milestone about the relay. ".repeat(6),
         },
         outcomes: [
           {
@@ -129,7 +129,7 @@ test("dismiss a missed step and follow the saved progress link into the worker's
         ],
         teamMilestone: {
           ...result,
-          text: "A long earlier milestone about the relay. ".repeat(6),
+          text: "Relay timeout fixed",
           worker: id,
         },
       },
@@ -159,10 +159,8 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   await until('document.activeElement?.matches("#milestones .reports a")');
   expect(
     await js<boolean>(`(() => {
-    const title = document.querySelector("#milestones .reports .headline");
-    const link = document.querySelector("#milestones .reports a");
-    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23 &&
-      link.getBoundingClientRect().right <= title.parentElement.getBoundingClientRect().right + 1;
+    const title = document.querySelector("#milestones .reports button .headline");
+    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23;
   })()`),
   ).toBe(true);
   await press("n");
@@ -171,10 +169,16 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   await until(
     `!document.querySelector("#milestones .reports") && document.activeElement.matches('#milestones a[data-agent^="local:worker#"]')`,
   );
+  await press("TAB n");
+  await until('document.activeElement?.matches("#milestones .reports a")');
   await press("RET");
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
   );
+  await js("history.back()");
+  await until('document.activeElement?.matches("#milestones .reports a")');
+  await press("n");
+  await until('document.activeElement?.matches("#milestones .reports button")');
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
 
@@ -252,6 +256,14 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   await press("s-f");
   await until(teamKeys);
   expect(await js<number>(`${caret}.focusOffset`)).toBe(at);
+  await press("S-TAB");
+  await until(`!${side}.querySelector(".member")`);
+  await press("S-TAB");
+  await until(
+    `${side}.querySelector(".member") && !${side}.querySelector(".actions")`,
+  );
+  await press("S-TAB");
+  await until(`${side}.querySelector(".member .actions")`);
   await press("S-TAB");
   await until(`!${side}.querySelector(".member")`);
   await press("/");

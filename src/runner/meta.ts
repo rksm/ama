@@ -477,7 +477,7 @@ export async function claimAgentSummary(
           const key = progressKey(item);
           if (seen.has(key)) continue;
           seen.add(key);
-          progress.push({ key, title: item.outcome?.title ?? item.text });
+          progress.push({ key, title: item.text });
           if (progress.length === 24) break;
         }
       }
