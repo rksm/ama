@@ -1424,12 +1424,13 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
     // the bottom.
     await wheel(-100);
     await nextFrames();
-    /** Where the reply's block lies, and how the page scrolls. */
+    /** The reply keeps its position and color even when followed by a tool call. */
     const place = (block: string) =>
-      js<number[]>(`(() => {
-        const { top, height } = ${block}.getBoundingClientRect();
+      js<(number | string)[]>(`(() => {
+        const reply = ${block};
+        const { top, height } = reply.getBoundingClientRect();
         const root = ${SCROLLER};
-        return [top, height, root.scrollTop, root.scrollHeight];
+        return [top, height, root.scrollTop, root.scrollHeight, getComputedStyle(reply).color];
       })()`);
     const before = await place(`document.querySelector("#streamed article")`);
     // Claude writes the message's line with its ID.
@@ -1441,7 +1442,7 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
           id: "s1",
           role: "assistant",
           content: [{ type: "text", text: words }],
-          stop_reason: "end_turn",
+          stop_reason: "tool_use",
         },
       }),
     );
