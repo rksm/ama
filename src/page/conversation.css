@@ -861,9 +861,6 @@
   .reply {
     padding: 4px 4px 4px 15px;
   }
-  .reply.progress {
-    color: var(--dim);
-  }
 
   /* Collapsed blocks: one line each, with a turning arrow like the overview's group headers. */
   #entries summary,

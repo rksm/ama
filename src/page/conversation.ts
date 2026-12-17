@@ -3527,7 +3527,7 @@ export function openConversation(
         }
         case "reply": {
           // A reply that is not final is a progress note, such as Codex's commentary.
-          const node = el("article", entry.final ? "reply" : "reply progress");
+          const node = el("article", "reply");
           const top = agentHead(entry.at, entry.time);
           if (!entry.final) top.title = "A progress note";
           node.append(
