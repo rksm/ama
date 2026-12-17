@@ -336,6 +336,7 @@ test("the group chip's Collapse all folds all groups, then says Expand all and u
   await openMenuOf("group");
   expect(await menuItems()).toEqual([
     "✓ Workspace",
+    "Swarm",
     "Status",
     "Machine",
     "None",
@@ -631,18 +632,18 @@ test("s-R opens the filter lists of t g and t l again", async () => {
     );
   const placeholder = () =>
     js<string>(`document.getElementById("palette-input").placeholder`);
-  // "a" matches Workspace, Status, and Machine.
+  // "a" matches Workspace, Swarm, Status, and Machine.
   await press("t g");
   await type("a");
   await press("C-n");
   await press("RET");
-  await until(`location.search.includes("group=status")`);
+  await until(`location.search.includes("group=swarm")`);
   await press("s-R");
   expect(await placeholder()).toBe("Group by");
   expect(
     await js<string>(`document.getElementById("palette-input").value`),
   ).toBe("a");
-  expect(await activeLabel()).toBe("Status");
+  expect(await activeLabel()).toBe("Swarm");
   await press("C-g");
 
   // RET turns the label on, and the list stays open.
@@ -3599,7 +3600,7 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
     await js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
     ),
-  ).toEqual(["✓ Workspace", "Status", "Machine", "None"]);
+  ).toEqual(["✓ Workspace", "Swarm", "Status", "Machine", "None"]);
   await type("sta");
   await press("RET");
   await until(`location.search.includes("group=status")`);

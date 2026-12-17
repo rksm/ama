@@ -994,12 +994,7 @@ export function buildView(
       const key = swarmAddress(node.targetLabel, node.id);
       const openWorkers = openByLead.get(node) ?? [];
       const closed = closedByLead.get(node) ?? [];
-      if (
-        openWorkers.length === 0 &&
-        closed.length === 0 &&
-        swarmRequested !== key
-      )
-        continue;
+      if (openWorkers.length === 0 && swarmRequested !== key) continue;
       node.row.swarmKey = key;
       node.row.swarmRole = "lead";
       const machines = [

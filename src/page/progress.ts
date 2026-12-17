@@ -165,7 +165,6 @@ export function createProgressDrawer(
     const at =
       returning ??
       (active && sourceOf(active) ? currentPlace(active) : undefined);
-    returning = undefined;
 
     const shown = filteredItems();
     const days = groupByDay(shown);
@@ -217,6 +216,7 @@ export function createProgressDrawer(
       }
       return;
     }
+    returning = undefined;
     list.innerHTML = days
       .map(
         (day) =>
