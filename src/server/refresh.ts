@@ -1,14 +1,15 @@
 // Refreshes: the AI summaries that Robert asks for, with "Refresh all", the
 // page's r key, or the CLI, and those that auto.ts starts, and the summary
 // of a closed agent that the Recently closed page's r asks for (closed.ts). They and the
-// checks of a close-and-cleanup (cleanup.ts) are the only paths to Codex.
+// checks of a close-and-cleanup (cleanup.ts) are the only paths to the
+// summaries' model.
 //
 // The store lists only visible agents for refresh. Hidden workers can
 // inform their lead's summary without a job of their own. Each job reads
 // the transcript to update last activity. All and workspace refreshes skip the
-// Codex call for an agent whose summary is still current, unless "force" is
+// model call for an agent whose summary is still current, unless "force" is
 // on. An agent that is already queued or running is not queued again; a
-// later forced or single-agent request makes its job run Codex anyway. Up to
+// later forced or single-agent request makes its job call the model anyway. Up to
 // `concurrency` jobs run at once. A workspace's line runs once none of its
 // agents waits any more, and only when one of their summaries is newer than
 // the line, or with "force".
@@ -17,13 +18,13 @@
 // joined that an earlier refresh had queued. The jobs do not depend on
 // anyone waiting for them.
 //
-// Each Codex call takes config.yaml's summaries section as it is right then.
+// Each model call takes config.yaml's summaries section as it is right then.
 // With the provider "none", a refresh is refused, and jobs that still wait
 // make no call.
 
 import {
   type AgentSummary,
-  type CodexOptions,
+  type ModelOptions,
   summarizeAgent,
   summarizeWorkspace,
 } from "../ai/summary.ts";
@@ -109,7 +110,7 @@ interface AgentJob {
   targetId: string;
   workspaceId: string;
   trigger: SummaryCall["trigger"];
-  /** Run Codex even when the summary is current. */
+  /** Call the model even when the summary is current. */
   force: boolean;
   done: Promise<void>;
 }
@@ -123,10 +124,12 @@ export class SummariesOff extends Error {}
 export const SUMMARIES_OFF =
   "AI summaries are off: config.yaml sets summaries.provider to none";
 
-/** config.yaml's Codex settings as they are now, or null while it turns the summaries off. */
-export function codexOptions(store: Store): CodexOptions | null {
+/** config.yaml's summaries model as it is now, or null while it turns the summaries off. */
+export function summaryModel(store: Store): ModelOptions | null {
   const { provider, model, effort, fast } = store.getConfig().summaries;
-  return provider === "codex" ? { model, effort, fast } : null;
+  return provider === "none"
+    ? null
+    : { program: provider, model, effort, fast };
 }
 
 export interface RefreshOptions {
@@ -172,7 +175,7 @@ export class Refresher {
    * promise that resolves when its agents and workspace lines are done.
    */
   refresh(request: RefreshRequest): { queued: number; done: Promise<void> } {
-    if (!this.codex()) throw new SummariesOff(SUMMARIES_OFF);
+    if (!this.model()) throw new SummariesOff(SUMMARIES_OFF);
     const { agents, workspaces } = this.plan(request);
     const force = request.force || request.scope === "agent";
     let queued = 0;
@@ -217,7 +220,7 @@ export class Refresher {
    */
   refreshLine(targetId: string, workspaceId: string): void {
     const target = this.targets.find((t) => t.id === targetId);
-    if (target && this.codex())
+    if (target && this.model())
       this.queueLine(target, workspaceId, false, "auto");
   }
 
@@ -233,7 +236,7 @@ export class Refresher {
     target: Target,
     request: AbortSignal,
   ): Promise<{ summary: StoredSummary; lastActivity: number | null }> {
-    if (!this.codex()) throw new SummariesOff(SUMMARIES_OFF);
+    if (!this.model()) throw new SummariesOff(SUMMARIES_OFF);
     const { client } = this.options;
     const signal = AbortSignal.any([this.abort.signal, request]);
     const free = await this.slot();
@@ -241,8 +244,8 @@ export class Refresher {
       signal.throwIfAborted();
       const start = performance.now();
       const transcript = await client.readTranscript(agent, target.ssh, signal);
-      const codex = this.codex();
-      if (!codex) throw new SummariesOff(SUMMARIES_OFF);
+      const run = this.model();
+      if (!run) throw new SummariesOff(SUMMARIES_OFF);
       if (!transcript.excerpt) throw new Error("found no transcript");
       const lastActivity = transcript.lastActivity
         ? Date.parse(transcript.lastActivity)
@@ -263,8 +266,7 @@ export class Refresher {
           labels: [],
           ssh: target.ssh,
         },
-        this.options.usage?.track(codex, target.label, "closed", "manual") ??
-          codex,
+        this.options.usage?.track(run, target.label, "closed", "manual") ?? run,
         signal,
       );
       const runMs = Math.round(performance.now() - start);
@@ -279,7 +281,7 @@ export class Refresher {
           lastActivity,
           conversation: agent.conversation?.value ?? null,
           stateChangeSeq: agent.seq,
-          effort: codex.effort,
+          effort: run.effort,
           runMs,
         },
         lastActivity,
@@ -312,7 +314,7 @@ export class Refresher {
     };
   }
 
-  /** Aborts the running Codex calls and ends the refreshes. */
+  /** Aborts the running model calls and ends the refreshes. */
   stop(): void {
     this.abort.abort();
   }
@@ -398,7 +400,7 @@ export class Refresher {
       const text = transcript.excerpt;
       if (!text) return;
       const view = current(first.record);
-      if (!view || !this.codex()) return;
+      if (!view || !this.model()) return;
       const agent = view.record;
       let progress: Outcome[] | undefined;
       // Coordinate with other dashboards via a machine-side lease for non-forced refreshes.
@@ -437,8 +439,8 @@ export class Refresher {
         client,
         signal,
       );
-      const codex = this.codex();
-      if (signal.aborted || !current(first.record) || !codex) return;
+      const run = this.model();
+      if (signal.aborted || !current(first.record) || !run) return;
       const use = input?.workers.length
         ? "workers"
         : input?.roster.length
@@ -473,8 +475,7 @@ export class Refresher {
           labels: store.labelChoices(key),
           ssh: target.ssh,
         },
-        this.options.usage?.track(codex, target.label, use, job.trigger) ??
-          codex,
+        this.options.usage?.track(run, target.label, use, job.trigger) ?? run,
         signal,
       );
       const {
@@ -485,7 +486,7 @@ export class Refresher {
         outcomes,
         ...summary
       } = answer;
-      // The labels may have changed while Codex ran: a rename, a removal, or
+      // The labels may have changed while the model ran: a rename, a removal, or
       // a switch in config.yaml. The summary keeps the labels that are still
       // a choice.
       const choices = store.labelChoices(key);
@@ -507,7 +508,7 @@ export class Refresher {
         // The status count from before the read: the text may predate a
         // change during the read, so such a change leaves the summary outdated.
         stateChangeSeq: first.record.seq,
-        effort: codex.effort,
+        effort: run.effort,
         runMs,
       };
       const meta = JSON.parse(
@@ -619,8 +620,8 @@ export class Refresher {
     let leaseHeld = false;
     try {
       if (!machine) throw new Error("no such machine");
-      const codex = this.codex();
-      if (signal.aborted || !codex) return;
+      const run = this.model();
+      if (signal.aborted || !run) return;
       // Collected with the slot in hand, and the line is stamped with this
       // time, so a summary that lands during the call counts as newer.
       const collectedAt = Date.now();
@@ -674,15 +675,15 @@ export class Refresher {
       const text = await client.summarizeWorkspace(
         this.workspaceLabel(target.id, workspaceId),
         summaries.map((s): AgentSummary => s.summary),
-        this.options.usage?.track(codex, target.label, "workspace", trigger) ??
-          codex,
+        this.options.usage?.track(run, target.label, "workspace", trigger) ??
+          run,
         signal,
       );
       const runMs = Math.round(performance.now() - start);
       const storedLine = {
         line: text,
         ranAt: collectedAt,
-        effort: codex.effort,
+        effort: run.effort,
         runMs,
       };
       const ws = JSON.parse(
@@ -727,9 +728,9 @@ export class Refresher {
     }
   }
 
-  /** How Codex runs now, from config.yaml, or null while the summaries are off. */
-  private codex(): CodexOptions | null {
-    return codexOptions(this.store);
+  /** The summaries' model now, from config.yaml, or null while the summaries are off. */
+  private model(): ModelOptions | null {
+    return summaryModel(this.store);
   }
 
   private workspaceLabel(targetId: string, workspaceId: string): string {

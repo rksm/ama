@@ -27,12 +27,11 @@ import type {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ensureListener, stopListener } from "../units.ts";
-import { type Approver, takeChange } from "./change.ts";
+import { type Approver, machineModel, takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines } from "./store.ts";
-import { machineTidier } from "./tidy.ts";
 import { triageEvent } from "./triage.ts";
 import { USAGE, type UsageLine } from "./usage.ts";
 
@@ -121,7 +120,11 @@ export interface Seams {
 export const SEAMS: Seams = {
   // One call per event (triage.ts); its tokens go into usage.jsonl.
   async triage(routine, triage, event) {
-    const { label, use } = await triageEvent(triage, event.line);
+    const { label, use } = await triageEvent(
+      triage,
+      event.line,
+      machineModel(routine, "triage").ask,
+    );
     if (use) {
       const line: UsageLine = { at: Date.now(), run: null, ...use };
       await addLines(routine.state, USAGE, [line]);
@@ -149,5 +152,5 @@ export const SEAMS: Seams = {
       routine.env,
     );
   },
-  tidier: (routine) => machineTidier(routine),
+  tidier: (routine) => machineModel(routine, "tidy"),
 };

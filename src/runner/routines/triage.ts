@@ -1,24 +1,21 @@
 // The triage (ROUTINES.org, "The tick", D16, P24): one call of a cheap model
 // without tools, which answers the routine's question about one event with
 // one label. The labels are the routine's wake-on and NO_LABEL, for an
-// event that fits none of them. Step 0's trial picked the program: Codex
-// with gpt-6-luna at effort low, through runCodex, whose schema allows only
-// the labels, and which runs no command. The tick calls this once per
-// event. It throws when the call fails or the answer is no label: the tick
-// is to catch that per event and count it as a failed triage.
+// event that fits none of them. The machine's config.yaml names the model
+// (routines.triage); step 0's trial picked its default, gpt-6-luna at
+// effort low through Codex. The call's schema allows only the labels, and
+// it runs no command. The tick calls this once per event. It throws when
+// the call fails or the answer is no label: the tick is to catch that per
+// event and count it as a failed triage.
 //
 // lessismore: the tokens of a call whose answer is no label go uncounted.
 // Revisit when such answers show up in the checks' lines.
 
-import { DEFAULT_CODEX, runCodexCounted } from "../../ai/summary.ts";
+import type { ModelUse } from "../../ai/summary.ts";
 import type { EventLine, RoutineSettings } from "../../view/routines.ts";
-import type { ModelUse } from "./usage.ts";
 
 /** The label of an event that fits none of the routine's wake-on. */
 export const NO_LABEL = "none";
-
-/** The model that the triage asks. */
-export const TRIAGE_MODEL = DEFAULT_CODEX.model;
 
 type Triage = NonNullable<RoutineSettings["gate"]["triage"]>;
 
@@ -33,20 +30,11 @@ export type AskModel = (
   signal?: AbortSignal,
 ) => Promise<{ answer: unknown; use: ModelUse | null }>;
 
-const askCodex: AskModel = async (prompt, schema) => {
-  const { answer, tokens } = await runCodexCounted(
-    prompt,
-    schema,
-    DEFAULT_CODEX,
-  );
-  return { answer, use: tokens && { model: TRIAGE_MODEL, ...tokens } };
-};
-
 /** The triage's label for the event, one of wake-on or NO_LABEL, and what the call used. */
 export async function triageEvent(
   triage: Triage,
   event: EventLine,
-  ask: AskModel = askCodex,
+  ask: AskModel,
 ): Promise<{ label: string; use: ModelUse | null }> {
   const labels = [...new Set([...triage.wakeOn, NO_LABEL])];
   const schema = {

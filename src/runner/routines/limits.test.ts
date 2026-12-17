@@ -10,6 +10,7 @@ import {
   type RoutineUse,
   weekOf,
 } from "../../view/routines.ts";
+import type { Harness } from "../record.ts";
 import { checkLimits, routinePools, runLimit } from "./limits.ts";
 import { readRun, routineStateDir, writeRun } from "./store.ts";
 
@@ -42,24 +43,27 @@ test("a routine's share counts the pools of its run's model and of its triage (P
   const triage = { ask: "A bike?", wakeOn: ["bike"] };
   const gate = { ...settings.gate, triage };
   const run = (model: string | null) => ({ ...settings.run, model });
-  expect(routinePools(settings, "claude")).toEqual(["claude"]);
-  expect(routinePools({ ...settings, gate }, "claude")).toEqual([
+  const pools = (s: typeof settings, harness: Harness | null) =>
+    routinePools(s, harness, "gpt-6-luna");
+  expect(pools(settings, "claude")).toEqual(["claude"]);
+  expect(pools({ ...settings, gate }, "claude")).toEqual(["claude", "codex"]);
+  // The triage's model of config.yaml, also by an alias.
+  expect(routinePools({ ...settings, gate }, "pi", "haiku")).toEqual([
     "claude",
-    "codex",
   ]);
   // The model decides, as Claude Code on a GPT model draws on Codex's.
-  expect(
-    routinePools({ ...settings, run: run("gpt-6-sol") }, "claude"),
-  ).toEqual(["codex"]);
-  expect(routinePools({ ...settings, run: run("sonnet") }, "claude")).toEqual([
+  expect(pools({ ...settings, run: run("gpt-6-sol") }, "claude")).toEqual([
+    "codex",
+  ]);
+  expect(pools({ ...settings, run: run("sonnet") }, "claude")).toEqual([
     "claude",
   ]);
   expect(
-    routinePools({ ...settings, run: run("claude-opus-5-5") }, "antigravity"),
+    pools({ ...settings, run: run("claude-opus-5-5") }, "antigravity"),
   ).toEqual(["antigravity"]);
   // A profile that the machine does not know, or Pi's, has no pool.
-  expect(routinePools(settings, null)).toEqual([]);
-  expect(routinePools(settings, "pi")).toEqual([]);
+  expect(pools(settings, null)).toEqual([]);
+  expect(pools(settings, "pi")).toEqual([]);
 });
 
 test("a run starts within every limit", () => {

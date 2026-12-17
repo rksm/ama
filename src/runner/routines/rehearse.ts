@@ -9,13 +9,14 @@ import { existsSync } from "node:fs";
 import { cp, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CallTokens } from "../../ai/summary.ts";
+import type { CallTokens, ModelUse } from "../../ai/summary.ts";
 import type { QuotaSnapshot } from "../../view/quota.ts";
 import type {
   EventLine,
   RoutineEvent,
   RoutineSettings,
 } from "../../view/routines.ts";
+import { machineModel } from "./change.ts";
 import { failureText, parseLines, runCheck } from "./check.ts";
 import { readRoutine, TRIGGER } from "./files.ts";
 import { sortEvents } from "./gate.ts";
@@ -27,11 +28,9 @@ import {
   readSeen,
   withLock,
 } from "./store.ts";
-import { TRIAGE_MODEL } from "./triage.ts";
 import {
   callOf,
   dollarsOf,
-  type ModelUse,
   machineSnapshot,
   USAGE,
   type UsageLine,
@@ -245,6 +244,7 @@ export async function rehearse(
     { days, triageCalls, runs: runsOf(wakeTimes, settings.gate.batch) },
     await readLines<UsageLine>(ctx.state, USAGE),
     await machineSnapshot(ctx.session, ctx.env),
+    machineModel(ctx, "triage").model,
   );
   return {
     name: ctx.name,
@@ -369,6 +369,10 @@ export interface Cost {
  * A triage call of gpt-6-luna and a run of Haiku on the lean profile, as
  * the live check measured them (ROUTINES.org, step 5, "First real runs"):
  * the run read its files, wrote a line, and gave its verdict.
+ *
+ * lessismore: another triage model (routines.triage) gets gpt-6-luna's
+ * tokens at its own price, though claude sends its system prompt too.
+ * Revisit when a routine's estimate on such a model misleads Robert.
  */
 const MEASURED_TRIAGE = {
   input: 12_700,
@@ -386,7 +390,8 @@ const MEASURED_RUN = {
 /**
  * A routine's cost, from its usage lines and the quota snapshot's prices
  * (usage.ts): a triage call and a run at the average of the routine's own,
- * or else at ama's measurement on the triage's model and the run's model.
+ * or else at ama's measurement on the triage's model, `triageModel` of
+ * the machine's config.yaml, and the run's model.
  * A model alias, such as haiku, takes the price of the snapshot's newest
  * model of its name, as Claude Code's alias does. The routine's
  * runs-per-day caps its runs.
@@ -396,6 +401,7 @@ export function estimateCost(
   seen: { days: number; triageCalls: number; runs: number },
   lines: readonly UsageLine[],
   snapshot: QuotaSnapshot | null,
+  triageModel: string,
 ): Cost {
   const estimate = (
     own: readonly UsageLine[],
@@ -437,7 +443,7 @@ export function estimateCost(
   const triages = lines.filter((line) => callOf(line) === "triage");
   const runs = lines.filter((line) => line.run !== null);
   const perTriage = settings.gate.triage
-    ? estimate(triages, triages.length, TRIAGE_MODEL, MEASURED_TRIAGE)
+    ? estimate(triages, triages.length, triageModel, MEASURED_TRIAGE)
     : null;
   const perRun = estimate(
     runs,

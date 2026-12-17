@@ -120,7 +120,7 @@ import { metaWorktreeGoes } from "./meta.ts";
 import { pickedModel, pickedProfile, switchable } from "./models.ts";
 import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
-import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
+import { SUMMARIES_OFF, summaryModel } from "./refresh.ts";
 import { forkRunner, reopenRunner } from "./resume.ts";
 import { inScratchFolder } from "./scratch.ts";
 import { resumable, ID as SESSION_ID, type SessionLister } from "./sessions.ts";
@@ -1054,7 +1054,7 @@ export async function runnerRoute(
       return call({ type: "keep-warm", until: clamped });
     }
     case "cleanup": {
-      if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
+      if (!summaryModel(store)) return errorResponse(409, SUMMARIES_OFF);
       const request = typeof made.id === "string" ? made.id : null;
       if (!cleaner.watch(found.target, found.agent, request)) {
         return errorResponse(409, `${pane} already cleans up`);

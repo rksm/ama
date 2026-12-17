@@ -21,11 +21,9 @@ import {
   type ReplyOptions,
 } from "../ai/reply.ts";
 import {
-  type CodexOptions,
   DEFAULT_CODEX,
   DEFAULT_SUMMARY_PROMPT,
-  EFFORTS,
-  type Effort,
+  type ModelOptions,
 } from "../ai/summary.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import { CONFIG_VARIABLES } from "../conversation/read.ts";
@@ -60,6 +58,7 @@ import {
 import type { AppSettings } from "../shared/app.ts";
 import { DEFAULT_TODO, type TodoWords, todoWords } from "../shared/org.ts";
 import {
+  approverProgram,
   durationMs,
   ROUTINE_LIMITS,
   type RoutineLimit,
@@ -70,8 +69,8 @@ import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
 
-/** Who writes the AI summaries. "none" turns them off. More providers will come. */
-export const PROVIDERS = ["codex", "none"] as const;
+/** The program that writes the AI summaries. "none" turns them off. */
+export const PROVIDERS = ["codex", "claude", "none"] as const;
 
 /**
  * Who opens a link to another site: the page's browser, or the desktop's
@@ -168,11 +167,11 @@ export interface Config {
     /** Whether the overview starts with the prompt cache's pill on idle agents (t C switches it). */
     showCache: boolean;
   };
-  /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
+  /** The AI summaries: the program, its model, effort, and fast mode, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
     provider: (typeof PROVIDERS)[number];
     prompt: string;
-  } & CodexOptions;
+  } & Omit<ModelOptions, "program">;
   /** The recommended reply of the conversation page's prompt box (see src/ai/reply.ts). */
   reply: ReplyOptions;
   /**
@@ -319,8 +318,9 @@ export interface Config {
    * (routines.new) is what a routine starts with that ama makes from a
    * schedule and a task, without a keeper (`ama routine create --every`):
    * its runs' model and effort, where a null key keeps the profile's own,
-   * and its four limits (D27). tidy is the model and the effort of the
-   * tidy of a routine's memory.md (D75). keep is how long, in ms, ama keeps
+   * and its four limits (D27). triage is the model and the effort of each
+   * routine's triage (triage.ts), and tidy those of the tidy of a
+   * routine's memory.md (D75). keep is how long, in ms, ama keeps
    * the agent of a routine's closed run by its verdict, for each verdict
    * that the routine's own keep leaves out (D81); a verdict missing in both
    * keeps its agents for good.
@@ -344,6 +344,7 @@ export interface Config {
       dollarsPerRun: number;
       maxMinutes: number;
     };
+    triage: { model: string; effort: string };
     tidy: { model: string; effort: string };
     keep: Partial<Record<Verdict, number>>;
   };
@@ -373,7 +374,9 @@ export const DEFAULT_CONFIG: Config = {
   overview: { showCache: true },
   summaries: {
     provider: "codex",
-    ...DEFAULT_CODEX,
+    model: DEFAULT_CODEX.model,
+    effort: DEFAULT_CODEX.effort,
+    fast: DEFAULT_CODEX.fast,
     prompt: DEFAULT_SUMMARY_PROMPT,
   },
   reply: DEFAULT_REPLY,
@@ -457,6 +460,7 @@ export const DEFAULT_CONFIG: Config = {
       dollarsPerRun: 0.25,
       maxMinutes: 10,
     },
+    triage: { model: DEFAULT_CODEX.model, effort: DEFAULT_CODEX.effort },
     tidy: { model: "sonnet", effort: "low" },
     keep: {
       quiet: 7 * 86_400_000,
@@ -811,6 +815,7 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
     telegram: { ...defaults.telegram },
     keeper: { ...defaults.keeper },
     fresh: { ...defaults.fresh },
+    triage: { ...defaults.triage },
     tidy: { ...defaults.tidy },
     keep: { ...defaults.keep },
   };
@@ -935,11 +940,11 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
             );
         } else problems.push(`unknown key "routines.new.${k}"`);
       }
-    } else if (key === "tidy") {
+    } else if (key === "triage" || key === "tidy") {
       if (v === null) continue;
       if (typeof v !== "object" || Array.isArray(v)) {
         problems.push(
-          `routines.tidy must hold keys, such as model: sonnet and effort: low, or be null, not ${JSON.stringify(v)}`,
+          `routines.${key} must hold keys, such as model: sonnet and effort: low, or be null, not ${JSON.stringify(v)}`,
         );
         continue;
       }
@@ -947,12 +952,12 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
       const words = { model: /^\w[\w.:/-]*$/, effort: /^\w+$/ };
       for (const [k, w] of Object.entries(v)) {
         if (k !== "model" && k !== "effort")
-          problems.push(`unknown key "routines.tidy.${k}"`);
+          problems.push(`unknown key "routines.${key}.${k}"`);
         else if (typeof w === "string" && words[k].test(w))
-          routines.tidy[k] = w;
+          routines[key][k] = w;
         else
           problems.push(
-            `routines.tidy.${k} must be one word, not ${JSON.stringify(w)}`,
+            `routines.${key}.${k} must be one word, not ${JSON.stringify(w)}`,
           );
       }
     } else if (key === "keep") {
@@ -1199,7 +1204,11 @@ function parseStats(value: unknown, problems: string[]): Config["stats"] {
   return { prices };
 }
 
-/** The summaries section. A missing key keeps its default. */
+/**
+ * The summaries section. A missing key keeps its default. As in the reply
+ * section, the effort must be one that the program takes, and fast mode
+ * only codex takes; a model that names the other program is refused too.
+ */
 function parseSummaries(
   value: unknown,
   problems: string[],
@@ -1225,11 +1234,8 @@ function parseSummaries(
           `summaries.model must be a model name, such as ${DEFAULT_CODEX.model}`,
         );
     } else if (key === "effort") {
-      if (EFFORTS.includes(v)) summaries.effort = v as Effort;
-      else
-        problems.push(
-          `summaries.effort must be ${EFFORTS.join(", ")}, not ${JSON.stringify(v)}`,
-        );
+      if (typeof v === "string" && v.trim()) summaries.effort = v.trim();
+      else problems.push("summaries.effort must be text");
     } else if (key === "fast") {
       if (typeof v === "boolean") summaries.fast = v;
       else problems.push("summaries.fast must be true or false");
@@ -1240,6 +1246,20 @@ function parseSummaries(
       problems.push(`unknown key "summaries.${key}"`);
     }
   }
+  const { provider, model, effort, fast } = summaries;
+  if (provider === "none") return summaries;
+  const named = approverProgram(model);
+  if (named && named !== provider)
+    problems.push(
+      `summaries.model ${model} runs on ${named}, not on the provider ${provider}`,
+    );
+  const efforts = REPLY_EFFORTS[provider];
+  if (!efforts.includes(effort))
+    problems.push(
+      `summaries.effort must be ${efforts.join(", ")} for ${provider}, not ${JSON.stringify(effort)}`,
+    );
+  if (fast && provider !== "codex")
+    problems.push(`summaries.fast works only for codex, not ${provider}`);
   return summaries;
 }
 

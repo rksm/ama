@@ -65,16 +65,19 @@ overview:
   # keeps that across a reload.
   show-cache: true
 
-# The AI summaries, which a Refresh asks for. Each Codex call reads these
-# settings as they are right then.
+# The AI summaries, which a Refresh asks for, the workspace lines, and the
+# cleanup checks. Each call reads these settings as they are right then.
 summaries:
-  # Who writes them: codex, or none to turn the summaries off.
+  # The program that writes them: codex, claude, or none to turn the
+  # summaries off. A new provider needs a model and an effort that it knows.
   provider: codex
-  # The model, by the provider's name for it.
+  # The model, by the provider's name for it, such as gpt-6-luna for codex
+  # or haiku for claude.
   model: gpt-6-luna
-  # The reasoning effort: none (no thinking), low, medium, or high.
+  # The reasoning effort. codex: none (no thinking), low, medium, or high.
+  # claude: low, medium, high, xhigh, or max.
   effort: low
-  # Codex's fast mode, service_tier=fast.
+  # Codex's fast mode, service_tier=fast. Only codex takes it.
   fast: false
   # The instructions that lead each agent's summary prompt: what the fields
   # of the answer mean. The answer keeps its fields, so they should explain
@@ -538,6 +541,13 @@ routines:
     dollars-per-week: 5
     dollars-per-run: 0.25
     max-minutes: 10
+  # The model and the effort of each routine's triage: one call without
+  # tools per event to a Claude model, through claude, or an OpenAI model,
+  # through codex, which answers with one of the routine's labels. Its cost
+  # counts toward the routine's dollars a week and its model's pool share.
+  triage:
+    model: gpt-6-luna
+    effort: low
   # The model and the effort of the tidy of a routine's memory.md: one call
   # without tools to a Claude model, through claude, or an OpenAI model,
   # through codex, which rewrites the file shorter. Its cost counts toward

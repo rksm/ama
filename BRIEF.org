@@ -450,7 +450,7 @@ The record names the agent's conversation and the harness's config folder ([[*Th
 
 * Facts about Codex
 
-These hold for the summaries and the cleanup checks, which run ~codex exec~ (=src/ai/summary.ts=).
+These hold for the summaries and the cleanup checks while ~summaries.provider~ is ~codex~, the default, and they run ~codex exec~ (=src/ai/summary.ts=).
 
 - The default model is ~gpt-6-luna~. =config.yaml= can name another.
 - Reasoning effort ~none~ works, ~minimal~ is rejected, and ~low~ works. Over 132 real agent summaries on 2026-11-02, ~low~ was faster (3.6 s vs 4.2 s mean), more consistent, and more accurate than ~none~, so ~low~ is the default.
@@ -1862,10 +1862,10 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~conversation.show-tools~ | ~true~ or ~false~ | ~true~ | Whether a conversation opens with its tool calls and their runs shown. =t t= shows or hides them on the page (see [[*Keyboard]]). |
 | ~conversation.show-thinking~ | ~true~ or ~false~ | ~true~ | Whether a conversation opens with its thinking shown. =t T= shows or hides it on the page (see [[*Keyboard]]). |
 | ~overview.show-cache~ | ~true~ or ~false~ | ~true~ | Whether an overview starts with the prompt cache's pill on idle agents. =t C= shows or hides it in that window, which keeps it across a reload (see [[*Page]]). |
-| ~summaries.provider~ | ~codex~ or ~none~ | ~codex~ | Who writes the AI summaries. ~none~ turns them off: the server answers a refresh with 409, and jobs that still wait make no call. |
-| ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
-| ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
-| ~summaries.fast~ | ~true~ or ~false~ | ~false~ | Codex's fast mode, ~service_tier=fast~. |
+| ~summaries.provider~ | ~codex~, ~claude~, or ~none~ | ~codex~ | The program that writes the AI summaries, the workspace lines, and the cleanup checks. ~none~ turns them off: the server answers a refresh with 409, and jobs that still wait make no call. |
+| ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it, such as ~haiku~ for ~claude~. A model that names the other program, such as ~gpt-6-luna~ for ~claude~, is refused. |
+| ~summaries.effort~ | an effort that the provider takes: for ~codex~ ~none~, ~low~, ~medium~, or ~high~, for ~claude~ ~low~, ~medium~, ~high~, ~xhigh~, or ~max~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
+| ~summaries.fast~ | ~true~ or ~false~, only for ~codex~ | ~false~ | Codex's fast mode, ~service_tier=fast~. |
 | ~summaries.prompt~ | text | the instructions in =src/ai/summary.ts= | The instructions that lead each agent's summary prompt: what the fields of the answer mean (see [[*AI summaries]]). The files field, while ~open-files~ is on, the labels field, and what the dashboard knows about the agent follow them. The workspace lines and the cleanup checks keep their own prompts. |
 | ~reply.harness~ | ~claude~, ~codex~, or ~pi~ | ~claude~ | The program that writes the recommended reply of the conversation page's prompt box (see [[*Agent actions]]). |
 | ~reply.model~ | a model name | ~haiku~ | The model, by the harness's name for it. |
@@ -1931,7 +1931,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~labels.ai-exclude~ | a list of labels, such as ~[urgent, today]~, or ~[]~ | ~[]~ | The labels that a summary never picks. |
 | ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, ~closed~, ~stats~, ~quota~, ~search~, ~notes~, or ~log~, in the palette of every page: ~palette~, or in a menu of the branches: ~branch-menu~, ~merge-menu~, or ~side-menu~ ([[*Branches and merges]]). ~[]~ unbinds the command. |
 
-A missing key in the summaries, reply, auto-summaries, or completion section keeps its default, so a new harness needs a model and an effort that it knows. Each Codex call reads the summaries section as it is right then, so a change applies to the next call, also within a running refresh. Each recommended reply reads the reply section likewise.
+A missing key in the summaries, reply, auto-summaries, or completion section keeps its default, so a new harness or provider needs a model and an effort that it knows. Each summary call reads the summaries section as it is right then, so a change applies to the next call, also within a running refresh. Each recommended reply reads the reply section likewise.
 
 The keys section names each command by its name in the page's binding table in =src/page/keys.ts=, and =config.yaml= lists every command with its default keys. Its =general= section binds a command on each page that has it, and in the palette, and ignores it elsewhere. A page's own section overrides it there. The repo's =config.yaml= lists there each command that more than one page has with the same keys. A command that neither section names keeps its default keys. The shared commands help, palette, cancel, prefix-argument, digit-argument, and negative-argument, and the window commands, such as =split-window-right=, take keys like the others.
 
@@ -2712,8 +2712,9 @@ Input for one agent:
 6. On an open agent, the earlier summary and its last recorded finding, tracked tasks and scheduled waits, and up to eight recent tool observations newer than the earlier summary. The machine reads the last 128 kB of the current file, retaining observations as it grows. Events outside that window can be missed. Each observation gives the time and a short description, such as a test command returning or failing. An edit may name a source file. Only a short basename from a structured path can leave the machine. Shell text and output stay out. A tool returning may mean that it started a background process. The live action label on the overview disappears when the turn ends. The last activity time and the API’s ~lastAction~ stay available. Shell labels use the command reader from Stats. Antigravity file, task and step tools get their own labels.
 7. For a lead, ama reads up to twelve changed workers, three at a time. Each contributes up to six short messages with at most 800 characters each. Codex cites results and follow-ups by the workers' reply numbers. The lead's metadata keeps the latest result and any outstanding step per worker. A later lead reply can resolve a step even without new worker activity. A failed read keeps earlier evidence for the same conversation and retries on a later refresh.
 
-The Codex call:
-- ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m <model> -c model_reasoning_effort=<effort> [-c service_tier=fast] -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false --output-schema <schema> -o <out>~, with the prompt on stdin. The model, the effort, and fast mode come from [[*Config file]]. The four features stay off on every call, since a summary needs none of them. ~--ignore-user-config~ keeps Robert's hooks and MCP servers out.
+The model call, by ~summaries.provider~ (~askModel~ in =src/ai/summary.ts=, which the routines' triage, approver, and tidy share):
+- With ~codex~: ~codex exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m <model> -c model_reasoning_effort=<effort> [-c service_tier=fast] -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false --output-schema <schema> -o <out>~, with the prompt on stdin. The model, the effort, and fast mode come from [[*Config file]]. The four features stay off on every call, since a summary needs none of them. ~--ignore-user-config~ keeps Robert's hooks and MCP servers out.
+- With ~claude~: ~claude -p --safe-mode --no-session-persistence --strict-mcp-config --tools "" --model <model> --effort <effort> --output-format json --json-schema <schema>~, with the prompt on stdin. The answer is the JSON's ~structured_output~. Its usage counts under the full model name that Claude reports, such as ~claude-haiku-5-5-…~ for ~haiku~, so the stats page knows its price.
 - It runs in a temporary directory.
 - Its environment has no ~HERDR_*~ variable of the server's.
 

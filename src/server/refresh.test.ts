@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type {
   AgentSummary,
-  CodexOptions,
+  ModelOptions,
   SummaryInput,
 } from "../ai/summary.ts";
 import type { Transcript } from "../ai/transcript.ts";
@@ -56,7 +56,7 @@ class FakeAi implements RefreshClient {
   calls: string[] = [];
   inputs: SummaryInput[] = [];
   /** How each Codex call, of an agent or a line, was to run. */
-  codex: CodexOptions[] = [];
+  codex: ModelOptions[] = [];
   /** The statuses each workspace line got. */
   lineStatuses: string[][] = [];
   signals: AbortSignal[] = [];
@@ -82,7 +82,7 @@ class FakeAi implements RefreshClient {
 
   summarizeAgent = async (
     input: SummaryInput,
-    codex: CodexOptions,
+    codex: ModelOptions,
     signal?: AbortSignal,
   ): Promise<AgentSummary> => {
     this.calls.push(`summarize ${input.agent.id}`);
@@ -100,7 +100,7 @@ class FakeAi implements RefreshClient {
   summarizeWorkspace = async (
     workspace: string,
     summaries: AgentSummary[],
-    codex: CodexOptions,
+    codex: ModelOptions,
     signal?: AbortSignal,
   ): Promise<string> => {
     this.calls.push(`line ${workspace} (${summaries.length})`);
@@ -251,7 +251,12 @@ test("each Codex call runs as config.yaml's summaries section says right then", 
     force: false,
   });
   await settle(ai);
-  const codex = { model: "gpt-x", effort: "none", fast: true } as const;
+  const codex = {
+    program: "codex",
+    model: "gpt-x",
+    effort: "none",
+    fast: true,
+  } as const;
   // The agent's summary, then the workspace line.
   expect(ai.codex).toEqual([codex, codex]);
   expect(ai.inputs[0]?.instructions).toBe("Say it short.");
@@ -1156,7 +1161,13 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
       },
       async summarizeAgent(input, codex) {
         codex.onUsage?.(
-          { input: 500, cacheRead: 0, cacheWrite: 0, output: 10 },
+          {
+            model: "gpt-6-luna",
+            input: 500,
+            cacheRead: 0,
+            cacheWrite: 0,
+            output: 10,
+          },
           false,
         );
         ai.inputs.push(input);

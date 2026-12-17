@@ -7,7 +7,7 @@
 
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CallTokens } from "../../ai/summary.ts";
+import type { ModelUse } from "../../ai/summary.ts";
 import { costOf } from "../../server/stats.ts";
 import {
   modelPool,
@@ -38,11 +38,6 @@ import {
 export { USAGE };
 
 const WEEK = 7 * 24 * 60 * 60_000;
-
-/** A model's tokens in one call, or in a run's calls. */
-export interface ModelUse extends CallTokens {
-  model: string;
-}
 
 /** A line of usage.jsonl: a triage, approver, or tidy call, or a run's calls of one model. */
 export interface UsageLine extends ModelUse {

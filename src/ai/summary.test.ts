@@ -7,12 +7,12 @@ import { isTeamDigest, isTeamMilestone } from "../view/team-digest.ts";
 import {
   type AgentSummary,
   agentPrompt,
+  askModel,
   checkAgentSummary,
   checkWorkspaceLine,
   codexTokens,
   DEFAULT_CODEX,
   DEFAULT_SUMMARY_PROMPT,
-  runCodexCounted,
   summarizeAgent,
   summarizeWorkspace,
   type WorkerInput,
@@ -148,6 +148,7 @@ const changed = [
   "FAKE_CODEX_OUTPUT",
   "FAKE_CODEX_EXIT",
   "FAKE_CODEX_EVENT",
+  "FAKE_CLAUDE_EXIT",
   "HERDR_PANE_ID",
   "HERDR_SOCKET_PATH",
 ];
@@ -406,7 +407,12 @@ test("summarizeAgent asks for files and keeps those on the agent's machine, as f
 
 test("summarizeWorkspace sends the agent summaries, with the model and fast mode it gets", async () => {
   process.env.FAKE_CODEX_OUTPUT = '{"line":"Dark mode waits for a merge."}';
-  const codex = { model: "gpt-x", effort: "low", fast: true } as const;
+  const codex = {
+    program: "codex",
+    model: "gpt-x",
+    effort: "low",
+    fast: true,
+  } as const;
   expect(await summarizeWorkspace("demo", [summary], codex)).toBe(
     "Dark mode waits for a merge.",
   );
@@ -425,14 +431,20 @@ test("a failed codex run throws with its error output", async () => {
   await expect(
     summarizeWorkspace("demo", [summary], {
       ...DEFAULT_CODEX,
-      onUsage: (tokens, failed) => usage.push({ tokens, failed }),
+      onUsage: (use, failed) => usage.push({ use, failed }),
     }),
   ).rejects.toThrow("codex failed (exit 3): fake codex error");
 
   expect(usage).toEqual([
     {
       failed: true,
-      tokens: { input: 400, cacheRead: 600, cacheWrite: 0, output: 5 },
+      use: {
+        model: "gpt-6-luna",
+        input: 400,
+        cacheRead: 600,
+        cacheWrite: 0,
+        output: 5,
+      },
     },
   ]);
   // The error event on stdout names the cause better than stderr does.
@@ -443,11 +455,49 @@ test("a failed codex run throws with its error output", async () => {
   ).rejects.toThrow("codex failed (exit 3): stream disconnected");
 });
 
-test("runCodexCounted returns the call's tokens, without the cached ones in input", async () => {
+test("summarizeWorkspace on claude runs claude -p with the schema, and counts the full model", async () => {
+  process.env.FAKE_CODEX_OUTPUT = '{"line":"Dark mode waits for a merge."}';
+  const uses: unknown[] = [];
+  const run = {
+    program: "claude",
+    model: "haiku",
+    effort: "low",
+    fast: false,
+    onUsage: (use: unknown, failed: boolean) => uses.push([use, failed]),
+  } as const;
+  expect(await summarizeWorkspace("demo", [summary], run)).toBe(
+    "Dark mode waits for a merge.",
+  );
+  const calls = await Bun.file(log).text();
+  expect(calls).toContain(
+    "--tools  --model haiku --effort low --output-format json --json-schema {",
+  );
+  expect(calls).toContain("stdin: ");
+  expect(uses).toEqual([
+    [
+      {
+        model: "claude-haiku-5-5-20261101",
+        input: 30,
+        cacheRead: 4000,
+        cacheWrite: 200,
+        output: 5,
+      },
+      false,
+    ],
+  ]);
+  process.env.FAKE_CLAUDE_EXIT = "1";
+  await expect(summarizeWorkspace("demo", [summary], run)).rejects.toThrow(
+    "claude failed (exit 1): fake claude error",
+  );
+  expect(uses.at(-1)).toEqual([null, true]);
+});
+
+test("askModel on codex returns the call's tokens, without the cached ones in input", async () => {
   process.env.FAKE_CODEX_OUTPUT = '{"label":"none"}';
-  const { answer, tokens } = await runCodexCounted("Which?", {}, DEFAULT_CODEX);
+  const { answer, use } = await askModel("Which?", {}, DEFAULT_CODEX);
   expect(answer).toEqual({ label: "none" });
-  expect(tokens).toEqual({
+  expect(use).toEqual({
+    model: "gpt-6-luna",
     input: 400,
     cacheRead: 600,
     cacheWrite: 0,

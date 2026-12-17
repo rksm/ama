@@ -263,15 +263,32 @@ test("the summaries section sets the provider, the model, the effort, fast mode,
   expect(parseConfig("summaries:\n").summaries).toEqual(
     DEFAULT_CONFIG.summaries,
   );
+  // Claude writes them with a model and an effort that claude takes.
+  expect(
+    parseConfig(
+      "summaries:\n  provider: claude\n  model: haiku\n  effort: medium\n",
+    ).summaries,
+  ).toMatchObject({ provider: "claude", model: "haiku", effort: "medium" });
 });
 
 test("a bad summaries value is refused with each problem", () => {
   expect(() =>
     parseConfig(
-      "summaries:\n  provider: claude\n  model: ''\n  effort: minimal\n  fast: yes\n  prompt: []\n  speed: 2\n",
+      "summaries:\n  provider: pi\n  model: ''\n  effort: 3\n  fast: yes\n  prompt: []\n  speed: 2\n",
     ),
   ).toThrow(
-    'summaries.provider must be codex or none, not "claude"; summaries.model must be a model name, such as gpt-6-luna; summaries.effort must be none, low, medium, high, not "minimal"; summaries.fast must be true or false; summaries.prompt must be text; unknown key "summaries.speed"',
+    'summaries.provider must be codex or claude or none, not "pi"; summaries.model must be a model name, such as gpt-6-luna; summaries.effort must be text; summaries.fast must be true or false; summaries.prompt must be text; unknown key "summaries.speed"',
+  );
+  // The model, the effort, and fast mode must fit the provider.
+  expect(() =>
+    parseConfig(
+      "summaries:\n  provider: claude\n  effort: none\n  fast: true\n",
+    ),
+  ).toThrow(
+    'summaries.model gpt-6-luna runs on codex, not on the provider claude; summaries.effort must be low, medium, high, xhigh, max for claude, not "none"; summaries.fast works only for codex, not claude',
+  );
+  expect(() => parseConfig("summaries:\n  effort: minimal\n")).toThrow(
+    'summaries.effort must be none, low, medium, high for codex, not "minimal"',
   );
   expect(() => parseConfig("summaries: fast\n")).toThrow(
     "summaries must hold keys",
@@ -1131,6 +1148,7 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     approver: { model: "opus", effort: "high" },
     keeper: { profile: null, model: null, effort: null },
     fresh: DEFAULT_CONFIG.routines.fresh,
+    triage: DEFAULT_CONFIG.routines.triage,
     tidy: DEFAULT_CONFIG.routines.tidy,
     keep: DEFAULT_CONFIG.routines.keep,
   });
@@ -1210,6 +1228,22 @@ test("routines.tidy names the model and the effort of a routine's tidy of memory
   );
   expect(() => parseConfig("routines:\n  tidy: opus\n")).toThrow(
     /routines\.tidy must hold keys/,
+  );
+});
+
+test("routines.triage names the model and the effort of each routine's triage, as tidy does", () => {
+  const triage = (text: string) =>
+    parseConfig(`routines:\n  triage:${text}\n`).routines.triage;
+  expect(DEFAULT_CONFIG.routines.triage).toEqual({
+    model: "gpt-6-luna",
+    effort: "low",
+  });
+  expect(triage("\n    model: haiku")).toEqual({
+    model: "haiku",
+    effort: "low",
+  });
+  expect(() => parseConfig("routines:\n  triage:\n    fast: true\n")).toThrow(
+    /unknown key "routines\.triage\.fast"/,
   );
 });
 

@@ -18,7 +18,7 @@ import type {
   RoutineRecord,
   RoutineRun,
 } from "../../view/routines.ts";
-import type { Approver } from "./change.ts";
+import { type Approver, machineModel } from "./change.ts";
 import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
@@ -35,7 +35,6 @@ import {
 import { type Machine, routineContext, tick, tickTidy } from "./tick.ts";
 import {
   dueTidy,
-  machineTidier,
   readForTidy,
   type TidyRead,
   tidyChange,
@@ -641,9 +640,10 @@ test("the tick tidies one due routine through its seam after the checks, and a t
   expect(await tickTidy(m, NAME, seams)).toBeNull();
   expect((await tickTidy(m, "car-watch", seams))?.outcome).toBe("committed");
 
-  const real = machineTidier(ctx());
+  const real = machineModel(ctx(), "tidy");
   expect(real.model).toBe("sonnet");
   await expect(real.ask("x", {})).rejects.toThrow(/asks no real model/);
+  expect(machineModel(ctx(), "triage").model).toBe("gpt-6-luna");
 });
 
 test("ama routine memory sets the mode and the schedule, checks them, and refuses a run", async () => {

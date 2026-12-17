@@ -4,7 +4,7 @@
 //
 // The cleanup skill passes the cleanup on to the agent's workers, and the
 // agent can wait for them at its input prompt. So the end of a turn alone
-// does not mean done. Each end of a turn starts a check instead: Codex reads
+// does not mean done. Each end of a turn starts a check instead: the summaries' model reads
 // the agent's recent messages and answers CLEANUP_DONE or
 // CLEANUP_IN_PROGRESS. On CLEANUP_DONE the runner's close request closes
 // the agent, if it did nothing during the check, and cancels its waits
@@ -17,10 +17,10 @@ import { classifyCleanup } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import {
-  codexOptions,
   type RefreshClient,
   realClient,
   SUMMARIES_OFF,
+  summaryModel,
 } from "./refresh.ts";
 import { type AgentView, type Store, summaryKey } from "./state.ts";
 
@@ -218,12 +218,12 @@ export class Cleaner {
     if (p.again) void this.check(p);
   }
 
-  /** Asks Codex. True when the cleanup is done and the agent did nothing during the check. */
+  /** Asks the summaries' model. True when the cleanup is done and the agent did nothing during the check. */
   private async isDone(p: Pending, signal: AbortSignal): Promise<boolean> {
     const view = this.store.agent(p.target.id, p.pane);
     if (!view) return false;
-    const codex = codexOptions(this.store);
-    if (!codex) throw new Error(SUMMARIES_OFF);
+    const model = summaryModel(this.store);
+    if (!model) throw new Error(SUMMARIES_OFF);
     const seq = view.record.seq;
     const transcript = await this.client.readTranscript(
       view.record,
@@ -235,7 +235,7 @@ export class Cleaner {
     }
     const state = await this.client.classifyCleanup(
       { agent: view.record, text: transcript.excerpt },
-      codex,
+      model,
       signal,
     );
     return (

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for claude in tests. It records how it was called in
+# $FAKE_CODEX_LOG and answers with $FAKE_CODEX_OUTPUT as the structured
+# output, or fails with $FAKE_CLAUDE_EXIT.
+log=$FAKE_CODEX_LOG
+echo "args: $*" > "$log"
+echo "stdin: $(cat)" >> "$log"
+if [ -n "$FAKE_CLAUDE_EXIT" ]; then
+  echo "fake claude error" >&2
+  exit "$FAKE_CLAUDE_EXIT"
+fi
+printf '{"is_error":false,"structured_output":%s,"modelUsage":{"claude-haiku-5-5-20261101":{"inputTokens":30,"outputTokens":5,"cacheReadInputTokens":4000,"cacheCreationInputTokens":200}}}\n' "$FAKE_CODEX_OUTPUT"

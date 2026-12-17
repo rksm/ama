@@ -284,6 +284,7 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
       line(null, "gpt-6-luna", 30_000),
     ],
     SNAPSHOT,
+    "gpt-6-luna",
   );
   expect(own.perRun).toEqual({
     use: [
@@ -309,7 +310,7 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
   expect(own.perWeek).toBeCloseTo(7 * 3 + 14 * 0.02);
 
   // None of its own: the measurement, on the newest Haiku's price.
-  const measured = estimateCost(HAIKU, seen, [], SNAPSHOT);
+  const measured = estimateCost(HAIKU, seen, [], SNAPSHOT, "gpt-6-luna");
   expect(measured.perRun.from).toBe("measured");
   expect(measured.perRun.use.map((u) => u.model)).toEqual([
     "anthropic/claude-haiku-5.5",
@@ -320,7 +321,7 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
   expect(measured.perTriage?.use[0]?.model).toBe("gpt-6-luna");
 
   // Without a snapshot the tokens stay, and no dollars.
-  const unknown = estimateCost(HAIKU, seen, [], null);
+  const unknown = estimateCost(HAIKU, seen, [], null, "gpt-6-luna");
   expect(unknown.perRun).toMatchObject({ dollars: null, from: "measured" });
   expect(unknown.perRun.use[0]?.cacheRead).toBe(78_500);
   expect(unknown.perWeek).toBeNull();
@@ -355,6 +356,7 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
     { ...seen, triageCalls: 0 },
     [],
     SNAPSHOT,
+    "gpt-6-luna",
   );
   expect(alone.perTriage).toBeNull();
   expect(alone.perWeek).toBeCloseTo(7 * (alone.perRun.dollars ?? 0));
