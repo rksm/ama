@@ -2609,7 +2609,13 @@ The palette's "Unsilence all" ends every silence, on every machine, and sets no 
 
 ** Workers
 
-The overview shows the lead's active and idle worker counts and alerts. The conversation header stays clear of worker controls. The dashboard keeps the team, including quiet workers, workers closed in the last week and older unresolved reports.
+The overview shows the lead's active and idle worker counts and alerts. Click the counts or press =C-x w= on a lead to see Workers on the right of its conversation. In the conversation, click the worker count beside Progress history, press =C-x w=, or use the agent’s menu. The full-height panel and the conversation scroll independently. Workers and the branch log take turns sharing the window with the conversation. Drag the divider or use =[= and =]= in Workers to change its width. Below 760 pixels the part with the keys fills the window.
+
+- Reading the team :: Attention comes first, then topics. Quiet or closed starts folded. It holds workers inactive for 24 hours and workers closed in the last week. Unresolved issues stay in Attention even after a close.
+- Moving :: =s-f= steps right into Workers and =s-b= back. Use =n= and =p= for rows, =M-n= and =M-p= for topics, and =u= for the current topic. =TAB= folds a topic or shows a worker’s details. =S-TAB= collapses all topics and details. Moving the cursor only changes the highlight. The text has the same cursor, selection, search and copy commands as a Notes document.
+- Filtering :: =/= filters by name, ID, state, topic, work and results, including folded rows. =RET= returns to the list. Clearing the filter restores the previous folds.
+- Visiting :: =SPC= or =M-RET= previews a worker alongside the list. =RET= gives the conversation the keys, as a preview also does on a narrow screen. A follow-up opens at its evidence. =q= returns from a worker to the lead with the team still in place. On the lead, =q= in Workers closes the panel.
+- Organizing :: =a= links an independent agent by machine and ID or agent link. =m= moves a worker, =r= renames a topic, =-= removes a link, and =d= dismisses a follow-up.
 
 A lead includes its workers and their workers across machines. For a parent ID, ama prefers the same machine and otherwise requires a unique match. Existing links to independent agents, moves and topic renames stay with the lead.
 
@@ -2721,6 +2727,8 @@ Output per agent (JSON schema):
 The server keeps a link only if its URL appears in the input, and a file only if its path appears in the input and names a file on the agent's machine. It stores the file's full path. Each summary names the conversation that it came from. A summary of another conversation than the agent's counts as none.
 
 An open agent's summary can also name a source for an inferred question and one new finding, decision, setback, correction or deliverable. The model picks a numbered source in the excerpt or observations. Ama takes the block address and time from that source. It skips a change without new evidence, a repeated block, or the same text as the last change. A new summary by itself leaves the progress time alone.
+
+The lead’s and workers’ progress entries use short headlines with the outcome first. Aim for four to nine words and at most 64 characters. Keep important caveats. Progress history displays each entry on one line. Hovering over clipped text shows its full wording. Compact source links name the worker on hover.
 
 The agent's machine stores progress for each conversation under its metadata lock in =agents/<id>/progress-<digest>.json=. Only the newest entry goes in the normal feed. The conversation page opens Progress history on demand and jumps to a source with the same block navigation as pins. It keeps older entries for the life of the conversation. There is no separate call to reconstruct old history. A harness switch starts another conversation key.
 

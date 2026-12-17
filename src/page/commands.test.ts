@@ -24,6 +24,7 @@ import {
   STATUS,
   STATUS_LOG,
   type Table,
+  WORKERS,
 } from "./keys.ts";
 
 const PAGE_TABLES: [PageTableName, Table][] = [
@@ -41,6 +42,7 @@ const PAGE_TABLES: [PageTableName, Table][] = [
   ["status", STATUS],
   ["status-log", STATUS_LOG],
   ["log", LOG],
+  ["workers", WORKERS],
 ];
 
 const ARG_SET = new Set<string>(ARG_COMMANDS);

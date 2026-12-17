@@ -630,6 +630,7 @@ keys:
     fold: [←]
     unfold: [→]
     branch-log: [C-x g]
+    show-workers: [C-x w]
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
@@ -1224,6 +1225,26 @@ keys:
     level-2: ["2"]
     level-3: ["3"]
     quit: [q]
+  # The team on the right of a conversation.
+  workers:
+    next-row: [n]
+    previous-row: [p]
+    first-row: [M-<]
+    last-row: [M->]
+    widen-workers: ["]"]
+    narrow-workers: ["["]
+    next-topic: [M-n]
+    previous-topic: [M-p]
+    filter-workers: [/]
+    preview-worker: [SPC, M-RET]
+    visit-worker: [RET]
+    back-to-lead: ["^"]
+    quit-workers: [q]
+    add-worker: [a]
+    move-worker: [m]
+    rename-topic: [r]
+    unlink-worker: ["-"]
+    dismiss-report: [d]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

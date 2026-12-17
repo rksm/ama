@@ -1,14 +1,16 @@
-// Worker alerts and progress links still reach hidden workers without a conversation panel.
+// The lead's team stays on the right while visiting hidden workers.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  cdp,
   js,
   load,
   press,
   startChrome,
   startTestDashboard,
   stopChrome,
+  type,
   until,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession } from "./fake-session.ts";
@@ -30,6 +32,7 @@ beforeAll(async () => {
     transcript: { agent: "claude", configDir },
   });
 
+  await session.agent("other", workspace);
   const project = join(configDir, "projects", "-tmp");
   const sessionId = crypto.randomUUID();
   mkdirSync(project, { recursive: true });
@@ -113,7 +116,11 @@ test("dismiss a missed step and follow the saved progress link into the worker's
             followUp: { ...result, text: "Verify fix" },
           },
         ],
-        teamMilestone: { ...result, worker: id },
+        teamMilestone: {
+          ...result,
+          text: "A long earlier milestone about the relay. ".repeat(6),
+          worker: id,
+        },
       },
     }),
   );
@@ -124,11 +131,20 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   await until(`!document.querySelector('[data-act="dismiss-report"]')`);
   expect(
     await js<boolean>(`!!document.querySelector('a[href*="workers=1"]')`),
-  ).toBe(false);
+  ).toBe(true);
   await load(new URL("agents/local/lead", dashboard.url).href);
   await until('document.querySelector("#name")?.textContent.includes("lead")');
   expect(await js<boolean>('!!document.querySelector("#workers")')).toBe(false);
   await click("#progress-history:not([hidden]) > summary");
+  await until('!!document.querySelector("#milestones .headline")');
+  expect(
+    await js<boolean>(`(() => {
+    const title = document.querySelector("#milestones .headline");
+    const link = document.querySelector("#milestones a");
+    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23 &&
+      link.getBoundingClientRect().right <= title.parentElement.getBoundingClientRect().right + 1;
+  })()`),
+  ).toBe(true);
   await click('#milestones a[data-agent^="local:worker#"]');
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
@@ -151,4 +167,151 @@ test("a hidden request opens on the worker and clears from its lead after an ans
     dashboard.store.agent("local", "lead")?.team?.some((m) => m.request),
   ).toBe(false);
   expect(dashboard.store.state().showSubAgents).toBe(false);
+});
+
+const side = 'document.querySelector(".window.active .part.workers")';
+const here = `${side}?.querySelector(".selected")?.dataset.key`;
+const teamKeys = `!!${side} && !${side}.classList.contains("inactive-part")`;
+const worker = `${here} === "local:worker"`;
+const leadPage = 'location.pathname === "/agents/local/lead"';
+const workerPage = 'location.pathname === "/agents/local/worker"';
+
+async function enter(value: string) {
+  await until('document.activeElement?.id === "palette-input"');
+  await type(value);
+  await press("RET");
+}
+
+test("Workers opens on the right, has a text cursor, and keeps its place through preview, visit and q", async () => {
+  await load(dashboard.url.href);
+  await click('tr[data-key="agent local/lead"] .worker-count a');
+  await until(`${teamKeys} && ${side}.querySelector(".member")`);
+  expect(
+    await js<boolean>(
+      `${side}.previousElementSibling.previousElementSibling.matches(".conversation") && ${side}.offsetHeight === ${side}.parentElement.clientHeight`,
+    ),
+  ).toBe(true);
+  const width = await js<number>(`${side}.offsetWidth`);
+  await press("]");
+  expect(await js<number>(`${side}.offsetWidth`)).toBeGreaterThan(width);
+  await press("[ TAB");
+  await until(`!${side}.querySelector(".member")`);
+  await press("TAB");
+  const layout = () =>
+    js<
+      number[]
+    >(`[...document.querySelectorAll(".workers .member, .workers .member strong, .workers .work")].flatMap(el => {
+    const box = el.getBoundingClientRect();
+    return [box.top, box.left, box.height];
+  })`);
+  const before = await layout();
+  await press("n");
+  await until(worker);
+  expect(await layout()).toEqual(before);
+  await press("TAB");
+  await until(`${side}.querySelector(".selected .actions")`);
+  await press("C-f C-f");
+  const caret = "document.getSelection()";
+  expect(
+    await js<boolean>(
+      `${side}.querySelector(".member").contains(${caret}.focusNode)`,
+    ),
+  ).toBe(true);
+  const at = await js<number>(`${caret}.focusOffset`);
+  await press("C-SPC C-f");
+  expect(await js<number>(`${caret}.toString().length`)).toBe(1);
+  await press("C-g C-b");
+  await press("s-b");
+  await until(`!(${teamKeys})`);
+  await press("s-f");
+  await until(teamKeys);
+  expect(await js<number>(`${caret}.focusOffset`)).toBe(at);
+  await press("S-TAB");
+  await until(`!${side}.querySelector(".member")`);
+  await press("/");
+  await until(`document.activeElement === ${side}.querySelector("input")`);
+  await type("worker");
+  await press("RET");
+  await until(worker);
+  expect(
+    await js<boolean>(
+      `document.activeElement === ${side}.querySelector("input")`,
+    ),
+  ).toBe(false);
+  await press("SPC");
+  await until(`${workerPage} && ${teamKeys} && ${worker}`);
+  await until(
+    'document.querySelector("#entries")?.textContent.includes("Relay timeout fixed")',
+  );
+  await press("q");
+  await until(`${leadPage} && ${teamKeys} && ${worker}`);
+  expect(await js<string>(`${side}.querySelector("input").value`)).toBe(
+    "worker",
+  );
+  await press("RET");
+  await until(`${workerPage} && ${side}?.classList.contains("inactive-part")`);
+  await press("q");
+  await until(`${leadPage} && ${teamKeys} && ${worker}`);
+  await press("q");
+  await until(`!${side}`);
+  await until(
+    'document.querySelector("#worker-count")?.textContent === "Workers 1"',
+  );
+  await click("#worker-count");
+  await until(teamKeys);
+  expect(dashboard.store.state().showSubAgents).toBe(false);
+});
+
+test("C-x w opens from the prompt, moves, renames, links and removes with keys", async () => {
+  await load(new URL("agents/local/lead", dashboard.url).href);
+  await until('!!document.querySelector("#entries [data-prompt]")');
+  await js('document.querySelector("#dock textarea").focus()');
+  await press("C-x w");
+  await until(`${teamKeys} && ${side}.querySelector(".member")`);
+  await press("n m");
+  await enter("network");
+  await until(`${side}.textContent.includes("network")`);
+  await press("u r");
+  await enter("client");
+  await until(`${side}.textContent.includes("client")`);
+  await press("a");
+  await enter("local:other");
+  await until(`${side}.querySelectorAll(".member").length === 2`);
+  await press("M-n");
+  expect(await js<string>(here)).toStartWith("topic ");
+  await press("S-TAB");
+  await until(
+    `!${side}.querySelector(".member") && ${side}.querySelectorAll(".topic").length === 2`,
+  );
+  await press("/");
+  await type("other");
+  await press("RET");
+  await until(`${here} === "local:other"`);
+  await press("-");
+  await until(`${side}.textContent.includes("No matching workers")`);
+  await press("q");
+  await until(`!${side}`);
+});
+
+test("a narrow window gives each part the full width and q returns from the worker", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 600,
+    height: 650,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    await load(new URL("agents/local/lead?workers=1", dashboard.url).href);
+    await until(
+      `${teamKeys} && ${side}.querySelector(".member") && !document.querySelector(".part.conversation").offsetWidth`,
+    );
+    await press("n SPC");
+    await until(`${workerPage} && ${side}?.offsetWidth === 0`);
+    await press("q");
+    await until(leadPage);
+    await press("s-f");
+    await until(`${teamKeys} && ${worker}`);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });

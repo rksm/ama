@@ -402,6 +402,7 @@ export const DEFAULT_CONFIG: Config = {
     status: {},
     "status-log": {},
     log: {},
+    workers: {},
     palette: {},
     "branch-menu": {},
     "merge-menu": {},

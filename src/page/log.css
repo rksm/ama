@@ -4,11 +4,11 @@
 @import "./style.css";
 
 /* The conversation page's root holds the conversation's part and, on its
-   left while it shows, the log's (log.ts). Each part scrolls by itself and
+   left, Branches, or on its right, Workers. Each part scrolls by itself and
    is the container that its width rules follow. The part without the keys
    looks as a window without them (style.css). The divider between them is
-   the frame's (style.css), 1 px in the flow, and log.ts sets the parts'
-   shares, 2:3 by default. A page too narrow for both (.one-part, log.ts)
+   the frame's (style.css), 1 px in the flow. conversation-side.ts gives
+   the side part 40% by default. A page too narrow for both (.one-part)
    shows only the part with the keys. */
 .conversation-page {
   display: flex;

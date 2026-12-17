@@ -242,16 +242,17 @@ test("only new, cited findings advance history and a question keeps its own sour
     process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
       ...summary,
       questionSource,
-      milestone: "Tests failed.",
+      milestone: "Tests\nfailed.",
       milestoneSource,
     });
     return summarizeAgent(request, DEFAULT_CODEX);
   };
   expect(await ask(2)).toMatchObject({
     questionBlock: "12.0.a",
-    milestone: { block: "15.1.b", text: "Tests failed.", at: 140 },
+    milestone: { block: "15.1.b", text: "Tests failed", at: 140 },
   });
   const calls = await Bun.file(log).text();
+  expect(calls).toContain("headline of 4–9 words");
   expect(calls).toContain("[2 new] Test command failed");
   expect(calls).not.toContain("Old activity");
   expect((await ask(1)).milestone).toBeUndefined();
@@ -574,7 +575,7 @@ test("the lead cites workers from the same call and keeps an outstanding step un
     followUp: "Tag the release",
     followUpSource: "W2",
   };
-  const text = "The release passed build and tests.";
+  const text = "Release passes build and tests";
   const ask = (team: unknown[], teamMilestoneSources = ["W2", "W1"]) => {
     process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
       ...summary,
@@ -583,7 +584,7 @@ test("the lead cites workers from the same call and keeps an outstanding step un
         { topic: "release", members: [2, 1, 42] },
         { topic: "Duplicates", members: [1] },
       ],
-      teamMilestone: text,
+      teamMilestone: `${text}.`,
       teamMilestoneSources,
     });
     return summarizeAgent(request, DEFAULT_CODEX);

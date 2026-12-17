@@ -44,6 +44,7 @@ function saveShares(key: string, shares: Shares): void {
  * a double click puts it back at the default share. Each layout, side by
  * side and stacked (the root's flex-direction column), has its own share.
  * The divider takes no focus, so the part that has the keys keeps them.
+ * The returned function adds a step to the first share for keyboard resizing.
  * lessismore: another window shows a drag's share only at its next resize
  * or mount. Revisit when two windows of one page side by side need it at once.
  */
@@ -52,7 +53,7 @@ export function dragDivider(
   [first, divider, second]: [HTMLElement, HTMLElement, HTMLElement],
   signal: AbortSignal,
   rules: DividerRules,
-): void {
+): (step: number) => void {
   const layout = () =>
     getComputedStyle(root).flexDirection === "column" ? "stacked" : "beside";
   function show(shares: Shares): void {
@@ -76,6 +77,11 @@ export function dragDivider(
   observer.observe(root);
   signal.addEventListener("abort", () => observer.disconnect(), { once: true });
 
+  const bound = (share: number, size: number) => {
+    const low = (layout() === "stacked" ? MIN_PART : rules.minFirst) / size;
+    const high = Math.max(low, 1 - MIN_PART / size);
+    return Math.min(Math.max(share, low), high);
+  };
   divider.addEventListener(
     "pointerdown",
     (e) => {
@@ -85,13 +91,11 @@ export function dragDivider(
       const box = root.getBoundingClientRect();
       const [from, size] =
         which === "stacked" ? [box.top, box.height] : [box.left, box.width];
-      const low = (which === "stacked" ? MIN_PART : rules.minFirst) / size;
-      const high = Math.max(low, 1 - MIN_PART / size);
       const shares = readShares(rules.key);
       const move = (m: PointerEvent) => {
         const at =
           ((which === "stacked" ? m.clientY : m.clientX) - from) / size;
-        shares[which] = Math.min(Math.max(at, low), high);
+        shares[which] = bound(at, size);
         show(shares);
       };
       divider.setPointerCapture(e.pointerId);
@@ -117,4 +121,14 @@ export function dragDivider(
     },
     { signal },
   );
+  // A keyboard step changes the same share as a drag.
+  return (step) => {
+    const which = layout();
+    const size = which === "stacked" ? root.clientHeight : root.clientWidth;
+    if (!size) return;
+    const shares = readShares(rules.key);
+    shares[which] = bound((shares[which] ?? rules.share) + step, size);
+    saveShares(rules.key, shares);
+    show(shares);
+  };
 }

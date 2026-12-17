@@ -250,11 +250,27 @@
   }
   /* History uses the free margin beside the summary. Opening it must not
      resize the transcript, pin box or prompt under the sticky header. */
-  #progress-history {
+  .summary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 2ch;
     justify-self: end;
     padding-right: 1ch;
     color: var(--dim);
     font: 13px / 21px var(--prose);
+  }
+  #worker-count {
+    cursor: pointer;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    border: 0;
+    padding: 0;
+    white-space: nowrap;
+  }
+  #worker-count:hover {
+    text-decoration: underline;
   }
   :where(#progress-history) summary {
     cursor: pointer;
@@ -272,21 +288,37 @@
   }
   :where(#milestones) > div,
   :where(#milestones) button {
-    display: block;
+    display: flex;
+    align-items: baseline;
+    gap: 1ch;
+    width: 100%;
+    white-space: nowrap;
     padding: 3px 0;
     border: 0;
     background: none;
     color: var(--text);
     font: 15px / 22px var(--prose);
     text-align: start;
-    overflow-wrap: anywhere;
     cursor: pointer;
+  }
+  :where(#milestones) .headline {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 88ch;
+  }
+  :where(#milestones) .sources {
+    display: flex;
+    flex: none;
+    gap: 0.6ch;
+    max-width: 40%;
+    overflow-x: auto;
+    font: 13px / 21px var(--mono);
   }
   :where(#milestones) > div {
     cursor: auto;
   }
   :where(#milestones) time {
-    margin-right: 1ch;
+    flex: none;
     color: var(--dim);
     font: 13px / 21px var(--mono);
   }
@@ -2115,6 +2147,9 @@
   main {
     position: relative;
   }
+}
+
+@scope (.conversation, .workers) {
   .point {
     position: absolute;
     width: 2px;
@@ -2123,6 +2158,7 @@
   }
   /* It shows while the list has the keys, and hides while they go elsewhere: to the panel, a text field, or another window. */
   :scope.keys-elsewhere .point,
+  :scope.inactive-part .point,
   .window:not(.active) :scope .point {
     display: none;
   }

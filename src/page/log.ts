@@ -52,6 +52,7 @@ import {
 } from "./branch-commands.ts";
 import { type Place, readPlace } from "./buffers.ts";
 import { closeDialogKey } from "./close-dialog.ts";
+import { conversationSide } from "./conversation-side.ts";
 import { type FamilyState, watchFamily } from "./family.ts";
 import { forkDialogKey } from "./fork-dialog.ts";
 import {
@@ -86,7 +87,6 @@ import {
   tipOrder,
 } from "./log-graph.ts";
 import { rowsText } from "./log-text.ts";
-import { dragDivider } from "./part-divider.ts";
 import { sideChat, watchSides } from "./side.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -100,9 +100,6 @@ const LEVELS: Record<Level, { word: string; title: string }> = {
   2: { word: "turns", title: "Every turn" },
   3: { word: "replies", title: "Every turn with its replies" },
 };
-
-/** A conversation page narrower than this shows only the part with the keys (.one-part in log.css). */
-const ONE_PART = 760;
 
 const MARKUP = `
 <header class="page-head">
@@ -212,6 +209,7 @@ export function showLogNext(root: HTMLElement, agent: string): void {
 export interface LogPart {
   /** Whether the log shows and has the keys. */
   hasKeys(): boolean;
+  close(): void;
   /** s-b from the conversation: the log takes the keys, if it shows. */
   enter(): boolean;
   /** C-x g: shows the log with its cursor on the row of the conversation's `block`, and gives it the keys. */
@@ -255,49 +253,14 @@ export function logPart(
     const closing = new AbortController();
     signal.addEventListener("abort", () => closing.abort(), { once: true });
     const partSignal = closing.signal;
-    const root = document.createElement("div");
-    const divider = document.createElement("div");
-    root.className = "part log";
-    divider.setAttribute("role", "separator");
-    divider.setAttribute("aria-label", "Resize the log of branches");
-    page.prepend(root, divider);
-    page.classList.add("with-log");
-    dragDivider(page, [root, divider, main], partSignal, {
-      key: "ama-log-split",
-      share: 0.4,
-      minFirst: 240,
-    });
-    const fit = () =>
-      page.classList.toggle("one-part", page.offsetWidth < ONE_PART);
-    fit();
-    const resized = new ResizeObserver(fit);
-    resized.observe(page);
-    partSignal.addEventListener("abort", () => {
-      resized.disconnect();
-      root.remove();
-      divider.remove();
-      page.classList.remove("with-log", "one-part");
-      main.classList.remove("inactive-part");
-      main.style.flexGrow = "";
-    });
-    const onePart = () => page.classList.contains("one-part");
-
-    /** Gives the keys to the log, or with false to the conversation. */
-    function setKeys(keys: boolean): void {
-      kept.keys = keys;
-      // The log takes the keys from a focused field of the conversation,
-      // such as the prompt box, which would keep them otherwise.
-      const focus = document.activeElement;
-      if (keys && focus instanceof HTMLElement && main.contains(focus))
-        focus.blur();
-      root.classList.toggle("inactive-part", !keys);
-      main.classList.toggle("inactive-part", keys);
-    }
+    const { root, setKeys, onePart } = conversationSide(
+      page,
+      main,
+      "log",
+      partSignal,
+      kept,
+    );
     setKeys(kept.keys);
-    // A click in a part gives it the keys, before the part's own click acts.
-    const click = { capture: true, signal: partSignal };
-    root.addEventListener("click", () => setKeys(true), click);
-    main.addEventListener("click", () => setKeys(false), click);
 
     root.innerHTML = MARKUP;
     bindReferences(root);
@@ -791,6 +754,7 @@ export function logPart(
 
     return {
       kept,
+      close,
       setKeys,
       /** C-x g again: the cursor goes to the row of the conversation's block. */
       startAt(block: Block | null): void {
@@ -810,6 +774,7 @@ export function logPart(
 
   return {
     hasKeys: () => !!mounted?.kept.keys,
+    close: () => mounted?.close(),
     enter: () => {
       if (!mounted) return false;
       mounted.setKeys(true);
