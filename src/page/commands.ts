@@ -288,6 +288,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   rewind: { mx: "conversation-rewind", section: "Conversation" },
   "view-block": { mx: "conversation-view-block", section: "Conversation" },
+  "show-progress": {
+    mx: "conversation-toggle-progress",
+    section: "Conversation",
+  },
   "show-summary": {
     mx: "conversation-toggle-summary",
     section: "Conversation",

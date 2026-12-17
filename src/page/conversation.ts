@@ -139,7 +139,6 @@ import {
   markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
-  workerSource,
 } from "./agent-links.ts";
 import {
   act,
@@ -191,7 +190,7 @@ import {
   sharedBefore,
   turnWords,
 } from "./branch-page.ts";
-import { bufferOf, hasTextSelection } from "./buffers.ts";
+import { bufferOf, hasTextSelection, readPlace } from "./buffers.ts";
 import { missText } from "./cache-miss.ts";
 import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
@@ -257,6 +256,7 @@ import {
   fieldText,
   openLinks,
   PASS,
+  placeOf,
   type Run,
   registerKeys,
   restoreDialog,
@@ -290,6 +290,7 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
+import { type ProgressPlace, progressList } from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
@@ -1833,8 +1834,18 @@ export function openConversation(
     root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
-    // A reload or a copied link would count as a start again, and would go
-    // to the linked block again (goToBlock).
+    // A progress link can stay in this buffer. Keep its origin separate from
+    // the block's own place, which the frame saves on the way back.
+    const memory = start.memory as {
+      card?: SavedCardEdit;
+      progress?: ProgressPlace;
+      place?: unknown;
+      session?: string | null;
+    } | null;
+    const returning = start.address.hash === "#progress" && memory?.progress;
+    if (returning)
+      start = { ...start, place: readPlace(memory?.place) ?? start.place };
+    // Consume the arguments so reload does not follow the link again.
     const requested = start.address.searchParams.get("workers") === "1";
     if (start.address.hash || requested) {
       const url = new URL(start.address);
@@ -2221,7 +2232,24 @@ export function openConversation(
     const history = byId<HTMLDetailsElement>("progress-history");
     const milestones = byId("milestones");
     let progressKey = "";
-    history.addEventListener("toggle", () => void showProgress());
+    const list = progressList(history, (progress, block) => {
+      remember(root, {
+        card: cards.snapshot(),
+        progress,
+        session,
+        place: placeOf(root),
+      });
+      setAddress(root, "#progress");
+      // Worker links follow the frame's regular agent-link path.
+      if (block) go(root, `#block=${block}`, true);
+    });
+    history.addEventListener("toggle", () => {
+      byId("header-line").hidden = !summaryShown && !history.open;
+      if (history.open) {
+        history.querySelector("summary")?.focus({ preventScroll: true });
+        void showProgress();
+      }
+    });
 
     async function showProgress(): Promise<void> {
       const key = progressKey;
@@ -2230,52 +2258,11 @@ export function openConversation(
         progress = { key, request: getJson<ProgressEntry[]>(api("progress")) };
       }
       const pending = progress;
-      milestones.textContent = "Loading…";
+      if (!milestones.childElementCount) milestones.textContent = "Loading…";
       try {
         const items = await pending.request;
         if (signal.aborted || key !== progressKey) return;
-        milestones.replaceChildren(
-          ...items.map((item) => {
-            const { at, block, text } = item;
-            const time = el("time", "", when(at));
-            const headline = el("span", "headline", text);
-            headline.title = text;
-            if ("worker" in item) {
-              const entry = el("div");
-              const links = el("span", "sources");
-              entry.append(time, headline, links);
-              for (const citation of [item, ...(item.related ?? [])]) {
-                const source = workerSource(citation);
-                const link = el(
-                  "a",
-                  "",
-                  item.related?.length
-                    ? `↗${links.childElementCount + 1}`
-                    : "↗",
-                );
-                link.href = source.href;
-                link.dataset.agent = source.name;
-                link.title = `${citation.worker} · ${citation.text}`;
-                link.setAttribute(
-                  "aria-label",
-                  `Open report from ${citation.worker}`,
-                );
-                links.append(link);
-              }
-              return entry;
-            }
-            const jump = el("button");
-            jump.type = "button";
-            jump.append(time, headline);
-            jump.title = text;
-            jump.onclick = () => {
-              history.open = false;
-              void goToPinned(block);
-            };
-            return jump;
-          }),
-        );
-        milestones.scrollTop = 0;
+        if (history.open) list.render(items);
       } catch (err) {
         if (pending === progress) progress = undefined;
         if (!signal.aborted && key === progressKey)
@@ -2495,12 +2482,21 @@ export function openConversation(
           .filter(Boolean)
           .join(" · ");
       }
+      history.title = [
+        commandKey("show-progress"),
+        "n/p move · TAB reports · RET open · q close",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const latest =
         subagentId === null
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
           : undefined;
       const conversation = closedEntry?.session ?? agent?.record.conversation;
-      const key = latest ? JSON.stringify([conversation?.value, latest]) : "";
+      // Grouping can change older headlines without adding a milestone.
+      const key = latest
+        ? JSON.stringify([conversation?.value, latest, agent?.summary?.ranAt])
+        : "";
       if (key !== progressKey) {
         progressKey = key;
         history.hidden = !latest;
@@ -2669,6 +2665,9 @@ export function openConversation(
             : [command("refresh-summary", "Refresh the summary", gone)]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
+            ...(!history.hidden
+              ? [toggle("show-progress", "Progress history", history.open)]
+              : []),
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
@@ -2971,7 +2970,7 @@ export function openConversation(
           }
         }
       }
-      byId("header-line").hidden = !summaryShown;
+      byId("header-line").hidden = !summaryShown && !history.open;
       const agent = [
         agentMessage,
         gone,
@@ -7412,7 +7411,13 @@ export function openConversation(
         history.open = false;
         workers.open();
       },
+      "show-progress": () => {
+        if (history.hidden || boxed) return echo("No progress recorded yet");
+        byId("header-line").hidden = false;
+        list.toggle();
+      },
       "show-summary": (arg) => {
+        history.open = false;
         const everywhere = hasPrefixArg(arg);
         showSummary(!summaryShown, everywhere);
         if (everywhere)
@@ -7786,9 +7791,19 @@ export function openConversation(
       await restoredState.promise;
       const last = start.saved as ViewSaved | undefined;
       if (signal.aborted) return;
-      // A card's edit from a reload, or from the window's memory after Back
-      // or a switch of the buffer, opens once its card shows.
-      const memory = start.memory as { card?: SavedCardEdit } | null;
+      if (
+        returning &&
+        memory?.session === session &&
+        !history.hidden &&
+        inActiveWindow(root)
+      ) {
+        byId("header-line").hidden = false;
+        list.restore(
+          returning,
+          agentPanel.node.querySelector("textarea.overtype-input"),
+        );
+      }
+      // A card from a reload or the window’s memory opens once its block shows.
       const card = last ? last.card : memory?.card;
       if (card) cards.restoreEdit(card);
       if (!last) return;
@@ -8052,7 +8067,14 @@ export function openConversation(
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");
     const restored = restoreView();
-    if (linked) void restored.then(() => goToBlock(linked));
+    if (linked) {
+      if (
+        start.from?.endsWith("#progress") &&
+        bufferOf(start.from) === bufferOf(start.address.pathname)
+      )
+        jumpBack = () => window.history.back();
+      void restored.then(() => goToBlock(linked));
+    }
     return {
       snapshot,
       restored,

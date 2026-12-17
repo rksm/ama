@@ -6,6 +6,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Browser checks during the Progress update
+
+- Seen :: [2026-12-17 Thu] at acc4399b on storm with three groups of browser checks alongside ~just test~. The one-minute load was about 6 to 8. Both checks passed in isolation.
+- =test/keys.ts= :: After renaming the workspace label from front to fe, the URL showed the new filter. The selected workspace did not show the new label within three seconds.
+- =test/keys-compact-window.ts= :: The Claude context button was visible but still disabled at line 88, as on December 14.
+
 ** Browser checks while removing the Workers bar
 
 - Seen :: [2026-12-17 Thu] at a2d295b4 on storm with four groups of browser checks alongside ~just test~. The one-minute load reached 17. All three files passed on the next run without the other groups.

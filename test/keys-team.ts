@@ -116,9 +116,20 @@ test("dismiss a missed step and follow the saved progress link into the worker's
             followUp: { ...result, text: "Verify fix" },
           },
         ],
+        milestone: {
+          at: at - 1000,
+          block: `0.0.${(at - 1000).toString(36)}`,
+          text: "A long earlier milestone about the relay. ".repeat(6),
+        },
+        outcomes: [
+          {
+            title: "Relay timeout fixed",
+            keys: [`${id}#${block}`, `#0.0.${(at - 1000).toString(36)}`],
+          },
+        ],
         teamMilestone: {
           ...result,
-          text: "A long earlier milestone about the relay. ".repeat(6),
+          text: "Relay timeout fixed",
           worker: id,
         },
       },
@@ -136,19 +147,38 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   await until('document.querySelector("#name")?.textContent.includes("lead")');
   expect(await js<boolean>('!!document.querySelector("#workers")')).toBe(false);
   await click("#progress-history:not([hidden]) > summary");
-  await until('!!document.querySelector("#milestones .headline")');
+  await until(
+    'document.querySelector("#milestones .headline")?.textContent === "Relay timeout fixed"',
+  );
+  expect(
+    await js<number>(
+      'document.querySelectorAll("#milestones .milestone").length',
+    ),
+  ).toBe(1);
+  await press("TAB n");
+  await until('document.activeElement?.matches("#milestones .reports a")');
   expect(
     await js<boolean>(`(() => {
-    const title = document.querySelector("#milestones .headline");
-    const link = document.querySelector("#milestones a");
-    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23 &&
-      link.getBoundingClientRect().right <= title.parentElement.getBoundingClientRect().right + 1;
+    const title = document.querySelector("#milestones .reports button .headline");
+    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23;
   })()`),
   ).toBe(true);
-  await click('#milestones a[data-agent^="local:worker#"]');
+  await press("n");
+  await until('document.activeElement?.matches("#milestones .reports button")');
+  await press("S-TAB");
+  await until(
+    `!document.querySelector("#milestones .reports") && document.activeElement.matches('#milestones a[data-agent^="local:worker#"]')`,
+  );
+  await press("TAB n");
+  await until('document.activeElement?.matches("#milestones .reports a")');
+  await press("RET");
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
   );
+  await js("history.back()");
+  await until('document.activeElement?.matches("#milestones .reports a")');
+  await press("n");
+  await until('document.activeElement?.matches("#milestones .reports button")');
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
 
@@ -228,6 +258,14 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   expect(await js<number>(`${caret}.focusOffset`)).toBe(at);
   await press("S-TAB");
   await until(`!${side}.querySelector(".member")`);
+  await press("S-TAB");
+  await until(
+    `${side}.querySelector(".member") && !${side}.querySelector(".actions")`,
+  );
+  await press("S-TAB");
+  await until(`${side}.querySelector(".member .actions")`);
+  await press("S-TAB");
+  await until(`!${side}.querySelector(".member")`);
   await press("/");
   await until(`document.activeElement === ${side}.querySelector("input")`);
   await type("worker");
@@ -259,6 +297,12 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   );
   await click("#worker-count");
   await until(teamKeys);
+  await press("C-x w");
+  await until(`!${side} && ${leadPage}`);
+  await press("C-x w n SPC");
+  await until(`${workerPage} && ${teamKeys}`);
+  await press("/ C-x w");
+  await until(`!${side} && ${workerPage}`);
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
 

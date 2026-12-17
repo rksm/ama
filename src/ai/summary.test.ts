@@ -253,12 +253,63 @@ test("only new, cited findings advance history and a question keeps its own sour
   });
   const calls = await Bun.file(log).text();
   expect(calls).toContain("headline of 4–9 words");
+  expect(calls).toContain(
+    "plain, simple language for someone who has not read the conversation",
+  );
   expect(calls).toContain("[2 new] Test command failed");
   expect(calls).not.toContain("Old activity");
   expect((await ask(1)).milestone).toBeUndefined();
   const invalid = await ask(9, 2);
   expect(invalid.milestone).toBeUndefined();
   expect(invalid.questionBlock).toBeUndefined();
+});
+
+test("one outcome can join nonadjacent reports and new evidence, with no invented or reused sources", async () => {
+  const progress = [
+    { key: "#11.0.a", title: "Relay patch merged" },
+    { key: "#9.0.b", title: "New layout shipped" },
+    { key: "lab:agent#7.0.c", title: "Relay timeout isolated" },
+  ];
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+    ...summary,
+    milestone: "Relay restored",
+    milestoneSource: 1,
+    outcomes: [
+      ["P2", "P6"],
+      ["P2", "team"],
+      ["P2", "P2"],
+      ["lead", "P1", "P3"],
+      ["P3", "P2"],
+    ],
+  });
+  const result = await summarizeAgent(
+    {
+      agent: { id: "lead", status: "idle" },
+      workspace: "one",
+      text: "Agent: Relay restored",
+      evidence: {
+        previous: null,
+        progress,
+        messages: [{ role: "assistant", at: 5, block: "12.0.d", offset: 0 }],
+        actions: [],
+        context: [],
+      },
+      ssh: null,
+      nameFiles: false,
+      instructions: DEFAULT_SUMMARY_PROMPT,
+      labels: [],
+    },
+    DEFAULT_CODEX,
+  );
+  expect(result.outcomes).toEqual([
+    {
+      title: "Relay patch merged",
+      keys: ["#11.0.a", "lab:agent#7.0.c", "#12.0.d"],
+    },
+  ]);
+  const prompt = await Bun.file(log).text();
+  expect(prompt).toContain("P3 Relay timeout isolated");
+  expect(prompt).not.toContain("lab:agent#7.0.c");
 });
 
 test("waiting on a handoff requires an in-progress summary and a real message, even on refresh", async () => {
@@ -592,6 +643,9 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   const result = await ask([b, a]);
   const calls = await Bun.file(log).text();
   expect(calls).toContain('"teamMilestoneSources"');
+  expect(calls).toContain(
+    "Name the affected feature or problem and what changed",
+  );
   expect(calls).toContain('"source":"W1"');
   expect(calls).toContain(followUp.text);
   expect(calls).not.toContain("4.0.d");

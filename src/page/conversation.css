@@ -286,14 +286,38 @@
     overflow: auto;
     overscroll-behavior: contain;
   }
-  :where(#milestones) > div,
-  :where(#milestones) button {
+  #milestones .outcome-line {
+    display: flex;
+    align-items: baseline;
+  }
+  #milestones .reports {
+    margin-left: 2ch;
+    border-left: 1px solid var(--rule);
+  }
+  #milestones [data-expand] {
+    flex: none;
+    white-space: nowrap;
+    background: none;
+    border: 0;
+    padding: 3px 8px;
+    color: var(--dim);
+    font: 13px / 22px var(--mono);
+    cursor: pointer;
+  }
+  #milestones [data-expand]::before {
+    content: "▸ ";
+  }
+  #milestones [aria-expanded="true"]::before {
+    content: "▾ ";
+  }
+  #milestones .milestone {
+    min-width: 0;
     display: flex;
     align-items: baseline;
     gap: 1ch;
     width: 100%;
     white-space: nowrap;
-    padding: 3px 0;
+    padding: 3px 8px;
     border: 0;
     background: none;
     color: var(--text);
@@ -314,13 +338,18 @@
     overflow-x: auto;
     font: 13px / 21px var(--mono);
   }
-  :where(#milestones) > div {
+  #milestones div.milestone {
     cursor: auto;
   }
   :where(#milestones) time {
     flex: none;
     color: var(--dim);
     font: 13px / 21px var(--mono);
+  }
+  #milestones .milestone:focus-within,
+  #milestones [data-expand]:focus {
+    background: var(--sel);
+    box-shadow: inset 3px 0 var(--selected-bar);
   }
   :where(#milestones) button:hover {
     text-decoration: underline;

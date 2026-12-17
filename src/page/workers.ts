@@ -70,7 +70,7 @@ const MARKUP = `
 <footer class="hints">
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
-  <span><kbd data-key="toggle-fold-all"></kbd> collapse all</span>
+  <span><kbd data-key="toggle-fold-all"></kbd> cycle levels</span>
   <span><kbd data-key="preview-worker"></kbd> preview</span>
   <span><kbd data-key="visit-worker"></kbd> open</span>
   <span><kbd data-key="windmove-left"></kbd> conversation</span>
@@ -172,20 +172,29 @@ export function workersPart(
     const topicKey = (key: string) =>
       state.filter.trim() ? `filter ${key}` : key;
 
-    function collapseAll() {
-      const group = keys.selectedItem()?.group;
-      const topics = keys
-        .shownItems()
+    // Start with headings from a mixed or initial view. Only a second
+    // press after showing the rows opens every worker's details.
+    let rowsOnly = false;
+    function cycleLevels() {
+      const shown = keys.shownItems();
+      const topics = shown
         .filter((row) => row.header)
         .map((row) => topicKey(row.key));
-      state.folded = [...new Set([...state.folded, ...topics])];
-      state.expanded = [];
+      if (!topics.length) return;
+      const workers = shown.filter((row) => !row.header).map((row) => row.key);
+      const selected = keys.selectedItem();
+      const collapse = workers.length > 0 && !rowsOnly;
+      state.folded = state.folded.filter((key) => !topics.includes(key));
+      if (collapse) state.folded.push(...topics);
+      state.expanded = rowsOnly ? workers : [];
+      rowsOnly = !workers.length;
       render();
-      if (group) keys.select(group, true);
+      keys.select(collapse ? selected?.group : selected?.key, true);
       point.follow();
     }
 
     function fold() {
+      rowsOnly = false;
       const item = keys.selectedItem();
       if (!item) return;
       const list = item.header ? state.folded : state.expanded;
@@ -278,7 +287,7 @@ export function workersPart(
         if (!point.recenter()) keys.recenter();
       },
       "toggle-fold": fold,
-      "toggle-fold-all": collapseAll,
+      "toggle-fold-all": cycleLevels,
       "filter-workers": () => {
         input.focus();
         input.select();
@@ -286,6 +295,7 @@ export function workersPart(
       "preview-worker": () => void visit(true),
       "visit-worker": () => void visit(false),
       "back-to-lead": back,
+      "show-workers": close,
       "quit-workers": () => (visiting ? back() : close()),
       "add-worker": add,
       "move-worker": () => topic(false),
@@ -429,6 +439,7 @@ export function workersPart(
     });
     input.addEventListener("focus", () => setKeys(true));
     input.addEventListener("input", () => {
+      rowsOnly = false;
       state.folded = state.folded.filter((key) => !key.startsWith("filter "));
       state.filter = input.value;
       render();

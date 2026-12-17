@@ -2530,6 +2530,11 @@ export const CONVERSATION = [
     commands: [
       SHOW_WORKERS,
       {
+        name: "show-progress",
+        label: "Toggle progress history",
+        keys: ["C-x p"],
+      },
+      {
         name: "show-summary",
         label: "Toggle conversation summary (C-u: all conversations)",
         keys: ["t s"],
@@ -4322,7 +4327,7 @@ export const WORKERS = [
       },
       {
         name: "toggle-fold-all",
-        label: "Collapse every topic and worker",
+        label: "Cycle topic headings, worker rows and full details",
         keys: ["S-TAB"],
       },
       {
@@ -4341,6 +4346,7 @@ export const WORKERS = [
         keys: ["RET"],
       },
       { name: "back-to-lead", label: "Show the lead again", keys: ["^"] },
+      { ...SHOW_WORKERS, label: "Close Workers" },
       {
         name: "quit-workers",
         label: "Return to the lead or close Workers",
