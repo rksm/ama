@@ -213,8 +213,9 @@ const textTop = (address: string, text: string) =>
  * the prompt box, so it comes only from another block.
  */
 async function selectBlock(address: string) {
-  // The page opens with the keys in the prompt box.
-  await js("document.activeElement?.blur()");
+  // Blurring a draft can leave its text selected. Start with just a block
+  // selected, so N quotes text only when selectText sets a range.
+  await js("document.activeElement?.blur(); getSelection().removeAllRanges()");
   const away = () =>
     js<number>(`(() => {
       const all = [...document.querySelectorAll("#entries > .entry")];
