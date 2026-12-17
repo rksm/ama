@@ -29,6 +29,7 @@ import type {
 } from "../server/state.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { KeepWarm } from "./keep-warm.ts";
+import type { CitedText } from "./meta.ts";
 import type { Wait } from "./waits.ts";
 
 export type Status =
@@ -148,8 +149,12 @@ export function latestAction(agent: AgentView) {
   return action && action.at === agent.lastActivity ? action.text : undefined;
 }
 
-/** An advisory describes only what the dashboard can observe. */
-function checkOn(agent: AgentView, now: number): string | undefined {
+/** Show a cited dependency instead of warning about an idle agent.
+ * Only fresh evidence can extend its grace period, never a summary refresh. */
+function checkOn(
+  agent: AgentView,
+  now: number,
+): Pick<Row, "advisory" | "waitingOn"> {
   if (
     agent.silenced ||
     attentionOf(agent) ||
@@ -157,17 +162,39 @@ function checkOn(agent: AgentView, now: number): string | undefined {
     hasOngoingWork(agent) ||
     agent.record.runner.closed
   )
-    return;
+    return {};
   const since = Math.max(agent.lastActivity ?? 0, agent.phaseSince ?? 0);
-  if (!since || now - since < 15 * 60_000) return;
-  if (isWorking(agent))
-    return `Working · no activity observed for ${shortAge(since, now)}`;
+  const quiet = since > 0 && now - since >= 15 * 60_000;
+  if (isWorking(agent)) {
+    return quiet
+      ? {
+          advisory: `Working · no activity observed for ${shortAge(since, now)}`,
+        }
+      : {};
+  }
   if (
-    !agent.outdated &&
-    agent.summary?.summary.status === "in_progress" &&
-    agent.manualStatus !== "done"
+    agent.outdated ||
+    agent.summary?.summary.status !== "in_progress" ||
+    agent.manualStatus === "done"
   )
-    return `Idle ${shortAge(since, now)} · unfinished work · no worker, background task or wait visible`;
+    return {};
+  // Some stored summaries include the prefix that the overview and CLI add.
+  const dependency = agent.summary.summary.waitingOn;
+  const text = dependency?.text.replace(/^waiting (?:on|for)(?:\s+|$)/i, "");
+  if (dependency && text) {
+    const waitingOn = { ...dependency, text };
+    return now - waitingOn.at >= 24 * 3_600_000
+      ? {
+          waitingOn,
+          advisory: `No update on this wait for ${shortAge(waitingOn.at, now)}`,
+        }
+      : { waitingOn };
+  }
+  return quiet
+    ? {
+        advisory: `Idle ${shortAge(since, now)} · unfinished work · no worker, background task or wait visible`,
+      }
+    : {};
 }
 
 export function rowStatuses({ agent, status }: Row): Status[] {
@@ -657,6 +684,7 @@ export interface Row {
   target: TargetInfo;
   agent: AgentView;
   advisory?: string;
+  waitingOn?: CitedText;
   status: Status;
   workspace: WorkspaceView | undefined;
   /** The workspace's label, or its ID when the snapshot has no such workspace. */
@@ -821,7 +849,7 @@ export function buildView(
       target,
       agent,
       status: statusOf(agent),
-      advisory: target.status === "online" ? checkOn(agent, now) : undefined,
+      ...(target.status === "online" && checkOn(agent, now)),
       workspace,
       workspaceLabel: workspace?.label ?? agent.record.workspaceId,
       labels: labelsOf(agent, workspace),
@@ -1052,6 +1080,7 @@ export interface AgentJson {
   milestone?: string;
   workers?: number;
   questionBlock?: string;
+  waitingOn?: { text: string; at: string; block: string };
   advisory?: string;
   stateUnknown?: boolean;
   working?: boolean;
@@ -1348,6 +1377,12 @@ function agentJson(row: Row): AgentJson {
     aiLabels: aiOnly(row.agent, row.workspace),
     status: row.status,
     ...(row.advisory && { advisory: row.advisory }),
+    ...(row.waitingOn && {
+      waitingOn: {
+        ...row.waitingOn,
+        at: new Date(row.waitingOn.at).toISOString(),
+      },
+    }),
     ...(row.target.status !== "online" && { stateUnknown: true }),
     ...(attention && { attention }),
     ...(attention === "request" && {

@@ -13,6 +13,7 @@ import {
   readLastActivity,
   type Agent as TranscriptAgent,
 } from "../ai/transcript.ts";
+import { isShown } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import { parseLines, type Ssh, type TaskLines } from "../conversation/read.ts";
 import { foldTasks, type Tasks } from "../conversation/tasks.ts";
@@ -1099,4 +1100,54 @@ test("actions link results to calls, omit private data and dropped history, and 
     observations([{ ...edit, arguments: { path: "/private/.env" } }])
       .actions?.[0]?.text,
   ).toBe("File edit requested");
+});
+
+test("Antigravity observations label file, plan, shell and background events without copying arguments", () => {
+  const labels = (fixture: string) => {
+    const file = join(
+      import.meta.dir,
+      "../conversation/fixtures/antigravity",
+      fixture,
+    );
+    const entries = parseLines(readFileSync(file, "utf8"), "antigravity")
+      .filter(isShown)
+      .map((item, at) => ({ ...item, at, n: 0 }));
+    return observations(entries).actions?.map((a) => a.text);
+  };
+  expect(labels("edits.jsonl")).toEqual(
+    expect.arrayContaining(["File edit returned", "File read returned"]),
+  );
+  expect(labels("background.jsonl")).toEqual(
+    expect.arrayContaining([
+      "Task update returned",
+      "Task status check returned",
+      "Task stop returned",
+      "Command sequence returned",
+    ]),
+  );
+  const call = {
+    kind: "call" as const,
+    id: "1",
+    title: "private",
+    time: new Date(500).toISOString(),
+    at: 1,
+    n: 0,
+  };
+  const action = (tool: string, input: string) =>
+    observations([
+      { ...call, tool, input, arguments: { Path: "/private/src/flow.rs" } },
+    ]).actions?.[0]?.text;
+  expect(
+    action(
+      "run_command",
+      "cd /private && nix develop -c just test --token private",
+    ),
+  ).toBe("Test command requested");
+  expect(action("edit_file", "private")).toBe("Edit of flow.rs requested");
+  expect(action("run_command", "git status --short")).toBe(
+    "Git inspection requested",
+  );
+  expect(action("run_command", "private --token private")).toBe(
+    "Command requested",
+  );
 });

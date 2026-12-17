@@ -196,6 +196,10 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(calls).not.toContain("- files:");
   expect(calls).toContain("Workspace: demo\n");
   expect(calls).toContain("State: idle\n");
+  // Closed summaries have no numbered evidence, but use the same status rule.
+  expect(calls).toContain(
+    "A recommendation in a completed review alone needs no answer.",
+  );
   expect(calls).toContain(input);
   // It ran in a temporary directory, removed afterwards.
   const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
@@ -252,6 +256,50 @@ test("only new, cited findings advance history and a question keeps its own sour
   const invalid = await ask(9, 2);
   expect(invalid.milestone).toBeUndefined();
   expect(invalid.questionBlock).toBeUndefined();
+});
+
+test("waiting on a handoff requires an in-progress summary and a real message, even on refresh", async () => {
+  const request = {
+    agent: { id: "p", status: "idle" },
+    workspace: "one",
+    text: "Agent:\nI handed off the migration to the database team.",
+    nameFiles: false,
+    instructions: DEFAULT_SUMMARY_PROMPT,
+    labels: [],
+    ssh: null,
+    evidence: {
+      previous: {
+        summary,
+        lastActivity: 100,
+        stateChangeSeq: 1,
+        ranAt: 120,
+        runMs: 20,
+        effort: "low",
+      },
+      messages: [
+        { offset: 0, at: 80, block: "12.0.a", role: "assistant" as const },
+      ],
+      actions: [{ at: 140, text: "Test command returned", block: "15.1.b" }],
+      context: [],
+    },
+  };
+  const ask = async (waitSource: number, status = "in_progress") => {
+    process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+      ...summary,
+      status,
+      waitingOn: " the database team ",
+      waitSource,
+    });
+    return (await summarizeAgent(request, DEFAULT_CODEX)).waitingOn;
+  };
+  expect(await ask(1)).toEqual({
+    text: "the database team",
+    at: 80,
+    block: "12.0.a",
+  });
+  expect(await ask(2)).toBeUndefined();
+  expect(await ask(0)).toBeUndefined();
+  expect(await ask(1, "needs_you")).toBeUndefined();
 });
 
 test("summarizeAgent asks for files and keeps those on the agent's machine, as full paths", async () => {

@@ -6,6 +6,14 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Browser checks during the handoff change
+
+- Seen :: [2026-12-17 Thu] at eaafa828 on storm. Four groups of ~just keys~ ran alongside ~just test~ and the machine checks. The one-minute load reached 14.5.
+- =test/keys-conversation.ts= :: After =s= the first subagent did not get focus within three seconds. The check passed alone with the preceding check that creates the second subagent.
+- =test/keys-cards.ts= :: The draft cancellation check saw “Select text inside one block to quote it” on its second =N=. It passed with just the check that creates =edits.org=.
+- =test/keys-switch.ts= :: The status did not show “switch to broken failed” in time. The following check could not pick =fake-b=. All seven checks in the file passed alone.
+- =test/keys-notes.ts= :: A queued key added TODO to Glaze, but the heading stayed below Fire the kiln. The check passed alone.
+
 ** Dashboard progress checks on storm
 
 - Seen :: [2026-12-17 Thu] at f15e4045, with ~just keys~, ~just test~ and the machine checks started together. The one-minute load ranged from 13 to 18.

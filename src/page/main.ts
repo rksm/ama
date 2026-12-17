@@ -903,7 +903,7 @@ export function openOverview(
         : "";
       // A narrow window shows the age without "ago".
       const now = Date.now();
-      const action = latestAction(row.agent);
+      const action = isWorking(row.agent) ? latestAction(row.agent) : undefined;
       const milestone = stored?.milestone;
       const message = row.agent.observed?.lastMessage;
       const details = [
@@ -995,10 +995,18 @@ export function openOverview(
         : "";
       const questionBlock =
         source === "inferred" ? summary?.questionBlock : undefined;
-      const questionUrl =
-        conversationUrl(row) + (questionBlock ? `#block=${questionBlock}` : "");
+      const dependency = row.waitingOn;
+      const sourceBlock = questionBlock ?? dependency?.block;
+      const sourceUrl =
+        conversationUrl(row) + (sourceBlock ? `#block=${sourceBlock}` : "");
+      const dependencyText = dependency
+        ? `Waiting on ${esc(dependency.text)}`
+        : "";
+      const dependencyLink = dependency
+        ? `<div class="wait"><a href="${esc(sourceUrl)}" title="Inferred from the message at ${esc(when(dependency.at))}">${dependencyText} ↗</a></div>`
+        : "";
       const questionLink = questionBlock
-        ? ` <a href="${esc(questionUrl)}" title="Go to the question">Question ↗</a>`
+        ? ` <a href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
         : "";
       const change = milestone
         ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
@@ -1012,6 +1020,7 @@ export function openOverview(
       const lead = forRobert
         ? attention + (next ? ` · ${fmt(next)}` : "")
         : waitLead ||
+          dependencyText ||
           [action && esc(action), milestone ? fmt(milestone.text) : work]
             .filter(Boolean)
             .join(" · ");
@@ -1035,7 +1044,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(questionUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -1071,6 +1080,7 @@ export function openOverview(
       const full = [
         summary?.work,
         advisory,
+        dependency && `Waiting on ${dependency.text} · ${when(dependency.at)}`,
         details,
         asking,
         summary?.next && `Next: ${summary.next}`,
@@ -1079,7 +1089,7 @@ export function openOverview(
         .filter(Boolean)
         .join("\n");
       const text = workLink(
-        questionUrl,
+        sourceUrl,
         `${merges.tag}${goneTag}${foldedInLink}${warning ? `${warning} · ` : ""}${lead}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
@@ -1089,7 +1099,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${change}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${change}${note}${failed}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>

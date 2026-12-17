@@ -1437,6 +1437,15 @@ function activityCell(agent: AgentJson, now: number): string {
 
 function nextCell(agent: AgentJson, now: number): string {
   const parts = [agent.next ?? "not summarized"];
+  if (agent.waitingOn) {
+    const { text, at, block } = agent.waitingOn;
+    parts.unshift(
+      markdownLink(
+        `Waiting on ${text} (${age(Date.parse(at), now)})`,
+        `ama:${agent.id}#${block}`,
+      ),
+    );
+  }
   if (agent.advisory) parts.unshift(`Check on · ${agent.advisory}`);
   if (agent.questionBlock)
     parts.push(`[Question](ama:${agent.id}#${agent.questionBlock})`);
