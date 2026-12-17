@@ -308,6 +308,7 @@ These calls use a harness as a tool on the dashboard's machine. They are not sup
 | Use                                                | Claude | Codex | Pi  | Antigravity | Where                                                         |
 |----------------------------------------------------|--------|-------|-----|-------------|---------------------------------------------------------------|
 | Summaries of agents and workspaces                 | no     | yes   | no  | no          | `summarizeAgent`, `summarizeWorkspace` in `src/ai/summary.ts` |
+| Stats for dashboard summary calls, tokens and cost | no     | yes   | no  | no          | `runCodexCounted` in `src/ai/summary.ts`, `src/server/summary-usage.ts` |
 | Check whether a cleanup is done                    | no     | yes   | no  | no          | `classifyCleanup` in `summary.ts`, `src/server/cleanup.ts`    |
 | Recommended reply                                  | yes    | yes   | yes | no          | `writeReply` in `src/ai/reply.ts`                             |
 | Ask an agent's program for its models and commands | yes    | yes   | yes | partial     | `src/server/programs.ts`                                      |

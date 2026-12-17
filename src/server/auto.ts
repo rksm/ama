@@ -113,6 +113,7 @@ export function startAutoSummaries(
     try {
       refresher.refresh({
         scope: "auto",
+        periodic: batch,
         machine: targetId,
         paneId,
         force: false,

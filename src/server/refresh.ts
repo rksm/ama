@@ -34,6 +34,7 @@ import type { ClaimResult } from "../runner/meta.ts";
 import type { Workspace } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { AgentMeta, Outcome } from "../view/meta.ts";
+import type { SummaryCall } from "../view/stats-summaries.ts";
 import {
   buildView,
   DEFAULT_FILTERS,
@@ -53,11 +54,14 @@ import {
   sameConversation,
   summaryKey,
 } from "./state.ts";
+import type { SummaryUsage } from "./summary-usage.ts";
 import { readTeam } from "./team-refresh.ts";
 
 export interface RefreshRequest {
   /** Only a manual single-agent refresh forces a call. Auto uses the machine lease. */
   scope: "all" | "workspace" | "agent" | "auto";
+  /** Automatic batch during ongoing work. */
+  periodic?: boolean;
   machine?: string;
   workspaceId?: string;
   paneId?: string;
@@ -104,6 +108,7 @@ export const realClient: RefreshClient = {
 interface AgentJob {
   targetId: string;
   workspaceId: string;
+  trigger: SummaryCall["trigger"];
   /** Run Codex even when the summary is current. */
   force: boolean;
   done: Promise<void>;
@@ -126,6 +131,7 @@ export function codexOptions(store: Store): CodexOptions | null {
 
 export interface RefreshOptions {
   client: RefreshClient;
+  usage?: SummaryUsage;
   concurrency: number;
   /** Machine clients for machine-side metadata persistence and summary leases. */
   machines: Map<string, MachineClient>;
@@ -141,7 +147,12 @@ export class Refresher {
   /** Workspace lines with a job, by line key. */
   private readonly lineJobs = new Map<
     string,
-    { again: boolean; force: boolean; done: Promise<void> }
+    {
+      again: boolean;
+      force: boolean;
+      trigger: SummaryCall["trigger"];
+      done: Promise<void>;
+    }
   >();
   private readonly abort = new AbortController();
   private readonly owner: string;
@@ -178,6 +189,12 @@ export class Refresher {
       const job: AgentJob = {
         targetId: target.id,
         workspaceId: view.record.workspaceId,
+        trigger:
+          request.scope === "auto"
+            ? request.periodic
+              ? "periodic"
+              : "auto"
+            : "manual",
         force,
         done: Promise.resolve(),
       };
@@ -200,7 +217,8 @@ export class Refresher {
    */
   refreshLine(targetId: string, workspaceId: string): void {
     const target = this.targets.find((t) => t.id === targetId);
-    if (target && this.codex()) this.queueLine(target, workspaceId, false);
+    if (target && this.codex())
+      this.queueLine(target, workspaceId, false, "auto");
   }
 
   /**
@@ -245,7 +263,8 @@ export class Refresher {
           labels: [],
           ssh: target.ssh,
         },
-        codex,
+        this.options.usage?.track(codex, target.label, "closed", "manual") ??
+          codex,
         signal,
       );
       const runMs = Math.round(performance.now() - start);
@@ -420,6 +439,11 @@ export class Refresher {
       );
       const codex = this.codex();
       if (signal.aborted || !current(first.record) || !codex) return;
+      const use = input?.workers.length
+        ? "workers"
+        : input?.roster.length
+          ? "topics"
+          : "agent";
       const answer = await client.summarizeAgent(
         {
           agent,
@@ -449,7 +473,8 @@ export class Refresher {
           labels: store.labelChoices(key),
           ssh: target.ssh,
         },
-        codex,
+        this.options.usage?.track(codex, target.label, use, job.trigger) ??
+          codex,
         signal,
       );
       const {
@@ -535,15 +560,17 @@ export class Refresher {
     target: Target,
     workspaceId: string,
     force: boolean,
+    trigger: SummaryCall["trigger"] = "manual",
   ): Promise<void> {
     const key = lineKey(target.id, workspaceId);
     const waiting = this.lineJobs.get(key);
     if (waiting) {
       waiting.again = true;
       waiting.force ||= force;
+      if (!waiting.force || force) waiting.trigger = trigger;
       return waiting.done;
     }
-    const job = { again: true, force, done: Promise.resolve() };
+    const job = { again: true, force, trigger, done: Promise.resolve() };
     this.lineJobs.set(key, job);
     job.done = this.runLine(target, workspaceId, key);
     return job.done;
@@ -554,11 +581,11 @@ export class Refresher {
     try {
       while (job?.again && !this.abort.signal.aborted) {
         job.again = false;
-        const force = job.force;
+        const { force, trigger } = job;
         job.force = false;
         this.store.setProgress(key, "queued");
         await this.agentsDone(target.id, workspaceId);
-        await this.writeLine(target, workspaceId, key, force);
+        await this.writeLine(target, workspaceId, key, force, trigger);
       }
     } finally {
       this.lineJobs.delete(key);
@@ -582,6 +609,7 @@ export class Refresher {
     workspaceId: string,
     key: string,
     force: boolean,
+    trigger: SummaryCall["trigger"],
   ) {
     const { store } = this;
     const { client } = this.options;
@@ -646,7 +674,8 @@ export class Refresher {
       const text = await client.summarizeWorkspace(
         this.workspaceLabel(target.id, workspaceId),
         summaries.map((s): AgentSummary => s.summary),
-        codex,
+        this.options.usage?.track(codex, target.label, "workspace", trigger) ??
+          codex,
         signal,
       );
       const runMs = Math.round(performance.now() - start);

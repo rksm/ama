@@ -78,6 +78,7 @@ function json(): StatsJson {
     [],
   ];
   return {
+    summaries: [],
     agents: [
       {
         id: "storm:a",

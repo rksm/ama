@@ -18,6 +18,7 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { lineKey, Store, type StoredSummary, summaryKey } from "./state.ts";
+import { SummaryUsage } from "./summary-usage.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
@@ -1131,7 +1132,9 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
   const reads: string[] = [];
   const result = { at: 3, block: "3.0.a", text: "Built." };
   const teamMilestone = { ...result, worker: id };
+  const usage = new SummaryUsage();
   const refresher = new Refresher(store, [local, remote], {
+    usage,
     machines,
     concurrency: 1,
     client: {
@@ -1151,7 +1154,11 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
           ],
         };
       },
-      async summarizeAgent(input) {
+      async summarizeAgent(input, codex) {
+        codex.onUsage?.(
+          { input: 500, cacheRead: 0, cacheWrite: 0, output: 10 },
+          false,
+        );
         ai.inputs.push(input);
         return {
           ...summary("Build"),
@@ -1172,6 +1179,12 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
     paneId: "lead",
     force: false,
   }).done;
+  expect(usage.calls).toHaveLength(1);
+  expect(usage.calls[0]).toMatchObject({
+    machine: "storm",
+    use: "workers",
+    trigger: "manual",
+  });
   expect(reads).toEqual(["lead", "builder", "failed"]);
   expect(ai.inputs).toHaveLength(1);
   expect(ai.inputs[0]?.workers).toEqual([id]);

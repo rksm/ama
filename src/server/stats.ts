@@ -41,6 +41,7 @@ import type { Priced, Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
 import { loadJson } from "./saved.ts";
 import type { Store } from "./state.ts";
+import { SummaryUsage } from "./summary-usage.ts";
 
 /** What stats.json keeps of one transcript: its turns, and where the read of it ended. */
 interface Scan {
@@ -140,6 +141,7 @@ export function costOf(
 }
 
 export class Stats {
+  readonly summaries = new SummaryUsage();
   private scans: Map<string, Scan>;
   private running = false;
   private done = 0;
@@ -486,7 +488,21 @@ export class Stats {
         status: job.closedAt !== undefined ? null : (record.status ?? "idle"),
       });
     }
+    // Summary models may never appear in an agent's transcript. Resolve
+    // each price once per request, including after a price list update.
+    const summaryPrices = new Map<string, Priced | null>();
+    const summaries = this.summaries.calls.map((call) => {
+      if (!summaryPrices.has(call.model)) {
+        const price = this.prices.of(call.model, own);
+        summaryPrices.set(call.model, price);
+        if (price) priced[call.model] = price;
+      }
+      const price = summaryPrices.get(call.model) ?? null;
+      return { ...call, cost: call.tokens ? costOf(call.tokens, price) : null };
+    });
     return {
+      summaries,
+      summaryError: this.summaries.error,
       agents,
       harnesses,
       models,
@@ -538,19 +554,25 @@ export class Stats {
     } else if (req.method !== "GET") {
       return errorResponse(405, "Method not allowed");
     }
-    const { models, prices, unpriced } = this.json(own);
+    const { models, prices, unpriced, summaries } = this.json(own);
+    const summaryModels = new Set(summaries.map((c) => c.model));
     const json: PricesJson = {
       source: prices.source,
       fetchedAt: prices.fetchedAt,
       listed: Object.keys(this.prices.fetched?.prices ?? {}).length,
-      models: models
+      models: [...new Set([...models, ...summaryModels])]
         .filter((model) => model !== "unknown")
         .map((model) => ({
           model,
           price: prices.of[model] ?? null,
           counted: prices.counted.includes(model),
         })),
-      unpriced,
+      unpriced: [
+        ...new Set([
+          ...unpriced,
+          ...[...summaryModels].filter((m) => !prices.of[m]),
+        ]),
+      ].sort(),
     };
     return Response.json(json);
   }
