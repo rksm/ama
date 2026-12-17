@@ -6,6 +6,13 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Dashboard summary accounting checks
+
+- Seen :: [2026-12-17 Thu] at 4df60c4b on storm with three groups of browser checks alongside ~just test~. The one-minute load ranged from 4 to 8. All three checks passed without the other groups.
+- =test/keys-search.ts= :: After =M-s r= in the prompt box, the page did not return to =/search= in three seconds at line 618. The case passed alone.
+- =test/keys-cards.ts= :: Pressing =N= without selected text gave “Select text inside one block to quote it”. The case passed with the fixture that creates =edits.org=.
+- =src/runner/claude.test.ts= :: During the rewind over later turns, =sent()= could not parse the fake Claude log at line 145. All 59 tests in the file passed alone.
+
 ** Browser checks during the Progress update
 
 - Seen :: [2026-12-17 Thu] at acc4399b on storm with three groups of browser checks alongside ~just test~. The one-minute load was about 6 to 8. Both checks passed in isolation.
