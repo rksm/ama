@@ -88,7 +88,7 @@ import {
   isKeepingWarm,
   nextKeepWarmPingAt,
 } from "../view/keep-warm.ts";
-import type { CitedText } from "../view/meta.ts";
+import type { ProgressEntry } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -120,6 +120,7 @@ import {
   shortModel,
   stateLabel,
   statusOf,
+  visibleTeam,
   when,
 } from "../view/view.ts";
 import {
@@ -336,7 +337,7 @@ import { openStream } from "./stream.ts";
 import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 import { askSwitch, switchDialogKey } from "./switch-dialog.ts";
-import { workerId, workerPanel } from "./team.ts";
+import { workerId, workerPanel, workerSource } from "./team.ts";
 import { followTiedNotes } from "./tied-notes.ts";
 import { timerMs } from "./timers.ts";
 
@@ -681,7 +682,7 @@ export function openConversation(
   /** A closed agent's entry, once it loaded. The header then shows it. */
   let closedEntry: ClosedAgentJson | null = null;
   // Split views share the read, but each opens its own disclosure.
-  let progress: { key: string; request: Promise<CitedText[]> } | undefined;
+  let progress: { key: string; request: Promise<ProgressEntry[]> } | undefined;
   /** Whether a resume of the closed agent runs, so a second R waits for it. */
   let resumingClosed = false;
   /** The agent's subagents, as the server last listed them. On a subagent's page, the header shows its own. */
@@ -2227,7 +2228,10 @@ export function openConversation(
     const workers = byId<HTMLDetailsElement>("workers");
     workers.open = showWorkers;
     const renderWorkers = workerPanel(workers);
-    const team = () => agentMessage?.agent?.team ?? [];
+    const team = () =>
+      agentMessage?.agent
+        ? (visibleTeam(agentMessage.agent, Date.now()) ?? [])
+        : [];
     async function editTeam(edit: TeamEdit) {
       try {
         await postJson(api("team"), edit, signal);
@@ -2312,7 +2316,7 @@ export function openConversation(
       const key = progressKey;
       if (!key || !history.open) return;
       if (progress?.key !== key) {
-        progress = { key, request: getJson<CitedText[]>(api("progress")) };
+        progress = { key, request: getJson<ProgressEntry[]>(api("progress")) };
       }
       const pending = progress;
       milestones.textContent = "Loading…";
@@ -2320,7 +2324,21 @@ export function openConversation(
         const items = await pending.request;
         if (signal.aborted || key !== progressKey) return;
         milestones.replaceChildren(
-          ...items.map(({ at, block, text }) => {
+          ...items.map((item) => {
+            const { at, block, text } = item;
+            if ("worker" in item) {
+              const entry = el("div");
+              entry.append(el("time", "", when(at)), text);
+              for (const citation of [item, ...(item.related ?? [])]) {
+                const source = workerSource(citation);
+                const link = el("a", "", citation.worker);
+                link.href = source.href;
+                link.dataset.agent = source.name;
+                link.title = citation.text;
+                entry.append(" · ", link);
+              }
+              return entry;
+            }
             const jump = el("button");
             jump.type = "button";
             jump.append(el("time", "", when(at)), text);

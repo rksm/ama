@@ -10,7 +10,7 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { AgentRecord, ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
-import type { CitedText } from "./meta.ts";
+import type { ProgressEntry } from "./meta.ts";
 import type { Pin } from "./pins.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
 import type { Wait } from "./waits.ts";
@@ -127,7 +127,7 @@ export interface ClosedAgentJson {
   /** The full paths of the files that the summary names, on the agent's machine. */
   files: string[];
   summarizedAt: string | null;
-  milestone?: CitedText;
+  milestone?: ProgressEntry;
   /** The agent did something after its summary ran. */
   outdated: boolean;
   lastActivity: string | null;

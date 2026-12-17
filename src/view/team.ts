@@ -16,7 +16,7 @@ export interface TeamMember {
   next?: string;
   result?: CitedText;
   request?: string; // human action
-  followUp?: CitedText; // overdue
+  followUp?: CitedText; // candidate until the lead has had time to act
 }
 
 export type TeamEdit =

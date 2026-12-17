@@ -429,13 +429,6 @@ export class Store {
     );
   }
 
-  teamRecord(targetId: string, agentId: string) {
-    return (
-      this.record(targetId, agentId) ??
-      this.closed?.find(targetId, agentId)?.record
-    );
-  }
-
   /** Worker links open one hidden runner without making it a listed agent. */
   worker(targetId: string, id: string): AgentView | undefined {
     const record = this.record(targetId, id);
@@ -454,11 +447,11 @@ export class Store {
   inspecting(target: string, id: string) {
     return this.memberListeners
       .values()
-      .some((key) => key === target + " " + id);
+      .some((key) => key === `${target} ${id}`);
   }
 
   listenWorker(target: string, id: string, callback: () => void) {
-    this.memberListeners.set(callback, target + " " + id);
+    this.memberListeners.set(callback, `${target} ${id}`);
     return () => this.memberListeners.delete(callback);
   }
 
@@ -487,7 +480,7 @@ export class Store {
       const team = previous.get(key);
       if (team && Bun.deepEquals(team, this.teams.get(key)))
         this.teams.set(key, team);
-      else if (!replacing || !key.startsWith(replacing + " "))
+      else if (!replacing || !key.startsWith(`${replacing} `))
         this.rebuild(key);
     }
     for (const notify of this.memberListeners.keys()) notify();
@@ -764,6 +757,7 @@ export class Store {
 
   setSummary(key: string, summary: StoredSummary): void {
     this.summaries.set(key, summary);
+    this.updateTeams();
     this.manualStatuses.delete(key);
     this.errors.delete(key);
     this.rebuild(key);

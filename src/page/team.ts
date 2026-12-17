@@ -3,6 +3,7 @@
 import { agentName, agentParts } from "../view/agent-links.ts";
 import type { CitedText } from "../view/meta.ts";
 import type { TeamMember } from "../view/team.ts";
+import type { TeamSource } from "../view/team-digest.ts";
 import { agentAge, closedAddress, conversationAddress } from "../view/view.ts";
 import { esc, fmt } from "./html.ts";
 
@@ -10,6 +11,15 @@ export function workerId(text: string): string | undefined {
   const value = text.trim().replace(/^\[.*\]\((ama:[^)]+)\)$/, "$1");
   const name = agentName(value.startsWith("ama:") ? value : `ama:${value}`);
   return name?.includes(":") ? name.split("#")[0] : undefined;
+}
+
+/** The frame resolves the agent again on click, even after a close or resume. */
+export function workerSource({ worker, block }: TeamSource) {
+  const agent = agentParts(worker);
+  return {
+    name: `${worker}#${block}`,
+    href: `${conversationAddress(agent.machine, agent.id)}?worker=1#block=${encodeURIComponent(block)}`,
+  };
 }
 
 function rename(topic: string): string {

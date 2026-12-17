@@ -78,7 +78,7 @@ export async function readTeam(
     const colon = id.indexOf(":");
     const target = targets.find((t) => t.label === id.slice(0, colon));
     if (!target) return;
-    const record = store.teamRecord(target.id, id.slice(colon + 1));
+    const record = store.findRecord(target.id, id.slice(colon + 1));
     if (!record) return;
     try {
       const excerpt = await client.readTranscript(record, target.ssh, signal);

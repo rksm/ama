@@ -360,6 +360,7 @@
     overflow: auto;
     overscroll-behavior: contain;
   }
+  :where(#milestones) > div,
   :where(#milestones) button {
     display: block;
     padding: 3px 0;
@@ -370,6 +371,9 @@
     text-align: start;
     overflow-wrap: anywhere;
     cursor: pointer;
+  }
+  :where(#milestones) > div {
+    cursor: auto;
   }
   :where(#milestones) time {
     margin-right: 1ch;

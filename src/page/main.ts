@@ -227,6 +227,7 @@ import {
   showSavedMaxWidth,
 } from "./start.ts";
 import { setTheme, store, storeState } from "./store.ts";
+import { workerSource } from "./team.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -989,11 +990,13 @@ export function openOverview(
       const followUps = team.filter((m) => m.followUp);
       const openCount = team.filter((m) => !m.closed).length;
       const active = row.agent.workers ?? 0;
-      const workersUrl = conversationUrl(row) + "?workers=1";
+      const workersUrl = `${conversationUrl(row)}?workers=1`;
+      const unknown = team.filter((m) => m.state === "State unknown").length;
       const counts = [
         openCount
-          ? `${active} active · ${openCount - active} idle`
+          ? `${active} active · ${openCount - active - unknown} idle`
           : `${team.length} closed`,
+        unknown && `${unknown} unknown`,
         requests.length && `${requests.length} blocked`,
         followUps.length && `${followUps.length} to check`,
       ]
@@ -1005,7 +1008,7 @@ export function openOverview(
       const request = requests.find((m) => m.hidden) ?? requests[0];
       const who = request && agentParts(request.id);
       const workerUrl =
-        who && conversationAddress(who.machine, who.id) + "?worker=1";
+        who && `${conversationAddress(who.machine, who.id)}?worker=1`;
       const workerLink =
         request && workerUrl
           ? ` <a href="${esc(workerUrl)}" class="worker-alert">${esc(request.name)} ↗</a>`
@@ -1040,8 +1043,12 @@ export function openOverview(
       const questionLink = questionBlock
         ? ` <a href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
         : "";
+      const citation =
+        milestone && "worker" in milestone
+          ? workerSource(milestone)
+          : undefined;
       const change = milestone
-        ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
+        ? `<div class="milestone"><a href="${esc(citation?.href ?? `${conversationUrl(row)}#block=${milestone.block}`)}"${citation ? ` data-agent="${esc(citation.name)}"` : ""} title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
         : "";
       const next =
         (source === "worker" && request?.name) || asking || summary?.next || "";

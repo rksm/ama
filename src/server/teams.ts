@@ -63,9 +63,24 @@ export function buildTeams(
     machines.set(info.id, info);
     for (const record of polled) add(info, record);
   }
+  // Keep old reports addressable until the step is resolved or dismissed.
+  const pending = new Set<string>();
+  for (const [key, summary] of summaries) {
+    for (const digest of summary.team ?? []) {
+      if (
+        digest.followUp &&
+        digest.followUp.block !== settings.get(key)?.dismissed?.[digest.id]
+      )
+        pending.add(digest.id);
+    }
+  }
   for (const entry of closed) {
     const info = machines.get(entry.target);
-    if (info && now - entry.closedAt <= 7 * 86400_000)
+    if (
+      info &&
+      (now - entry.closedAt <= 7 * 86400_000 ||
+        pending.has(`${info.label}:${entry.record.id}`))
+    )
       add(info, entry.record, entry);
   }
   const children = new Map<Member, Member[]>();
@@ -95,8 +110,21 @@ export function buildTeams(
     group.delete(lead);
     if (!group.size) continue;
     const team: TeamMember[] = [];
+    const saved = summaries.get(lead.key);
+    const digests = new Map(
+      saved?.conversation === (lead.record.conversation?.value ?? null)
+        ? saved.team?.map((d) => [d.id, d])
+        : [],
+    );
     for (const { record, closed, online, key, id } of group) {
       const { runner, conversation } = record;
+      const session = Bun.hash(conversation?.value ?? "").toString(36);
+      const prior = digests.get(id);
+      const digest = prior?.stamp.startsWith(`${session}/`) ? prior : undefined;
+      const followUp = digest?.followUp;
+      const old = closed && now - closed.closedAt > 7 * 86400_000;
+      if (old && (!followUp || followUp.block === prefs?.dismissed?.[id]))
+        continue;
       const stored = closed?.summary ?? summaries.get(key);
       const summary =
         stored?.conversation === undefined ||
@@ -137,7 +165,7 @@ export function buildTeams(
         active,
         state,
         ...(!showWorkers && request && runner.parent && { hidden: true }),
-        topic: prefs?.topics?.[id] ?? "Other",
+        topic: prefs?.topics?.[id] ?? digest?.topic ?? "Other",
         ...(linked.has(id) && { linked: true }),
         ...(closed && { closed: true }),
         ...(request && {
@@ -146,19 +174,23 @@ export function buildTeams(
             "Approval needed",
           requestCount: runner.requests.length,
         }),
-        work: summary?.summary.work,
-        next: active && facts?.action ? facts.action : summary?.summary.next,
-        result: summary?.milestone,
-        stamp: [
-          Bun.hash(conversation?.value ?? "").toString(36),
-          record.seq,
-          at,
-          closed?.closedAt ?? 0,
-        ].join("/"),
+        work: digest?.work ?? summary?.summary.work,
+        next:
+          active && facts?.action
+            ? facts.action
+            : (digest?.next ?? summary?.summary.next),
+        result:
+          digest?.result ??
+          (summary?.milestone && !("worker" in summary.milestone)
+            ? summary.milestone
+            : undefined),
+        ...(followUp &&
+          prefs?.dismissed?.[id] !== followUp.block && { followUp }),
+        stamp: [session, record.seq, at, closed?.closedAt ?? 0].join("/"),
       });
     }
     team.sort((a, b) => a.id.localeCompare(b.id));
-    teams.set(lead.key, team);
+    if (team.length) teams.set(lead.key, team);
   }
   return teams;
 }

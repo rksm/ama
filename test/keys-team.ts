@@ -16,26 +16,45 @@ import { CHECK_MS, fakeSession } from "./fake-session.ts";
 
 setDefaultTimeout(CHECK_MS);
 const session = fakeSession("team");
+const leadSession = crypto.randomUUID();
+const at = Date.now() - 3_600_000;
+let block: string;
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
 
 beforeAll(async () => {
   session.start();
   const workspace = await session.workspace("team", "team", "/tmp");
-  const lead = await session.agent("lead", workspace);
+  const configDir = join(session.dir, "claude");
+  const lead = await session.agent("lead", workspace, {
+    folder: "/tmp",
+    continue: leadSession,
+    transcript: { agent: "claude", configDir },
+  });
   await session.agent("other", workspace);
 
-  const configDir = join(session.dir, "claude");
   const project = join(configDir, "projects", "-tmp");
   const sessionId = crypto.randomUUID();
   mkdirSync(project, { recursive: true });
   const prompt = {
     type: "user",
-    timestamp: new Date().toISOString(),
+    timestamp: new Date(at - 1000).toISOString(),
     message: { role: "user", content: "Check the relay timeout" },
+  };
+  const first = `${JSON.stringify(prompt)}\n`;
+  await Bun.write(join(project, `${leadSession}.jsonl`), first);
+  block = `${Buffer.byteLength(first)}.0.${at.toString(36)}`;
+  const answer = {
+    type: "assistant",
+    timestamp: new Date(at).toISOString(),
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Relay timeout fixed" }],
+      stop_reason: "end_turn",
+    },
   };
   await Bun.write(
     join(project, `${sessionId}.jsonl`),
-    `${JSON.stringify(prompt)}\n`,
+    `${first}${JSON.stringify(answer)}\n`,
   );
   await session.agent("worker", workspace, {
     parent: lead,
@@ -93,5 +112,55 @@ test("open Workers, move a worker, link another agent and read the hidden worker
     'document.querySelector("#entries")?.textContent.includes("Check the relay timeout")',
   );
   expect(await js<string>("location.pathname")).toBe("/agents/local/worker");
+  expect(dashboard.store.state().showSubAgents).toBe(false);
+});
+
+test("dismiss a missed step and follow the saved progress link into the worker's reply", async () => {
+  const id = "local:worker";
+  const stamp = dashboard.store
+    .agent("local", "lead")
+    ?.team?.find((m) => m.id === id)?.stamp;
+  if (!stamp) throw new Error("Missing worker stamp");
+  const result = { at, block, text: "Fixed timeout" };
+  await session.ama(
+    ["agent", "meta", "set", "lead"],
+    JSON.stringify({
+      action: "summary",
+      summary: {
+        conversation: leadSession,
+        ranAt: Date.now(),
+        stateChangeSeq: 1,
+        effort: "low",
+        runMs: 1,
+        lastActivity: at,
+        summary: {
+          work: "Release",
+          next: "Check fix",
+          status: "in_progress",
+          links: [],
+        },
+        team: [
+          {
+            id,
+            stamp,
+            work: "Fix timeout",
+            next: "Review",
+            topic: "Relay",
+            result,
+            followUp: { ...result, text: "Verify fix" },
+          },
+        ],
+        teamMilestone: { ...result, worker: id },
+      },
+    }),
+  );
+  await load(new URL("agents/local/lead?workers=1", dashboard.url).href);
+  await click('#workers[open] [data-team="dismiss"]');
+  await until(`!document.querySelector('#workers [data-team="dismiss"]')`);
+  await click("#progress-history:not([hidden]) > summary");
+  await click('#milestones a[data-agent^="local:worker#"]');
+  await until(
+    'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
+  );
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });

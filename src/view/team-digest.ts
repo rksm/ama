@@ -1,4 +1,5 @@
 import { type CitedText, isCitedText } from "./meta.ts";
+import { memberId } from "./team-settings.ts";
 
 export interface TeamDigest {
   /** Machine label and agent ID, separated by a colon. */
@@ -20,18 +21,11 @@ export interface TeamMilestone extends CitedText {
   related?: TeamSource[];
 }
 
-function workerId(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9_.-]*:[a-z0-9][a-z0-9-]{0,31}$/.test(value)
-  );
-}
-
 export function isTeamDigest(value: unknown): value is TeamDigest {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const d = value as Partial<TeamDigest>;
   return (
-    workerId(d.id) &&
+    memberId(d.id) &&
     [d.stamp, d.topic, d.work, d.next].every(
       (s) => typeof s === "string" && s.trim().length > 0,
     ) &&
@@ -41,7 +35,7 @@ export function isTeamDigest(value: unknown): value is TeamDigest {
 }
 
 function isTeamSource(value: unknown): value is TeamSource {
-  return isCitedText(value) && "worker" in value && workerId(value.worker);
+  return isCitedText(value) && "worker" in value && memberId(value.worker);
 }
 
 export function isTeamMilestone(value: unknown): value is TeamMilestone {

@@ -10,6 +10,12 @@ import {
   type PinChange,
   pinBlockError,
 } from "./pins.ts";
+import {
+  isTeamDigest,
+  isTeamMilestone,
+  type TeamDigest,
+  type TeamMilestone,
+} from "./team-digest.ts";
 import { isTeamSettings, type TeamSettings } from "./team-settings.ts";
 import { labelError } from "./view.ts";
 
@@ -49,10 +55,21 @@ export function isCitedText(value: unknown): value is CitedText {
   );
 }
 
+export type ProgressEntry = CitedText | TeamMilestone;
+export function isProgressEntry(value: unknown): value is ProgressEntry {
+  return (
+    isCitedText(value) &&
+    (!("worker" in value) ? !("related" in value) : isTeamMilestone(value))
+  );
+}
+
 /** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
 export interface StoredSummary {
   summary: AgentSummary;
-  milestone?: CitedText;
+  milestone?: ProgressEntry;
+  team?: TeamDigest[];
+  /** A second history entry in the same write. Only the newest entry is published. */
+  teamMilestone?: TeamMilestone;
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -156,7 +173,11 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     isTime(v.ranAt) &&
     (v.conversation == null || typeof v.conversation === "string") &&
     (v.milestone === undefined ||
-      (!!v.conversation && isCitedText(v.milestone))) &&
+      (!!v.conversation && isProgressEntry(v.milestone))) &&
+    (v.team === undefined ||
+      (Array.isArray(v.team) && v.team.every(isTeamDigest))) &&
+    (v.teamMilestone === undefined ||
+      (!!v.conversation && isTeamMilestone(v.teamMilestone))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     (v.summary.questionBlock === undefined ||

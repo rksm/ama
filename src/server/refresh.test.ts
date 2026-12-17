@@ -1087,7 +1087,7 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
       })),
     };
   };
-  store.teamRecord = (target, pane) =>
+  store.findRecord = (target, pane) =>
     target === remote.id ? agent(pane) : undefined;
   const reads: string[] = [];
   const result = { at: 3, block: "3.0.a", text: "Built." };
