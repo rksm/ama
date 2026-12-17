@@ -37,6 +37,16 @@
   .sub {
     margin: 10px 2ch 2px;
   }
+  #summary-jump {
+    font: inherit;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--dim-raised);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
   .notice {
     margin: 8px 2ch;
   }
@@ -246,12 +256,18 @@
     }
   }
   @container (max-width: 520px) {
+    .stat[data-key="summaries"] {
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
+    .stat[data-key="summaries"] .over {
+      display: none;
+    }
     .summary-costs tr > :last-child {
       display: none;
     }
     .summary-costs :is(th, td) {
       font-size: 12px;
-      padding-left: 0.6ch;
+      padding-left: 1.3ch;
     }
   }
   .splits {

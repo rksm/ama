@@ -144,7 +144,7 @@ const MARKUP = `
   </search>
 </header>
 <main>
-  <p class="sub" id="lede"></p>
+  <p class="sub"><span id="lede"></span> <button type="button" id="summary-jump" hidden></button></p>
   <p id="notice" class="notice" role="status"></p>
   <div class="cols" aria-hidden="true"><span>Stat</span><span class="value">Value</span><span class="change">Change</span><span>Over time</span><span class="by">By harness</span></div>
   <div id="rows"></div>
@@ -702,6 +702,7 @@ export function openStats(
     const rows = find("rows");
     const chips = find("chips");
     const shareBox = find<HTMLInputElement>("share");
+    const summaryJump = find<HTMLButtonElement>("summary-jump");
     const tip = tooltip(root);
     /** Ends the listeners of the charts that the last render drew: the stats' charts, and the agents' axis. */
     let drawn = new AbortController();
@@ -1003,6 +1004,9 @@ export function openStats(
               total.calls === total.missing
                 ? ""
                 : ` · ${total.missing ? "≥" : ""}${fmt.num(total.tokens)} tokens`;
+            const count = `${fmt.num(total.calls)} ${total.calls === 1 ? "call" : "calls"}`;
+            summaryJump.hidden = false;
+            summaryJump.textContent = `Dashboard summaries · ${count} · ${summaryCost(total)}`;
             html += statRowHtml(
               id,
               "Dashboard summaries",
@@ -1011,7 +1015,7 @@ export function openStats(
               toneOf(change, true),
               spark(over, false),
               `<span class="each">Codex${tokens}</span>`,
-              `${fmt.num(total.calls)} ${total.calls === 1 ? "call" : "calls"}`,
+              count,
             );
             continue;
           }
@@ -2079,6 +2083,18 @@ export function openStats(
       else open.delete(id);
       update();
     }
+    function showSummaries() {
+      toggle("summaries", true);
+      selectItem("summaries");
+      summaryJump.blur();
+      const row = rows.querySelector('[data-key="summaries"]');
+      const header = root.querySelector(".top");
+      if (row && header)
+        root.scrollTop +=
+          row.getBoundingClientRect().top -
+          header.getBoundingClientRect().bottom;
+    }
+    summaryJump.addEventListener("click", showSummaries, { signal });
     /** Runs `action` on the selected stat, or says that none is selected. */
     function withStat(action: (id: StatId) => void): void {
       const { stat } = selected();
@@ -2232,6 +2248,12 @@ export function openStats(
             run: () => setFilter({ ...filter, days, span: null }),
           };
         }),
+        {
+          label: "stats-dashboard-summaries",
+          doc: "Show dashboard summary calls, tokens and cost",
+          section: "Stats",
+          run: showSummaries,
+        },
         {
           label: "stats-show-all-agents",
           doc: "Show all agents in span",

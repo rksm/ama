@@ -276,7 +276,10 @@ test("dashboard summary costs split by work, trigger and model without adding ag
   const stat = '#rows .stat[data-key="summaries"]';
   const detail = '#rows [data-detail="summaries"]';
   expect(await text(`${stat} .value`)).toContain("≥$0.00200");
-  await js(`document.querySelector('${stat}').click()`);
+  expect(await text("#summary-jump")).toContain("3 calls · ≥$0.00200");
+  await js(`document.querySelector('#summary-jump').click()`);
+  expect(await selected()).toEqual(["summaries"]);
+  expect(await js<number>(`${SCROLLER}.scrollTop`)).toBeGreaterThan(0);
   const cells = () =>
     js<string[][]>(
       `[...document.querySelectorAll('.summary-costs tr')].map(r=>[...r.cells].map(c=>c.textContent))`,
