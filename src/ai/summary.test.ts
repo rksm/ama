@@ -242,16 +242,22 @@ test("only new, cited findings advance history and a question keeps its own sour
       ...summary,
       questionSource,
       milestone: "Tests\nfailed.",
+      milestoneKind: "setback",
       milestoneSource,
     });
     return summarizeAgent(request, DEFAULT_CODEX);
   };
   expect(await ask(2)).toMatchObject({
     questionBlock: "12.0.a",
-    milestone: { block: "15.1.b", text: "Tests failed", at: 140 },
+    milestone: {
+      block: "15.1.b",
+      text: "Tests failed",
+      at: 140,
+      kind: "setback",
+    },
   });
   const calls = await Bun.file(log).text();
-  expect(calls).toContain("headline of 4–9 words");
+  expect(calls).toContain("headline of 5–10 words");
   expect(calls).toContain(
     "plain, simple language for someone who has not read the conversation",
   );

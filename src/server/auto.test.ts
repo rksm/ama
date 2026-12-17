@@ -320,11 +320,12 @@ test("a long turn batches tool events and skips unchanged, waiting and disconnec
   expect(summaries()).toHaveLength(1);
 });
 
-test("a scheduled wait pauses periodic refreshes", () => {
+test("a scheduled wait pauses periodic refreshes and throttles autonomous wake-up churn", () => {
   const { store, one, at, summaries } = running();
   const interval = 15 * 60_000;
   const waiting = {
     ...one,
+    status: "idle" as const,
     runner: {
       ...one.runner,
       waits: [
@@ -343,9 +344,20 @@ test("a scheduled wait pauses periodic refreshes", () => {
     },
   };
   store.applyAgents("local", [waiting]);
+  // Activity alone while waiting does not trigger periodic refresh.
   store.addActivity("local", waiting, at + 1);
-  wait(interval);
+  wait(AGENT_MS);
   expect(summaries()).toEqual([]);
+  // An autonomous turn cycling working -> idle within the 15-minute cooldown batches instead of firing immediately.
+  store.applyAgents("local", [{ ...waiting, status: "working", seq: 4 }]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual([]);
+  store.applyAgents("local", [{ ...waiting, status: "idle", seq: 5 }]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual([]);
+  // Once 15 minutes pass from the previous summary, the batched refresh runs.
+  wait(interval);
+  expect(summaries()).toEqual(["summarize w1:p1"]);
 });
 
 test("a mid-turn reply from Robert brings a periodic check forward", () => {

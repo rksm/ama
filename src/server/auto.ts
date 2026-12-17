@@ -81,23 +81,27 @@ export function startAutoSummaries(
     )
       return;
     const prompt = view.observed?.lastPrompt;
-    const worker =
-      prompt?.origin === "worker" &&
-      prompt.at > (view.summary?.lastActivity ?? 0);
+    const sinceSummary = view.summary?.lastActivity ?? view.summary?.ranAt ?? 0;
+    const userReply = prompt?.origin === "user" && prompt.at > sinceSummary;
+    const worker = prompt?.origin === "worker" && prompt.at > sinceSummary;
+    const autonomousBusy =
+      !userReply && !!view.summary && (hasOngoingWork(view) || waiting(view));
+    const cooldownActive =
+      !!view.summary && Date.now() < view.summary.ranAt + INTERVAL;
     // The prompt origin usually arrives with the facts after the turn
     // starts. Decide whether to batch at the end of the short delay.
-    if (batch && !periodic(view)) return;
-    if (batch && view.summary && Date.now() < view.summary.ranAt + INTERVAL) {
+    if (batch && !periodic(view) && !waiting(view)) return;
+    if (batch && cooldownActive) {
       schedule(targetId, paneId, true);
       return;
     }
     if (
       !batch &&
-      worker &&
       view.summary &&
-      (isWorking(view) || hasOngoingWork(view))
+      ((worker && (isWorking(view) || hasOngoingWork(view))) ||
+        (autonomousBusy && cooldownActive))
     ) {
-      if (periodic(view)) schedule(targetId, paneId, true);
+      if (periodic(view) || waiting(view)) schedule(targetId, paneId, true);
       return;
     }
     // A job that runs may have read the transcript before the change. This
@@ -121,9 +125,9 @@ export function startAutoSummaries(
     // Each summary starts the line's quiet spell again, up to the line's last moment.
     const workspaceId = view.record.workspaceId;
     const key = `${targetId} ${workspaceId}`;
-    const waiting = lines.get(key);
-    clearTimeout(waiting?.timer);
-    const since = waiting?.since ?? performance.now();
+    const waitingLine = lines.get(key);
+    clearTimeout(waitingLine?.timer);
+    const since = waitingLine?.since ?? performance.now();
     const { lineQuiet, lineMax } = store.getConfig().autoSummaries;
     const timer = setTimeout(
       () => {

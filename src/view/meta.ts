@@ -48,14 +48,26 @@ export function isCitedText(value: unknown): value is CitedText {
   );
 }
 
+export const PROGRESS_KINDS = [
+  "shipped",
+  "finding",
+  "decision",
+  "setback",
+] as const;
+export type ProgressKind = (typeof PROGRESS_KINDS)[number];
+
 /** A milestone recorded in progress history. Legacy entries on disk may carry `worker`. */
 export type ProgressEntry = CitedText & {
+  kind?: ProgressKind;
   worker?: string;
 };
 
 export function isProgressEntry(value: unknown): value is ProgressEntry {
   return (
     isCitedText(value) &&
+    (!("kind" in value) ||
+      value.kind === undefined ||
+      PROGRESS_KINDS.includes(value.kind as ProgressKind)) &&
     (!("worker" in value) ||
       value.worker === undefined ||
       (typeof value.worker === "string" && value.worker.trim().length > 0))

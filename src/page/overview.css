@@ -121,14 +121,119 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  #agents td.note .wait {
+  /* Option A overview note cell: actionable callout, clean prose, quiet meta strip. */
+  #agents td.note {
+    display: table-cell;
+  }
+  #agents td.note .note-advisory {
     margin-bottom: 4px;
   }
-  #agents td.note .wait :is(svg.clock, .wait-when) {
+  #agents td.note .note-callout {
+    padding: 5px 9px;
+    margin-bottom: 5px;
+    border-left: 2.5px solid var(--needs);
+    background: color-mix(in srgb, var(--needs) 10%, transparent);
+    border-radius: 0 3px 3px 0;
+  }
+  #agents td.note .note-callout.blocked {
+    border-left-color: var(--blocked);
+    background: color-mix(in srgb, var(--blocked) 10%, transparent);
+  }
+  #agents td.note .callout-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font: 500 12.5px / 18px var(--mono);
+  }
+  #agents td.note .callout-head .q-link {
+    margin-left: auto;
+    color: var(--needs);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .callout-head .q-link:hover {
+    text-decoration: underline;
+  }
+  #agents td.note .callout-text {
+    margin-top: 2px;
+  }
+  #agents td.note .note-prose {
+    color: var(--text);
+  }
+  #agents td.note .note-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 7px;
+    margin-top: 6px;
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+  }
+  #agents td.note .note-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    font: 12px / 19px var(--mono);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .note-pill.wait,
+  #agents td.note .note-pill.wait-ref {
+    border-color: color-mix(in srgb, var(--wait) 40%, transparent);
     color: var(--wait);
+  }
+  #agents td.note .note-pill.wait-ref:hover {
+    background: var(--sel);
+    border-color: var(--wait);
   }
   #agents td.note .wait-when {
     font-weight: 600;
+  }
+  #agents td.note .wait-more {
+    opacity: 0.85;
+  }
+  #agents td.note button.note-pill {
+    cursor: pointer;
+  }
+  #agents td.note button.note-pill:hover {
+    background: var(--sel);
+    border-color: var(--edge);
+  }
+  #agents td.note .note-pill.mcp-issues.needs-auth {
+    border-color: color-mix(in srgb, var(--needs) 50%, transparent);
+    color: var(--needs);
+  }
+  #agents td.note .note-pill.mcp-issues.failed {
+    border-color: color-mix(in srgb, var(--blocked) 50%, transparent);
+    color: var(--blocked);
+  }
+  #agents td.note .note-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #agents td.note .note-links a {
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .note-links a:hover {
+    border-color: var(--edge);
+    color: var(--text);
+  }
+  #agents td.note .note-ran {
+    margin-left: auto;
+    color: var(--dim);
+    white-space: nowrap;
   }
   .wait-lead {
     margin-right: 0.8ch;
@@ -250,10 +355,6 @@
     white-space: normal;
     overflow-wrap: anywhere;
     color: var(--text);
-  }
-  #agents .milestone a {
-    color: var(--text);
-    font-weight: 500;
   }
   #agents td.status {
     white-space: nowrap;

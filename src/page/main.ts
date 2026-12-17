@@ -95,6 +95,7 @@ import {
   statusOf,
   tasksLine,
   unknownNames,
+  webLinks,
   when,
   withLabelChoice,
   workspaceFilterStands,
@@ -152,7 +153,6 @@ import {
   fmt,
   ICONS,
   labelChip,
-  noteHtml,
   setByHand,
   stateTag,
   UNREAD_DOT,
@@ -867,14 +867,6 @@ export function openOverview(
         ? `<span class="row-mark" aria-hidden="true">✓</span>`
         : "";
       const work = summary ? fmt(summary.work) : `<span class="muted">—</span>`;
-      const note = stored
-        ? noteHtml(
-            stored.summary.next,
-            stored.summary.links,
-            `summarized ${age(stored.ranAt, Date.now())} in ${(stored.runMs / 1000).toFixed(1)} s`,
-            outdated,
-          )
-        : `<span class="muted">not summarized</span>`;
       const { question, cleanup } = row.agent;
       // A runner's plan is long Markdown, which the form shows.
       const asking = question
@@ -882,7 +874,6 @@ export function openOverview(
           ? "Asks to approve its plan."
           : asks(question)
         : "";
-      const asked = asking ? `<div>${fmt(asking)}</div>` : "";
       // A runner's newest note, such as a request that it declined.
       const told = record.runner.notes.at(-1);
       const runnerNote = told
@@ -920,18 +911,15 @@ export function openOverview(
         row.date === null
           ? `<span class="muted">—</span>`
           : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, now).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
-      // The agent's waits (src/view/waits.ts), the soonest first: one line
-      // each, with its check in the title.
+      // The agent's waits (src/view/waits.ts), the soonest first: one compact
+      // pill in the row's meta strip, with every wait in full on hover.
       const waits = (record.runner.waits ?? []).toSorted((a, b) => a.by - b.by);
-      const waitLines = waits
-        .map(
-          (w) =>
-            `<div class="wait" title="${esc(waitTitle(w, now))}">${CLOCK}<b class="wait-when">${esc(w.fired ? "fired" : `until ${byText(w.by, now)}`)}</b> · ${esc(waitText(w))}</div>`,
-        )
-        .join("");
+      const [soonest] = waits;
+      const waitPill = soonest
+        ? `<span class="note-pill wait" title="${esc(waits.map((w) => waitTitle(w, now)).join("\n\n"))}">${CLOCK}<b class="wait-when">${esc(soonest.fired ? "fired" : `until ${byText(soonest.by, now)}`)}</b>${waits.length > 1 ? ` <span class="wait-more">+${waits.length - 1}</span>` : ""}</span>`
+        : "";
       // A one-line row (narrow, or compact) shows the soonest wait of an
       // agent that does not work in place of its work: what it waits for.
-      const [soonest] = waits;
       const waitLead =
         soonest && row.status !== "working"
           ? `<span class="wait-lead" title="${esc(waits.map((w) => waitTitle(w, now)).join("\n\n"))}">${CLOCK}${esc(soonest.fired ? "fired" : shortByText(soonest.by, now))}${waits.length > 1 ? ` +${waits.length - 1}` : ""}</span>${esc(waitText(soonest))}`
@@ -953,8 +941,8 @@ export function openOverview(
         : "";
       // MCP servers that need a sign-in or failed.
       const mcpBadge = issueBadge(issuesOf(row.agent));
-      const mcp = mcpBadge
-        ? `<div><button type="button" class="button mcp-issues ${mcpBadge.kind}" data-act="mcp" ${ids} title="Manage the agent's MCP servers">${esc(mcpBadge.text)}</button></div>`
+      const mcpPill = mcpBadge
+        ? `<button type="button" class="note-pill mcp-issues ${mcpBadge.kind}" data-act="mcp" ${ids} title="Manage the agent's MCP servers">${esc(mcpBadge.text)}</button>`
         : "";
       const session = record.conversation;
       // The session reference names the agent program, so the harness shows only without one.
@@ -1002,11 +990,11 @@ export function openOverview(
       const dependencyText = dependency
         ? `Waiting on ${esc(dependency.text)}`
         : "";
-      const dependencyLink = dependency
-        ? `<div class="wait"><a href="${esc(sourceUrl)}" title="Inferred from the message at ${esc(when(dependency.at))}">${dependencyText} ↗</a></div>`
+      const dependencyPill = dependency
+        ? `<span class="wait"><a class="note-pill wait-ref" href="${esc(sourceUrl)}" title="${esc(`Waiting on ${dependency.text} · ${when(dependency.at)}`)}">Waiting ↗</a></span>`
         : "";
       const questionLink = questionBlock
-        ? ` <a href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
+        ? `<a class="q-link" href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
         : "";
       const next = asking || summary?.next || "";
       const advisory =
@@ -1014,6 +1002,36 @@ export function openOverview(
       const warning = advisory
         ? `<span class="advisory">${esc(advisory)}</span>`
         : "";
+      const callout =
+        source === "request"
+          ? `<div class="note-callout blocked"><div class="callout-head">${attention}</div>${asking ? `<div class="callout-text">${fmt(asking)}</div>` : ""}</div>`
+          : source
+            ? `<div class="note-callout needs"><div class="callout-head">${attention}${questionLink}</div>${stored ? `<div class="callout-text">${fmt(stored.summary.next || "—")}</div>` : ""}</div>`
+            : "";
+      const prose =
+        source === "inferred" || source === "manual"
+          ? ""
+          : `<div class="note-prose">${stored ? fmt(stored.summary.next || "—") : `<span class="muted">not summarized</span>`}</div>`;
+      const summaryLinks = stored ? webLinks(stored.summary.links) : [];
+      const linkChips = summaryLinks.length
+        ? `<span class="note-links">${summaryLinks
+            .map(
+              (l) =>
+                `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`,
+            )
+            .join("")}</span>`
+        : "";
+      const ranFull = stored
+        ? `summarized ${age(stored.ranAt, now)} in ${(stored.runMs / 1000).toFixed(1)} s`
+        : "";
+      const ranAge = stored ? age(stored.ranAt, now) : "";
+      const ranNote = stored
+        ? `<span class="note-ran" title="${esc(ranFull)}">${esc(ranAge === "just now" ? ranAge : shortAge(stored.ranAt, now))}${outdated ? (progress ? " · updating" : ` <span class="tag" title="The agent did something after this summary.">outdated</span>`) : ""}</span>`
+        : "";
+      const noteMeta = [waitPill, dependencyPill, mcpPill, linkChips, ranNote]
+        .filter(Boolean)
+        .join("");
+      const noteCell = `${warning ? `<div class="note-advisory">${warning}</div>` : ""}${callout}${prose}${tasks}${runnerNote}${restart}${failed}${noteMeta ? `<div class="note-meta">${noteMeta}</div>` : ""}`;
       const lead = forRobert
         ? attention + (next ? ` · ${fmt(next)}` : "")
         : waitLead ||
@@ -1094,7 +1112,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${noteCell}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
