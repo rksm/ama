@@ -95,6 +95,7 @@ import {
   splitOf,
   unpricedCalls,
 } from "../view/stats-routines.ts";
+import { selectSummaries, summaryTotals } from "../view/stats-summaries.ts";
 import { commandSlug } from "./commands.ts";
 import {
   type BufferHandle,
@@ -119,6 +120,7 @@ import {
   timeChart,
   tooltip,
 } from "./stats-charts.ts";
+import { drawSummaries, summaryCost } from "./stats-summaries.ts";
 
 const MARKUP = `
 <header class="top">
@@ -259,7 +261,13 @@ const FACTS = {
 } satisfies Record<string, Fact>;
 
 type AgentStatId = "alive" | "working" | "agentAge";
-type StatId = MeasureId | AgentStatId | "tools" | "commands" | RoutineMeasureId;
+type StatId =
+  | MeasureId
+  | AgentStatId
+  | "tools"
+  | "commands"
+  | "summaries"
+  | RoutineMeasureId;
 type AgentFactId = "aliveNow" | "peakConcurrent" | "openAge" | "longestLived";
 type RowId = StatId | keyof typeof FACTS | AgentFactId | RoutineFactId;
 
@@ -301,6 +309,7 @@ const LEDGER: [string, RowId[]][] = [
       "cost",
       "piCost",
       "perPrompt",
+      "summaries",
     ],
   ],
   ["Errors", ["errors", "failed", "statuses"]],
@@ -336,6 +345,7 @@ const isAgentStat = (id: string): id is AgentStatId =>
   id === "alive" || id === "working" || id === "agentAge";
 const isStat = (id: string): id is StatId =>
   isMeasure(id) ||
+  id === "summaries" ||
   isAgentStat(id) ||
   id === "tools" ||
   id === "commands" ||
@@ -648,7 +658,11 @@ export function openStats(
     return spanOf(
       filter,
       now,
-      Math.min(firstTurn ?? firstAgent ?? now, firstRoutine),
+      Math.min(
+        firstTurn ?? firstAgent ?? now,
+        firstRoutine,
+        json?.summaries[0]?.at ?? now,
+      ),
     );
   };
 
@@ -746,7 +760,7 @@ export function openStats(
         !json || !live
           ? "Loading the stats…"
           : `${fmt.num(live.alive)} ${live.alive === 1 ? "agent" : "agents"} alive now${live.alive ? ` (${fmt.num(live.working)} working)` : ""} · ${fmt.num(MEASURES.prompts.of(shown))} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
-      find("notice").textContent = notice;
+      find("notice").textContent = notice || json?.summaryError || "";
     }
 
     /** A thin proportional bar of harness shares, with a tooltip listing each harness's value. */
@@ -821,7 +835,10 @@ export function openStats(
       byHtml: string,
       second = "",
     ): string {
-      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      const html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      if (!open.has(id)) return html;
+      if (id === "summaries")
+        return `${html}<div class="detail" data-detail="summaries"></div>`;
       // A routine's stat splits by its own keys, of which a dimension filters.
       const splits = isRoutineMeasure(id)
         ? ROUTINE_MEASURES[id].splits
@@ -831,9 +848,10 @@ export function openStats(
             })
             .join("")
         : `${id === "lost" ? `<div><h3>By cause</h3><div class="bars" data-causes></div></div>` : ""}${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}`;
-      if (open.has(id))
-        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${splits}</div></div>`;
-      return html;
+      return (
+        html +
+        `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${splits}</div></div>`
+      );
     }
 
     /** A routine's name, with its machine when the routines are on more than one. */
@@ -963,6 +981,40 @@ export function openStats(
         const note = SECTION_NOTES[title];
         html += `<h2 class="section">${esc(title)}${note ? ` <span class="what">${esc(note)}</span>` : ""}</h2>`;
         for (const id of ids) {
+          if (id === "summaries") {
+            const calls = selectSummaries(json.summaries, filter, range);
+            const total = summaryTotals(calls);
+            const was = hasBefore
+              ? summaryTotals(
+                  selectSummaries(json.summaries, filter, beforeRange),
+                )
+              : null;
+            const change =
+              was?.cost &&
+              was.priced === was.calls &&
+              total.cost !== null &&
+              total.priced === total.calls
+                ? (total.cost - was.cost) / was.cost
+                : null;
+            const over = perBucket(calls, buckets(range, unit)).map((b) =>
+              total.priced ? summaryTotals(b).cost : b.length,
+            );
+            const tokens =
+              total.calls === total.missing
+                ? ""
+                : ` · ${total.missing ? "≥" : ""}${fmt.num(total.tokens)} tokens`;
+            html += statRowHtml(
+              id,
+              "Dashboard summaries",
+              summaryCost(total),
+              change,
+              toneOf(change, true),
+              spark(over, false),
+              `<span class="each">Codex${tokens}</span>`,
+              `${fmt.num(total.calls)} ${total.calls === 1 ? "call" : "calls"}`,
+            );
+            continue;
+          }
           if (isRoutineMeasure(id)) {
             html += routineStatHtml(id, routinesNow, routinesBefore, range);
             continue;
@@ -1196,6 +1248,19 @@ export function openStats(
       const chartBox = detail.querySelector(".time") as HTMLElement;
       const onBrush = (from: number, to: number) =>
         setFilter({ ...filter, span: [from, to] });
+
+      if (id === "summaries") {
+        drawSummaries(
+          detail,
+          selectSummaries(json.summaries, filter, range),
+          range,
+          json.summaries[0]?.at,
+          tip,
+          onBrush,
+          drawn.signal,
+        );
+        return;
+      }
 
       if (isRoutineMeasure(id)) {
         const m: RoutineMeasure = ROUTINE_MEASURES[id];
@@ -1931,17 +1996,32 @@ export function openStats(
         run: () => setFilter({ ...filter, days, span: null }),
       }));
     /** A dimension's values with their prompts, under the other filters. */
-    const valueItems = (dimension: Dimension): MenuItem[] =>
-      groupBy(
+    const valueItems = (dimension: Dimension): MenuItem[] => {
+      const groups = groupBy(
         select(turns, filter, span(), dimension),
         DIMENSIONS[dimension].of,
-      )
-        .slice(0, 30)
-        .map((g) => ({
-          label: `${valueName(dimension, g.key)}  ${fmt.num(g.turns.length)}`,
-          checked: filter.only[dimension]?.includes(g.key) ?? false,
-          run: () => setFilter(toggled(filter, dimension, g.key)),
-        }));
+      ).slice(0, 30);
+      const items = new Map(
+        groups.map((g) => [g.key, fmt.num(g.turns.length)]),
+      );
+      // The summary model and its effort need not occur in any turn.
+      if (
+        json &&
+        (dimension === "machine" ||
+          dimension === "model" ||
+          dimension === "effort")
+      ) {
+        const other = { ...filter, only: { ...filter.only, [dimension]: [] } };
+        for (const c of selectSummaries(json.summaries, other, span())) {
+          if (!items.has(c[dimension])) items.set(c[dimension], "summaries");
+        }
+      }
+      return [...items].map(([key, count]) => ({
+        label: `${valueName(dimension, key)}  ${count}`,
+        checked: filter.only[dimension]?.includes(key) ?? false,
+        run: () => setFilter(toggled(filter, dimension, key)),
+      }));
+    };
     const addFilter = () =>
       menuAt(
         "add",

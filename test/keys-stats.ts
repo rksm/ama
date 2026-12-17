@@ -152,6 +152,39 @@ beforeAll(async () => {
     join(session.dir, "state", "closed.json"),
     JSON.stringify(ENTRIES),
   );
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `stats:
+  prices:
+    gpt-test: {input: 1, cache-read: 0.1, cache-write: 1, output: 5}
+`,
+  );
+  const call = {
+    at: Date.now() - 10000,
+    model: "gpt-test",
+    machine: "local",
+    effort: "low",
+    fast: true,
+    failed: false,
+    tokens: { input: 400, cacheRead: 600, cacheWrite: 40, output: 100 },
+  };
+  await Bun.write(
+    join(session.dir, "state", "summary-usage.jsonl"),
+    [
+      { ...call, use: "workers", trigger: "periodic" },
+      { ...call, use: "workspace", trigger: "auto" },
+      {
+        ...call,
+        use: "closed",
+        trigger: "manual",
+        machine: "other",
+        tokens: null,
+        failed: true,
+      },
+    ]
+      .map((c) => JSON.stringify(c))
+      .join("\n"),
+  );
   dashboard = await startTestDashboard(session, 0, [], {
     routines: fixtureRoutinesBackend(),
   });
@@ -237,6 +270,56 @@ test("the ledger counts the turns, alive agents, and the first stat's chart show
       `[...document.querySelectorAll("#week i")].reduce((sum, cell) => sum + Number(cell.dataset.n), 0)`,
     ),
   ).toBe(mine.length);
+});
+
+test("dashboard summary costs split by work, trigger and model without adding agent turns", async () => {
+  const stat = '#rows .stat[data-key="summaries"]';
+  const detail = '#rows [data-detail="summaries"]';
+  expect(await text(`${stat} .value`)).toContain("≥$0.00200");
+  await js(`document.querySelector('${stat}').click()`);
+  const cells = () =>
+    js<string[][]>(
+      `[...document.querySelectorAll('.summary-costs tr')].map(r=>[...r.cells].map(c=>c.textContent))`,
+    );
+  const rows = await cells();
+  expect(rows).toContainEqual([
+    "Agent + progress + worker reports",
+    "1",
+    "400",
+    "600",
+    "40",
+    "100",
+    "1,140",
+    "$0.00100",
+    "$0.00100",
+  ]);
+  expect(rows).toContainEqual([
+    "Total",
+    "3",
+    "≥800",
+    "≥1,200",
+    "≥80",
+    "≥200",
+    "≥2,280",
+    "≥$0.00200",
+    "$0.00100",
+  ]);
+  expect(rows.map((r) => r[0])).toContain("15-minute refresh");
+  expect(rows.map((r) => r[0])).toContain("Manual refresh");
+  expect(rows.map((r) => r[0])).toContain("gpt-test · low · fast");
+  expect(await text(detail)).toContain("1 without token counts");
+  await press("TAB");
+  expect(await details()).not.toContain("summaries");
+  await press("RET");
+  expect(await details()).toContain("summaries");
+  await load(
+    new URL("stats?days=1&model=gpt-test&machine=local&open=summaries", base)
+      .href,
+  );
+  await until(`!!document.querySelector('${detail} svg.chart')`);
+  expect(await text(`${stat} .value`)).toContain("2 calls");
+  expect(await text('#rows .stat[data-key="prompts"] .value')).toBe("0");
+  expect(await text(detail)).not.toContain("Closed agent");
 });
 
 test("n and p move over the stats, TAB folds one, and S-TAB all", async () => {
