@@ -421,10 +421,20 @@ test("summarizeWorkspace sends the agent summaries, with the model and fast mode
 test("a failed codex run throws with its error output", async () => {
   process.env.FAKE_CODEX_OUTPUT = "";
   process.env.FAKE_CODEX_EXIT = "3";
+  const usage: unknown[] = [];
   await expect(
-    summarizeWorkspace("demo", [summary], DEFAULT_CODEX),
+    summarizeWorkspace("demo", [summary], {
+      ...DEFAULT_CODEX,
+      onUsage: (tokens, failed) => usage.push({ tokens, failed }),
+    }),
   ).rejects.toThrow("codex failed (exit 3): fake codex error");
 
+  expect(usage).toEqual([
+    {
+      failed: true,
+      tokens: { input: 400, cacheRead: 600, cacheWrite: 0, output: 5 },
+    },
+  ]);
   // The error event on stdout names the cause better than stderr does.
   process.env.FAKE_CODEX_EVENT =
     '{"type":"turn.failed","error":{"message":"stream disconnected"}}';
@@ -443,6 +453,7 @@ test("runCodexCounted returns the call's tokens, without the cached ones in inpu
     cacheWrite: 0,
     output: 5,
   });
+  expect(codexTokens('{"type":"turn.completed"}')).toBeNull();
   expect(codexTokens('{"type":"thread.started"}\nnot json\n')).toBeNull();
 });
 

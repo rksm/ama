@@ -7,6 +7,7 @@
 import { type Cause, lostCost } from "../conversation/cache.ts";
 import { programOf } from "../conversation/commands.ts";
 import type { Turn } from "../conversation/stats.ts";
+import type { PricedSummary } from "./stats-summaries.ts";
 
 /** An agent whose turns or lifespan the stats count: an open one, or one of the closed list. */
 export interface StatsAgentJson {
@@ -70,6 +71,9 @@ export type TurnRow = [
 ];
 
 export interface StatsJson {
+  /** This dashboard's own summary calls, separate from the agents' turns. */
+  summaries: PricedSummary[];
+  summaryError?: string;
   agents: StatsAgentJson[];
   harnesses: string[];
   /** A model that no transcript line names is "unknown". */

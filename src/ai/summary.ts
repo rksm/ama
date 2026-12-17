@@ -35,6 +35,11 @@ export interface CodexOptions {
   fast: boolean;
 }
 
+/** Only a launched process reports usage, including when it exits with an error. */
+export type CodexRun = CodexOptions & {
+  onUsage?: (tokens: CallTokens | null, failed: boolean) => void;
+};
+
 // The effort after BRIEF.org, "Facts about Codex".
 export const DEFAULT_CODEX: CodexOptions = {
   model: "gpt-6-luna",
@@ -512,7 +517,7 @@ function readTeam(
  */
 export async function summarizeAgent(
   input: SummaryInput,
-  codex: CodexOptions,
+  codex: CodexRun,
   signal?: AbortSignal,
 ): Promise<
   AgentSummary & {
@@ -612,7 +617,7 @@ export async function summarizeAgent(
 export async function summarizeWorkspace(
   workspace: string,
   summaries: AgentSummary[],
-  codex: CodexOptions,
+  codex: CodexRun,
   signal?: AbortSignal,
 ): Promise<string> {
   const prompt = workspacePrompt(workspace, summaries);
@@ -816,7 +821,7 @@ const CODEX_TIMEOUT_MS = 180_000;
 export async function runCodex(
   prompt: string,
   schema: object,
-  codex: CodexOptions,
+  codex: CodexRun,
   signal?: AbortSignal,
 ): Promise<unknown> {
   return (await runCodexCounted(prompt, schema, codex, signal)).answer;
@@ -837,7 +842,7 @@ export interface CallTokens {
 export async function runCodexCounted(
   prompt: string,
   schema: object,
-  codex: CodexOptions,
+  codex: CodexRun,
   signal?: AbortSignal,
 ): Promise<{ answer: unknown; tokens: CallTokens | null }> {
   const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
@@ -884,6 +889,8 @@ export async function runCodexCounted(
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
+    const tokens = codexTokens(events);
+    codex.onUsage?.(tokens, code !== 0);
     if (code !== 0) {
       const reason = proc.signalCode
         ? `killed by ${proc.signalCode}`
@@ -895,7 +902,7 @@ export async function runCodexCounted(
     }
     return {
       answer: JSON.parse(await Bun.file(join(dir, "out.json")).text()),
-      tokens: codexTokens(events),
+      tokens,
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -939,6 +946,11 @@ export function codexTokens(events: string): CallTokens | null {
     } catch {
       continue;
     }
+    if (
+      typeof usage?.input_tokens !== "number" ||
+      typeof usage.output_tokens !== "number"
+    )
+      continue;
     const count = (key: string) =>
       typeof usage?.[key] === "number" ? usage[key] : 0;
     const cacheRead = count("cached_input_tokens");

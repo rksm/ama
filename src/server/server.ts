@@ -295,6 +295,7 @@ async function startDashboardWithLogs(
     targets,
     prices,
   );
+  await stats.summaries.load(options.stateDir);
   const { save, flushed } = saver(file, () => ({
     ...store.saved(),
     cleanups: cleaner.saved(),
@@ -363,6 +364,7 @@ async function startDashboardWithLogs(
   const machines = new Map<string, MachineClient>();
   const refresher = new Refresher(store, targets, {
     client: realClient,
+    usage: stats.summaries,
     concurrency,
     machines,
     log: statusLogs.subsystems.auto,

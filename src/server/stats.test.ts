@@ -794,3 +794,58 @@ test("a subagent that grew within the same second of its write time is read agai
   await t.stats.refresh();
   expect(t.reads).toHaveLength(2);
 });
+
+test("dashboard calls survive restart, reprice on read and never create turns", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-summary-usage-"));
+  try {
+    const dashboard = async () => {
+      const stats = new Stats(
+        {},
+        () => {},
+        { state: () => ({ targets: [] }) } as unknown as Store,
+        new ClosedList([]),
+        [],
+        new Prices(null),
+      );
+      await stats.summaries.load(dir);
+      return stats;
+    };
+    const opt = { model: "gpt-test", effort: "low", fast: true } as const;
+    const first = await dashboard();
+    first.summaries.track(opt, "storm", "workers", "periodic").onUsage?.(
+      {
+        input: 100_000,
+        cacheRead: 200_000,
+        cacheWrite: 10_000,
+        output: 1000,
+      },
+      false,
+    );
+    await appendFile(join(dir, "summary-usage.jsonl"), '{"at":');
+    const second = await dashboard();
+    expect(second.summaries.error).toContain("could not be read");
+    second.summaries
+      .track(opt, "airy", "closed", "manual")
+      .onUsage?.(null, true);
+    const stats = await dashboard();
+    expect(stats.json({}).summaries.map((c) => c.cost)).toEqual([null, null]);
+    const json = stats.json({ "gpt-test": PRICES.claude });
+    expect(json.turns).toEqual([]);
+    expect(json.summaries).toHaveLength(2);
+    expect(json.summaries[0]).toMatchObject({
+      machine: "storm",
+      use: "workers",
+      trigger: "periodic",
+      cost: 0.15,
+      fast: true,
+    });
+    expect(json.summaries[1]).toMatchObject({
+      machine: "airy",
+      cost: null,
+      tokens: null,
+      failed: true,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
