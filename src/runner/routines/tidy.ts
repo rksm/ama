@@ -19,21 +19,19 @@
 
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   dayOf,
   durationMs,
   isPaused,
   isSilent,
-  type ModelEffort,
   type RoutineRecord,
   type ScriptChange,
   TIDY_DEFAULT,
   type TidySetting,
 } from "../../view/routines.ts";
-import { configFile, type Env } from "../paths.ts";
-import { type Approver, applyChange, approverOf, diffOf } from "./change.ts";
+import type { Env } from "../paths.ts";
+import { type Approver, applyChange, diffOf } from "./change.ts";
 import { atHead, MEMORY, ROUTINE_FILE, routineOf } from "./files.ts";
 import { commitDiff, commitTexts, git, uncommitted, withRepo } from "./git.ts";
 import { readMove } from "./moves.ts";
@@ -96,38 +94,6 @@ const SCHEMA = {
     flagged: { type: "array", items: { type: "string" } },
   },
 };
-
-/**
- * The tidy's model, routines.tidy of the machine's config.yaml, with the
- * call that asks it. A config that does not read gives a call that fails.
- * A test session (ama-test-*) asks no real model unless its environment
- * holds AMA_TEST_REAL_HARNESS=1, as a test session's runs (limits.ts).
- */
-export function machineTidier(
-  ctx: Pick<RoutineContext, "session" | "env">,
-): Approver {
-  const failing = (model: string, error: string): Approver => ({
-    model,
-    ask: async () => {
-      throw new Error(error);
-    },
-  });
-  let named: ModelEffort;
-  try {
-    named = readConfig(configFile(ctx.env)).routines.tidy;
-  } catch (err) {
-    return failing("unknown", `config.yaml: ${errorMessage(err)}`);
-  }
-  if (
-    ctx.session.startsWith("ama-test-") &&
-    ctx.env.AMA_TEST_REAL_HARNESS !== "1"
-  )
-    return failing(
-      named.model,
-      `the test session ${ctx.session} asks no real model: set AMA_TEST_REAL_HARNESS=1 for one`,
-    );
-  return approverOf(named);
-}
 
 /**
  * When the routine's next tidy may run (RoutineView.tidyDue): its

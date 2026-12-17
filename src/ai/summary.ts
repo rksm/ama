@@ -1,8 +1,9 @@
-// Asks Codex for a short summary of one agent or one workspace, and whether
-// an agent finished its cleanup. Each call is an isolated `codex exec` run:
-// no user config (and so no hooks or MCP servers), no plugins or MCP
-// features, no saved session, a read-only sandbox, no HERDR_* variables, and
-// a temporary working directory.
+// Asks a model for a short summary of one agent or one workspace, and
+// whether an agent finished its cleanup. askModel is the one-shot call with
+// a schema that these and the routines' triage, approver, and tidy share.
+// Each call is an isolated run of codex or claude without tools: no user
+// config, hooks, plugins, or MCP servers, no saved session, no HERDR_*
+// variables, and a temporary working directory.
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,25 +24,31 @@ import type {
 } from "../view/team-digest.ts";
 import type { Agent, MessageSource } from "./transcript.ts";
 
-// "none" means no thinking. Codex rejects "minimal".
+// Codex's efforts. "none" means no thinking. Codex rejects "minimal".
 export const EFFORTS = ["none", "low", "medium", "high"] as const;
-export type Effort = (typeof EFFORTS)[number];
 
-/** How Codex runs. config.yaml's summaries section sets it. */
-export interface CodexOptions {
+/** The programs that askModel runs. */
+export type Program = "claude" | "codex";
+
+/** How a one-shot call runs, as config.yaml's summaries section sets it. */
+export interface ModelOptions {
+  program: Program;
+  /** The model, by the program's name for it. */
   model: string;
-  effort: Effort;
-  /** Codex's fast mode: service_tier=fast. */
+  /** An effort that the program takes (REPLY_EFFORTS in reply.ts). */
+  effort: string;
+  /** Codex's fast mode: service_tier=fast. Only codex takes it. */
   fast: boolean;
 }
 
 /** Only a launched process reports usage, including when it exits with an error. */
-export type CodexRun = CodexOptions & {
-  onUsage?: (tokens: CallTokens | null, failed: boolean) => void;
+export type ModelRun = ModelOptions & {
+  onUsage?: (use: ModelUse | null, failed: boolean) => void;
 };
 
 // The effort after BRIEF.org, "Facts about Codex".
-export const DEFAULT_CODEX: CodexOptions = {
+export const DEFAULT_CODEX: ModelOptions = {
+  program: "codex",
   model: "gpt-6-luna",
   effort: "low",
   fast: false,
@@ -510,14 +517,14 @@ function readTeam(
 }
 
 /**
- * Codex runs until it answers, `signal` aborts it, or it times out. The
+ * The model runs until it answers, `signal` aborts it, or it times out. The
  * summary keeps the files that it names only when the agent's machine has
  * them. A failed check, such as a dropped SSH connection, keeps the summary
- * without files, since Codex's answer cost the most.
+ * without files, since the model's answer cost the most.
  */
 export async function summarizeAgent(
   input: SummaryInput,
-  codex: CodexRun,
+  run: ModelRun,
   signal?: AbortSignal,
 ): Promise<
   AgentSummary & {
@@ -538,12 +545,8 @@ export async function summarizeAgent(
     lead +
     (team?.prompt ?? "") +
     (input.evidence ? outcomePrompt(progress) : "");
-  const raw = (await runCodex(
-    prompt,
-    agentSchema(input),
-    codex,
-    signal,
-  )) as Record<string, unknown>;
+  const raw = (await askModel(prompt, agentSchema(input), run, signal))
+    .answer as Record<string, unknown>;
   const summary = checkAgentSummary(raw, prompt, input.labels);
   const { milestone, milestoneSource, questionSource, waitingOn, waitSource } =
     raw;
@@ -617,12 +620,12 @@ export async function summarizeAgent(
 export async function summarizeWorkspace(
   workspace: string,
   summaries: AgentSummary[],
-  codex: CodexRun,
+  run: ModelRun,
   signal?: AbortSignal,
 ): Promise<string> {
   const prompt = workspacePrompt(workspace, summaries);
   return checkWorkspaceLine(
-    await runCodex(prompt, WORKSPACE_SCHEMA, codex, signal),
+    (await askModel(prompt, WORKSPACE_SCHEMA, run, signal)).answer,
   );
 }
 
@@ -705,7 +708,7 @@ export function checkAgentSummary(
     !Array.isArray(o.links)
   ) {
     throw new Error(
-      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+      `The model's answer does not match the schema: ${JSON.stringify(output)}`,
     );
   }
   // Compare whole URLs, so that .../pull/123 does not pass for .../pull/1234.
@@ -744,7 +747,7 @@ export function checkWorkspaceLine(output: unknown): string {
   const line = (output as { line?: unknown } | null)?.line;
   if (typeof line !== "string" || !line.trim()) {
     throw new Error(
-      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+      `The model's answer does not match the schema: ${JSON.stringify(output)}`,
     );
   }
   return line.trim();
@@ -765,19 +768,19 @@ export type CleanupInput = Pick<SummaryInput, "agent" | "text">;
 /** Whether the agent finished the cleanup that Robert's "/cleanup" prompt started. */
 export async function classifyCleanup(
   input: CleanupInput,
-  codex: CodexOptions,
+  run: ModelRun,
   signal?: AbortSignal,
 ): Promise<CleanupState> {
-  const output = await runCodex(
+  const { answer: output } = await askModel(
     cleanupPrompt(input),
     CLEANUP_SCHEMA,
-    codex,
+    run,
     signal,
   );
   const state = (output as { state?: unknown } | null)?.state;
   if (!CLEANUP_STATES.includes(state as CleanupState)) {
     throw new Error(
-      `Codex output does not match the schema: ${JSON.stringify(output)}`,
+      `The model's answer does not match the schema: ${JSON.stringify(output)}`,
     );
   }
   return state as CleanupState;
@@ -815,18 +818,6 @@ export function envWithoutHerdr(): Record<string, string | undefined> {
   );
 }
 
-const CODEX_TIMEOUT_MS = 180_000;
-
-/** Runs an isolated `codex exec` and returns its answer, which `schema` shapes. */
-export async function runCodex(
-  prompt: string,
-  schema: object,
-  codex: CodexRun,
-  signal?: AbortSignal,
-): Promise<unknown> {
-  return (await runCodexCounted(prompt, schema, codex, signal)).answer;
-}
-
 /** The tokens of a call: read fresh, read from the cache, written to the cache, and written. */
 export interface CallTokens {
   input: number;
@@ -835,16 +826,39 @@ export interface CallTokens {
   output: number;
 }
 
+/** A model's tokens in one call, or in a run's calls. */
+export interface ModelUse extends CallTokens {
+  model: string;
+}
+
 /**
- * runCodex, with the call's tokens as Codex counts them in its JSON
- * events, or null when it printed none.
+ * Asks the program's model once, without tools, and returns its answer,
+ * which `schema` shapes, with what the call used, or null when the
+ * program counted nothing. The call runs until the model answers,
+ * `signal` aborts it, or it times out.
  */
-export async function runCodexCounted(
+export function askModel(
   prompt: string,
   schema: object,
-  codex: CodexRun,
+  run: ModelRun,
   signal?: AbortSignal,
-): Promise<{ answer: unknown; tokens: CallTokens | null }> {
+): Promise<{ answer: unknown; use: ModelUse | null }> {
+  return run.program === "claude"
+    ? askClaude(prompt, schema, run, signal)
+    : askCodex(prompt, schema, run, signal);
+}
+
+const CODEX_TIMEOUT_MS = 180_000;
+// As long as an approver's call at a high effort may take.
+const CLAUDE_TIMEOUT_MS = 300_000;
+
+/** An isolated `codex exec`, with the call's tokens as Codex counts them in its JSON events. */
+async function askCodex(
+  prompt: string,
+  schema: object,
+  run: ModelRun,
+  signal?: AbortSignal,
+): Promise<{ answer: unknown; use: ModelUse | null }> {
   const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
   try {
     await Bun.write(join(dir, "schema.json"), JSON.stringify(schema));
@@ -863,10 +877,10 @@ export async function runCodexCounted(
         "-c",
         'approval_policy="never"',
         "-m",
-        codex.model,
+        run.model,
         "-c",
-        `model_reasoning_effort=${codex.effort}`,
-        ...(codex.fast ? ["-c", "service_tier=fast"] : []),
+        `model_reasoning_effort=${run.effort}`,
+        ...(run.fast ? ["-c", "service_tier=fast"] : []),
         ...FEATURES_OFF,
         "--output-schema",
         "schema.json",
@@ -890,7 +904,8 @@ export async function runCodexCounted(
       proc.exited,
     ]);
     const tokens = codexTokens(events);
-    codex.onUsage?.(tokens, code !== 0);
+    const use = tokens && { model: run.model, ...tokens };
+    run.onUsage?.(use, code !== 0);
     if (code !== 0) {
       const reason = proc.signalCode
         ? `killed by ${proc.signalCode}`
@@ -902,11 +917,88 @@ export async function runCodexCounted(
     }
     return {
       answer: JSON.parse(await Bun.file(join(dir, "out.json")).text()),
-      tokens,
+      use,
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** One `claude -p` without tools, settings, or a session, whose answer the schema shapes. */
+async function askClaude(
+  prompt: string,
+  schema: object,
+  run: ModelRun,
+  signal?: AbortSignal,
+): Promise<{ answer: unknown; use: ModelUse | null }> {
+  const proc = Bun.spawn(
+    [
+      "claude",
+      "-p",
+      "--safe-mode",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--tools",
+      "",
+      "--model",
+      run.model,
+      "--effort",
+      run.effort,
+      "--output-format",
+      "json",
+      "--json-schema",
+      JSON.stringify(schema),
+    ],
+    {
+      cwd: tmpdir(),
+      env: envWithoutHerdr(),
+      stdin: new Blob([prompt]),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: CLAUDE_TIMEOUT_MS,
+      signal,
+    },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  let out: {
+    structured_output?: unknown;
+    modelUsage?: Record<
+      string,
+      {
+        inputTokens?: number;
+        outputTokens?: number;
+        cacheReadInputTokens?: number;
+        cacheCreationInputTokens?: number;
+      }
+    >;
+  } | null = null;
+  try {
+    out = JSON.parse(stdout);
+  } catch {
+    // Claude failed before it could answer. Its error output tells why.
+  }
+  // Claude names the full model, which the prices know, also for an alias.
+  const [full, used] = Object.entries(out?.modelUsage ?? {})[0] ?? [];
+  const use =
+    full && used
+      ? {
+          model: full,
+          input: used.inputTokens ?? 0,
+          cacheRead: used.cacheReadInputTokens ?? 0,
+          cacheWrite: used.cacheCreationInputTokens ?? 0,
+          output: used.outputTokens ?? 0,
+        }
+      : null;
+  run.onUsage?.(use, code !== 0 || !out);
+  if (code !== 0 || !out)
+    throw new Error(
+      `claude failed (${proc.signalCode ? `killed by ${proc.signalCode}` : `exit ${code}`}): ${(stderr.trim() || stdout.trim()).split("\n").slice(-5).join("\n")}`,
+    );
+  return { answer: out.structured_output, use };
 }
 
 /**

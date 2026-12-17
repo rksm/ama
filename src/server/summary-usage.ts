@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CodexOptions, CodexRun } from "../ai/summary.ts";
+import type { ModelOptions, ModelRun } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   SUMMARY_TRIGGERS,
@@ -66,24 +66,30 @@ export class SummaryUsage {
   }
 
   track(
-    codex: CodexOptions,
+    options: ModelOptions,
     machine: string,
     use: SummaryCall["use"],
     trigger: SummaryCall["trigger"],
-  ): CodexRun {
-    const { model, effort, fast } = codex;
+  ): ModelRun {
+    const { effort, fast } = options;
     return {
-      ...codex,
-      onUsage: (tokens, failed) => {
+      ...options,
+      onUsage: (used, failed) => {
         const call = {
           at: Date.now(),
           machine,
           use,
           trigger,
-          model,
+          // Claude names the full model, which the prices know, also for an alias.
+          model: used?.model ?? options.model,
           effort,
           fast,
-          tokens,
+          tokens: used && {
+            input: used.input,
+            cacheRead: used.cacheRead,
+            cacheWrite: used.cacheWrite,
+            output: used.output,
+          },
           failed,
         };
         this.calls.push(call);

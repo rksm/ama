@@ -221,6 +221,31 @@ describe("the forecast", () => {
   const pace = (quota: QuotaJson, which: string, name = "7d") =>
     forecast(quota, "claude", name, now)?.paces.find((p) => p.pace === which);
 
+  test("two full Pro 200 accounts and an empty Pro 500 leave 2.5 units until reset", () => {
+    const q = pool(
+      [
+        [1, 96],
+        [1, 96],
+        [0, 96],
+      ],
+      { provider: "codex", recent: 0.05 },
+    );
+    for (const [i, a] of q.accounts.entries()) {
+      a.provider = "codex";
+      a.plan = i === 2 ? "promax" : "pro";
+      a.capacity = 0.6;
+      a.weight = 4;
+    }
+    const [codex] = quotaPools(q.accounts, now);
+    expect(codex).toMatchObject({ accounts: 3, units: 4.5 });
+    expect(codex?.windows[0]?.used).toBeCloseTo(2 / 4.5);
+    const f = forecast(q, "codex", "7d", now);
+    expect(f?.used).toBe(codex?.windows[0]?.used);
+    expect(f?.paces[0]?.dry?.from).toBe(now + 50 * HOUR);
+    expect(f?.paces[0]?.series[10]?.[1]).toBeCloseTo(2.5 / 4.5);
+    expect(f?.paces[0]?.atReset).toEqual([1, 1, 1]);
+  });
+
   test("runs dry at a fast pace, until the first reset brings room back", () => {
     // Room for one account, used at 0.1 an hour: dry after 10 hours.
     const quota = pool(

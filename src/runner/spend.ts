@@ -45,7 +45,7 @@ export interface WindowImpact {
   label: string;
   /** Estimated share of the whole pool's window (0..1+). */
   poolShare: number;
-  /** Estimated share of one account's window (0..1+). */
+  /** Estimated share of one base plan's window (0..1+). */
   accountShare: number;
   accounts: number;
 }
@@ -313,7 +313,7 @@ export function aggregateSpend(
           provider: pool.provider,
           window: w.name,
           label: windowLabel(w.name),
-          poolShare: accountShare / accounts.length,
+          poolShare: accountShare / (pool.units ?? accounts.length),
           accountShare,
           accounts: accounts.length,
         });
@@ -368,7 +368,9 @@ export function spendMarkdown(spend: TaskSpend): string[] {
     for (const w of spend.windows) {
       const poolText = formatShare(w.poolShare);
       const acctNote =
-        w.accounts > 1 ? ` (~${formatShare(w.accountShare)} of 1 account)` : "";
+        w.accounts > 1
+          ? ` (~${formatShare(w.accountShare)} of ${w.provider === "codex" ? "Pro 200" : "1 account"})`
+          : "";
       lines.push(
         `  - ${poolName(w.provider)} ${w.label} (\`${w.window}\`): ~${poolText} of pool${acctNote}`,
       );

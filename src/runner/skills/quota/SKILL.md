@@ -25,7 +25,7 @@ ama quota --format json
 ## How pools work
 
 - The **model** decides the pool, not the harness: `claude-*` draws on Claude, `gpt-*` and `o*` on Codex, `gemini-*` on Antigravity's Gemini group, and `grok-*` on xAI (xAI reports no quota windows).
-- Pool percentages are the **mean** across non-disabled accounts. The proxy pins each conversation to one account for 24 hours, so your own account can hit a limit even when the pool mean is below 100%.
+- Pool percentages are weighted by plan allowance across non-disabled accounts. For Codex, `promax` counts as an estimated 2.5 Pro 200 accounts based on price. The proxy pins each conversation to one account for 24 hours, so your own account can hit a limit even when the pool mean is below 100%.
 - Codex pools continue on **credits** once their weekly window fills (`credits <time>` in the forecast).
 
 ## Pacing rules

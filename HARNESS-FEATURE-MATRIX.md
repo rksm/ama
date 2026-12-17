@@ -242,6 +242,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Complete commands in the prompt box            | yes    | yes   | yes | yes         | `claudeInfo`, `codexInfo`, `piInfo`, `answerCommands` in `src/server/programs.ts`; the runner's `commands` |
 | Open a skill's file (`open-skill`)             | yes    | yes   | yes | partial     | `src/server/skill-files.ts`: Codex's `path` and Pi's `sourceInfo.path` (`commandsOf`); Claude's and agy's files looked up by name (`claudePlaces`, `antigravityPlaces`); agy's places not yet checked against a live run |
 | Complete files with `C-x C-f`                  | yes    | yes   | yes | yes         | `listFiles` in `src/server/files.ts`                          |
+| Plan weighting for the Codex model pool | n/a | yes | n/a | n/a | `planUnits` in `src/view/quota.ts` estimates `promax` at 2.5× `pro` from price. The model determines the pool across harnesses. |
 | Fast mode in the model picker | no | yes | no | no | `src/server/programs.ts` reads `model/list` service tiers. `src/runner/codex.ts` sends `serviceTierForTurn` (0.177.3). |
 | Switch the model and effort (`m`)              | yes    | yes   | yes | yes         | `src/server/models.ts`, the runner's `set`                    |
 | Switch to another profile (`m`, then confirm)  | yes    | yes   | yes | not checked | `profileChoices` in `src/page/conversation.ts`, `src/page/switch-dialog.ts`, `GET`/`POST harness` in `src/server/requests.ts`, the runner's `harness` |
@@ -307,14 +308,14 @@ These calls use a harness as a tool on the dashboard's machine. They are not sup
 
 | Use                                                | Claude | Codex | Pi  | Antigravity | Where                                                         |
 |----------------------------------------------------|--------|-------|-----|-------------|---------------------------------------------------------------|
-| Summaries of agents and workspaces                 | no     | yes   | no  | no          | `summarizeAgent`, `summarizeWorkspace` in `src/ai/summary.ts` |
-| Stats for dashboard summary calls, tokens and cost | no     | yes   | no  | no          | `runCodexCounted` in `src/ai/summary.ts`, `src/server/summary-usage.ts` |
-| Check whether a cleanup is done                    | no     | yes   | no  | no          | `classifyCleanup` in `summary.ts`, `src/server/cleanup.ts`    |
+| Summaries of agents and workspaces                 | yes    | yes   | no  | no          | `summarizeAgent`, `summarizeWorkspace` in `src/ai/summary.ts` |
+| Stats for dashboard summary calls, tokens and cost | yes    | yes   | no  | no          | `askModel` in `src/ai/summary.ts`, `src/server/summary-usage.ts` |
+| Check whether a cleanup is done                    | yes    | yes   | no  | no          | `classifyCleanup` in `summary.ts`, `src/server/cleanup.ts`    |
 | Recommended reply                                  | yes    | yes   | yes | no          | `writeReply` in `src/ai/reply.ts`                             |
 | Ask an agent's program for its models and commands | yes    | yes   | yes | partial     | `src/server/programs.ts`                                      |
 | List the conversations to resume                   | no     | yes   | no  | no          | `listCodex` in `src/server/sessions.ts`                       |
 
-- Summaries and cleanup checks: `summaries.provider` in `config.yaml` is `codex` or `none`.
+- Summaries and cleanup checks: `summaries.provider` in `config.yaml` is `codex`, `claude`, or `none`. The routines' triage, approver, and tidy pick `claude` or `codex` by their model's name (`approverProgram`). Pi has no JSON schema for its answer, so none of these run on it.
 - Program asks run on the agent's machine, here or over SSH, with the agent's profile, and send no prompt. For Antigravity, the server runs `<command> models` (without the profile's `acp` arguments) to list the models, grouped by family with efforts weakest first. The probe's commands stay empty because `agy acp` names them only in a session; the commands route asks the running agent's runner for them instead.
 
 ## Outside this repo

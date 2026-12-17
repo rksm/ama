@@ -968,6 +968,14 @@ async function selectText(address: string, text: string) {
   })()`);
 }
 
+async function startBlankDraft(address: string) {
+  await selectBlock(address);
+  // Chrome can keep the previous quote selected after its draft closes.
+  await js("getSelection().removeAllRanges()");
+  await press("N");
+  await untilDraft(true);
+}
+
 /** The file of the first new note, which the checks of the narrow window change. */
 let harnessFile = "";
 
@@ -1045,9 +1053,7 @@ test("a move of the cursor keeps the quote under Robert's own title, and a quote
 
 test("N without selected text starts a draft on the selected block, without a quote", async () => {
   await press("ESC");
-  await selectBlock(DONE);
-  await press("N");
-  await untilDraft(true);
+  await startBlankDraft(DONE);
   expect(await draftField()).toBe("");
   await type("Done for today");
   await js(`document.execCommand("insertText", false, "\\nThe rest waits.")`);
@@ -1085,9 +1091,7 @@ test("a suggestion of Copilot in a draft grows the box by the lines that it adds
   await copilot(true);
   try {
     await press("ESC");
-    await selectBlock(DONE);
-    await press("N");
-    await untilDraft(true);
+    await startBlankDraft(DONE);
     await type("A note");
     await js(
       `document.execCommand("insertText", false, "\\nSecond line\\nThird line")`,
@@ -1120,9 +1124,7 @@ test("a suggestion of Copilot in a draft grows the box by the lines that it adds
 
 test("the draft's picker names another file of the notes folder, and C-u N asks for the file first", async () => {
   await press("ESC");
-  await selectBlock(DONE);
-  await press("N");
-  await untilDraft(true);
+  await startBlankDraft(DONE);
   await js(`document.querySelector(".card.draft .card-pick").click()`);
   await until(`document.getElementById("palette").open`);
   expect(
@@ -1172,9 +1174,7 @@ test("ESC drops an unchanged draft at once and asks before a changed one, and C-
   await press("ESC");
   await untilDraft(false);
   expect(await dialogOpen()).toBe(false);
-  await selectBlock(DONE);
-  await press("N");
-  await untilDraft(true);
+  await startBlankDraft(DONE);
   await type("Not this one");
   await press("ESC");
   await until(`!!document.querySelector("dialog.confirm[open]")`);

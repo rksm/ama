@@ -416,6 +416,7 @@ export class Quota {
               );
             });
             Object.assign(account, live, {
+              plan: live.plan ?? account.plan,
               windows: [...live.windows, ...kept],
               observedAt: fetchedAt,
             });

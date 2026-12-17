@@ -947,6 +947,20 @@ describe("simulateQuotaPolicy", () => {
     };
   }
 
+  test("uses plan units for both historical and current-window spend in the routing preview", () => {
+    const a = acct("c", [win("7d", 0.4, 4 * DAY)], {
+      provider: "codex",
+      plan: "promax",
+    });
+    const q = quotaJson([a], 0.1);
+    for (const h of q.history) h.provider = "codex";
+    const preview = (pace: "recent" | "window") =>
+      simulateQuotaPolicy(q, {}, NOW, 6 * HOUR, pace).accounts[0]?.windows[0]
+        ?.used;
+    expect(preview("recent")).toBeCloseTo(0.4 + 0.6 / 2.5);
+    expect(preview("window")).toBeCloseTo(0.4 + (0.4 * 6) / 72);
+  });
+
   test("routes simulated spend to +1/+2 account first before touching 0 accounts", () => {
     const a = acct("a", [win("7d", 0.2, 2 * DAY)]);
     const b = acct("b", [win("7d", 0.4, 4 * DAY)]);

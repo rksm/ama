@@ -8,10 +8,9 @@
 import { tmpdir } from "node:os";
 import {
   type AgentSummary,
+  askModel,
   EFFORTS,
-  type Effort,
   envWithoutHerdr,
-  runCodex,
 } from "./summary.ts";
 import type { Agent } from "./transcript.ts";
 
@@ -109,10 +108,10 @@ export async function writeReply(
     }
     case "codex": {
       // `codex exec` takes no system prompt, so the instructions lead the prompt.
-      const output = await runCodex(
+      const { answer: output } = await askModel(
         `${prompt}\n\n${message}`,
         CODEX_SCHEMA,
-        { model, effort: effort as Effort, fast },
+        { program: "codex", model, effort, fast },
         signal,
       );
       const reply = (output as { reply?: unknown } | null)?.reply;

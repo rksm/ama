@@ -22,6 +22,7 @@ import { type Config, readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import { modelPool } from "../../view/quota.ts";
 import {
+  approverProgram,
   dayOf,
   missingLimits,
   type OverLimit,
@@ -35,7 +36,6 @@ import { withRoutineProfile } from "../profiles.ts";
 import type { Harness } from "../record.ts";
 import type { RoutineContext } from "./seams.ts";
 import { readLines, readRun } from "./store.ts";
-import { TRIAGE_MODEL } from "./triage.ts";
 import {
   countRun,
   dollarsOf,
@@ -156,7 +156,7 @@ export async function checkLimits(
   }
   const harness =
     withRoutineProfile(config.profiles)[settings.run.profile]?.harness ?? null;
-  const pools = routinePools(settings, harness);
+  const pools = routinePools(settings, harness, config.routines.triage.model);
   const known = snapshot && {
     unpriced,
     shares: poolShares(
@@ -207,14 +207,16 @@ const HARNESS_POOLS: Partial<Record<Harness, string>> = {
 
 /**
  * The pools that a routine's calls draw on, whose share counts for it
- * (P29): its run's model's, and its triage's. A run's model decides its
- * pool, as Claude Code on a GPT model draws on Codex's; a name such as
+ * (P29): its run's model's, and its triage's, `triageModel` of the
+ * machine's config.yaml. A run's model decides its pool, as Claude Code
+ * on a GPT model draws on Codex's; a name such as
  * "sonnet", or none, leaves it to the harness. Antigravity serves every
  * model from its own pool.
  */
 export function routinePools(
   settings: RoutineSettings,
   harness: Harness | null,
+  triageModel: string,
 ): string[] {
   const pools = new Set<string>();
   const model = settings.run.model ? modelPool(settings.run.model) : null;
@@ -223,7 +225,9 @@ export function routinePools(
       ? "antigravity"
       : (model?.provider ?? (harness && HARNESS_POOLS[harness]));
   if (run) pools.add(run);
-  const triage = settings.gate.triage && modelPool(TRIAGE_MODEL);
-  if (triage) pools.add(triage.provider);
+  // The triage runs on claude or codex, whose pools have their names, also
+  // for an alias such as haiku.
+  const triage = settings.gate.triage && approverProgram(triageModel);
+  if (triage) pools.add(triage);
   return [...pools];
 }

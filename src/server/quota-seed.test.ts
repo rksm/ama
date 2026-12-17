@@ -98,6 +98,27 @@ describe("the seed's estimates", () => {
     expect(estimate(answer([[0.3, 120]]), old, now, {})).toEqual({});
   });
 
+  test("calibrates a Pro 500 percentage in base units and converts back for estimated use", () => {
+    const q = answer([[0.2, 120]]);
+    for (const a of q.accounts) {
+      a.provider = "codex";
+      a.plan = "promax";
+    }
+    q.pools = quotaPools(q.accounts, now);
+    const spends = hourly(10, 100).map((s) => ({
+      ...s,
+      provider: "codex",
+      model: "gpt-6",
+    }));
+    expect(calibrateRates(q, spends, now)["codex 7d"]).toBeCloseTo(
+      0.5 / 4800,
+      8,
+    );
+    const last = estimate(q, spends, now, {})["codex 7d"]?.at(-1);
+    expect(last?.[1]).toBeCloseTo((0.2 * 47) / 48, 4);
+    expect(last?.[2]).toBeCloseTo(0.5 / 48, 4);
+  });
+
   test("calibrateRates returns accounts per unit token weight per window", () => {
     const quota = answer([
       [0.2, 120],

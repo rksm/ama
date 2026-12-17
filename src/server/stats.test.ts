@@ -810,10 +810,16 @@ test("dashboard calls survive restart, reprice on read and never create turns", 
       await stats.summaries.load(dir);
       return stats;
     };
-    const opt = { model: "gpt-test", effort: "low", fast: true } as const;
+    const opt = {
+      program: "codex",
+      model: "gpt-test",
+      effort: "low",
+      fast: true,
+    } as const;
     const first = await dashboard();
     first.summaries.track(opt, "storm", "workers", "periodic").onUsage?.(
       {
+        model: "gpt-test",
         input: 100_000,
         cacheRead: 200_000,
         cacheWrite: 10_000,

@@ -140,6 +140,7 @@ describe("aggregateSpend", () => {
       // Choose rate so w1 is exactly 0.2 of one account -> 0.2 / 4 = 5% of the 4-account Claude pool.
       rates: {
         "claude 7d": 0.2 / w1,
+        "codex 7d": 0.35 / weightOf(t2),
       },
       ownPrices: {
         "claude-opus": { input: 2, cacheRead: 0.1, cacheWrite: 2, output: 10 },
@@ -189,6 +190,10 @@ describe("aggregateSpend", () => {
     );
     expect(claude7d?.accountShare).toBeCloseTo(0.2, 6);
     expect(claude7d?.poolShare).toBeCloseTo(0.05, 6);
+    // Pro 200 and Pro 500 have 3.5 base units between them.
+    expect(
+      spend.windows.find((w) => w.provider === "codex")?.poolShare,
+    ).toBeCloseTo(0.1);
 
     const md = spendMarkdown(spend).join("\n");
     expect(md).toContain("## This task's spend (`root`, 1 local worker)");

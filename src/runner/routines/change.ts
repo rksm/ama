@@ -16,14 +16,8 @@
 // in place, through no link.
 
 import { chmod, lstat, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  DEFAULT_CODEX,
-  type Effort,
-  envWithoutHerdr,
-  runCodexCounted,
-} from "../../ai/summary.ts";
+import { askModel } from "../../ai/summary.ts";
 import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -78,111 +72,60 @@ const SCHEMA = {
 
 /**
  * The model that a routine or config.yaml names for a call without
- * tools, as the approver's and the tidy's (tidy.ts). A model that is
- * neither Claude's nor OpenAI's gets a call that fails, so an approver's
- * requests go to Robert.
+ * tools, as the approver's, the triage's (triage.ts), and the tidy's
+ * (tidy.ts). A model that is neither Claude's nor OpenAI's gets a call
+ * that fails, so an approver's requests go to Robert.
  */
 export function approverOf({ model, effort }: ModelEffort): Approver {
   const program = approverProgram(model);
-  if (program === "claude")
-    return {
-      model,
-      ask: (prompt, schema, signal) =>
-        askClaude(model, effort, prompt, schema, signal),
-    };
-  if (program === "codex")
-    return {
-      model,
-      ask: async (prompt, schema, signal) => {
-        const { answer, tokens } = await runCodexCounted(
-          prompt,
-          schema,
-          { ...DEFAULT_CODEX, model, effort: effort as Effort },
-          signal,
-        );
-        return { answer, use: tokens && { model, ...tokens } };
-      },
-    };
   return {
     model,
-    ask: async () => {
-      throw new Error(`${model} is neither a Claude nor an OpenAI model`);
-    },
+    ask: program
+      ? (prompt, schema, signal) =>
+          askModel(
+            prompt,
+            schema,
+            { program, model, effort, fast: false },
+            signal,
+          )
+      : async () => {
+          throw new Error(`${model} is neither a Claude nor an OpenAI model`);
+        },
   };
 }
 
-/** One `claude -p` without tools, settings, or a session, whose answer the schema shapes. */
-async function askClaude(
-  model: string,
-  effort: string,
-  prompt: string,
-  schema: object,
-  signal?: AbortSignal,
-): ReturnType<AskModel> {
-  const proc = Bun.spawn(
-    [
-      "claude",
-      "-p",
-      "--safe-mode",
-      "--no-session-persistence",
-      "--strict-mcp-config",
-      "--tools",
-      "",
-      "--model",
-      model,
-      "--effort",
-      effort,
-      "--output-format",
-      "json",
-      "--json-schema",
-      JSON.stringify(schema),
-    ],
-    {
-      cwd: tmpdir(),
-      env: envWithoutHerdr(),
-      stdin: new Blob([prompt]),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 300_000,
-      signal,
+/**
+ * The model of the triage or the tidy, routines.triage or routines.tidy of
+ * the machine's config.yaml, with the call that asks it. A config that
+ * does not read gives a call that fails. A test session (ama-test-*) asks
+ * no real model unless its environment holds AMA_TEST_REAL_HARNESS=1, as a
+ * test session's runs (limits.ts).
+ */
+export function machineModel(
+  ctx: Pick<RoutineContext, "session" | "env">,
+  use: "triage" | "tidy",
+): Approver {
+  const failing = (model: string, error: string): Approver => ({
+    model,
+    ask: async () => {
+      throw new Error(error);
     },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0)
-    throw new Error(
-      `claude failed (exit ${code}): ${(stderr.trim() || stdout.trim()).split("\n").slice(-5).join("\n")}`,
+  });
+  let named: ModelEffort;
+  try {
+    named = readConfig(configFile(ctx.env)).routines[use];
+  } catch (err) {
+    return failing("unknown", `config.yaml: ${errorMessage(err)}`);
+  }
+  if (
+    ctx.session.startsWith("ama-test-") &&
+    ctx.env.AMA_TEST_REAL_HARNESS !== "1"
+  )
+    return failing(
+      named.model,
+      `the test session ${ctx.session} asks no real model: set AMA_TEST_REAL_HARNESS=1 for one`,
     );
-  const out = JSON.parse(stdout) as {
-    structured_output?: unknown;
-    modelUsage?: Record<
-      string,
-      {
-        inputTokens?: number;
-        outputTokens?: number;
-        cacheReadInputTokens?: number;
-        cacheCreationInputTokens?: number;
-      }
-    >;
-  };
-  // Claude names the full model, which the prices know, also for an alias.
-  const [full, used] = Object.entries(out.modelUsage ?? {})[0] ?? [];
-  return {
-    answer: out.structured_output,
-    use:
-      full && used
-        ? {
-            model: full,
-            input: used.inputTokens ?? 0,
-            cacheRead: used.cacheReadInputTokens ?? 0,
-            cacheWrite: used.cacheCreationInputTokens ?? 0,
-            output: used.outputTokens ?? 0,
-          }
-        : null,
-  };
+  return approverOf(named);
 }
 
 /** The approver's answer, or throws when the call failed or its answer does not fit. */

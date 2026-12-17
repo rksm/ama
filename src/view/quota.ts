@@ -76,6 +76,8 @@ export interface QuotaPool {
   provider: string;
   /** The accounts that are not disabled. */
   accounts: number;
+  /** Total allowance in base plan units. Older snapshots counted each account once. */
+  units?: number;
   /** Of these, the ones that no cooldown rests. */
   usable: number;
   windows: PoolWindow[];
@@ -131,7 +133,7 @@ export interface QuotaPrices {
 export interface QuotaSnapshot extends QuotaPrices {
   quota: QuotaJson | null;
   error: string | null;
-  /** Accounts used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
+  /** Quota units used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
   rates?: Record<string, number>;
 }
 
@@ -259,8 +261,7 @@ export function isAuthError(
 
 /**
  * What the server's saved answers say of a pool's window
- * (src/server/quota-history.ts). Use counts in accounts: 1 is one account's
- * whole window.
+ * (src/server/quota-history.ts). Paces count base plan units per hour.
  */
 export interface WindowHistory {
   provider: string;
@@ -279,10 +280,33 @@ export interface WindowHistory {
   ends: { account: string; at: number; used: number }[];
 }
 
+// OpenAI ranks the Pro tiers but publishes no exact weekly ratio. Use the
+// price ratio as an estimate until we have comparable usage measurements.
+const PRO_MAX_UNITS = 500 / 200;
+
+export function planUnits(a: QuotaAccount): number {
+  return a.provider === "codex" && a.plan === "promax" ? PRO_MAX_UNITS : 1;
+}
+
+export function planEstimate(pool: QuotaPool): string | null {
+  return pool.units !== undefined && pool.units !== pool.accounts
+    ? `Estimated allowance for Pro 500 (promax) is ${PRO_MAX_UNITS}× Pro 200, based on price.`
+    : null;
+}
+
+/** Each account reports a fraction of its own allowance. */
+export function poolUsage(windows: { used: number; units: number }[]): number {
+  let used = 0;
+  let total = 0;
+  for (const w of windows) {
+    used += Math.min(w.used, 1) * w.units;
+    total += w.units;
+  }
+  return used / total;
+}
+
 /**
- * Each provider's pool. The proxy hands a conversation's requests to one
- * account and the next conversation to another, so an agent draws on all
- * accounts of its provider alike. A pool's window is the mean use of the
+ * A pool's window is the mean use, weighted by plan, of the
  * accounts that named it, each counted up to 100%. A disabled account adds
  * nothing. An account in cooldown counts with its use, since it is used up
  * too. An account that did not name a window, as Claude leaves out the 5h
@@ -298,19 +322,20 @@ export function quotaPools(accounts: QuotaAccount[], now: number): QuotaPool[] {
     return {
       provider,
       accounts: pool.length,
+      units: pool.reduce((sum, a) => sum + planUnits(a), 0),
       usable: pool.filter((a) => (a.coolingUntil ?? 0) <= now).length,
       windows: names.sort().map((name) => {
         const windows = pool.flatMap((a) =>
-          a.windows.filter((w) => w.name === name),
+          a.windows
+            .filter((w) => w.name === name)
+            .map((w) => ({ ...w, units: planUnits(a) })),
         );
         const resets = windows
           .map((w) => w.resetAt)
           .filter((at): at is number => at !== null && at > now);
         return {
           name,
-          used:
-            windows.reduce((sum, w) => sum + Math.min(w.used, 1), 0) /
-            windows.length,
+          used: poolUsage(windows),
           resetAt: resets.length ? Math.min(...resets) : null,
           known: windows.length,
         };
@@ -545,15 +570,16 @@ export function forecastAccounts(
   provider: string,
   name: string,
   now: number,
-): { id: string; used: number; resetAt: number }[] {
+): Forecast["accounts"] {
   const span = windowSpan(name) ?? 0;
   return accounts
     .filter((a) => a.provider === provider && !a.disabled)
     .map((a) => {
       const own = a.windows.find((w) => w.name === name);
+      const units = planUnits(a);
       return own?.resetAt && own.resetAt > now
-        ? { id: a.id, used: Math.min(1, own.used), resetAt: own.resetAt }
-        : { id: a.id, used: 0, resetAt: now + span };
+        ? { id: a.id, units, used: Math.min(1, own.used), resetAt: own.resetAt }
+        : { id: a.id, units, used: 0, resetAt: now + span };
     });
 }
 
@@ -567,7 +593,7 @@ export type Pace = "recent" | "window" | "usual";
 
 export interface PaceForecast {
   pace: Pace;
-  /** The pace now, in accounts per hour, or null when the history is too short for it. */
+  /** The pace now, in base plan units per hour, or null when the history is too short for it. */
   perHour: number | null;
   /** The highest mean ahead, up to 1, and when the pool reaches it. */
   peak: number;
@@ -582,7 +608,7 @@ export interface PaceForecast {
 
 export interface Forecast {
   /** The accounts that the forecast counts (forecastAccounts). */
-  accounts: { id: string; used: number; resetAt: number }[];
+  accounts: { id: string; units: number; used: number; resetAt: number }[];
   /** The pool's mean now, over these accounts. */
   used: number;
   /** When each account has reset once, where the forecast ends. */
@@ -590,6 +616,33 @@ export interface Forecast {
   /** The pool goes on with credits once it runs dry, as Codex does. */
   credits: boolean;
   paces: PaceForecast[];
+}
+
+export function windowRate(
+  accounts: Forecast["accounts"],
+  span: number,
+  now: number,
+): number {
+  // Each account's use since its window began, per hour, at least over a
+  // twentieth of the window, so a window that just began does not shoot up.
+  return accounts.reduce(
+    (sum, a) =>
+      sum +
+      (a.used * a.units) /
+        (Math.max(span / 20, now - (a.resetAt - span)) / HOUR),
+    0,
+  );
+}
+
+/** Spend base plan units, returning the excess for the other accounts. */
+export function spendQuota(
+  window: { used: number },
+  units: number,
+  share: number,
+): number {
+  const take = Math.min(share, (1 - window.used) * units);
+  window.used += take / units;
+  return share - take;
 }
 
 /**
@@ -611,13 +664,7 @@ export function forecast(
   const history = quota.history.find(
     (h) => h.provider === provider && h.name === name,
   );
-  // Each account's use since its window began, per hour, at least over a
-  // twentieth of the window, so a window that just began does not shoot up.
-  const sinceStart = accounts.reduce(
-    (sum, a) =>
-      sum + a.used / (Math.max(span / 20, now - (a.resetAt - span)) / HOUR),
-    0,
-  );
+  const sinceStart = windowRate(accounts, span, now);
   const recent = history?.recent ?? null;
   const usual = history?.usual ?? null;
   const rates: [Pace, ((t: number) => number) | null][] = [
@@ -625,7 +672,7 @@ export function forecast(
     ["window", () => sinceStart],
     ["usual", usual && ((t) => usual[hourOfWeek(t)] ?? 0)],
   ];
-  const used = accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
+  const used = poolUsage(accounts);
   const end = Math.max(...accounts.map((a) => a.resetAt));
   return {
     accounts,
@@ -655,7 +702,7 @@ export function forecast(
 
 /** A pace's walk: see forecast. */
 function walk(
-  start: { used: number; resetAt: number }[],
+  start: Forecast["accounts"],
   rate: (t: number) => number,
   span: number,
   now: number,
@@ -663,8 +710,7 @@ function walk(
   const step = span > DAY ? HOUR : 5 * 60_000;
   const accounts = start.map((a) => ({ ...a }));
   const atReset: number[] = start.map(() => Number.NaN);
-  const mean = () =>
-    accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
+  const mean = () => poolUsage(accounts);
   const end = Math.max(...accounts.map((a) => a.resetAt));
   let peak = mean();
   let peakAt = now;
@@ -678,11 +724,7 @@ function walk(
       if (!open.length) break;
       const share = use / open.length;
       use = 0;
-      for (const a of open) {
-        const take = Math.min(share, 1 - a.used);
-        a.used += take;
-        use += share - take;
-      }
+      for (const a of open) use += spendQuota(a, a.units, share);
     }
     const next = t + step;
     const m = mean();
