@@ -68,7 +68,7 @@ The server owns everything around these calls:
 - whether to call the AI module at all: `summaries.provider` in `config.yaml` can be `none`
 - when to call the AI module, with up to `--concurrency` summaries at once
 - skipping agents without new activity, unless "force" is on
-- leaving out hidden sub-agents: they never enter the store in `src/server/state.ts`, so refreshes and transcript reads that start from the store skip them
+- leaving hidden sub-agents out of the overview and individual refreshes. `src/server/teams.ts` derives each lead’s workers from the machine records and its settings in `src/view/team-settings.ts`. `src/page/team.ts` renders them above the conversation. A link with `?worker=1` follows a hidden worker through its own stream.
 - storing the summaries and marking outdated ones
 - all calls to the machines
 

@@ -103,6 +103,7 @@ export function statusOf(agent: AgentView): Status {
 export function attentionOf(agent: AgentView) {
   if (agent.silenced) return null;
   if (agent.record.status === "blocked") return "request";
+  if (agent.team?.some((m) => m.hidden && m.request)) return "worker";
   if (agent.manualStatus)
     return agent.manualStatus === "needs_you" ? "manual" : null;
   return agent.summary?.summary.status === "needs_you" ? "inferred" : null;
@@ -115,6 +116,8 @@ export function attentionLabel(
   switch (source) {
     case "request":
       return count === 1 ? "1 request" : `${count} requests`;
+    case "worker":
+      return "Needs you · worker";
     case "inferred":
       return "Needs you · inferred";
     case "manual":
@@ -1079,6 +1082,12 @@ export interface AgentJson {
   lastProgress?: string;
   milestone?: string;
   workers?: number;
+  team?: {
+    open: number;
+    active: number;
+    requests: string[];
+    followUps: string[];
+  };
   questionBlock?: string;
   waitingOn?: { text: string; at: string; block: string };
   advisory?: string;
@@ -1385,8 +1394,13 @@ function agentJson(row: Row): AgentJson {
     }),
     ...(row.target.status !== "online" && { stateUnknown: true }),
     ...(attention && { attention }),
-    ...(attention === "request" && {
-      requestCount: record.runner.requests.length,
+    ...((attention === "request" || attention === "worker") && {
+      requestCount:
+        record.runner.requests.length +
+        (row.agent.team?.reduce(
+          (sum, m) => sum + (m.hidden ? (m.requestCount ?? 0) : 0),
+          0,
+        ) ?? 0),
     }),
     ...(isWorking(row.agent) && { working: true }),
     ...(latestAction(row.agent) && { lastAction: latestAction(row.agent) }),
@@ -1398,6 +1412,14 @@ function agentJson(row: Row): AgentJson {
       milestone: summary.milestone.text,
     }),
     ...(row.agent.workers && { workers: row.agent.workers }),
+    ...(row.agent.team && {
+      team: {
+        open: row.agent.team.filter((m) => !m.closed).length,
+        active: row.agent.workers ?? 0,
+        requests: row.agent.team.filter((m) => m.request).map((m) => m.id),
+        followUps: row.agent.team.filter((m) => m.followUp).map((m) => m.id),
+      },
+    }),
     ...(attention === "inferred" &&
       summary?.summary.questionBlock && {
         questionBlock: summary.summary.questionBlock,

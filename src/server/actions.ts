@@ -48,9 +48,17 @@ export function findAgent(
   path: { machine: string; pane: string },
   store: Store,
   targets: Target[],
+  worker = false,
 ): { target: Target; agent: AgentView } | undefined {
   const target = findMachine(targets, path.machine);
-  const agent = target && store.agent(target.id, path.pane);
+  // A Workers link opts into one conversation. Its panel and transcript
+  // requests may address that worker for the lifetime of the live stream.
+  const agent =
+    target &&
+    (store.agent(target.id, path.pane) ??
+      (worker || store.inspecting(target.id, path.pane)
+        ? store.worker(target.id, path.pane)
+        : undefined));
   return target && agent ? { target, agent } : undefined;
 }
 

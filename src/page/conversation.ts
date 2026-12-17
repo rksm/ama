@@ -1653,19 +1653,23 @@ export function openConversation(
    */
   const live = readOnly
     ? null
-    : openStream(api("live"), {
-        message: (e) => receive(JSON.parse(e.data) as LiveMessage),
-        state: (up) => {
-          connected = up;
-          // A failure shows until the stream works again. A new one sets it again.
-          if (up && readFailed) {
-            readFailed = false;
-            notice("");
-          }
-          update();
+    : openStream(
+        api("live") +
+          (address.searchParams.get("worker") === "1" ? "?worker=1" : ""),
+        {
+          message: (e) => receive(JSON.parse(e.data) as LiveMessage),
+          state: (up) => {
+            connected = up;
+            // A failure shows until the stream works again. A new one sets it again.
+            if (up && readFailed) {
+              readFailed = false;
+              notice("");
+            }
+            update();
+          },
+          live: liveObject,
         },
-        live: liveObject,
-      });
+      );
   if (live) {
     signal.addEventListener("abort", () => live.close());
   } else {

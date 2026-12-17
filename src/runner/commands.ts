@@ -77,6 +77,7 @@ import {
   isDigests,
   rowTag,
 } from "../view/table.ts";
+import { editTeam, isTeamEdit, memberId } from "../view/team-settings.ts";
 import { labelError } from "../view/view.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
@@ -1127,6 +1128,19 @@ const AGENT_COMMANDS: Record<string, Command> = {
               throw new UsageError("give add or remove, each a list of labels");
             }
             meta = await changeAgentLabels(paths, id, add, remove);
+            break;
+          }
+          case "team": {
+            const { change, members = [] } = data;
+            if (
+              !isTeamEdit(change) ||
+              !Array.isArray(members) ||
+              !members.every(memberId)
+            )
+              throw new UsageError("bad team change");
+            meta = await updateAgentMeta(paths, id, (cur) =>
+              editTeam(cur, change, members),
+            );
             break;
           }
           case "pins": {

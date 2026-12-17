@@ -10,6 +10,7 @@ import {
   type PinChange,
   pinBlockError,
 } from "./pins.ts";
+import { isTeamSettings, type TeamSettings } from "./team-settings.ts";
 import { labelError } from "./view.ts";
 
 export const SUMMARY_STATUSES = ["needs_you", "in_progress", "done"] as const;
@@ -90,6 +91,7 @@ export interface Silence {
  * metadata.
  */
 export interface AgentMeta {
+  team?: TeamSettings;
   /** Hand-set labels on this agent, sorted and deduplicated. */
   labels?: string[];
   /** AI labels Robert removed from this agent so later summaries skip them. */
@@ -192,6 +194,7 @@ function cleanLabels(
 export function normalizeAgentMeta(value: unknown): AgentMeta {
   if (!isRecord(value)) return {};
   const out: AgentMeta = {};
+  if (isTeamSettings(value.team)) out.team = value.team;
   if (isLabels(value.labels)) {
     const labels = cleanLabels(value.labels);
     if (labels) out.labels = labels;
@@ -217,6 +220,7 @@ export function normalizeAgentMeta(value: unknown): AgentMeta {
 
 export function isEmptyMeta(meta: AgentMeta): boolean {
   return (
+    meta.team === undefined &&
     meta.labels === undefined &&
     meta.removedLabels === undefined &&
     meta.summary === undefined &&
