@@ -350,3 +350,57 @@ test("worker reports wait while a hidden worker runs, then refresh when the pare
   wait(AGENT_MS);
   expect(summaries()).toEqual(["summarize w1:p1"]);
 });
+
+test("linked reports batch during work and refresh an idle lead after the short delay", () => {
+  const store = new Store([{ id: "local", label: "storm" }]);
+  store.setSettings({ autoSummaries: true });
+  store.setStatus("local", "online");
+  const lead = agent("lead", "idle", 1);
+  let at = Date.now() - 60_000;
+  let active = false;
+  store.listen((change) => {
+    if (change.type !== "agents") return;
+    for (const view of change.upsert) {
+      view.team = [
+        {
+          id: "remote:worker",
+          name: "Worker",
+          topic: "Other",
+          state: active ? "Working" : "Idle",
+          active,
+          at,
+        },
+      ];
+      view.workers = Number(active);
+    }
+  });
+  let calls = 0;
+  const stop = startAutoSummaries(store, {
+    refresh: () => ({ queued: ++calls, done: Promise.resolve() }),
+    refreshLine: () => {},
+  });
+  store.applyAgents("local", [lead]);
+  store.addActivity("local", lead, at);
+  wait(AGENT_MS);
+  expect(calls).toBe(0);
+  const report = () => {
+    at = Date.now();
+    store.addActivity("local", lead, at);
+  };
+  active = true;
+  report();
+  wait(AGENT_MS);
+  report();
+  wait(15 * 60_000 - AGENT_MS - 1);
+  expect(calls).toBe(0);
+  wait(1);
+  expect(calls).toBe(1);
+  active = false;
+  report();
+  wait(AGENT_MS);
+  expect(calls).toBe(2);
+  report();
+  wait(AGENT_MS);
+  expect(calls).toBe(3);
+  stop();
+});

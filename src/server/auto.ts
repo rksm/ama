@@ -23,12 +23,13 @@ import type { AgentView, Store } from "./state.ts";
 
 const INTERVAL = 15 * 60_000;
 
+function waiting(view: AgentView) {
+  return view.record.runner.waits?.some((wait) => !wait.fired);
+}
+
 /** Waiting on an external check does not need a periodic summary. */
 function periodic(view: AgentView) {
-  return (
-    (isWorking(view) || hasOngoingWork(view)) &&
-    !view.record.runner.waits?.some((wait) => !wait.fired)
-  );
+  return (isWorking(view) || hasOngoingWork(view)) && !waiting(view);
 }
 
 /** Starts the automatic summaries. Returns the function that stops them. */
@@ -37,6 +38,7 @@ export function startAutoSummaries(
   refresher: Pick<Refresher, "refresh" | "refreshLine">,
   log?: LogBuffer | null,
 ): () => void {
+  const started = Date.now();
   const previous = new Map<string, AgentView>();
   /** The waiting summaries, by "<target> <pane>". */
   const agentTimers = new Map<string, { timer: Timer; batch: boolean }>();
@@ -162,11 +164,20 @@ export function startAutoSummaries(
         before &&
         ((record.status === "idle") !== (before.record.status === "idle") ||
           record.runner.turns > before.record.runner.turns);
+      // A linked worker can report without prompting the lead or changing
+      // its active count. Ignore old reports arriving with initial snapshots.
+      const report =
+        before &&
+        view.team !== before.team &&
+        view.team?.some(
+          (m) => m.at >= started && m.at > (before.lastActivity ?? 0),
+        );
       const settled =
         before &&
         record.status === "idle" &&
-        hasOngoingWork(before) &&
-        !hasOngoingWork(view);
+        (hasOngoingWork(before) || report) &&
+        !hasOngoingWork(view) &&
+        !waiting(view);
       if (
         (!before && (view.outdated || (!view.summary && isWorking(view)))) ||
         turn ||
@@ -179,6 +190,7 @@ export function startAutoSummaries(
       } else if (
         periodic(view) &&
         view.lastActivity !== null &&
+        (!view.team || (before && view.lastActivity >= started)) &&
         view.lastActivity > (before?.lastActivity ?? 0) &&
         (view.outdated || !view.summary)
       ) {

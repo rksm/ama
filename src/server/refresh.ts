@@ -3,9 +3,9 @@
 // of a closed agent that the Recently closed page's r asks for (closed.ts). They and the
 // checks of a close-and-cleanup (cleanup.ts) are the only paths to Codex.
 //
-// A refresh takes its agents from the store, so hidden sub-agents never
-// take part. Each agent's job first reads its transcript, which brings its
-// last activity up to date. "All" and workspace refreshes then skip the
+// The store lists only visible agents for refresh. Hidden workers can
+// inform their lead's summary without a job of their own. Each job reads
+// the transcript to update last activity. All and workspace refreshes skip the
 // Codex call for an agent whose summary is still current, unless "force" is
 // on. An agent that is already queued or running is not queued again; a
 // later forced or single-agent request makes its job run Codex anyway. Up to
@@ -53,6 +53,7 @@ import {
   sameConversation,
   summaryKey,
 } from "./state.ts";
+import { readTeam } from "./team-refresh.ts";
 
 export interface RefreshRequest {
   /** Only a manual single-agent refresh forces a call. Auto uses the machine lease. */
@@ -378,8 +379,7 @@ export class Refresher {
       const text = transcript.excerpt;
       if (!text) return;
       const view = current(first.record);
-      const codex = this.codex();
-      if (!view || !codex) return;
+      if (!view || !this.codex()) return;
       const agent = view.record;
       // Coordinate with other dashboards via a machine-side lease for non-forced refreshes.
       if (!job.force) {
@@ -408,17 +408,30 @@ export class Refresher {
         "refresh",
         `Summarizing agent ${target.id}:${paneId}`,
       );
-      const { milestone, ...summary } = await client.summarizeAgent(
+      const { input, digests } = await readTeam(
+        view,
+        transcript,
+        store,
+        this.targets,
+        client,
+        signal,
+      );
+      const codex = this.codex();
+      if (signal.aborted || !current(first.record) || !codex) return;
+      const answer = await client.summarizeAgent(
         {
           agent,
           workspace: this.workspaceLabel(target.id, agent.workspaceId),
           text,
           firstPrompt: transcript.firstPrompt,
           background: agent.runner.background,
-          workers: store
-            .workers(target.id, agent.id)
-            .filter(activeWorker)
-            .map((w) => w.name ?? w.id),
+          ...(input && { team: input }),
+          workers:
+            view.team?.filter((m) => m.active).map((m) => m.name) ??
+            store
+              .workers(target.id, agent.id)
+              .filter(activeWorker)
+              .map((w) => w.name ?? w.id),
           evidence: {
             previous: view.summary,
             messages: transcript.sources ?? [],
@@ -436,13 +449,23 @@ export class Refresher {
         codex,
         signal,
       );
+      const { milestone, team, teamMilestone, ...summary } = answer;
       // The labels may have changed while Codex ran: a rename, a removal, or
       // a switch in config.yaml. The summary keeps the labels that are still
       // a choice.
       const choices = store.labelChoices(key);
       const labels = (summary.labels ?? []).filter((l) => choices.includes(l));
       const runMs = Math.round(performance.now() - start);
+      for (const digest of team ?? []) {
+        const topic = view.team?.find((m) => m.id === digest.id)?.topic;
+        digests.set(
+          digest.id,
+          topic && topic !== "Other" ? { ...digest, topic } : digest,
+        );
+      }
       const stored: StoredSummary = {
+        ...(digests.size && { team: [...digests.values()] }),
+        ...(teamMilestone && agent.conversation && { teamMilestone }),
         summary: { ...summary, labels },
         ...(milestone && agent.conversation && { milestone }),
         ranAt: Date.now(),
