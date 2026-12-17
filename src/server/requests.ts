@@ -181,7 +181,8 @@ export async function runnerRoute(
   familyTurns: FamilyTurns = new Map(),
 ): Promise<Response> {
   if (!ACTIONS.has(path.action)) return errorResponse(404, "no such action");
-  const found = findAgent(path, store, targets);
+  const inspectWorker = new URL(req.url).searchParams.get("worker") === "1";
+  const found = findAgent(path, store, targets, inspectWorker || undefined);
   const runner = found?.agent.record.runner;
   if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {

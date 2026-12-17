@@ -100,6 +100,7 @@ import {
   windowShort,
 } from "../view/quota.ts";
 import { fmt } from "../view/stats.ts";
+import { resolveSwarmRoots, swarmAddress } from "../view/swarms.ts";
 import {
   age,
   buildView,
@@ -382,6 +383,7 @@ const MARKUP = `
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
       <button type="button" class="segment" id="waits" data-command="cancel-wait" aria-haspopup="menu" aria-expanded="false" hidden><span class="wait-head"></span><span class="wait-text muted"></span> <span class="drop">▾</span></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
+      <a class="segment" id="swarm-link" hidden></a>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
@@ -2444,6 +2446,51 @@ export function openConversation(
           text.join(": ");
         const cancelKey = commandKey("cancel-wait");
         waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click lists them to cancel one${cancelKey ? ` (${cancelKey})` : ""}.`;
+      }
+
+      const swarmLink = byId<HTMLAnchorElement>("swarm-link");
+      let swarmHref = "";
+      let swarmText = "";
+      let swarmTitle = "";
+      if (!readOnly && agent) {
+        if (agent.swarm) {
+          const id = swarmAddress(shown.machine, agent.record.id);
+          const open =
+            agent.swarm.blocked + agent.swarm.active + agent.swarm.idle;
+          swarmHref = `/?group=swarm&swarm=${encodeURIComponent(id)}`;
+          swarmText = open
+            ? `Swarm · ${open} open`
+            : `Swarm · ${agent.swarm.closed} closed`;
+          swarmTitle = "View this swarm on the overview";
+        } else if (agent.record.runner.parent !== null) {
+          const openNodes = [...store.targets.values()].flatMap((t) =>
+            [...t.agents.values(), ...t.workers.values()].map((a) => ({
+              targetId: t.info.id,
+              targetLabel: t.info.label,
+              id: a.record.id,
+              parent: a.record.runner.parent,
+            })),
+          );
+          const me = openNodes.find(
+            (n) =>
+              (n.targetLabel === shown.machine ||
+                n.targetId === shown.machine) &&
+              n.id === agent.record.id,
+          );
+          const lead = me ? resolveSwarmRoots(openNodes).get(me) : undefined;
+          if (lead) {
+            const id = swarmAddress(lead.targetLabel, lead.id);
+            swarmHref = `/?group=swarm&swarm=${encodeURIComponent(id)}`;
+            swarmText = "Swarm";
+            swarmTitle = `View swarm led by ${lead.targetLabel}:${lead.id}`;
+          }
+        }
+      }
+      swarmLink.hidden = !swarmHref;
+      if (swarmHref) {
+        swarmLink.href = swarmHref;
+        swarmLink.textContent = swarmText;
+        swarmLink.title = swarmTitle;
       }
 
       // The server ends the stream on purpose to read again, so a closed

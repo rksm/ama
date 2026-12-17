@@ -914,3 +914,72 @@ test("machine-side metadata syncs open/closed agents, derives closed labels dyna
   });
   expect(closed.find("local", "c1")?.labels).toEqual(["own", "ws-new"]);
 });
+
+test("cross-machine hidden workers update lead swarm counts and blocked worker alert", () => {
+  const closed = new ClosedList([], () => {});
+  const store = new Store(
+    [
+      { id: "m1", label: "agent-3" },
+      { id: "m2", label: "agent-6" },
+    ],
+    {},
+    closed,
+  );
+  const changes: Change[] = [];
+  store.listen((c) => changes.push(c));
+
+  store.applySnapshot("m1", {
+    workspaces: [{ id: "w1", label: "lead-ws", number: 1, folder: "/p" }],
+    agents: [agent("lead-1")],
+  });
+  changes.length = 0;
+
+  const baseRunner = agentOf(record({})).runner;
+  store.applySnapshot("m2", {
+    workspaces: [{ id: "w2", label: "worker-ws", number: 1, folder: "/p" }],
+    agents: [
+      agent("w-run", {
+        workspaceId: "w2",
+        status: "working",
+        runner: { ...baseRunner, parent: "lead-1", activity: "working" },
+      }),
+      agent("w-blk", {
+        workspaceId: "w2",
+        name: "Blocked Worker",
+        status: "blocked",
+        runner: { ...baseRunner, parent: "lead-1" },
+      }),
+    ],
+  });
+
+  const lead = store.agent("m1", "lead-1");
+  expect(lead?.workers).toBe(1);
+  expect(lead?.swarm).toEqual({
+    active: 1,
+    blocked: 1,
+    idle: 0,
+    closed: 0,
+    blockedWorker: {
+      id: "agent-6:w-blk",
+      target: "m2",
+      machine: "agent-6",
+      agentId: "w-blk",
+      name: "Blocked Worker",
+    },
+  });
+  // Hidden workers are exposed on TargetView.workers, not TargetView.agents.
+  const m2State = store.state().targets.find((t) => t.id === "m2");
+  expect(m2State?.agents).toEqual([]);
+  expect(m2State?.workers?.map((w) => w.record.id)).toEqual(["w-run", "w-blk"]);
+  // Cross-machine update pushed an upsert for m1's lead.
+  expect(
+    changes.some(
+      (c) =>
+        c.type === "agents" &&
+        c.target === "m1" &&
+        c.upsert.some(
+          (a) => a.record.id === "lead-1" && a.swarm?.blocked === 1,
+        ),
+    ),
+  ).toBe(true);
+});

@@ -67,6 +67,7 @@ import {
   GROUPS,
   type Group,
   hasWaits,
+  isSwarmActiveWorker,
   isUnread,
   isWorking,
   type LabelChoice,
@@ -92,6 +93,7 @@ import {
   shortAge,
   shortFolder,
   shortSession,
+  splitName,
   statusOf,
   tasksLine,
   unknownNames,
@@ -625,6 +627,30 @@ export function openOverview(
      */
     const added = new Set<"machine" | "workspace" | "label">();
 
+    /** Swarm idle / closed worker folds expanded in this view (folded by default). */
+    const expandedSwarmFolds = new Set<string>();
+
+    function toggleSwarmFold(foldKey: string, open?: boolean): void {
+      const next = open ?? !expandedSwarmFolds.has(foldKey);
+      if (next) expandedSwarmFolds.add(foldKey);
+      else expandedSwarmFolds.delete(foldKey);
+      render();
+    }
+
+    function focusSwarm(swarm: string): void {
+      if (view.group === "swarm" && view.swarm === swarm) {
+        setView({ swarm: "all" });
+      } else {
+        setView({ group: "swarm", swarm, statuses: PRESETS.all });
+      }
+    }
+
+    /** Looks up a listed agent or hidden open worker by machine target ID and agent ID. */
+    function agentOf(machine: string, pane: string): AgentView | undefined {
+      const target = targets.get(machine);
+      return target?.agents.get(pane) ?? target?.workers.get(pane);
+    }
+
     /** Changes the view and shows it. */
     function setView(change: Partial<View>): void {
       Object.assign(view, change);
@@ -824,9 +850,17 @@ export function openOverview(
         : `<button type="button" class="fold-sum" data-act="unfold-agent" data-id="${esc(agentKey(row))}" title="Unfold: ${esc(names)}">${sum}</button>`;
     }
 
-    function rowHtml(row: Row, group: string, at?: Placed): string {
+    function rowHtml(
+      row: Row,
+      group: string,
+      at?: Placed,
+      swarmContext?: { leadTargetId: string },
+    ): string {
       const { record, progress, error, outdated } = row.agent;
-      const { mark, lineage } = lineageHtml(row, at);
+      const inSwarmGroup = view.group === "swarm" && swarmContext !== undefined;
+      const { mark, lineage } = inSwarmGroup
+        ? { mark: "", lineage: "" }
+        : lineageHtml(row, at);
       const merges = mergeMarks(row);
       const guides = at ? guidesHtml(at.guides) : "";
       const depth = at?.guides.length
@@ -854,11 +888,19 @@ export function openOverview(
       const key = agentKey(row);
       if (!closed) visibleOpen.set(key, { row, group });
       const isMarked = !closed && marked.has(key);
+      const swarmRoleClass = inSwarmGroup
+        ? row.swarmRole === "lead"
+          ? "swarm-lead"
+          : row.swarmRole === "worker"
+            ? "swarm-worker"
+            : ""
+        : "";
       const classes = [
         "agent",
         stale ? "stale" : "",
         row.target.status === "offline" ? "offline" : "",
         isMarked ? "marked" : "",
+        swarmRoleClass,
       ]
         .filter(Boolean)
         .join(" ");
@@ -978,8 +1020,12 @@ export function openOverview(
         source === "inferred" &&
         prompt?.origin === "user" &&
         prompt.at > (stored?.lastActivity ?? stored?.ranAt ?? 0);
+      const attentionCount =
+        source === "worker"
+          ? (row.agent.swarm?.blocked ?? 1)
+          : record.runner.requests.length;
       const attention = source
-        ? `<strong class="s-${source === "request" ? "blocked" : "needs_you"}">${attentionLabel(source, record.runner.requests.length)}${recheck ? " · awaiting recheck" : ""}</strong>`
+        ? `<strong class="s-${source === "request" || source === "worker" ? "blocked" : "needs_you"}">${attentionLabel(source, attentionCount)}${recheck ? " · awaiting recheck" : ""}</strong>`
         : "";
       const questionBlock =
         source === "inferred" ? summary?.questionBlock : undefined;
@@ -996,6 +1042,33 @@ export function openOverview(
       const questionLink = questionBlock
         ? `<a class="q-link" href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
         : "";
+      const swarm = row.agent.swarm;
+      const blockedWorker = swarm?.blockedWorker;
+      const blockedWorkerUrl = blockedWorker
+        ? `${conversationAddress(blockedWorker.machine, blockedWorker.agentId)}${store.settings.showSubAgents ? "" : "?worker=1"}`
+        : "";
+      const swarmPill = (() => {
+        if (!swarm) return "";
+        const swarmId = `${row.target.label}:${record.id}`;
+        const open = swarm.blocked + swarm.active + swarm.idle;
+        const parts: string[] = [];
+        if (swarm.blocked) parts.push(`${swarm.blocked} blocked`);
+        if (swarm.active) parts.push(`${swarm.active} active`);
+        if (swarm.idle) parts.push(`${swarm.idle} idle`);
+        const label = open
+          ? `${parts.join(" · ")} ${open === 1 ? "worker" : "workers"}`
+          : `${swarm.closed} closed ${swarm.closed === 1 ? "worker" : "workers"}`;
+        const titleParts: string[] = [];
+        if (open) titleParts.push(`${parts.join(", ")} open`);
+        if (swarm.closed)
+          titleParts.push(`${swarm.closed} closed in last 7 days`);
+        const title = `${titleParts.join(" · ")}. Click to view swarm.`;
+        return `<button type="button" class="note-pill swarm-pill${swarm.blocked ? " has-blocked" : ""}" data-act="focus-swarm" data-swarm="${esc(swarmId)}" title="${esc(title)}">${esc(label)}</button>`;
+      })();
+      const blockedWorkerPill =
+        blockedWorker && source !== "worker"
+          ? `<a class="note-pill swarm-blocked-link" href="${esc(blockedWorkerUrl)}" title="${esc(`Open blocked worker ${blockedWorker.name} on ${blockedWorker.machine}`)}">${esc(swarm.blocked === 1 ? "Worker blocked" : `${swarm.blocked} workers blocked`)}: ${esc(blockedWorker.name)} ↗</a>`
+          : "";
       const next = asking || summary?.next || "";
       const advisory =
         row.target.status !== "online" ? "State unknown" : row.advisory;
@@ -1005,9 +1078,11 @@ export function openOverview(
       const callout =
         source === "request"
           ? `<div class="note-callout blocked"><div class="callout-head">${attention}</div>${asking ? `<div class="callout-text">${fmt(asking)}</div>` : ""}</div>`
-          : source
-            ? `<div class="note-callout needs"><div class="callout-head">${attention}${questionLink}</div>${stored ? `<div class="callout-text">${fmt(stored.summary.next || "—")}</div>` : ""}</div>`
-            : "";
+          : source === "worker" && blockedWorker
+            ? `<div class="note-callout blocked"><div class="callout-head">${attention}<a class="q-link blocked-link" href="${esc(blockedWorkerUrl)}" title="${esc(`Open blocked worker on ${blockedWorker.machine}`)}">${esc(blockedWorker.name)} ↗</a></div></div>`
+            : source
+              ? `<div class="note-callout needs"><div class="callout-head">${attention}${questionLink}</div>${stored ? `<div class="callout-text">${fmt(stored.summary.next || "—")}</div>` : ""}</div>`
+              : "";
       const prose =
         source === "inferred" || source === "manual"
           ? ""
@@ -1028,7 +1103,15 @@ export function openOverview(
       const ranNote = stored
         ? `<span class="note-ran" title="${esc(ranFull)}">${esc(ranAge === "just now" ? ranAge : shortAge(stored.ranAt, now))}${outdated ? (progress ? " · updating" : ` <span class="tag" title="The agent did something after this summary.">outdated</span>`) : ""}</span>`
         : "";
-      const noteMeta = [waitPill, dependencyPill, mcpPill, linkChips, ranNote]
+      const noteMeta = [
+        swarmPill,
+        blockedWorkerPill,
+        waitPill,
+        dependencyPill,
+        mcpPill,
+        linkChips,
+        ranNote,
+      ]
         .filter(Boolean)
         .join("");
       const noteCell = `${warning ? `<div class="note-advisory">${warning}</div>` : ""}${callout}${prose}${tasks}${runnerNote}${restart}${failed}${noteMeta ? `<div class="note-meta">${noteMeta}</div>` : ""}`;
@@ -1107,10 +1190,22 @@ export function openOverview(
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
+      const swarmPrefix =
+        inSwarmGroup && row.swarmRole === "worker"
+          ? `<span class="swarm-arrow" aria-hidden="true">↳</span>`
+          : "";
+      const swarmRoleBadge =
+        inSwarmGroup && row.swarmRole === "lead"
+          ? `<span class="swarm-badge lead">LEAD</span>`
+          : inSwarmGroup &&
+              row.swarmRole === "worker" &&
+              row.target.id !== swarmContext.leadTargetId
+            ? `<span class="swarm-machine" title="Running on ${esc(row.target.label)}">${esc(row.target.label)}</span>`
+            : "";
       return `<tr class="${classes}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${waiting}>
       <td data-label="Status" class="status">${rowMark}<button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${swarmPrefix}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${swarmRoleBadge}${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${noteCell}</td>
       <td class="text">${text}</td>
@@ -1228,9 +1323,12 @@ export function openOverview(
           `<span class="count unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${UNREAD_DOT}${unread} unread</span>`,
         );
       const name = workspace?.workspaceLabel ?? label ?? "";
+      const swarmInfo = group.swarm;
       const machine = workspace
         ? ` <span class="machine">${esc(workspace.target.label)}</span>`
-        : "";
+        : swarmInfo
+          ? ` <span class="machine">${esc(swarmInfo.machines.join(", "))}</span>`
+          : "";
       const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(name)}">${esc(name)}</span>${machine}</button>`;
       const labelTitle = workspace?.workspaceLabels.length
         ? `:${workspace.workspaceLabels.join(":")}:`
@@ -1255,6 +1353,9 @@ export function openOverview(
         line = shown?.line?.line ?? "";
         if (shown?.error)
           errorHtml = `<div class="error">Refresh failed: ${esc(shown.error)}</div>`;
+      } else if (swarmInfo) {
+        const focused = view.swarm === swarmInfo.swarm;
+        moreButton = `<button type="button" class="segment swarm-focus" data-act="focus-swarm" data-swarm="${esc(swarmInfo.swarm)}" title="${focused ? "Show all swarms" : "Focus on this swarm only"}">${focused ? "All swarms" : "Focus"}</button>`;
       }
       if (!open) {
         const accent =
@@ -1281,10 +1382,9 @@ export function openOverview(
     /** The page of the row's conversation: a closed agent of the outline has the closed one's. */
     function conversationUrl(row: Row): string {
       const { id, runner } = row.agent.record;
-      return (runner.closed ? closedAddress : conversationAddress)(
-        row.target.label,
-        id,
-      );
+      if (runner.closed) return closedAddress(row.target.label, id);
+      const base = conversationAddress(row.target.label, id);
+      return row.hiddenWorker ? `${base}?worker=1` : base;
     }
 
     /**
@@ -1313,6 +1413,60 @@ export function openOverview(
      * and names its family's root for the family's bar (markFamily).
      */
     function groupRowsHtml(group: RowGroup, all: readonly Row[]): string {
+      if (group.swarm) {
+        const info = group.swarm;
+        const ctx = { leadTargetId: info.leadTargetId };
+        const visible: Row[] = [];
+        const idle: Row[] = [];
+        for (const row of group.rows) {
+          if (row.swarmRole === "lead" || isSwarmActiveWorker(row)) {
+            visible.push(row);
+          } else {
+            idle.push(row);
+          }
+        }
+        let html = visible
+          .map((row) => rowHtml(row, group.key, undefined, ctx))
+          .join("");
+        const cols = columnCount();
+        if (idle.length) {
+          const foldKey = `idle ${info.swarm}`;
+          const open = expandedSwarmFolds.has(foldKey);
+          const squares = idle
+            .slice(0, 12)
+            .map(
+              (r) =>
+                `<span class="square s-${r.status}" title="${esc(r.agent.record.name || r.agent.record.id)}"></span>`,
+            )
+            .join("");
+          html += `<tr class="swarm-fold" data-key="${esc(`swarm-fold ${foldKey}`)}" data-group="${esc(group.key)}" data-fold="${esc(foldKey)}"><td colspan="${cols}"><button type="button" class="swarm-fold-btn" data-act="toggle-swarm-fold" data-id="${esc(foldKey)}" aria-expanded="${open}"><span class="fold-mark" aria-hidden="true">${open ? "▾" : "▸"}</span> ${idle.length} idle ${idle.length === 1 ? "worker" : "workers"} <span class="swarm-fold-squares">${squares}</span></button></td></tr>`;
+          if (open) {
+            html += idle
+              .map((row) => rowHtml(row, group.key, undefined, ctx))
+              .join("");
+          }
+        }
+        if (info.closedWorkers.length) {
+          const foldKey = `closed ${info.swarm}`;
+          const open = expandedSwarmFolds.has(foldKey);
+          const now = Date.now();
+          html += `<tr class="swarm-fold closed" data-key="${esc(`swarm-fold ${foldKey}`)}" data-group="${esc(group.key)}" data-fold="${esc(foldKey)}"><td colspan="${cols}"><button type="button" class="swarm-fold-btn" data-act="toggle-swarm-fold" data-id="${esc(foldKey)}" aria-expanded="${open}"><span class="fold-mark" aria-hidden="true">${open ? "▾" : "▸"}</span> ${info.closedWorkers.length} closed ${info.closedWorkers.length === 1 ? "worker" : "workers"} (7d)</button></td></tr>`;
+          if (open) {
+            for (const cw of info.closedWorkers) {
+              const url = closedAddress(cw.machine, cw.id);
+              const remote =
+                cw.target !== info.leadTargetId
+                  ? `<span class="swarm-machine">${esc(cw.machine)}</span>`
+                  : "";
+              const workText = cw.work
+                ? `<span class="swarm-closed-work">${esc(cw.work)}</span>`
+                : "";
+              html += `<tr class="swarm-closed-row" data-group="${esc(group.key)}"><td colspan="${cols}"><a class="swarm-closed-link" href="${esc(url)}"><span class="swarm-arrow" aria-hidden="true">↳</span><span class="swarm-closed-name">${esc(cw.name)}</span>${remote}${workText}<span class="swarm-closed-when" title="Closed ${esc(when(cw.closedAt))}">closed ${esc(age(cw.closedAt, now))}</span></a></td></tr>`;
+            }
+          }
+        }
+        return html;
+      }
       if (flatRows())
         return group.rows
           .map((row) => {
@@ -1596,6 +1750,7 @@ export function openOverview(
     };
     const GROUP_NAMES: Record<Group, string> = {
       workspace: "Workspace",
+      swarm: "Swarm",
       status: "Status",
       machine: "Machine",
       none: "None",
@@ -1667,6 +1822,29 @@ export function openOverview(
           chipHtml("workspace", esc(name), {
             menu: "workspace",
             remove: "remove-workspace",
+          }),
+        );
+      }
+      if (view.swarm !== "all") {
+        const [machineName, leadId] = splitName(view.swarm) ?? [];
+        const target = machineName
+          ? [...targets.values()].find(
+              (t) => t.info.id === machineName || t.info.label === machineName,
+            )
+          : undefined;
+        const lead = leadId ? target?.agents.get(leadId) : undefined;
+        const ws = lead
+          ? target?.info.workspaces.find(
+              (w) => w.id === lead.record.workspaceId,
+            )
+          : undefined;
+        const swarmLabel = lead
+          ? `${ws?.label ? `${ws.label} · ` : ""}${lead.record.name || lead.record.id}`
+          : view.swarm;
+        chips.push(
+          chipHtml("swarm", esc(swarmLabel), {
+            remove: "remove-swarm",
+            title: `Focused on swarm ${view.swarm}`,
           }),
         );
       }
@@ -2472,6 +2650,7 @@ export function openOverview(
         added.delete("workspace");
         setView({ workspace: "all" });
       },
+      "remove-swarm": () => setView({ swarm: "all" }),
       "remove-label": () => {
         added.delete("label");
         setView({ labels: [] });
@@ -2518,6 +2697,7 @@ export function openOverview(
       status: "statuses",
       machine: "machine",
       workspace: "workspace",
+      swarm: "swarm",
       stale: "hideStale",
       unread: "unreadOnly",
       cache: "cacheOnly",
@@ -2695,7 +2875,7 @@ export function openOverview(
         return;
       }
       const target = targets.get(panel.machine);
-      const agent = target?.agents.get(panel.pane);
+      const agent = agentOf(panel.machine, panel.pane);
       const workspace = target?.info.workspaces.find(
         (w) => w.id === agent?.record.workspaceId,
       );
@@ -2720,7 +2900,7 @@ export function openOverview(
 
     /** Opens the MCP servers of the agent in `pane`. */
     function openMcp(machine: string, pane: string): void {
-      const agent = targets.get(machine)?.agents.get(pane);
+      const agent = agentOf(machine, pane);
       if (!agent) return;
       if (!managesMcp(agent.record.harness)) {
         echo(
@@ -2765,6 +2945,13 @@ export function openOverview(
             return;
           }
         }
+        if (action === "focus-swarm" && button?.dataset.swarm) {
+          return focusSwarm(button.dataset.swarm);
+        }
+        const swarmFoldTr = target.closest<HTMLElement>("tr.swarm-fold");
+        if (swarmFoldTr?.dataset.fold) {
+          return toggleSwarmFold(swarmFoldTr.dataset.fold);
+        }
         // A click anywhere on a group header, except on its buttons, collapses or expands the group.
         const group = target.closest<HTMLElement>("tr.group")?.dataset.group;
         if (group && (!button || action === "toggle")) {
@@ -2794,11 +2981,11 @@ export function openOverview(
           });
         }
         if (action === "restart") {
-          const agent = targets.get(machine)?.agents.get(pane);
+          const agent = agentOf(machine, pane);
           return agent && restartAgent(notice, signal, machine, agent);
         }
         if (action === "keep-warm") {
-          const agent = targets.get(machine)?.agents.get(pane);
+          const agent = agentOf(machine, pane);
           return agent && keepWarmAgent(notice, signal, machine, agent);
         }
         if (action === "mcp") return openMcp(machine, pane);
@@ -2846,7 +3033,7 @@ export function openOverview(
     }
 
     function statusItems(machine: string, pane: string): MenuItem[] {
-      const agent = targets.get(machine)?.agents.get(pane);
+      const agent = agentOf(machine, pane);
       const url = agentUrl(machine, pane, "status");
       const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
         label: status === "silenced" ? "Silence" : STATUS[status].label,
@@ -2874,7 +3061,7 @@ export function openOverview(
 
     /** A row's ⋯ menu: prompt or answer, set the status, silence, mark unread, and close. */
     function actionItems(machine: string, pane: string): MenuItem[] {
-      const agent = targets.get(machine)?.agents.get(pane);
+      const agent = agentOf(machine, pane);
       const label = targets.get(machine)?.info.label ?? machine;
       const key = `agent ${machine}/${pane}`;
       const at = placed.get(key);
@@ -4343,6 +4530,12 @@ export function openOverview(
 
     /** The rows stand flat, each at its place in the sort: in the grouping by status, and with Keep branches off. */
     const flatRows = () => view.group === "status" || !view.keepBranches;
+    const selectedSwarmFold = () => {
+      const key = selectedItem()?.key;
+      return key?.startsWith("swarm-fold ")
+        ? key.slice("swarm-fold ".length)
+        : undefined;
+    };
 
     /** The root of the family of `row`, or undefined for an agent without branches or workers. */
     const familyRoot = (row: Row) => familyRoots.get(agentKey(row));
@@ -4821,9 +5014,14 @@ export function openOverview(
       "invert-marks": invertVisibleMarks,
 
       "toggle-fold": () => {
-        // On a group's header, TAB folds the group. On a row with branches
-        // or workers, it folds those, as in the log. Another agent's row
-        // has nothing to fold.
+        // On a group's header, TAB folds the group. On a swarm fold row, it
+        // toggles idle or closed workers. On a row with branches or workers,
+        // it folds those, as in the log.
+        const foldKey = selectedSwarmFold();
+        if (foldKey) {
+          toggleSwarmFold(foldKey);
+          return;
+        }
         const at = selectedPlace();
         if (selectedItem()?.header) foldGroup();
         else if (at?.node.children.length) foldAgent(agentKey(at.node.row));
@@ -4835,6 +5033,12 @@ export function openOverview(
         else foldFamilies();
       },
       fold: () => {
+        const foldKey = selectedSwarmFold();
+        if (foldKey) {
+          if (expandedSwarmFolds.has(foldKey)) toggleSwarmFold(foldKey, false);
+          else moveSelection("group-header");
+          return;
+        }
         // On an agent, ← goes up the tree: to its parent, or else to its
         // group header.
         const at = selectedPlace();
@@ -4844,6 +5048,11 @@ export function openOverview(
         else foldGroup(true);
       },
       unfold: () => {
+        const foldKey = selectedSwarmFold();
+        if (foldKey) {
+          toggleSwarmFold(foldKey, true);
+          return;
+        }
         // On an agent, → goes down the tree: it unfolds the rows under it,
         // and then goes to the first of them.
         const at = selectedPlace();
@@ -4861,6 +5070,11 @@ export function openOverview(
         const batch = markedRows();
         if (batch.length) {
           openBroadcastPanel();
+          return;
+        }
+        const foldKey = selectedSwarmFold();
+        if (foldKey) {
+          toggleSwarmFold(foldKey);
           return;
         }
         if (selectedItem()?.header) foldGroup();

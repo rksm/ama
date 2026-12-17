@@ -22,6 +22,7 @@ import {
   formatStaleAge,
   formatStaleInput,
   labelError,
+  PRESETS,
   parseFilters,
   parseStaleAge,
   readSort,
@@ -425,6 +426,7 @@ test("query parameters round-trip, and only the statuses always show", () => {
     statuses: ["needs_you", "blocked"],
     machine: "storm",
     workspace: "storm:w1",
+    swarm: "all",
     search: "pr 12",
     hideStale: true,
     unreadOnly: true,
@@ -470,13 +472,13 @@ test("bad parameters give one error each and keep their defaults", () => {
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, waits, check, label, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, swarm, search, stale, unread, cache, waits, check, label, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
     'unread must be one of all, only, not "yes"',
     'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, cache, not "new"',
-    'group must be one of workspace, status, machine, none, not "x"',
+    'group must be one of workspace, swarm, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
   expect(filters.statuses).toEqual(["done"]);
@@ -1205,4 +1207,120 @@ test("formatStaleAge and formatStaleInput format days, hours, minutes, and round
     const parsed = parseStaleAge(formatStaleInput(days));
     expect("days" in parsed && Math.abs(parsed.days - days) < 1e-6).toBe(true);
   }
+});
+
+test("group: swarm pulls cross-machine hidden workers under their lead, orders by activity, and isolates workspace grouping", () => {
+  const baseRunner = agentOf(record({})).runner;
+  const lead = agent(
+    "lead-1",
+    { name: "Lead" },
+    {
+      lastActivity: NOW - 60_000,
+      swarm: {
+        active: 1,
+        blocked: 1,
+        idle: 1,
+        closed: 1,
+        blockedWorker: {
+          id: "agent-6:w-blocked",
+          target: "m2",
+          machine: "agent-6",
+          agentId: "w-blocked",
+          name: "Blocked worker",
+        },
+      },
+    },
+  );
+  const solo = agent(
+    "solo-1",
+    { name: "Solo" },
+    { lastActivity: NOW - 10_000 },
+  );
+  const wIdle = agent(
+    "w-idle",
+    { name: "Idle worker", runner: { ...baseRunner, parent: "lead-1" } },
+    { lastActivity: NOW - 30_000 },
+  );
+  const wActive = agent(
+    "w-active",
+    {
+      name: "Active worker",
+      status: "working",
+      runner: { ...baseRunner, parent: "lead-1", activity: "working" },
+    },
+    { lastActivity: NOW - 20_000 },
+  );
+  const wBlocked = agent(
+    "w-blocked",
+    {
+      name: "Blocked worker",
+      status: "blocked",
+      runner: { ...baseRunner, parent: "lead-1" },
+    },
+    { lastActivity: NOW - 50_000 },
+  );
+
+  const s = state();
+  s.targets = [
+    {
+      ...target("m1", "agent-3", [lead, solo]),
+      workers: [wIdle],
+    },
+    {
+      ...target("m2", "agent-6", []),
+      workers: [wActive, wBlocked],
+      closedWorkers: [
+        {
+          id: "w-closed",
+          name: "Old worker",
+          parent: "lead-1",
+          closedAt: NOW - 3_600_000,
+          target: "m2",
+          machine: "agent-6",
+          work: "Ran check",
+        },
+      ],
+    },
+  ];
+
+  // Default workspace grouping hides sub-agents, but flags the lead for its blocked worker.
+  const wsView = buildView(s, DEFAULT_FILTERS, NOW);
+  expect(wsView.rows.map((r) => r.agent.record.id)).toEqual([
+    "lead-1",
+    "solo-1",
+  ]);
+  const youView = buildView(
+    s,
+    { ...DEFAULT_FILTERS, statuses: PRESETS.you },
+    NOW,
+  );
+  expect(youView.shown.map((r) => r.agent.record.id)).toEqual(["lead-1"]);
+
+  // Swarm grouping pulls hidden cross-machine workers under the lead, ordered Lead -> Blocked -> Active -> Idle, with Standalone last.
+  const swarmView = buildView(s, { ...DEFAULT_FILTERS, group: "swarm" }, NOW);
+  expect(swarmView.groups.map((g) => g.key)).toEqual([
+    "swarm agent-3:lead-1",
+    "swarm standalone",
+  ]);
+  const swarmGroup = swarmView.groups[0];
+  expect(swarmGroup?.rows.map((r) => r.agent.record.id)).toEqual([
+    "lead-1",
+    "w-blocked",
+    "w-active",
+    "w-idle",
+  ]);
+  expect(swarmGroup?.swarm?.machines).toEqual(["agent-3", "agent-6"]);
+  expect(swarmGroup?.swarm?.closedWorkers.map((c) => c.id)).toEqual([
+    "w-closed",
+  ]);
+  expect(swarmGroup?.rows[1]?.hiddenWorker).toBe(true);
+
+  // Focusing on one swarm hides standalone agents and other swarms.
+  const focused = buildView(
+    s,
+    { ...DEFAULT_FILTERS, group: "swarm", swarm: "agent-3:lead-1" },
+    NOW,
+  );
+  expect(focused.groups.map((g) => g.key)).toEqual(["swarm agent-3:lead-1"]);
+  expect(focused.shown.length).toBe(4);
 });

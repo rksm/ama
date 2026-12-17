@@ -471,6 +471,7 @@ const VIEW: AgentsJson = {
     ],
     machine: "all",
     workspace: "all",
+    swarm: "all",
     search: "",
     hideStale: false,
     unreadOnly: false,

@@ -20,6 +20,26 @@
   .banner button.icon {
     flex: none;
   }
+  /* Swarm grouping: flat by activity with lead highlight and folded idle/closed rows. */
+  tr.swarm-fold > td {
+    padding: 0;
+    border-bottom: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 45%, var(--bg));
+  }
+  tr.swarm-closed-row > td {
+    padding: 0;
+    border-bottom: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--bg) 92%, var(--hdr));
+  }
+  tr.swarm-lead > td {
+    background: color-mix(in srgb, var(--working) 6%, var(--bg));
+  }
+  tr.swarm-fold.selected > td {
+    background: var(--sel);
+  }
+  tr.swarm-lead.selected > td {
+    background: color-mix(in srgb, var(--working) 10%, var(--sel));
+  }
   /* The overview's selected group heading gets an outline instead of the
      bar, on the heading itself, not on the space above it. */
   tr.group.selected td {
@@ -151,6 +171,9 @@
     text-decoration: none;
     white-space: nowrap;
   }
+  #agents td.note .callout-head .q-link.blocked-link {
+    color: var(--blocked);
+  }
   #agents td.note .callout-head .q-link:hover {
     text-decoration: underline;
   }
@@ -211,6 +234,18 @@
   #agents td.note .note-pill.mcp-issues.failed {
     border-color: color-mix(in srgb, var(--blocked) 50%, transparent);
     color: var(--blocked);
+  }
+  #agents td.note .note-pill.swarm-pill {
+    color: var(--text);
+  }
+  #agents td.note .note-pill.swarm-pill.has-blocked,
+  #agents td.note .note-pill.swarm-blocked-link {
+    border-color: color-mix(in srgb, var(--blocked) 55%, transparent);
+    color: var(--blocked);
+  }
+  #agents td.note .note-pill.swarm-blocked-link:hover {
+    background: color-mix(in srgb, var(--blocked) 12%, transparent);
+    border-color: var(--blocked);
   }
   #agents td.note .note-links {
     display: inline-flex;
@@ -1315,5 +1350,91 @@
     color: var(--mark);
     font-weight: 700;
     margin-right: 5px;
+  }
+  .swarm-badge.lead {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--working) 20%, transparent);
+    color: var(--working);
+    font: 600 10.5px / 17px var(--mono);
+    letter-spacing: 0.04em;
+    vertical-align: 1px;
+  }
+  .swarm-arrow {
+    color: var(--dim);
+    margin-right: 5px;
+    font-family: var(--mono);
+  }
+  .swarm-machine {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    font: 500 11px / 16px var(--mono);
+    vertical-align: 1px;
+  }
+  .mode-line.heading .swarm-focus {
+    font: 500 12px / 1 var(--mono);
+    color: var(--dim-raised);
+  }
+  .mode-line.heading .swarm-focus:hover {
+    color: var(--text);
+  }
+  .swarm-fold-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 12px 6px 26px;
+    border: 0;
+    background: transparent;
+    color: var(--dim-raised);
+    font: 500 12.5px / 18px var(--mono);
+    text-align: left;
+    cursor: pointer;
+  }
+  .swarm-fold-btn:hover {
+    color: var(--text);
+  }
+  .swarm-fold-squares {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 2px;
+  }
+  .swarm-closed-link {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 12px 5px 30px;
+    color: var(--dim);
+    text-decoration: none;
+    font: 13px / 19px var(--prose);
+  }
+  .swarm-closed-link:hover {
+    background: var(--sel);
+    color: var(--text);
+  }
+  .swarm-closed-name {
+    font-weight: 600;
+    color: var(--dim-raised);
+    white-space: nowrap;
+  }
+  .swarm-closed-work {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .swarm-closed-when {
+    margin-left: auto;
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+    white-space: nowrap;
   }
 }

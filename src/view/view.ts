@@ -30,6 +30,13 @@ import type {
 import type { McpIssue } from "../shared/mcp.ts";
 import type { KeepWarm } from "./keep-warm.ts";
 import type { CitedText } from "./meta.ts";
+import {
+  type ClosedWorkerSummary,
+  groupClosedWorkers,
+  resolveSwarmRoots,
+  type SwarmSummary,
+  swarmAddress,
+} from "./swarms.ts";
 import type { Wait } from "./waits.ts";
 
 export type Status =
@@ -105,7 +112,9 @@ export function attentionOf(agent: AgentView) {
   if (agent.record.status === "blocked") return "request";
   if (agent.manualStatus)
     return agent.manualStatus === "needs_you" ? "manual" : null;
-  return agent.summary?.summary.status === "needs_you" ? "inferred" : null;
+  if (agent.summary?.summary.status === "needs_you") return "inferred";
+  if (agent.swarm?.blocked) return "worker";
+  return null;
 }
 
 export function attentionLabel(
@@ -119,6 +128,8 @@ export function attentionLabel(
       return "Needs you · inferred";
     case "manual":
       return "Needs you · set by hand";
+    case "worker":
+      return count === 1 ? "1 worker blocked" : `${count} workers blocked`;
     case null:
       return "";
   }
@@ -203,7 +214,10 @@ export function rowStatuses({ agent, status }: Row): Status[] {
   if (status !== "working" && isWorking(agent)) matches.push("working");
   const attention = attentionOf(agent);
   if (attention) {
-    const tag = attention === "request" ? "blocked" : "needs_you";
+    const tag =
+      attention === "request" || attention === "worker"
+        ? "blocked"
+        : "needs_you";
     if (status !== tag) matches.push(tag);
   }
   return matches;
@@ -245,7 +259,13 @@ export function readSort(name: unknown): Sort | undefined {
   if (name === "herdr") return "workspace-order";
   return SORTS.find((s) => s === name);
 }
-export const GROUPS = ["workspace", "status", "machine", "none"] as const;
+export const GROUPS = [
+  "workspace",
+  "swarm",
+  "status",
+  "machine",
+  "none",
+] as const;
 export type Group = (typeof GROUPS)[number];
 
 // ---------------------------------------------------------------------------
@@ -409,6 +429,8 @@ export interface Filters {
   machine: string;
   /** "all", or "<machine>:<workspace ID>", such as "storm:w1". */
   workspace: string;
+  /** "all", or "<machine>:<lead agent ID>", such as "agent-3:neat-quail-debqf". */
+  swarm: string;
   /** Text to find in the agent's workspace, ID, name, directory, work, or next step. */
   search: string;
   hideStale: boolean;
@@ -433,6 +455,7 @@ export const DEFAULT_FILTERS: Filters = {
   statuses: PRESETS.all,
   machine: "all",
   workspace: "all",
+  swarm: "all",
   search: "",
   hideStale: false,
   unreadOnly: false,
@@ -537,6 +560,7 @@ export const PARAMS = [
   "status",
   "machine",
   "workspace",
+  "swarm",
   "search",
   "stale",
   "unread",
@@ -586,6 +610,7 @@ export function parseFilters(params: URLSearchParams): {
   }
   filters.machine = params.get("machine") ?? filters.machine;
   filters.workspace = params.get("workspace") ?? filters.workspace;
+  filters.swarm = params.get("swarm") ?? filters.swarm;
   filters.search = params.get("search") ?? filters.search;
   const stale = choose("stale", ["show", "hide"]);
   if (stale) filters.hideStale = stale === "hide";
@@ -636,6 +661,14 @@ export function unknownNames(
       `no workspace "${filters.workspace}"; name one as <machine>:<workspace ID>, such as ${targets[0]?.label ?? "storm"}:w1`,
     );
   }
+  if (filters.swarm !== "all") {
+    const [machine] = splitName(filters.swarm) ?? [];
+    if (!machine || !findMachine(targets, machine)) {
+      errors.push(
+        `no swarm "${filters.swarm}"; name one as <machine>:<agent ID>, such as ${targets[0]?.label ?? "storm"}:agent-1`,
+      );
+    }
+  }
   return errors;
 }
 
@@ -661,7 +694,7 @@ export function filtersQuery(filters: Filters): string {
   const preset = presetOf(statuses);
   if (preset) params.set("show", preset);
   else params.set("status", statuses.join(","));
-  for (const name of ["machine", "workspace", "search"] as const) {
+  for (const name of ["machine", "workspace", "swarm", "search"] as const) {
     if (filters[name] !== DEFAULT_FILTERS[name])
       params.set(name, filters[name]);
   }
@@ -703,6 +736,26 @@ export interface Row {
   stale: boolean;
   /** A routine's run that waits for Robert, which shows under the routines' heading (ROUTINES.org, D39). */
   waitingRun?: boolean;
+  /** True when the row came from TargetView.workers while showSubAgents is off. */
+  hiddenWorker?: boolean;
+  /** Canonical "<leadMachineLabel>:<leadId>" when the row belongs to a swarm. */
+  swarmKey?: string;
+  /** Role within its swarm, when group === "swarm" or swarm filter is active. */
+  swarmRole?: "lead" | "worker";
+}
+
+export interface SwarmGroupInfo {
+  /** "<leadMachineLabel>:<leadId>", for ?swarm=... filter and Focus button. */
+  swarm: string;
+  leadTargetId: string;
+  leadTargetLabel: string;
+  leadId: string;
+  leadName: string;
+  workspaceLabel: string;
+  /** Unique machine labels spanned by the lead and its open workers. */
+  machines: string[];
+  /** Closed workers in the last 7 days belonging to this swarm, newest first. */
+  closedWorkers: ClosedWorkerSummary[];
 }
 
 export interface RowGroup {
@@ -713,6 +766,18 @@ export interface RowGroup {
   rows: Row[];
   /** The newest last activity of its rows, or null when none is known. */
   date: number | null;
+  /** Present on swarm groups when grouping by "swarm". */
+  swarm?: SwarmGroupInfo;
+}
+
+/** Whether a worker row stays visible (unfolded) in a swarm group. */
+export function isSwarmActiveWorker(row: Row): boolean {
+  return (
+    row.status === "blocked" ||
+    isWorking(row.agent) ||
+    hasOngoingWork(row.agent) ||
+    attentionOf(row.agent) !== null
+  );
 }
 
 export interface View {
@@ -807,6 +872,10 @@ const GROUP: Record<
     id: `${row.target.id} ${row.agent.record.workspaceId}`,
     label: `${row.target.label} · ${row.workspaceLabel}`,
   }),
+  swarm: (row) =>
+    row.swarmKey
+      ? { id: row.swarmKey, label: row.swarmKey }
+      : { id: "standalone", label: "Standalone" },
   status: (row) => ({ id: row.status, label: STATUS[row.status].label }),
   machine: (row) => ({ id: row.target.id, label: row.target.label }),
 };
@@ -859,8 +928,11 @@ export function buildView(
     };
   };
   const rows: Row[] = [];
+  const hiddenWorkerRows: Row[] = [];
   const kin: Row[] = [];
-  for (const { agents, ...target } of state.targets) {
+  const includeSwarmWorkers =
+    filters.group === "swarm" || filters.swarm !== "all";
+  for (const { agents, workers, ...target } of state.targets) {
     for (const agent of agents) {
       // Clippy shows only in its box (CLIPPY.org).
       if (isClippy(state.clippy, target.id, agent.record.id)) continue;
@@ -868,10 +940,90 @@ export function buildView(
       if (run === "hides") continue;
       rows.push({ ...rowOf(target, agent), ...(run && { waitingRun: true }) });
     }
+    if (includeSwarmWorkers) {
+      for (const worker of workers ?? []) {
+        if (isClippy(state.clippy, target.id, worker.record.id)) continue;
+        const run = runOf?.(target, worker) ?? null;
+        if (run === "hides") continue;
+        hiddenWorkerRows.push({
+          ...rowOf(target, worker),
+          hiddenWorker: true,
+          ...(run && { waitingRun: true }),
+        });
+      }
+    }
     // A change of the agents can reach the page before the kin's.
     for (const agent of target.closedKin ?? [])
       if (!agents.some((open) => open.record.id === agent.record.id))
         kin.push(rowOf(target, agent));
+  }
+
+  const swarmRequested = (() => {
+    if (filters.swarm === "all") return undefined;
+    const [machineName, agentId] = splitName(filters.swarm) ?? [];
+    const target = machineName
+      ? findMachine(state.targets, machineName)
+      : undefined;
+    return target && agentId ? swarmAddress(target.label, agentId) : null;
+  })();
+
+  const swarmInfos = new Map<string, SwarmGroupInfo>();
+  if (includeSwarmWorkers) {
+    const allOpen = [...rows, ...hiddenWorkerRows];
+    const nodes = allOpen.map((row) => ({
+      targetId: row.target.id,
+      targetLabel: row.target.label,
+      id: row.agent.record.id,
+      parent: row.agent.record.runner.parent,
+      row,
+    }));
+    const roots = resolveSwarmRoots(nodes);
+    const closedWorkers = state.targets.flatMap((t) => t.closedWorkers ?? []);
+    const closedByLead = groupClosedWorkers(nodes, roots, closedWorkers);
+    const openByLead = new Map<
+      (typeof nodes)[number],
+      (typeof nodes)[number][]
+    >();
+    for (const [workerNode, leadNode] of roots) {
+      const list = openByLead.get(leadNode);
+      if (list) list.push(workerNode);
+      else openByLead.set(leadNode, [workerNode]);
+    }
+    for (const node of nodes) {
+      if (node.parent !== null) continue;
+      const key = swarmAddress(node.targetLabel, node.id);
+      const openWorkers = openByLead.get(node) ?? [];
+      const closed = closedByLead.get(node) ?? [];
+      if (
+        openWorkers.length === 0 &&
+        closed.length === 0 &&
+        swarmRequested !== key
+      )
+        continue;
+      node.row.swarmKey = key;
+      node.row.swarmRole = "lead";
+      const machines = [
+        ...new Set([
+          node.targetLabel,
+          ...openWorkers.map((w) => w.targetLabel),
+        ]),
+      ];
+      for (const workerNode of openWorkers) {
+        workerNode.row.swarmKey = key;
+        workerNode.row.swarmRole = "worker";
+        if (workerNode.row.hiddenWorker) rows.push(workerNode.row);
+      }
+      swarmInfos.set(key, {
+        swarm: key,
+        leadTargetId: node.targetId,
+        leadTargetLabel: node.targetLabel,
+        leadId: node.id,
+        leadName: node.row.agent.record.name || node.id,
+        workspaceLabel: node.row.workspaceLabel,
+        machines,
+        closedWorkers: closed,
+      });
+    }
   }
 
   for (const group of Map.groupBy(
@@ -906,6 +1058,7 @@ export function buildView(
         (workspace === undefined ||
           (row.target.id === workspace?.target.id &&
             row.agent.record.workspaceId === workspace.workspace.id)) &&
+        (swarmRequested === undefined || row.swarmKey === swarmRequested) &&
         !(filters.hideStale && row.stale) &&
         (!filters.unreadOnly || isUnread(row.agent)) &&
         (!filters.cacheOnly || cacheLeft(row.agent, now) !== null) &&
@@ -944,12 +1097,44 @@ export function buildView(
   for (const row of others) {
     const { id, label } = GROUP[filters.group](row);
     const key = `${filters.group} ${id}`;
-    const group = groups.get(key) ?? { key, label, rows: [], date: null };
+    const swarmInfo =
+      filters.group === "swarm" ? swarmInfos.get(id) : undefined;
+    const groupLabel = swarmInfo
+      ? `${swarmInfo.workspaceLabel} · ${swarmInfo.leadName}`
+      : label;
+    const group = groups.get(key) ?? {
+      key,
+      label: groupLabel,
+      rows: [],
+      date: null,
+      ...(swarmInfo ? { swarm: swarmInfo } : {}),
+    };
     group.rows.push(row);
     groups.set(key, group);
   }
-  for (const group of groups.values()) group.date = newest(group.rows);
-  return { rows, shown, groups: [...groups.values()], kin };
+  const resultGroups = [...groups.values()];
+  if (filters.group === "swarm") {
+    for (const group of resultGroups) {
+      if (!group.swarm) continue;
+      const leads = group.rows.filter((r) => r.swarmRole === "lead");
+      const workers = group.rows.filter((r) => r.swarmRole !== "lead");
+      const blocked = workers.filter((r) => r.status === "blocked");
+      const active = workers.filter(
+        (r) => r.status !== "blocked" && isSwarmActiveWorker(r),
+      );
+      const idle = workers.filter((r) => !isSwarmActiveWorker(r));
+      group.rows = [...leads, ...blocked, ...active, ...idle];
+    }
+    const standalone = resultGroups.findIndex(
+      (g) => g.key === "swarm standalone",
+    );
+    if (standalone !== -1) {
+      const [moved] = resultGroups.splice(standalone, 1);
+      if (moved) resultGroups.push(moved);
+    }
+  }
+  for (const group of resultGroups) group.date = newest(group.rows);
+  return { rows, shown, groups: resultGroups, kin };
 }
 
 /** The newest last activity of the rows, or null when none is known. */
@@ -1079,6 +1264,7 @@ export interface AgentJson {
   lastProgress?: string;
   milestone?: string;
   workers?: number;
+  swarm?: SwarmSummary;
   questionBlock?: string;
   waitingOn?: { text: string; at: string; block: string };
   advisory?: string;
@@ -1398,6 +1584,7 @@ function agentJson(row: Row): AgentJson {
       milestone: summary.milestone.text,
     }),
     ...(row.agent.workers && { workers: row.agent.workers }),
+    ...(row.agent.swarm && { swarm: row.agent.swarm }),
     ...(attention === "inferred" &&
       summary?.summary.questionBlock && {
         questionBlock: summary.summary.questionBlock,
