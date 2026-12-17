@@ -214,7 +214,9 @@ export const USAGE = `Usage:
       model and effort, unless the start names a model, which comes with its
       own effort, or a conversation.
       The workspace defaults to $AMA_WORKSPACE and the parent to $AMA_AGENT,
-      which an agent's runner sets. With --standalone, the new agent takes
+      which an agent's runner sets. With --machine, ama passes $AMA_AGENT as
+      --parent to the other machine, unless --parent or --standalone is given.
+      With --standalone, the new agent takes
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
       --guard, for a routine's run, on Claude Code only, holds its sandbox,
@@ -504,14 +506,12 @@ export async function machineCommand(
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null) {
       // Over SSH, the other machine's ama has no AMA_AGENT, so an agent's
-      // message names its sender and this machine (prompt's --from).
-      const from =
-        group === "agent" && name === "prompt" && env.AMA_AGENT
-          ? ["--from", `${hostname()}:${env.AMA_AGENT}`]
-          : [];
+      // message names its sender and this machine (prompt's --from), and a
+      // worker it starts names it as its parent (start's --parent).
+      const extra = remoteCallerFlags(group, name, given, env);
       return await onMachine(
         machine,
-        [`${group}`, `${name}`, ...from, ...given],
+        [`${group}`, `${name}`, ...extra, ...given],
         env,
       );
     }
@@ -2677,6 +2677,39 @@ function fromFlag(value: string | undefined): number {
 function printAnswer(answer: RunnerAnswer): number {
   console.log(JSON.stringify(answer, null, 1));
   return answer.ok ? 0 : 1;
+}
+
+/**
+ * Caller flags to prepend when forwarding an `agent` command to another
+ * machine over SSH, where the remote `ama` has no `AMA_AGENT`.
+ */
+export function remoteCallerFlags(
+  group: string | undefined,
+  name: string | undefined,
+  given: readonly string[],
+  env: Env,
+): string[] {
+  if (group !== "agent" || !env.AMA_AGENT) return [];
+  if (name === "prompt") {
+    return ["--from", `${hostname()}:${env.AMA_AGENT}`];
+  }
+  if (
+    name === "start" &&
+    !hasFlag(given, "--standalone") &&
+    !hasFlag(given, "--parent")
+  ) {
+    return ["--parent", env.AMA_AGENT];
+  }
+  return [];
+}
+
+function hasFlag(args: readonly string[], flag: string): boolean {
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  for (let i = 0; i < end; i++) {
+    const arg = args[i];
+    if (arg === flag || arg?.startsWith(`${flag}=`)) return true;
+  }
+  return false;
 }
 
 /**

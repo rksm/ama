@@ -39,6 +39,7 @@ import {
 import { readCalls, sumCalls } from "../conversation/usage.ts";
 import { distinctWords, recentMessages } from "../conversation/words.ts";
 import { groupDigests, groupOf, rowTag } from "../view/table.ts";
+import { remoteCallerFlags } from "./commands.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -748,6 +749,7 @@ test("--machine runs a command on a machine of config.yaml, over SSH", async () 
     join(bin, "ssh"),
     `while [ "$1" = -T ] || [ "$1" = -o ]; do [ "$1" = -o ] && shift; shift; done
 shift
+unset AMA_AGENT AMA_WORKSPACE AMA_SESSION
 exec $LOGIN_SHELL -c "$*"`,
   );
   await writeScript(join(bin, "ama"), `exec ${process.execPath} ${MAIN} "$@"`);
@@ -818,6 +820,138 @@ exec $LOGIN_SHELL -c "$*"`,
   const unknown = await ama(["agent", "list", "--machine", "m2"], "", here);
   expect(unknown.code).toBe(2);
   expect(unknown.stderr).toContain(`no machine m2 in ${config}`);
+});
+
+test("--machine forwards AMA_AGENT as --parent for agent start", async () => {
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "w",
+    "--folder",
+    folder,
+  ]);
+  const bin = env.PATH as string;
+  await writeScript(
+    join(bin, "ssh"),
+    `while [ "$1" = -T ] || [ "$1" = -o ]; do [ "$1" = -o ] && shift; shift; done
+shift
+unset AMA_AGENT AMA_WORKSPACE AMA_SESSION
+exec /bin/sh -c "$*"`,
+  );
+  await writeScript(join(bin, "ama"), `exec ${process.execPath} ${MAIN} "$@"`);
+  const config = join(root, "config.yaml");
+  await writeFile(
+    config,
+    `machines:\n  - label: m1\n    ssh: m1\n    session: ${env.AMA_SESSION}\n`,
+  );
+  const here = { AMA_CONFIG: config, AMA_SESSION: "elsewhere" };
+  const readStart = async (id: string): Promise<StartParams> =>
+    JSON.parse(
+      await readFile(
+        join(agentDir(sessionPaths(env.AMA_SESSION as string, env), id), START),
+        "utf8",
+      ),
+    );
+  const startRemote = (
+    id: string,
+    extraArgs: string[],
+    stdin: string,
+    extraEnv: Env,
+  ) =>
+    ama(
+      ["agent", "start", "--machine", "m1", "--id", id, ...extraArgs],
+      stdin,
+      { ...here, ...extraEnv },
+    );
+
+  // Run the five independent starts in parallel so the test stays fast even
+  // under load.
+  await Promise.all([
+    startRemote(
+      "remote-child",
+      ["--profile", "-", "--folder", folder, "--workspace", "w1"],
+      fakeProfile,
+      { AMA_AGENT: "lead-x" },
+    ),
+    startRemote(
+      "remote-standalone",
+      [
+        "--standalone",
+        "--profile",
+        "-",
+        "--folder",
+        folder,
+        "--workspace",
+        "w1",
+      ],
+      fakeProfile,
+      { AMA_AGENT: "lead-x" },
+    ),
+    startRemote(
+      "remote-explicit",
+      [
+        "--parent",
+        "other-lead",
+        "--profile",
+        "-",
+        "--folder",
+        folder,
+        "--workspace",
+        "w1",
+      ],
+      fakeProfile,
+      { AMA_AGENT: "lead-x" },
+    ),
+    startRemote(
+      "remote-json",
+      ["--json"],
+      JSON.stringify({
+        profile: JSON.parse(fakeProfile),
+        folder,
+        workspace: "w1",
+        parent: "json-lead",
+      }),
+      { AMA_AGENT: "lead-x" },
+    ),
+    startRemote(
+      "remote-human",
+      ["--profile", "-", "--folder", folder, "--workspace", "w1"],
+      fakeProfile,
+      {},
+    ),
+  ]);
+
+  expect((await readStart("remote-child")).parent).toBe("lead-x");
+  expect((await readStart("remote-standalone")).parent).toBeNull();
+  expect((await readStart("remote-explicit")).parent).toBe("other-lead");
+  expect((await readStart("remote-json")).parent).toBe("json-lead");
+  expect((await readStart("remote-human")).parent).toBeNull();
+});
+
+test("remoteCallerFlags forwards caller identity only when appropriate", () => {
+  const lead: Env = { AMA_AGENT: "lead-1" };
+  expect(remoteCallerFlags("agent", "start", ["--id", "w1"], lead)).toEqual([
+    "--parent",
+    "lead-1",
+  ]);
+  expect(remoteCallerFlags("agent", "start", ["--standalone"], lead)).toEqual(
+    [],
+  );
+  expect(
+    remoteCallerFlags("agent", "start", ["--parent", "other"], lead),
+  ).toEqual([]);
+  expect(remoteCallerFlags("agent", "start", ["--parent=other"], lead)).toEqual(
+    [],
+  );
+  expect(remoteCallerFlags("agent", "start", ["--id", "w1"], {})).toEqual([]);
+  expect(remoteCallerFlags("workspace", "create", [], lead)).toEqual([]);
+  expect(remoteCallerFlags("agent", "prompt", ["w1", "hi"], lead)).toEqual([
+    "--from",
+    `${hostname()}:lead-1`,
+  ]);
 });
 
 async function writeScript(file: string, body: string): Promise<void> {
