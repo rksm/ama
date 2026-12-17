@@ -223,10 +223,24 @@ export function followMachine(
    */
   const applyFacts = (id: string) => {
     const found = facts.get(id);
-    const agent = store.agent(target.id, id)?.record;
+    const agent = store.record(target.id, id);
     if (!found || !agent) return;
     if (found.conversation !== (agent.conversation?.value ?? null)) return;
     const { actions, lastPrompt, lastMessage, lastActivity } = found;
+    const action = actions?.at(-1);
+    const at = Math.max(
+      (lastActivity && Date.parse(lastActivity)) || 0,
+      action?.at ?? 0,
+      lastPrompt?.at ?? 0,
+      lastMessage ?? 0,
+    );
+    store.setMemberActivity(target.id, agent, {
+      conversation: found.conversation,
+      at,
+      action: action?.at === at ? action.text : undefined,
+      background: !!found.tasks?.background.some((t) => t.status === "running"),
+    });
+    if (store.hides(target.id, id)) return;
     store.addActivity(
       target.id,
       agent,

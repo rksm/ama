@@ -380,7 +380,10 @@ export async function followAgent(
   focus = false,
 ): Promise<void> {
   try {
-    showFrom(element, await agentAddress(name), otherWindow, focus);
+    const worker =
+      element instanceof HTMLAnchorElement &&
+      new URL(element.href).searchParams.has("worker");
+    showFrom(element, await agentAddress(name, worker), otherWindow, focus);
   } catch (err) {
     echo(`Cannot open ${name}: ${errorMessage(err)}`);
   }

@@ -245,7 +245,11 @@ export async function handleConversationRequest(
   machines?: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
-  const found = findAgent(path, store, targets);
+  const inspect =
+    path.action === "live"
+      ? new URL(req.url).searchParams.get("worker") === "1"
+      : undefined;
+  const found = findAgent(path, store, targets, inspect);
   if (!found && path.action === "live") {
     const target = findMachine(targets, path.machine);
     const status =
@@ -639,21 +643,7 @@ function liveStream(
 
       // lessismore: a renamed workspace shows after the agent's next change.
       // Revisit when the page must show workspace renames at once.
-      const unlisten = store.listen((change) => {
-        // The workspace's labels changed, so the agent's did.
-        if (change.type === "target" && change.target.id === target.id) {
-          const now = store.agentLabels(target.id, agent);
-          if (!Bun.deepEquals(now, agentLabels)) sendAgent(agent);
-          return;
-        }
-        if (change.type !== "agents" || change.target !== target.id) return;
-        if (change.remove.includes(pane)) {
-          sendAgent(null, store.hides(target.id, pane));
-          close();
-          return;
-        }
-        const updated = change.upsert.find((a) => a.record.id === pane);
-        if (!updated) return;
+      const updateAgent = (updated: AgentView) => {
         agent = updated;
         sendAgent(updated);
         followReply(updated);
@@ -663,6 +653,37 @@ function liveStream(
           cursor = null;
           void read(null);
         }
+      };
+      const inspect =
+        first.record.runner.parent &&
+        new URL(req.url).searchParams.get("worker") === "1";
+      const stopInspect = inspect
+        ? store.listenWorker(target.id, pane, () => {
+            if (!store.hides(target.id, pane) && store.record(target.id, pane))
+              return;
+            const worker = store.worker(target.id, pane);
+            if (!worker) {
+              sendAgent(null);
+              close();
+            } else if (!Bun.deepEquals(agent, worker)) updateAgent(worker);
+          })
+        : undefined;
+      const unlisten = store.listen((change) => {
+        // The workspace's labels changed, so the agent's did.
+        if (change.type === "target" && change.target.id === target.id) {
+          const now = store.agentLabels(target.id, agent);
+          if (!Bun.deepEquals(now, agentLabels)) sendAgent(agent);
+          return;
+        }
+        if (change.type !== "agents" || change.target !== target.id) return;
+        if (change.remove.includes(pane)) {
+          if (inspect && store.hides(target.id, pane)) return;
+          sendAgent(null, store.hides(target.id, pane));
+          close();
+          return;
+        }
+        const updated = change.upsert.find((a) => a.record.id === pane);
+        if (updated) updateAgent(updated);
       });
 
       // The stream names the frame's code, but lists no page: only the
@@ -677,6 +698,7 @@ function liveStream(
         if (closed) return;
         closed = true;
         unlisten();
+        stopInspect?.();
         reading?.abort();
         replies?.stop();
         try {

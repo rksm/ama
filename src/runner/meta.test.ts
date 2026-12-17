@@ -188,6 +188,35 @@ describe("runner/meta", () => {
     expect(await readProgress(dir, "conv-a1")).toEqual([next, first]);
   });
 
+  test("a lead and its workers can cite the same block address in different conversations", async () => {
+    const dir = await seedAgent("a1");
+    const milestone = { at: 1000, block: "12.0.abc", text: "Ship on Friday" };
+    const related = { ...milestone, worker: "cloud:review", text: "Confirmed" };
+    const teamMilestone = {
+      ...milestone,
+      at: 2000,
+      text: "Build and review passed",
+      worker: "local:build",
+      related: [related],
+    };
+    const summary = { ...sampleSummary(), milestone, teamMilestone };
+    expect(isStoredSummary(summary)).toBe(true);
+    expect(
+      isStoredSummary({
+        ...summary,
+        teamMilestone: { ...teamMilestone, worker: "bad" },
+      }),
+    ).toBe(false);
+    const saved = await setAgentSummary(paths, "a1", summary);
+    expect(saved.summary?.milestone).toEqual(teamMilestone);
+    expect(saved.summary?.teamMilestone).toBeUndefined();
+    await setAgentSummary(paths, "a1", { ...summary, teamMilestone: related });
+    expect(await readProgress(dir, "conv-a1")).toEqual([
+      teamMilestone,
+      milestone,
+    ]);
+  });
+
   test("workspace label removal also removes from open agents in that workspace", async () => {
     await seedWorkspace("w1");
     const openDir = await seedAgent("a1", "w1", false);

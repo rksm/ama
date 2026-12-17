@@ -24,6 +24,7 @@ import type {
   WorkspaceView,
 } from "../server/state.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { agentParts } from "../view/agent-links.ts";
 import {
   canKeepWarm,
   formatKeepWarmLeft,
@@ -226,6 +227,7 @@ import {
   showSavedMaxWidth,
 } from "./start.ts";
 import { setTheme, store, storeState } from "./store.ts";
+import { workerSource } from "./team.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -983,6 +985,34 @@ export function openOverview(
         : row.labels;
       const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
+      const team = row.agent.team ?? [];
+      const requests = team.filter((m) => m.request);
+      const followUps = team.filter((m) => m.followUp);
+      const openCount = team.filter((m) => !m.closed).length;
+      const active = row.agent.workers ?? 0;
+      const workersUrl = `${conversationUrl(row)}?workers=1`;
+      const unknown = team.filter((m) => m.state === "State unknown").length;
+      const counts = [
+        openCount
+          ? `${active} active · ${openCount - active - unknown} idle`
+          : `${team.length} closed`,
+        unknown && `${unknown} unknown`,
+        requests.length && `${requests.length} blocked`,
+        followUps.length && `${followUps.length} to check`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const teamLink = team.length
+        ? `<a class="worker-count" href="${esc(workersUrl)}">Workers · ${counts}</a>`
+        : "";
+      const request = requests.find((m) => m.hidden) ?? requests[0];
+      const who = request && agentParts(request.id);
+      const workerUrl =
+        who && `${conversationAddress(who.machine, who.id)}?worker=1`;
+      const workerLink =
+        request && workerUrl
+          ? ` <a href="${esc(workerUrl)}" class="worker-alert">${esc(request.name)} ↗</a>`
+          : "";
       const source = attentionOf(row.agent);
       const forRobert = source !== null;
       const prompt = row.agent.observed?.lastPrompt;
@@ -998,7 +1028,12 @@ export function openOverview(
       const dependency = row.waitingOn;
       const sourceBlock = questionBlock ?? dependency?.block;
       const sourceUrl =
-        conversationUrl(row) + (sourceBlock ? `#block=${sourceBlock}` : "");
+        source === "worker" && workerUrl
+          ? workerUrl
+          : followUps.length && !source
+            ? workersUrl
+            : conversationUrl(row) +
+              (sourceBlock ? `#block=${sourceBlock}` : "");
       const dependencyText = dependency
         ? `Waiting on ${esc(dependency.text)}`
         : "";
@@ -1008,10 +1043,15 @@ export function openOverview(
       const questionLink = questionBlock
         ? ` <a href="${esc(sourceUrl)}" title="Go to the question">Question ↗</a>`
         : "";
+      const citation =
+        milestone && "worker" in milestone
+          ? workerSource(milestone)
+          : undefined;
       const change = milestone
-        ? `<div class="milestone"><a href="${esc(conversationUrl(row))}#block=${esc(milestone.block)}" title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
+        ? `<div class="milestone"><a href="${esc(citation?.href ?? `${conversationUrl(row)}#block=${milestone.block}`)}"${citation ? ` data-agent="${esc(citation.name)}"` : ""} title="Progress · ${esc(when(milestone.at))}">${fmt(milestone.text)}</a></div>`
         : "";
-      const next = asking || summary?.next || "";
+      const next =
+        (source === "worker" && request?.name) || asking || summary?.next || "";
       const advisory =
         row.target.status !== "online" ? "State unknown" : row.advisory;
       const warning = advisory
@@ -1044,7 +1084,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}${teamLink}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -1099,8 +1139,8 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${change}${note}${failed}</td>
-      <td class="text">${text}</td>
+      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${teamLink ? `<div>${teamLink}${workerLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${change}${note}${failed}</td>
+      <td class="text">${text}${teamLink ? `<div>${teamLink}${workerLink}</div>` : ""}</td>
       <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;

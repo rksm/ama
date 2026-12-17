@@ -83,6 +83,22 @@
     gap: 10px;
     white-space: nowrap;
   }
+  .worker-count,
+  .worker-alert {
+    font: 13px / 20px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .worker-alert {
+    color: var(--needs);
+  }
+  tr.compact .line:has(.worker-count) {
+    grid-template-columns: 10px minmax(0, 1fr) minmax(0, max-content) auto;
+  }
+  tr.compact .worker-count {
+    max-width: 32cqw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   tr.compact .line a.work {
     display: flex;
     align-items: baseline;

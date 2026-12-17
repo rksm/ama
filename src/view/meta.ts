@@ -10,6 +10,13 @@ import {
   type PinChange,
   pinBlockError,
 } from "./pins.ts";
+import {
+  isTeamDigest,
+  isTeamMilestone,
+  type TeamDigest,
+  type TeamMilestone,
+} from "./team-digest.ts";
+import { isTeamSettings, type TeamSettings } from "./team-settings.ts";
 import { labelError } from "./view.ts";
 
 export const SUMMARY_STATUSES = ["needs_you", "in_progress", "done"] as const;
@@ -48,10 +55,22 @@ export function isCitedText(value: unknown): value is CitedText {
   );
 }
 
+export type ProgressEntry = CitedText | TeamMilestone;
+export function isProgressEntry(value: unknown): value is ProgressEntry {
+  return (
+    isCitedText(value) &&
+    (!("worker" in value) ? !("related" in value) : isTeamMilestone(value))
+  );
+}
+
 /** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
 export interface StoredSummary {
   summary: AgentSummary;
-  milestone?: CitedText;
+  milestone?: ProgressEntry;
+  team?: TeamDigest[];
+  teamTopics?: Record<string, string>;
+  /** A second history entry in the same write. Only the newest entry is published. */
+  teamMilestone?: TeamMilestone;
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -90,6 +109,7 @@ export interface Silence {
  * metadata.
  */
 export interface AgentMeta {
+  team?: TeamSettings;
   /** Hand-set labels on this agent, sorted and deduplicated. */
   labels?: string[];
   /** AI labels Robert removed from this agent so later summaries skip them. */
@@ -154,7 +174,12 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     isTime(v.ranAt) &&
     (v.conversation == null || typeof v.conversation === "string") &&
     (v.milestone === undefined ||
-      (!!v.conversation && isCitedText(v.milestone))) &&
+      (!!v.conversation && isProgressEntry(v.milestone))) &&
+    isTeamSettings({ topics: v.teamTopics }) &&
+    (v.team === undefined ||
+      (Array.isArray(v.team) && v.team.every(isTeamDigest))) &&
+    (v.teamMilestone === undefined ||
+      (!!v.conversation && isTeamMilestone(v.teamMilestone))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     (v.summary.questionBlock === undefined ||
@@ -192,6 +217,7 @@ function cleanLabels(
 export function normalizeAgentMeta(value: unknown): AgentMeta {
   if (!isRecord(value)) return {};
   const out: AgentMeta = {};
+  if (isTeamSettings(value.team)) out.team = value.team;
   if (isLabels(value.labels)) {
     const labels = cleanLabels(value.labels);
     if (labels) out.labels = labels;
@@ -217,6 +243,7 @@ export function normalizeAgentMeta(value: unknown): AgentMeta {
 
 export function isEmptyMeta(meta: AgentMeta): boolean {
   return (
+    meta.team === undefined &&
     meta.labels === undefined &&
     meta.removedLabels === undefined &&
     meta.summary === undefined &&

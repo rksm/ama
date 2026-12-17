@@ -6,6 +6,15 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Workers rollout on storm
+
+- Seen :: [2026-12-17 Thu] at 2abed7d2 with three groups of browser checks alongside the unit and machine checks. The one-minute load reached 20. After the empty Workers bar was removed in bac5a5ba, the prompt height, card hover, artifact focus and dock resize checks passed.
+- =test/keys-cards.ts= :: The draft check after =N= saw “Select text inside one block to quote it” in the suite and again in a file run. It passed with the opening and menu fixtures.
+- =test/keys-log.ts= :: After =M-N= and =q= the overview did not appear in three seconds, including in the isolated case. All 25 checks in the file then passed together.
+- =test/keys-clippy.ts= :: The fake runner did not receive the command before the timeout. All eight checks passed alone.
+- =test/keys-multiselect.ts= :: After sending a broadcast the two marked agents appeared in reverse order. All six checks passed alone.
+- =src/runner/claude.test.ts= :: At bac5a5ba the fork at a cut read an unterminated string from the fake Claude log. All 59 checks passed alone.
+
 ** Browser checks during the handoff change
 
 - Seen :: [2026-12-17 Thu] at eaafa828 on storm. Four groups of ~just keys~ ran alongside ~just test~ and the machine checks. The one-minute load reached 14.5.

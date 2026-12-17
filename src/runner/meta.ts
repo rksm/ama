@@ -17,12 +17,12 @@ import {
   applyManualStatus,
   applySilence,
   applyWorkspaceLabels,
-  type CitedText,
   clearSilence,
-  isCitedText,
+  isProgressEntry,
   isSummaryCurrent,
   type ManualStatus,
   normalizeAgentMeta,
+  type ProgressEntry,
   renameLabelInMeta,
   renameLabelInWorkspace,
   type Silence,
@@ -564,12 +564,12 @@ function progressFile(dir: string, conversation: string): string {
 export async function readProgress(
   dir: string,
   conversation: string,
-): Promise<CitedText[]> {
+): Promise<ProgressEntry[]> {
   try {
     const history: unknown = JSON.parse(
       await readFile(progressFile(dir, conversation), "utf8"),
     );
-    if (!Array.isArray(history) || !history.every(isCitedText))
+    if (!Array.isArray(history) || !history.every(isProgressEntry))
       throw new Error("invalid progress history");
     return history;
   } catch (err) {
@@ -586,27 +586,40 @@ export async function setAgentSummary(
   owner?: string,
 ): Promise<AgentMeta> {
   const meta = await updateAgentMeta(paths, id, async (cur) => {
-    const { conversation, milestone } = summary;
+    const { conversation, milestone, teamMilestone, ...rest } = summary;
     if (!conversation) return applyAgentSummary(cur, summary);
     const dir = agentDir(paths, id);
     // Write history first under meta.lock. Retrying after a failed meta write
     // picks up the same milestone without adding it twice.
     const history = await readProgress(dir, conversation);
-    if (
-      milestone &&
-      milestone.text.trim() !== history[0]?.text.trim() &&
-      !history.some((item) => item.block === milestone.block)
-    ) {
-      history.unshift(milestone);
+    const count = history.length;
+    const source = (item: ProgressEntry) =>
+      "worker" in item ? item.worker : undefined;
+    for (const entry of [milestone, teamMilestone]) {
+      if (!entry || entry.text.trim() === history[0]?.text.trim()) continue;
+      if (
+        history.some(
+          (item) =>
+            (source(item) === source(entry) && item.block === entry.block) ||
+            ("related" in item &&
+              item.related?.some(
+                (r) => r.worker === source(entry) && r.block === entry.block,
+              )),
+        )
+      )
+        continue;
+      history.unshift(entry);
+    }
+    if (history.length !== count) {
       // Forced refreshes on two dashboards can finish out of order.
       history.sort((a, b) => b.at - a.at);
       await writeWhole(progressFile(dir, conversation), history);
     }
-    const latest = history[0];
-    return applyAgentSummary(
-      cur,
-      latest ? { ...summary, milestone: latest } : summary,
-    );
+    return applyAgentSummary(cur, {
+      ...rest,
+      conversation,
+      ...(history[0] && { milestone: history[0] }),
+    });
   });
   if (owner) await releaseSummaryLease(paths, "agent", id, owner);
   return meta;

@@ -159,7 +159,10 @@ export function agentHref(name: string): string {
  * Where the dashboard shows the agent now, from the server, with the hash of
  * the block that the name names. Throws with the server's reason.
  */
-export async function agentAddress(name: string): Promise<string> {
+export async function agentAddress(
+  name: string,
+  worker = false,
+): Promise<string> {
   const { machine, id, hash } = agentParts(name);
   const res = await fetch(
     `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(id)}/address`,
@@ -169,5 +172,6 @@ export async function agentAddress(name: string): Promise<string> {
     error?: string;
   };
   if (!res.ok || !body.address) throw new Error(body.error ?? `no agent ${id}`);
-  return body.address + hash;
+  const inspect = worker && body.address.startsWith("/agents/");
+  return body.address + (inspect ? "?worker=1" : "") + hash;
 }
