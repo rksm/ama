@@ -440,6 +440,56 @@ describe("Quota", () => {
     expect(calls.length).toBe(2 * once);
   });
 
+  test("Claude 429s delay only that account, then successes shorten the wait", async () => {
+    const attempts: number[] = [];
+    const calls: string[] = [];
+    const other = proxy(calls);
+    const quota = new Quota(
+      config("/key"),
+      [here],
+      () => {},
+      async (config, target, request) => {
+        if (request.path !== "api-call" || request.body.auth_index !== FAILING)
+          return other(config, target, request);
+        attempts.push(Math.round((Date.now() - at) / 60_000));
+        if (attempts.length === 1) return { status_code: 429, body: "" };
+        if (attempts.length === 2)
+          return {
+            status_code: 429,
+            header: { "Retry-After": ["1500"] },
+            body: "",
+          };
+        return { status_code: 200, body: JSON.stringify(claudeUsage) };
+      },
+    );
+    const id = answer.files.find(
+      (f: { auth_index: string }) => f.auth_index === FAILING,
+    ).id;
+    const poll = async (minute: number) => {
+      setSystemTime(at + minute * 60_000);
+      return (await quota.get(true)).accounts.find((a) => a.id === id);
+    };
+    try {
+      await poll(0);
+      expect((await poll(5))?.error).toContain("429");
+      await poll(10);
+      await poll(30);
+      const recovered = await poll(35);
+      expect(recovered?.error).toBeNull();
+      expect((await poll(45))?.observedAt).toBe(recovered?.observedAt);
+      await poll(50);
+      await poll(55);
+      await poll(60);
+      await poll(65);
+      expect(attempts).toEqual([0, 10, 35, 50, 60, 65]);
+      expect(calls.filter((host) => host === "api.anthropic.com")).toHaveLength(
+        3 * 10,
+      );
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("asks anew once the answer is older than refresh-minutes", async () => {
     const calls: string[] = [];
     let minutes = 5;

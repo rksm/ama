@@ -139,7 +139,31 @@ export interface QuotaStatus {
   usageStreamConnected: boolean;
 }
 
+class RateLimited extends Error {
+  constructor(
+    message: string,
+    readonly retryAt: number,
+  ) {
+    super(message);
+  }
+}
+
+function retryAfter(headers: unknown): number {
+  if (!isObject(headers)) return 0;
+  const values = headers["Retry-After"] ?? headers["retry-after"];
+  const value = text(Array.isArray(values) ? values[0] : values);
+  if (/^\d+$/.test(value)) {
+    const until = Date.now() + Number(value) * 1000;
+    return Number.isSafeInteger(until) ? until : 0;
+  }
+  return Date.parse(value) || 0;
+}
+
 export class Quota {
+  private readonly claudeBackoff = new Map<
+    string,
+    { minutes: number; until: number; error: string | null }
+  >();
   private last: QuotaJson | null = null;
   private lastError: string | null = null;
   private lastErrorAt: number | null = null;
@@ -357,6 +381,19 @@ export class Quota {
           account.error = proxyErr;
           return;
         }
+        const backoff =
+          account.provider === "claude"
+            ? this.claudeBackoff.get(account.id)
+            : undefined;
+        if (backoff && fetchedAt < backoff.until) {
+          account.error = backoff.error
+            ? `${backoff.error} Quota checks paused until ${new Date(backoff.until).toLocaleTimeString()}.`
+            : null;
+          // The proxy may have seen newer usage since the last live poll.
+          const previous = this.last?.accounts.find((a) => a.id === account.id);
+          if (previous) keepNewerWindows(account, previous, fetchedAt);
+          return;
+        }
         const file = files[i] as Record<string, unknown>;
         const ask = (call: Omit<ApiCall, "auth_index">) =>
           this.askProvider(config, target, {
@@ -384,8 +421,37 @@ export class Quota {
             });
           }
           account.windows.sort((a, b) => a.name.localeCompare(b.name));
+          if (backoff) {
+            backoff.minutes -= config.refreshMinutes;
+            if (backoff.minutes <= config.refreshMinutes)
+              this.claudeBackoff.delete(account.id);
+            else {
+              backoff.until = fetchedAt + backoff.minutes * 60_000;
+              backoff.error = null;
+            }
+          }
         } catch (err) {
           account.error = errorMessage(err);
+          if (
+            account.provider === "claude" &&
+            (err instanceof RateLimited || backoff)
+          ) {
+            const base = config.refreshMinutes;
+            const current = backoff?.minutes ?? base;
+            const minutes =
+              err instanceof RateLimited
+                ? Math.max(base, Math.min(60, current * 2))
+                : current;
+            const until = Math.max(
+              fetchedAt + minutes * 60_000,
+              err instanceof RateLimited ? err.retryAt : 0,
+            );
+            this.claudeBackoff.set(account.id, {
+              minutes,
+              until,
+              error: account.error,
+            });
+          }
         }
       }),
     );
@@ -424,13 +490,17 @@ export class Quota {
       body,
     })) as {
       status_code?: unknown;
+      header?: unknown;
       body?: unknown;
     };
     const status = Number(answer?.status_code);
     if (!(status >= 200 && status < 300)) {
       const detail = extractErrorDetail(text(answer?.body));
       const base = `${new URL(body.url).host} answered ${status || "nothing"}`;
-      throw new Error(detail ? `${base}: ${detail}` : base);
+      const message = detail ? `${base}: ${detail}` : base;
+      if (status === 429)
+        throw new RateLimited(message, retryAfter(answer.header));
+      throw new Error(message);
     }
     return JSON.parse(text(answer.body));
   }
@@ -877,6 +947,24 @@ function window(
     status: null,
     observedAt: now,
   };
+}
+
+function keepNewerWindows(
+  account: QuotaAccount,
+  previous: QuotaAccount,
+  now: number,
+): void {
+  const windows = new Map(account.windows.map((w) => [w.name, w]));
+  for (const w of previous.windows) {
+    if (w.resetAt !== null && w.resetAt <= now) continue;
+    const current = windows.get(w.name);
+    if (!current || current.observedAt < w.observedAt) windows.set(w.name, w);
+  }
+  account.windows = [...windows.values()].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  account.observedAt =
+    Math.max(account.observedAt ?? 0, previous.observedAt ?? 0) || null;
 }
 
 /** One response's rate-limit headers, as the proxy keeps them for an account and for each of its models. */
