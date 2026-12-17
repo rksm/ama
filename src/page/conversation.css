@@ -192,96 +192,6 @@
     border-top: 1px solid var(--ml-sep);
   }
 
-  #workers {
-    padding-inline: calc(var(--page-inset) + var(--gutter))
-      calc(var(--page-inset) + var(--end));
-    background: var(--bg);
-    border-bottom: 1px solid var(--rule);
-    overflow-wrap: anywhere;
-  }
-  :where(#workers) summary {
-    cursor: pointer;
-    line-height: 28px;
-  }
-  :where(#workers) summary:hover {
-    background: var(--sel);
-  }
-  :where(#workers) > summary,
-  .worker-panel h3 {
-    font: 600 15px / 28px var(--prose);
-    margin: 0;
-  }
-  .worker-panel {
-    max-height: 32cqh;
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding-bottom: 6px;
-  }
-  .worker-panel h3 {
-    background: var(--hdr);
-    padding-inline: 8px;
-  }
-  :where(.worker-panel) button {
-    background: none;
-    color: var(--working);
-    font: 14px / 28px var(--mono);
-    padding: 0 6px;
-    border: 0;
-    cursor: pointer;
-  }
-  :where(.worker-panel) button:hover {
-    text-decoration: underline;
-  }
-  .worker-line {
-    display: inline-flex;
-    width: calc(100% - 3ch);
-    align-items: baseline;
-    gap: 1ch;
-    color: var(--dim);
-    white-space: nowrap;
-    vertical-align: top;
-  }
-  .worker-line a,
-  .worker-work {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font: 15px / 28px var(--prose);
-  }
-  .worker-line a {
-    max-width: 40%;
-    font-weight: 600;
-  }
-  .worker-work {
-    flex: 1;
-  }
-  .worker-active {
-    color: var(--working);
-  }
-  .worker-info {
-    color: var(--dim);
-    padding-left: 3ch;
-  }
-  .worker-panel p {
-    color: var(--text);
-    font: 15px / 22px var(--prose);
-    margin: 0 0 6px;
-  }
-  .worker-panel .worker-request {
-    color: var(--needs);
-  }
-  @container (max-width: 480px) {
-    #workers {
-      padding-inline: var(--page-inset);
-    }
-    .worker-work {
-      display: none;
-    }
-    .worker-line a {
-      flex: 1;
-      max-width: none;
-    }
-  }
-
   /* The header line: the summary in the column, and when it ran in the gutter. */
   .header-line {
     position: relative;
@@ -835,13 +745,8 @@
     #status:enabled .muted {
       display: none;
     }
-    #workers[open] {
-      position: sticky;
-      top: var(--mode-height, 40px);
-      z-index: 2;
-    }
     #entries > * {
-      scroll-margin-top: var(--bar-height, 40px);
+      scroll-margin-top: 40px;
     }
     #dock-line {
       flex-wrap: nowrap;

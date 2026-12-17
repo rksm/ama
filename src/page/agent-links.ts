@@ -29,6 +29,7 @@ import {
   stamp,
 } from "../view/agent-links.ts";
 import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
+import type { TeamSource } from "../view/team-digest.ts";
 
 // The block part, the links, and their names moved to
 // src/view/agent-links.ts, which the server shares; the pages keep importing
@@ -153,6 +154,14 @@ export function blockOfHash(hash: string): {
 export function agentHref(name: string): string {
   const { machine, id, hash } = agentParts(name);
   return `/agents/${encodeURIComponent(machine)}/${encodeURIComponent(id)}${hash}`;
+}
+
+/** A worker citation can open a hidden agent. The frame resolves it again on click. */
+export function workerSource({ worker, block }: TeamSource) {
+  return {
+    name: `${worker}#${block}`,
+    href: `${agentHref(worker)}?worker=1#block=${encodeURIComponent(block)}`,
+  };
 }
 
 /**

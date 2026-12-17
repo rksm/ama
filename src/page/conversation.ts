@@ -100,7 +100,6 @@ import {
   windowShort,
 } from "../view/quota.ts";
 import { fmt } from "../view/stats.ts";
-import type { TeamEdit } from "../view/team.ts";
 import {
   age,
   buildView,
@@ -120,7 +119,6 @@ import {
   shortModel,
   stateLabel,
   statusOf,
-  visibleTeam,
   when,
 } from "../view/view.ts";
 import {
@@ -141,6 +139,7 @@ import {
   markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
+  workerSource,
 } from "./agent-links.ts";
 import {
   act,
@@ -337,7 +336,6 @@ import { openStream } from "./stream.ts";
 import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 import { askSwitch, switchDialogKey } from "./switch-dialog.ts";
-import { workerId, workerPanel, workerSource } from "./team.ts";
 import { followTiedNotes } from "./tied-notes.ts";
 import { timerMs } from "./timers.ts";
 
@@ -391,13 +389,6 @@ const MARKUP = `
       <button type="button" class="segment box-only" data-command="clippy-close" title="Close Clippy: its agent ends" aria-label="Close Clippy">✕</button>
     </div>
   </nav>
-  <details id="workers" hidden>
-    <summary>Workers</summary>
-    <div class="worker-panel">
-      <button type="button" data-team="add">Add worker</button>
-      <div class="worker-list"></div>
-    </div>
-  </details>
   <!-- The header line: the summary, with its time in the gutter, which refreshes it. t s hides it. -->
   <section class="header-line" id="header-line" aria-label="Summary">
     <button type="button" class="gutter" id="summary-time"></button>
@@ -1838,15 +1829,10 @@ export function openConversation(
     root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
-    // Consume a navigation target once, so another link to the same
-    // conversation can open Workers again after the user folds it.
-    const showWorkers =
-      !readOnly && !boxed && start.address.searchParams.get("workers") === "1";
-    if (start.address.hash || showWorkers) {
-      const url = new URL(start.address);
-      if (showWorkers) url.searchParams.delete("workers");
-      setAddress(root, url.pathname + url.search);
-    }
+    // A reload or a copied link would count as a start again, and would go
+    // to the linked block again (goToBlock).
+    if (start.address.hash)
+      setAddress(root, start.address.pathname + start.address.search);
     /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
     const view = root;
     // In a window narrower than the frame of the gutter, the column, and the
@@ -2217,98 +2203,12 @@ export function openConversation(
         if (!signal.aborted) echo(`Could not ask: ${errorMessage(err)}`);
       }
     }
-    // Cooldowns, resets, and the ages of workers change between answers.
-    const minuteTicker = setInterval(() => {
+    // The cooldowns end and the resets pass between two answers.
+    const quotaTicker = setInterval(() => {
       renderQuota();
-      if (!workers.hidden) renderWorkers(team());
       fitBar();
     }, 60_000);
-    signal.addEventListener("abort", () => clearInterval(minuteTicker));
-
-    const workers = byId<HTMLDetailsElement>("workers");
-    workers.open = showWorkers;
-    const renderWorkers = workerPanel(workers);
-    const team = () =>
-      agentMessage?.agent
-        ? (visibleTeam(agentMessage.agent, Date.now()) ?? [])
-        : [];
-    async function editTeam(edit: TeamEdit) {
-      try {
-        await postJson(api("team"), edit, signal);
-      } catch (error) {
-        echo(`Could not update workers: ${errorMessage(error)}`);
-      }
-    }
-    function chooseTopic(
-      rename: string | undefined,
-      save: (topic: string) => void,
-    ) {
-      const names = team()
-        .map((member) => member.topic)
-        .filter(Boolean);
-      const topics = rename ? [] : [...new Set(names)].sort();
-      const entry = (topic: string) => ({
-        label: topic,
-        run: () => save(topic),
-      });
-      openPalette(
-        topics.map(entry),
-        rename ? "Rename topic" : "Choose or type a topic",
-        {
-          signal,
-          value: rename,
-          forTyped: (typed) => {
-            const topic = typed.trim();
-            if (topic && topic !== rename && !topics.includes(topic))
-              return entry(topic);
-          },
-        },
-      );
-    }
-    function addWorker() {
-      openPalette([], "Add worker by machine:id or ama:machine:id", {
-        signal,
-        forTyped: (typed) => {
-          const id = workerId(typed);
-          if (id)
-            return {
-              label: `Add ${id}`,
-              run: () => {
-                workers.open = true;
-                void editTeam({ action: "add", id });
-              },
-            };
-        },
-      });
-    }
-    workers.addEventListener(
-      "click",
-      (event) => {
-        const button = (event.target as Element).closest("button");
-        if (!button) return;
-        const { team: action, rename } = button.dataset;
-        if (action === "add") return addWorker();
-        const id = button.closest<HTMLElement>("[data-worker]")?.dataset.worker;
-        const member = team().find((m) => m.id === id);
-        if (rename)
-          chooseTopic(rename, (topic) =>
-            editTeam({ action: "rename", from: rename, topic }),
-          );
-        else if (member && action === "move")
-          chooseTopic(undefined, (topic) =>
-            editTeam({ action, id: member.id, topic }),
-          );
-        else if (member?.followUp && action === "dismiss")
-          void editTeam({
-            action,
-            id: member.id,
-            block: member.followUp.block,
-          });
-        else if (member?.linked && action === "remove")
-          void editTeam({ action, id: member.id });
-      },
-      { signal },
-    );
+    signal.addEventListener("abort", () => clearInterval(quotaTicker));
 
     const history = byId<HTMLDetailsElement>("progress-history");
     const milestones = byId("milestones");
@@ -2730,9 +2630,6 @@ export function openConversation(
           ...(readOnly
             ? []
             : [command("refresh-summary", "Refresh the summary", gone)]),
-          ...(readOnly || boxed
-            ? []
-            : [{ label: "Add worker…", run: addWorker, disabled: gone }]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
             toggle("show-context", "Show context", showContext),
@@ -3048,13 +2945,6 @@ export function openConversation(
       ];
       if (differs(agent, renderedAgent)) {
         renderedAgent = agent;
-        workers.hidden =
-          readOnly ||
-          boxed ||
-          !agentState() ||
-          !agentMessage?.agent?.team?.length;
-        if (workers.hidden && agentState()) workers.open = false;
-        if (!workers.hidden) renderWorkers(team());
         renderHeader();
         renderPanel();
       }
@@ -4479,11 +4369,10 @@ export function openConversation(
     const naturalHeight = (node: HTMLElement): number =>
       node.scrollHeight + (node.offsetHeight - node.clientHeight);
 
-    // On phones only the mode line and an open Workers section stay put.
-    const modeLine = bar.querySelector(".mode-line") as HTMLElement;
+    /** Sticky top header height (on phones, header.page-head has display: contents). */
     const stickyHeadHeight = (): number =>
       bar.offsetHeight ||
-      modeLine.offsetHeight + (workers.open ? workers.offsetHeight : 0);
+      (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
 
     /** Currently visible scrollable elements inside #dock. */
     function visibleDockNodes() {
@@ -5154,11 +5043,7 @@ export function openConversation(
         focusPanel = false;
         if (
           (started ||
-            (savedFocusPrompt() &&
-              !keepSelection &&
-              !linked &&
-              !toEnd &&
-              !showWorkers)) &&
+            (savedFocusPrompt() && !keepSelection && !linked && !toEnd)) &&
           inActiveWindow(root)
         )
           agentPanel.focus();
@@ -5176,7 +5061,7 @@ export function openConversation(
      * has the keys.
      */
     function focusEmpty(): void {
-      if (workers.open || transcript === undefined || entries.size > 0) return;
+      if (transcript === undefined || entries.size > 0) return;
       if (byId("dock").hidden || !inActiveWindow(root)) return;
       if (matchMedia("(pointer: coarse)").matches) return;
       const focus = document.activeElement;
@@ -5290,8 +5175,7 @@ export function openConversation(
     // scrolls on its own, so a gesture there stops nothing.
     // lessismore: a key that the page leaves to the browser, such as S-SPC,
     // scrolls up and keeps the following. Revisit when Robert scrolls so.
-    const inPanel = (e: Event) =>
-      dock.contains(e.target as Node) || workers.contains(e.target as Node);
+    const inPanel = (e: Event) => dock.contains(e.target as Node);
     view.addEventListener(
       "wheel",
       (e) => {
@@ -5441,7 +5325,6 @@ export function openConversation(
     });
     follow.observe(root.querySelector("main") as HTMLElement);
     follow.observe(byId("dock"));
-    follow.observe(workers);
     signal.addEventListener("abort", () => follow.disconnect());
 
     // An artifact's frame posts its page's height, and an ESC that its page
@@ -5494,8 +5377,7 @@ export function openConversation(
     // so the conversation stays readable above it.
     const measure = new ResizeObserver(() => {
       if (!pinned) lastScroll = scrollPlace(view);
-      view.style.setProperty("--mode-height", `${modeLine.offsetHeight}px`);
-      view.style.setProperty("--bar-height", `${stickyHeadHeight()}px`);
+      view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
       view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
       // The echo area sits above the panel, so it covers no part of the prompt box.
       setEchoBottom(root, dock.offsetHeight + 16);
@@ -5503,8 +5385,6 @@ export function openConversation(
     });
     measure.observe(view);
     measure.observe(bar);
-    measure.observe(modeLine);
-    measure.observe(workers);
     measure.observe(dock);
     // An expanded <details> or late-loading image inside an already-clamped pin
     // or side box changes its scrollHeight without changing its offsetHeight.
