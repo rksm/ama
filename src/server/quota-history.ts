@@ -13,6 +13,7 @@
 import {
   forecastAccounts,
   hourOfWeek,
+  poolUsage,
   type QuotaJson,
   type WindowHistory,
   windowSpan,
@@ -33,7 +34,7 @@ const KEEP_MS = SEED_MS;
 /** Samples older than this merge into one an hour. */
 const FINE_MS = 2 * DAY;
 
-/** A sample of a pool's window: when, the pool's mean then, and the use since the sample before, in accounts, or null when no account had numbers before. */
+/** A sample of a pool's window: when, the pool's mean then, and the use since the sample before, in base plan units, or null when no account had numbers before. */
 export type Sample = [at: number, used: number, gain: number | null];
 
 export interface SavedHistory {
@@ -141,7 +142,7 @@ export class QuotaHistory {
     return this.data;
   }
 
-  /** Calibrated accounts per unit token weight (weightOf), by "<provider> <window>". */
+  /** Calibrated quota units per unit token weight (weightOf), by "<provider> <window>". */
   rates(): Record<string, number> {
     return { ...(this.data.rates ?? {}) };
   }
@@ -169,8 +170,8 @@ export class QuotaHistory {
           const before = this.data.last[`${a.id} ${w.name}`];
           if (before) {
             const reset = now >= before[1];
-            gain =
-              (gain ?? 0) + (reset ? a.used : Math.max(0, a.used - before[0]));
+            const delta = reset ? a.used : Math.max(0, a.used - before[0]);
+            gain = (gain ?? 0) + delta * a.units;
             if (reset && weekly)
               this.data.ends[key] = [
                 ...(this.data.ends[key] ?? []),
@@ -179,8 +180,7 @@ export class QuotaHistory {
           }
           last[`${a.id} ${w.name}`] = [a.used, a.resetAt];
         }
-        const used =
-          accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
+        const used = poolUsage(accounts);
         this.data.samples[key] = [
           ...(this.data.samples[key] ?? []),
           [now, round(used), gain === null ? null : round(gain)],
@@ -276,12 +276,7 @@ export class QuotaHistory {
           quota.fetchedAt,
           {
             estimatedUntil: this.data.estimated[key] || null,
-            accounts: forecastAccounts(
-              quota.accounts,
-              pool.provider,
-              w.name,
-              quota.fetchedAt,
-            ).length,
+            units: pool.units ?? pool.accounts,
             ends: this.data.ends[key] ?? [],
           },
         );
@@ -323,12 +318,12 @@ export function summary(
   now: number,
   {
     estimatedUntil = null,
-    accounts = 1,
+    units = 1,
     ends = [],
   }: {
     estimatedUntil?: number | null;
-    /** The accounts that the pool counts now, whose limits the weeks' use shares. */
-    accounts?: number;
+    /** The current pool's weekly allowance in base plan units. */
+    units?: number;
     ends?: SavedHistory["ends"][string];
   } = {},
 ): WindowHistory {
@@ -399,7 +394,7 @@ export function summary(
         use += (s.gain * part) / (s.to - s.from);
         covered += part;
       }
-      weeks.push(covered >= 6.5 * DAY ? round(use / accounts) : null);
+      weeks.push(covered >= 6.5 * DAY ? round(use / units) : null);
     }
   return {
     provider,

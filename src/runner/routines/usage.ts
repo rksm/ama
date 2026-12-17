@@ -129,7 +129,7 @@ export function routineCost(
 /**
  * The share of each pool's 7-day window that the lines of the last 7 days
  * took: their tokens, weighed as the quota's seed weighs them, times the
- * window's rate (accounts per unit weight), over the pool's accounts. A
+ * window's rate in base plan units, over the pool's total allowance. A
  * window without a rate has no share. The last 7 days, and not the
  * accounts' own weeks as in spend.ts, since an old snapshot's resets have
  * passed.
@@ -162,7 +162,7 @@ export function poolShares(
       shares.push({
         provider: pool.provider,
         name: `${poolName(pool.provider)}, ${windowLabel(window.name)}`,
-        share: (weight * rate) / pool.accounts,
+        share: (weight * rate) / (pool.units ?? pool.accounts),
       });
     }
   }

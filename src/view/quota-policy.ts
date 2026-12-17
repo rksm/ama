@@ -7,12 +7,15 @@ import {
   hourOfWeek,
   isAuthError,
   parseWindow,
+  planUnits,
   proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaWindow,
   quotaTime,
+  spendQuota,
   windowBinds,
+  windowRate,
   windowSpan,
 } from "./quota.ts";
 
@@ -1372,11 +1375,7 @@ function poolPaceRate(
   if (pace === "window") {
     const accts = forecastAccounts(json.accounts, provider, weeklyName, now);
     if (!accts.length) return null;
-    const sinceStart = accts.reduce(
-      (sum, a) =>
-        sum + a.used / (Math.max(span / 20, now - (a.resetAt - span)) / HOUR),
-      0,
-    );
+    const sinceStart = windowRate(accts, span, now);
     return () => sinceStart;
   }
   const h = json.history.find(
@@ -1610,11 +1609,9 @@ export function simulateQuotaPolicy(
         for (const a of tier) {
           const w = findOrCreateWeekly(a, weeklyName, t);
           if (w.resetAt === null) w.resetAt = t + span;
-          const take = Math.min(share, 1 - w.used);
-          w.used += take;
+          use += spendQuota(w, planUnits(a), share);
           w.observedAt = next;
           a.observedAt = next;
-          use += share - take;
           if (group === null && w.used >= 1 - 1e-9 && !hasCredits(a)) {
             a.coolingUntil = w.resetAt;
           }

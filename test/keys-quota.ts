@@ -177,6 +177,7 @@ test("the Ledger shows each pool's windows, and TAB opens one into its accounts"
   expect(await text("#rows")).toContain("in cooldown");
   // xai names no quota.
   expect(await text("#rows")).toContain("xAI names no quota");
+  expect(await text("#rows")).toContain("2.5× Pro 200, based on price");
 
   await press("n");
   expect(await selected()).toEqual(["claude 5h"]);
@@ -193,6 +194,7 @@ test("the Ledger shows each pool's windows, and TAB opens one into its accounts"
   expect(
     await js<number>(`document.querySelectorAll("#rows .detail").length`),
   ).toBe(9);
+  expect(await text("#rows")).toContain("(100% + 100% × 2.5) ÷ 3.5 = 100%");
   await press("S-TAB");
   expect(
     await js<number>(`document.querySelectorAll("#rows .detail").length`),

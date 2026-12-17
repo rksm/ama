@@ -21,6 +21,7 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   forecastAccounts,
   modelPool,
+  poolUsage,
   type QuotaJson,
   weightOf,
   windowBinds,
@@ -159,7 +160,7 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000;
 
 /**
  * Calibrates each pool window's conversion rate from token weight (weightOf)
- * to account-window share (in accounts per unit weight), using the spends in
+ * to base plan units, using the spends in
  * the accounts' current windows. Keys are "<provider> <window>".
  */
 export function calibrateRates(
@@ -197,9 +198,9 @@ function fitWindow(
   const n = accounts.length;
   const sum = cumulative(own, since, now);
   const spent = (from: number, to: number) => sum(to) - sum(from);
-  // The rate, in accounts per weight, at which the spends of the
+  // The rate, in base plan units per weight, at which the spends of the
   // accounts' current windows come to their use now.
-  const used = accounts.reduce((total, a) => total + a.used, 0);
+  const used = accounts.reduce((total, a) => total + a.used * a.units, 0);
   const current =
     accounts.reduce((total, a) => total + spent(a.resetAt - span, now), 0) / n;
   if (used < 0.005 || current <= 0) return null;
@@ -232,14 +233,18 @@ export function estimate(
       const first = Math.min(...own.map((s) => s.at));
       const end = ends[key] ?? now;
       for (let t = Math.ceil(first / HOUR) * HOUR; t < end; t += HOUR) {
-        const mean =
-          accounts.reduce((total, a) => {
+        const mean = poolUsage(
+          accounts.map((a) => {
             const from =
               span > DAY
                 ? a.resetAt - span * Math.ceil((a.resetAt - t) / span)
                 : t - span;
-            return total + Math.min(1, (rate / n) * spent(from, t));
-          }, 0) / n;
+            return {
+              units: a.units,
+              used: ((rate / n) * spent(from, t)) / a.units,
+            };
+          }),
+        );
         samples.push([
           t,
           round(mean),

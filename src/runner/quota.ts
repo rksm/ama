@@ -15,6 +15,7 @@ import {
   modelQuota,
   type PaceForecast,
   type PoolWindow,
+  planEstimate,
   poolName,
   proxyErrorMessage,
   type QuotaAccount,
@@ -443,6 +444,8 @@ function poolSection(quota: QuotaJson, pool: QuotaPool, now: number): string[] {
   const lines = [
     `### ${poolName(pool.provider)} (${notes.join("; ")})${modelsNote}`,
   ];
+  const estimate = planEstimate(pool);
+  if (estimate) lines.push(estimate);
   if (pool.windows.length === 0) {
     lines.push("No quota windows reported.");
     return lines;
@@ -510,6 +513,7 @@ export function quotaCliJson(
         provider: pool.provider,
         name: poolName(pool.provider),
         accounts: live.accounts,
+        units: pool.units ?? pool.accounts,
         usable: live.usable,
         coolingCount: live.cooling.length,
         coolingUntil:

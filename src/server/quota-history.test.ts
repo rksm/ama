@@ -83,6 +83,26 @@ describe("the quota's history", () => {
     });
   });
 
+  test("counts Pro 500 usage in Pro 200 units while preserving each account's own percentage", () => {
+    const history = new QuotaHistory(empty());
+    const sample = (at: number, used: number) => {
+      const q = answer(at, [
+        [1, start + 7 * DAY],
+        [used, start + 7 * DAY],
+      ]);
+      for (const [i, a] of q.accounts.entries()) {
+        a.provider = "codex";
+        a.plan = i ? "promax" : "pro";
+      }
+      return history.add({ ...q, pools: quotaPools(q.accounts, at) })[0];
+    };
+    sample(start, 0);
+    const h = sample(start + DAY, 0.24);
+    expect(h?.recent).toBeCloseTo(0.6 / 24, 6);
+    expect(h?.past.at(-1)?.[1]).toBeCloseTo(1.6 / 3.5, 4);
+    expect(history.saved().last["claude-1.json 7d"]?.[0]).toBe(0.24);
+  });
+
   test("keeps 5 weeks, and one sample an hour before the last 2 days, with the use of the samples it merges", () => {
     const history = new QuotaHistory({
       last: {},
@@ -151,7 +171,7 @@ describe("the quota's history", () => {
     for (let h = 1; h <= 15 * 24; h++)
       samples.push([start + h * HOUR, 0, 0.01]);
     const now = start + 15 * DAY;
-    const { weeks } = summary("claude", "7d", samples, now, { accounts: 2 });
+    const { weeks } = summary("claude", "7d", samples, now, { units: 2 });
     expect(weeks).toEqual([null, null, 0.84, 0.84]);
     expect(summary("claude", "5h", samples, now).weeks).toEqual([]);
   });

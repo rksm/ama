@@ -26,7 +26,10 @@ import {
   isAuthError,
   type PaceForecast,
   type PoolWindow,
+  planEstimate,
+  planUnits,
   poolName,
+  poolUsage,
   proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
@@ -77,7 +80,7 @@ const MARKUP = `
   </search>
 </header>
 <main>
-  <p class="sub" id="lede">Each pool is the mean use of its accounts in each window. An agent's conversation shows its pool's week. The server asks the providers again while a page is open, and <kbd data-key="fetch-quota"></kbd> asks them now. <kbd data-key="toggle-fold"></kbd> shows the accounts behind a window. The forecast moves each pool on at three paces, the last 24 hours, the window so far, and a usual week, and says whether it runs dry before its accounts reset.</p>
+  <p class="sub" id="lede">Each pool shows the share of its combined allowance used in each window. An agent's conversation shows its pool's week. The server asks the providers again while a page is open, and <kbd data-key="fetch-quota"></kbd> asks them now. <kbd data-key="toggle-fold"></kbd> shows the accounts behind a window. The forecast moves each pool on at three paces, the last 24 hours, the window so far, and a usual week, and says whether it runs dry before its accounts reset.</p>
   <p id="notice" class="notice" role="status"></p>
   <div class="cols" aria-hidden="true"><span>Window</span><span class="value">Pool</span><span class="spread">Each account</span><span class="forecast">Forecast</span><span>First reset</span><span class="age">Numbers</span></div>
   <div id="rows"></div>
@@ -220,6 +223,17 @@ function gauges(
   }
   const title = `${lines.join("\n")}\nFrom ${pct(f.used)} now, over every account that is not disabled.`;
   return `<span class="forecast" title="${esc(title)}">${html}</span>`;
+}
+
+/** The pool's use at the accounts' respective resets, for each available pace. */
+function poolAtReset(f: Forecast): number[] {
+  return f.paces
+    .filter((p) => p.atReset.length)
+    .map((p) =>
+      poolUsage(
+        f.accounts.map((a, i) => ({ units: a.units, used: p.atReset[i] ?? 0 })),
+      ),
+    );
 }
 
 /** The highest and lowest of the paces' values, as "85%" or "80–96%", or "—" without one. */
@@ -491,11 +505,7 @@ export function openQuota(
         );
         const f = forecast(json, pool.provider, w.name, now);
         if (!history || !f) continue;
-        const ends = f.paces
-          .filter((p) => p.atReset.length)
-          .map(
-            (p) => p.atReset.reduce((sum, u) => sum + u, 0) / p.atReset.length,
-          );
+        const ends = poolAtReset(f);
         const weeks = history.weeks.some((v) => v !== null)
           ? `${bars(history.weeks)} ${history.weeks.map((v) => (v === null ? "—" : pct(v))).join(" · ")} in the last 4 weeks`
           : "no weeks of history yet";
@@ -565,6 +575,7 @@ export function openQuota(
       now: number,
     ): string {
       const parts: string[] = [];
+      let units = 0;
       let html = "";
       // Where each account's window ends at the forecast's paces, and the
       // ends of its past weeks that the history saw.
@@ -605,12 +616,17 @@ export function openQuota(
             : proxyErr
               ? `<span class="out" title="${esc(proxyErr)}">${isAuthError(a, now) ? "auth error" : "error"}</span>`
               : "usable";
-        html += `<span class="who">${esc(a.label)}</span><span>${state}</span>`;
+        const size = planUnits(a);
+        html += `<span class="who">${esc(a.label)}${size === 1 ? "" : ` · ${size}×`}</span><span>${state}</span>`;
         if (!own) {
           html += `<span class="n dim">?</span><span class="unknown">names no such window</span><span class="col-seen dim">${a.observedAt ? `${shortAge(a.observedAt, now)} ago` : ""}</span>`;
           continue;
         }
-        if (!a.disabled) parts.push(pct(Math.min(own.used, 1)));
+        if (!a.disabled) {
+          const value = pct(Math.min(own.used, 1));
+          parts.push(size === 1 ? value : `${value} × ${size}`);
+          units += size;
+        }
         const over = own.used >= 1 ? "out" : "";
         const when = own.resetAt
           ? `${quotaTime(own.resetAt, now)} <span class="dim">in ${duration(own.resetAt - now)}</span>`
@@ -648,24 +664,20 @@ export function openQuota(
           <span class="col-when">${when}</span><span class="col-seen dim">${seen}</span>`;
       }
       const sum =
-        parts.length === 1
-          ? (parts[0] ?? "")
-          : `(${parts.join(" + ")}) ÷ ${parts.length}`;
+        units === 1 ? (parts[0] ?? "") : `(${parts.join(" + ")}) ÷ ${units}`;
       const capped = accounts.some((a) =>
         a.windows.some((x) => x.name === w.name && x.used > 1),
       )
         ? " Use over 100% counts as 100%."
         : "";
-      const poolEnds = paces.map(
-        (p) => p.atReset.reduce((total, u) => total + u, 0) / p.atReset.length,
-      );
+      const poolEnds = f ? poolAtReset(f) : [];
       const atEnd = poolEnds.length
-        ? ` At the forecast's paces its current windows end at ${range(poolEnds)} on average; the forecast shares the use evenly among the accounts, so one account's end is a rough guess.`
+        ? ` At the forecast's paces its current windows end at ${range(poolEnds)} on average. The forecast splits work evenly across accounts with room, so individual estimates are rough.`
         : "";
       return `<div class="detail"><div class="accounts">
           <span class="head">Account</span><span class="head">Now</span><span class="head n">Used</span><span class="head col-bar">Dotted: the pool; lighter: the forecast</span><span class="head col-end">At reset</span><span class="head col-past">${weekly ? "Past weeks" : ""}</span><span class="head col-when">Resets</span><span class="head col-seen">Numbers</span>
           ${html}</div>
-          <p class="sum">Pool: <code>${sum} = ${pct(w.used)}</code>, the mean of the ${w.known} ${w.known === 1 ? "account that names" : "accounts that name"} the window.${capped} An account in cooldown counts with its use.${atEnd}${weekly && enabledSince !== null ? ` Routing on since ${esc(sinceDay)}.` : ""}</p></div>`;
+          <p class="sum">Pool: <code>${sum} = ${pct(w.used)}</code>, ${units === w.known ? "the mean" : "the weighted mean"} of the ${w.known} ${w.known === 1 ? "account that names" : "accounts that name"} the window.${capped} An account in cooldown counts with its use.${atEnd}${weekly && enabledSince !== null ? ` Routing on since ${esc(sinceDay)}.` : ""}</p></div>`;
     }
 
     /** What else a pool's accounts say: cooldowns, credits, failed answers, and no quota. */
@@ -675,6 +687,8 @@ export function openQuota(
       now: number,
     ): [string, string][] {
       const facts: [string, string][] = [];
+      const estimate = planEstimate(pool);
+      if (estimate) facts.push(["Plan size", esc(estimate)]);
       for (const a of accounts) {
         if (a.disabled) {
           facts.push([

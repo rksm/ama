@@ -109,7 +109,13 @@ export function cannedProxy(): AskProxy {
       return auth_index === FAILING
         ? { status_code: 500, body: "" }
         : ok(claudeUsage);
-    if (url.includes("chatgpt")) return ok(codexUsage);
+    // Give the second Codex account a larger plan for mixed-pool checks.
+    if (url.includes("chatgpt"))
+      return ok(
+        auth_index === "0500167299c8c50e"
+          ? { ...codexUsage, plan_type: "promax" }
+          : codexUsage,
+      );
     if (url.includes("sandbox")) return ok({ groups: [gemini, claudeAndGpt] });
     return ok({ groups: [claudeAndGpt] });
   };
