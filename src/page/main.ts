@@ -108,7 +108,7 @@ import {
   waitText,
   waitTitle,
 } from "../view/waits.ts";
-import { agentMarkdownLink } from "./agent-links.ts";
+import { agentMarkdownLink, workerSource } from "./agent-links.ts";
 import {
   act,
   agentUrl,
@@ -227,7 +227,6 @@ import {
   showSavedMaxWidth,
 } from "./start.ts";
 import { setTheme, store, storeState } from "./store.ts";
-import { workerSource } from "./team.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -990,7 +989,6 @@ export function openOverview(
       const followUps = team.filter((m) => m.followUp);
       const openCount = team.filter((m) => !m.closed).length;
       const active = row.agent.workers ?? 0;
-      const workersUrl = `${conversationUrl(row)}?workers=1`;
       const unknown = team.filter((m) => m.state === "State unknown").length;
       const counts = [
         openCount
@@ -1002,8 +1000,15 @@ export function openOverview(
       ]
         .filter(Boolean)
         .join(" · ");
-      const teamLink = team.length
-        ? `<a class="worker-count" href="${esc(workersUrl)}">Workers · ${counts}</a>`
+      const report = followUps[0];
+      const evidence =
+        report?.followUp &&
+        workerSource({ ...report.followUp, worker: report.id });
+      const dismiss = report?.followUp
+        ? ` <button type="button" class="link" data-act="dismiss-report" ${ids} data-worker="${esc(report.id)}" data-block="${esc(report.followUp.block)}" aria-label="Dismiss report from ${esc(report.name)}">Dismiss</button>`
+        : "";
+      const teamCounts = team.length
+        ? `<span class="worker-count">Workers · ${counts}${dismiss}</span>`
         : "";
       const request = requests.find((m) => m.hidden) ?? requests[0];
       const who = request && agentParts(request.id);
@@ -1030,8 +1035,8 @@ export function openOverview(
       const sourceUrl =
         source === "worker" && workerUrl
           ? workerUrl
-          : followUps.length && !source
-            ? workersUrl
+          : evidence && !source
+            ? evidence.href
             : conversationUrl(row) +
               (sourceBlock ? `#block=${sourceBlock}` : "");
       const dependencyText = dependency
@@ -1057,6 +1062,9 @@ export function openOverview(
       const warning = advisory
         ? `<span class="advisory">${esc(advisory)}</span>`
         : "";
+      const reportLink = evidence
+        ? `<a href="${esc(evidence.href)}" data-agent="${esc(evidence.name)}">${warning} ↗</a>`
+        : warning;
       const lead = forRobert
         ? attention + (next ? ` · ${fmt(next)}` : "")
         : waitLead ||
@@ -1084,7 +1092,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}${teamLink}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}${teamCounts}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -1139,8 +1147,8 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${warning ? `<div>${warning}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${teamLink ? `<div>${teamLink}${workerLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${change}${note}${failed}</td>
-      <td class="text">${text}${teamLink ? `<div>${teamLink}${workerLink}</div>` : ""}</td>
+      <td data-label="State and next step" class="note">${reportLink ? `<div>${reportLink}</div>` : ""}${attention ? `<div>${attention}${questionLink}</div>` : ""}${teamCounts ? `<div>${teamCounts}${workerLink}</div>` : ""}${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${dependencyLink}${change}${note}${failed}</td>
+      <td class="text">${text}${teamCounts ? `<div>${teamCounts}${workerLink}</div>` : ""}</td>
       <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
@@ -2814,6 +2822,15 @@ export function openOverview(
           });
         }
         if (!pane) return;
+        if (action === "dismiss-report" && button) {
+          const { worker: id, block } = button.dataset;
+          void postJson(
+            agentUrl(machine, pane, "team"),
+            { action: "dismiss", id, block },
+            signal,
+          ).catch((error) => notice(`Could not dismiss report: ${error}`));
+          return;
+        }
         if (action === "status") return openStatusMenu(machine, pane);
         if (action === "more") {
           return openMenu(`more ${machine}/${pane}`, {

@@ -1,4 +1,4 @@
-// A lead can manage and visit its workers while the overview hides sub-agents.
+// Worker alerts and progress links still reach hidden workers without a conversation panel.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,6 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
-  type,
   until,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession } from "./fake-session.ts";
@@ -30,7 +29,6 @@ beforeAll(async () => {
     continue: leadSession,
     transcript: { agent: "claude", configDir },
   });
-  await session.agent("other", workspace);
 
   const project = join(configDir, "projects", "-tmp");
   const sessionId = crypto.randomUUID();
@@ -80,41 +78,6 @@ async function click(selector: string) {
   await js(`${node}.click()`);
 }
 
-async function enter(value: string) {
-  await until('document.activeElement?.id === "palette-input"');
-  await type(value);
-  await press("RET");
-}
-
-test("open Workers, move a worker, link another agent and read the hidden worker", async () => {
-  await load(dashboard.url.href);
-  expect(dashboard.store.state().showSubAgents).toBe(false);
-  const row = (id: string) =>
-    `!!document.querySelector('tr[data-key="agent local/${id}"]')`;
-  await until(row("other"));
-  expect(await js<boolean>(row("worker"))).toBe(false);
-  await click('a.worker-count[href$="?workers=1"]');
-
-  const worker = '#workers[open]:not([hidden]) [data-worker="local:worker"]';
-  await click(`${worker} summary`);
-  expect(await js<string>("location.pathname")).toBe("/agents/local/lead");
-  await click(`${worker} [data-team="move"]`);
-  await enter("network");
-  await until(`!!document.querySelector('#workers [data-rename="network"]')`);
-
-  await click('#workers [data-team="add"]');
-  await enter("ama:local:other");
-  await until(
-    `!!document.querySelector('#workers [data-worker="local:other"]')`,
-  );
-  await click(`${worker} summary a[href="/agents/local/worker?worker=1"]`);
-  await until(
-    'document.querySelector("#entries")?.textContent.includes("Check the relay timeout")',
-  );
-  expect(await js<string>("location.pathname")).toBe("/agents/local/worker");
-  expect(dashboard.store.state().showSubAgents).toBe(false);
-});
-
 test("dismiss a missed step and follow the saved progress link into the worker's reply", async () => {
   const id = "local:worker";
   const stamp = dashboard.store
@@ -154,33 +117,23 @@ test("dismiss a missed step and follow the saved progress link into the worker's
       },
     }),
   );
-  await load(new URL("agents/local/lead?workers=1", dashboard.url).href);
-  await click('#workers[open] [data-team="dismiss"]');
-  await until(`!document.querySelector('#workers [data-team="dismiss"]')`);
+  await load(dashboard.url.href);
+  await click(
+    'tr[data-key="agent local/lead"] button[data-act="dismiss-report"]',
+  );
+  await until(`!document.querySelector('[data-act="dismiss-report"]')`);
+  expect(
+    await js<boolean>(`!!document.querySelector('a[href*="workers=1"]')`),
+  ).toBe(false);
+  await load(new URL("agents/local/lead", dashboard.url).href);
+  await until('document.querySelector("#name")?.textContent.includes("lead")');
+  expect(await js<boolean>('!!document.querySelector("#workers")')).toBe(false);
   await click("#progress-history:not([hidden]) > summary");
   await click('#milestones a[data-agent^="local:worker#"]');
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
   );
   expect(dashboard.store.state().showSubAgents).toBe(false);
-});
-
-test("an empty team takes no header space and the name menu can add its first member", async () => {
-  await load(new URL("agents/local/other", dashboard.url).href);
-  await until('document.querySelector("#name")?.textContent.includes("other")');
-  expect(await js<boolean>('document.querySelector("#workers").hidden')).toBe(
-    true,
-  );
-  await click("#name");
-  const add = `[...document.querySelectorAll(".menu-item")].find(b => b.textContent === "Add worker…")`;
-  await until(`!!${add}`);
-  await js(`${add}.click()`);
-  await enter("local:lead");
-  const row = '#workers[open]:not([hidden]) [data-worker="local:lead"]';
-  await click(`${row} summary`);
-  await click(`${row} [data-team="remove"]`);
-  await until('document.querySelector("#workers").hidden');
-  expect(dashboard.store.agent("local", "other")?.team).toBeUndefined();
 });
 
 test("a hidden request opens on the worker and clears from its lead after an answer", async () => {
