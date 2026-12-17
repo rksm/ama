@@ -164,3 +164,38 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   );
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
+
+test("an empty team takes no header space and the name menu can add its first member", async () => {
+  await load(new URL("agents/local/other", dashboard.url).href);
+  await until('document.querySelector("#name")?.textContent.includes("other")');
+  expect(await js<boolean>('document.querySelector("#workers").hidden')).toBe(
+    true,
+  );
+  await click("#name");
+  const add = `[...document.querySelectorAll(".menu-item")].find(b => b.textContent === "Add worker…")`;
+  await until(`!!${add}`);
+  await js(`${add}.click()`);
+  await enter("local:lead");
+  const row = '#workers[open]:not([hidden]) [data-worker="local:lead"]';
+  await click(`${row} summary`);
+  await click(`${row} [data-team="remove"]`);
+  await until('document.querySelector("#workers").hidden');
+  expect(dashboard.store.agent("local", "other")?.team).toBeUndefined();
+});
+
+test("a hidden request opens on the worker and clears from its lead after an answer", async () => {
+  await session.reportAgent("worker", "fake", "blocked");
+  await load(dashboard.url.href);
+  await click('tr[data-key="agent local/lead"] a.worker-alert');
+  await until(
+    'document.querySelector("#dock .question-form:not([hidden]) input.pick") != null',
+  );
+  expect(await js<string>("location.pathname")).toBe("/agents/local/worker");
+  await js('document.querySelector("#dock .question-form input.pick").focus()');
+  await press("RET");
+  await until('document.querySelector("#dock .question-form").hidden');
+  expect(
+    dashboard.store.agent("local", "lead")?.team?.some((m) => m.request),
+  ).toBe(false);
+  expect(dashboard.store.state().showSubAgents).toBe(false);
+});

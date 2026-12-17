@@ -367,6 +367,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the namew n",
     "View runner log",
     "Refresh the summaryg",
+    "Add worker…",
     "✓Show summaryt s",
     "Show contextt c",
     "✓Show tool callst t",

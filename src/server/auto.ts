@@ -23,11 +23,14 @@ import type { AgentView, Store } from "./state.ts";
 
 const INTERVAL = 15 * 60_000;
 
+/** A scheduled wait pauses the lead's heartbeat. Its workers can still report
+ * independently. Only new evidence from them permits a batch during the wait. */
 function waiting(view: AgentView) {
-  return view.record.runner.waits?.some((wait) => !wait.fired);
+  if (!view.record.runner.waits?.some((wait) => !wait.fired)) return false;
+  const since = view.summary?.lastActivity ?? view.summary?.ranAt ?? 0;
+  return !view.team?.some((m) => m.state !== "State unknown" && m.at > since);
 }
 
-/** Waiting on an external check does not need a periodic summary. */
 function periodic(view: AgentView) {
   return (isWorking(view) || hasOngoingWork(view)) && !waiting(view);
 }

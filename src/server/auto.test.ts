@@ -320,6 +320,44 @@ test("a long turn batches tool events and skips unchanged, waiting and disconnec
   expect(summaries()).toHaveLength(1);
 });
 
+test("a scheduled wait pauses the lead, but fresh team evidence still gets a batch", () => {
+  const { store, one, at, summaries } = running();
+  const interval = 15 * 60_000;
+  const waiting = {
+    ...one,
+    runner: {
+      ...one.runner,
+      waits: [
+        {
+          id: "abc",
+          agent: one.id,
+          check: null,
+          every: 60,
+          fired: null,
+          error: null,
+          by: at + 2 * interval,
+          setAt: at,
+          prompt: "Watch CI",
+        },
+      ],
+    },
+  };
+  const worker = agentOf(
+    record({ id: "worker", parent: one.id, activity: "working" }),
+  );
+  store.applyAgents("local", [waiting, worker]);
+  wait(60_000);
+  store.setMemberActivity("local", worker, {
+    conversation: null,
+    background: false,
+    at: Date.now(),
+  });
+  wait(interval - 60_001);
+  expect(summaries()).toEqual([]);
+  wait(1);
+  expect(summaries()).toEqual(["summarize w1:p1"]);
+});
+
 test("a mid-turn reply from Robert brings a periodic check forward", () => {
   const { store, one, at, summaries } = running();
   store.addActivity("local", one, at + 1);

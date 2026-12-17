@@ -2265,26 +2265,29 @@ export function openConversation(
         },
       );
     }
+    function addWorker() {
+      openPalette([], "Add worker by machine:id or ama:machine:id", {
+        signal,
+        forTyped: (typed) => {
+          const id = workerId(typed);
+          if (id)
+            return {
+              label: `Add ${id}`,
+              run: () => {
+                workers.open = true;
+                void editTeam({ action: "add", id });
+              },
+            };
+        },
+      });
+    }
     workers.addEventListener(
       "click",
       (event) => {
         const button = (event.target as Element).closest("button");
         if (!button) return;
         const { team: action, rename } = button.dataset;
-        if (action === "add") {
-          openPalette([], "Add worker by machine:id or ama:machine:id", {
-            signal,
-            forTyped: (typed) => {
-              const id = workerId(typed);
-              if (id)
-                return {
-                  label: `Add ${id}`,
-                  run: () => void editTeam({ action: "add", id }),
-                };
-            },
-          });
-          return;
-        }
+        if (action === "add") return addWorker();
         const id = button.closest<HTMLElement>("[data-worker]")?.dataset.worker;
         const member = team().find((m) => m.id === id);
         if (rename)
@@ -2727,6 +2730,9 @@ export function openConversation(
           ...(readOnly
             ? []
             : [command("refresh-summary", "Refresh the summary", gone)]),
+          ...(readOnly || boxed
+            ? []
+            : [{ label: "Add worker…", run: addWorker, disabled: gone }]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
             toggle("show-context", "Show context", showContext),
@@ -3042,7 +3048,12 @@ export function openConversation(
       ];
       if (differs(agent, renderedAgent)) {
         renderedAgent = agent;
-        workers.hidden = readOnly || boxed || !agentState();
+        workers.hidden =
+          readOnly ||
+          boxed ||
+          !agentState() ||
+          !agentMessage?.agent?.team?.length;
+        if (workers.hidden && agentState()) workers.open = false;
         if (!workers.hidden) renderWorkers(team());
         renderHeader();
         renderPanel();

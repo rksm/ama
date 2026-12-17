@@ -246,8 +246,9 @@ export async function handleConversationRequest(
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const inspect =
-    path.action === "live" &&
-    new URL(req.url).searchParams.get("worker") === "1";
+    path.action === "live"
+      ? new URL(req.url).searchParams.get("worker") === "1"
+      : undefined;
   const found = findAgent(path, store, targets, inspect);
   if (!found && path.action === "live") {
     const target = findMachine(targets, path.machine);
