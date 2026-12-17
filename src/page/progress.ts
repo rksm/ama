@@ -1,183 +1,455 @@
-// Each conversation window keeps its own position in the history. The
-// underlying request is shared across windows by the conversation buffer.
-import { type ProgressEntry, progressGroups } from "../view/meta.ts";
+// Day-grouped chronological Progress timeline side drawer on the conversation
+// page. Each conversation window keeps its own open state, filter, and focus;
+// the underlying fetch is shared by the conversation buffer.
+
+import { errorMessage } from "../shared/errors.ts";
+import type { ProgressEntry } from "../view/meta.ts";
 import { when } from "../view/view.ts";
 import { workerSource } from "./agent-links.ts";
 import { clock } from "./blocks.ts";
+import { conversationSide } from "./conversation-side.ts";
 import { esc } from "./html.ts";
 import { sequencePending } from "./keyboard.ts";
 import { keyName } from "./keys.ts";
 
-function row(entry: ProgressEntry): string {
-  const { at, text, block } = entry;
-  const time = `<time title="${esc(when(at))}">${clock(at)}</time>`;
-  const headline = `<span class="headline" title="${esc(text)}">${esc(text)}</span>`;
-  if (!("worker" in entry))
-    return `<button type="button" class="milestone" data-block="${esc(block)}">${time}${headline}</button>`;
+export type ProgressFilter = "all" | "key";
 
-  const links = [entry, ...(entry.related ?? [])].map((item, index) => {
-    const { name, href } = workerSource(item);
-    const label = entry.related?.length ? `↗${index + 1}` : "↗";
-    return `<a href="${esc(href)}" data-agent="${esc(name)}" title="${esc(item.worker)} · ${esc(item.text)}" aria-label="Open report from ${esc(item.worker)}">${label}</a>`;
-  });
-  return `<div class="milestone">${time}${headline}<span class="sources">${links.join("")}</span></div>`;
-}
-
-function outline(items: ProgressEntry[], expanded: Set<string>) {
-  const groups = progressGroups(items);
-  const recent = 8;
-  const lines: string[] = [];
-  for (const [key, entries] of groups) {
-    if (lines.length === recent) {
-      const open = expanded.has("older");
-      lines.push(
-        `<button type="button" data-expand="older" aria-expanded="${open}">Earlier progress (${groups.size - recent})</button>`,
-      );
-      if (!open) break;
-    }
-    const first = entries[0];
-    if (!first) continue;
-    const latest = row(first);
-    if (entries.length === 1) {
-      lines.push(latest);
-      continue;
-    }
-    const open = expanded.has(key);
-    lines.push(`<section data-outcome="${esc(key)}">
-      <div class="outcome-line">${latest}<button type="button" data-expand="${esc(key)}" aria-expanded="${open}" aria-label="Show or hide ${entries.length} reports">${entries.length} reports</button></div>
-      ${open ? `<div class="reports">${entries.map((item) => row(item)).join("")}</div>` : ""}
-    </section>`);
-  }
-  return lines.join("");
-}
-
-// Identify a report by its source, since a new summary can insert rows
-// before it. The newest source also appears on the folded headline.
 export interface ProgressPlace {
   source: string;
-  report: boolean;
-  expanded: string[];
+  filter: ProgressFilter;
   y: number;
   prompt: boolean;
 }
 
-const source = (node: HTMLElement) =>
-  node.dataset.block ?? node.dataset.agent ?? node.dataset.expand;
+export interface DayGroup {
+  key: string;
+  label: string;
+  entries: ProgressEntry[];
+}
 
-export function progressList(
-  history: HTMLDetailsElement,
-  follow: (place: ProgressPlace, block?: string) => void,
-) {
-  const summary = history.querySelector("summary");
-  const list = history.querySelector("#milestones") as HTMLElement;
-  const targets = () => [
-    ...list.querySelectorAll<HTMLElement>(
-      "[data-block], a, [data-expand=older]",
-    ),
-  ];
-  const expanded = new Set<string>();
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function dayLabel(ms: number, now = Date.now()): string {
+  const datePart = new Date(ms).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  const key = localDayKey(ms);
+  if (key === localDayKey(now)) return `Today · ${datePart}`;
+  if (key === localDayKey(now - 86_400_000)) return `Yesterday · ${datePart}`;
+  return datePart;
+}
+
+export function groupByDay(
+  entries: readonly ProgressEntry[],
+  now = Date.now(),
+): DayGroup[] {
+  const map = new Map<string, DayGroup>();
+  for (const entry of entries) {
+    const key = localDayKey(entry.at);
+    const existing = map.get(key);
+    if (existing) existing.entries.push(entry);
+    else
+      map.set(key, { key, label: dayLabel(entry.at, now), entries: [entry] });
+  }
+  return [...map.values()];
+}
+
+function rowHtml(entry: ProgressEntry): string {
+  const { at, text, block, kind, worker } = entry;
+  const time = `<time title="${esc(when(at))}">${clock(at)}</time>`;
+  const badge = kind
+    ? `<span class="progress-kind k-${esc(kind)}">${esc(kind)}</span>`
+    : "";
+  const body = `<span class="progress-text">${esc(text)}</span>`;
+  if (!worker) {
+    return `<button type="button" class="progress-row" data-block="${esc(block)}">${time}${badge}${body}</button>`;
+  }
+  const { name, href } = workerSource({ worker, block });
+  const link = `<a class="progress-source" href="${esc(href)}" data-agent="${esc(name)}" title="${esc(worker)} · ${esc(text)}" aria-label="Open report from ${esc(worker)}">↗</a>`;
+  return `<div class="progress-row">${time}${badge}${body}${link}</div>`;
+}
+
+const sourceOf = (node: HTMLElement): string =>
+  node.dataset.block ?? node.dataset.agent ?? "";
+
+export interface ProgressDrawerOptions {
+  page: HTMLElement;
+  main: HTMLElement;
+  signal: AbortSignal;
+  load: () => Promise<ProgressEntry[]>;
+  backfill: () => Promise<ProgressEntry[]>;
+  canBackfill: () => boolean;
+  follow: (place: ProgressPlace, block?: string) => void;
+  beforeOpen?: () => void;
+  onStateChange?: () => void;
+  echo: (text: string) => void;
+}
+
+export interface ProgressDrawer {
+  isOpen(): boolean;
+  open(): void;
+  close(): void;
+  toggle(): void;
+  reload(): void;
+  restore(saved: ProgressPlace, prompt: HTMLElement | null): void;
+  hasKeys(): boolean;
+  focusConversation(): void;
+}
+
+export function createProgressDrawer(
+  opts: ProgressDrawerOptions,
+): ProgressDrawer {
+  const state = { keys: false };
+  let closing: AbortController | null = null;
+  let panelRoot: HTMLElement | null = null;
+  let setKeysFn: ((here: boolean) => void) | null = null;
   let from: HTMLElement | null = null;
   let returning: ProgressPlace | undefined;
+  let filter: ProgressFilter = "all";
   let items: ProgressEntry[] = [];
+  let loaded = false;
+  let loading = false;
+  let backfilling = false;
+  let errorText: string | null = null;
+  let loadSeq = 0;
 
-  function close() {
-    history.open = false;
-    if (history.contains(document.activeElement))
-      (document.activeElement as HTMLElement).blur();
-    from?.focus({ preventScroll: true });
-    from = null;
+  function filteredItems(): ProgressEntry[] {
+    if (filter === "all") return items;
+    return items.filter(
+      (item) => item.kind === "decision" || item.kind === "shipped",
+    );
   }
 
-  function place(target: HTMLElement): ProgressPlace {
+  function listEl(): HTMLElement | null {
+    return panelRoot?.querySelector<HTMLElement>("#milestones") ?? null;
+  }
+
+  function targets(): HTMLElement[] {
+    const list = listEl();
+    if (!list) return [];
+    return [
+      ...list.querySelectorAll<HTMLElement>("[data-block], a[data-agent]"),
+    ];
+  }
+
+  function currentPlace(target: HTMLElement): ProgressPlace {
+    const list = listEl();
+    const y = list
+      ? target.getBoundingClientRect().top - list.getBoundingClientRect().top
+      : 0;
     return {
-      source: source(target) ?? "",
-      report: !!target.closest(".reports"),
-      expanded: [...expanded],
-      y: target.getBoundingClientRect().top - list.getBoundingClientRect().top,
+      source: sourceOf(target),
+      filter,
+      y,
       prompt: !!from?.closest("#dock"),
     };
   }
 
-  function render(selected: HTMLElement | null) {
+  function renderPanel(focusFirst = false): void {
+    if (!panelRoot) return;
+    const list = listEl();
+    if (!list) return;
+    const active =
+      document.activeElement instanceof HTMLElement &&
+      panelRoot.contains(document.activeElement)
+        ? document.activeElement
+        : null;
     const at =
       returning ??
-      (selected && history.contains(selected) ? place(selected) : undefined);
-    returning = undefined;
-    list.innerHTML = outline(items, expanded);
-    if (!at) return;
-    const rows = targets();
-    const saved = rows.find(
-      (r) => source(r) === at.source && !!r.closest(".reports") === at.report,
-    );
-    if (!saved) return rows[0]?.focus();
-    saved.focus({ preventScroll: true });
-    list.scrollTop +=
-      saved.getBoundingClientRect().top -
-      list.getBoundingClientRect().top -
-      at.y;
-  }
+      (active && sourceOf(active) ? currentPlace(active) : undefined);
 
-  function fold(target: HTMLElement, all = false) {
-    const group = target.closest<HTMLElement>("[data-outcome]");
-    const key = group?.dataset.outcome ?? target.dataset.expand;
-    if (all) expanded.clear();
-    else if (!key) return;
-    else if (!expanded.delete(key)) expanded.add(key);
-    render(group?.querySelector("[data-block], a") ?? target);
-  }
+    const shown = filteredItems();
+    const days = groupByDay(shown);
+    const totalDays = groupByDay(items).length;
+    const span = panelRoot.querySelector<HTMLElement>(".progress-span");
+    if (span) {
+      if (loading && !loaded) span.textContent = "loading…";
+      else if (items.length === 0) span.textContent = "empty";
+      else
+        span.textContent = `${items.length} ${items.length === 1 ? "entry" : "entries"} · ${totalDays} ${totalDays === 1 ? "day" : "days"}`;
+    }
 
-  history.addEventListener("keydown", (event) => {
-    if (!history.open || sequencePending()) return;
-    const key = keyName(event);
-    const current = event.target as HTMLElement;
-    const rows = targets();
-    const at = rows.indexOf(current);
-    let next = at;
-    if (key === "q" || key === "C-g" || key === "ESC") close();
-    else if (key === "TAB" || key === "S-TAB") fold(current, key === "S-TAB");
-    else if (key === "n" || key === "↓" || key === "C-n") next++;
-    else if (key === "p" || key === "↑" || key === "C-p") next--;
-    else if (key === "M-<" || key === "Home") next = 0;
-    else if (key === "M->" || key === "End") next = rows.length - 1;
-    else return;
-    event.preventDefault();
-    if (next !== at)
-      rows[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
-  });
-  list.addEventListener("click", (event) => {
-    const target = (event.target as Element).closest<HTMLElement>("button, a");
-    if (
-      !target ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
+    for (const btn of panelRoot.querySelectorAll<HTMLButtonElement>(
+      ".progress-filter",
+    )) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === filter));
+    }
+
+    const backfillBtn =
+      panelRoot.querySelector<HTMLButtonElement>(".progress-backfill");
+    if (backfillBtn) {
+      backfillBtn.hidden = !opts.canBackfill();
+      backfillBtn.disabled = backfilling;
+      backfillBtn.textContent = backfilling
+        ? "Scanning transcript…"
+        : "Build earlier history from transcript…";
+    }
+
+    if (errorText) {
+      list.innerHTML = `<div class="progress-error">${esc(errorText)}</div>`;
       return;
-    if (target.dataset.expand) return fold(target);
-    follow(place(target), target.dataset.block);
-  });
+    }
+    if (loading && !loaded) {
+      list.innerHTML = `<div class="progress-empty">Loading progress timeline…</div>`;
+      return;
+    }
+    if (shown.length === 0) {
+      list.innerHTML = `<div class="progress-empty">${
+        items.length === 0
+          ? "No milestones recorded yet. Use the button below to build history from this conversation's transcript."
+          : "No decisions or shipped milestones match this filter."
+      }</div>`;
+      if (
+        focusFirst &&
+        panelRoot &&
+        !panelRoot.contains(document.activeElement)
+      ) {
+        panelRoot.focus({ preventScroll: true });
+      }
+      return;
+    }
+    returning = undefined;
+    list.innerHTML = days
+      .map(
+        (day) =>
+          `<section class="progress-day"><div class="progress-day-head">${esc(day.label)}</div>${day.entries.map(rowHtml).join("")}</section>`,
+      )
+      .join("");
+
+    const rows = targets();
+    if (at) {
+      const saved = rows.find((r) => sourceOf(r) === at.source);
+      if (saved) {
+        saved.focus({ preventScroll: true });
+        list.scrollTop +=
+          saved.getBoundingClientRect().top -
+          list.getBoundingClientRect().top -
+          at.y;
+        return;
+      }
+      rows[0]?.focus({ preventScroll: true });
+    } else if (focusFirst || (state.keys && !active)) {
+      rows[0]?.focus({ preventScroll: true });
+    }
+  }
+
+  async function fetchProgress(focusFirst = false): Promise<void> {
+    const seq = ++loadSeq;
+    loading = true;
+    errorText = null;
+    renderPanel(false);
+    try {
+      const entries = await opts.load();
+      if (opts.signal.aborted || seq !== loadSeq || !panelRoot) return;
+      items = entries;
+      loaded = true;
+      loading = false;
+      renderPanel(focusFirst);
+    } catch (err) {
+      if (opts.signal.aborted || seq !== loadSeq || !panelRoot) return;
+      loading = false;
+      errorText = `Could not load progress: ${errorMessage(err)}`;
+      renderPanel(false);
+    }
+  }
+
+  async function runBackfill(): Promise<void> {
+    if (backfilling || !opts.canBackfill()) return;
+    backfilling = true;
+    errorText = null;
+    renderPanel(false);
+    opts.echo("Building progress history from transcript…");
+    try {
+      const merged = await opts.backfill();
+      if (opts.signal.aborted || !panelRoot) return;
+      items = merged;
+      loaded = true;
+      backfilling = false;
+      renderPanel(true);
+      opts.echo(
+        `Timeline updated (${merged.length} ${merged.length === 1 ? "entry" : "entries"})`,
+      );
+    } catch (err) {
+      if (opts.signal.aborted || !panelRoot) return;
+      backfilling = false;
+      errorText = `Could not build history: ${errorMessage(err)}`;
+      renderPanel(false);
+    }
+  }
+
+  function close(): void {
+    if (!closing) return;
+    const restoreFocus = from;
+    from = null;
+    state.keys = false;
+    closing.abort();
+    closing = null;
+    panelRoot = null;
+    setKeysFn = null;
+    if (restoreFocus?.isConnected) {
+      restoreFocus.focus({ preventScroll: true });
+    }
+    opts.onStateChange?.();
+  }
+
+  function mount(focusFirst: boolean): void {
+    if (closing) {
+      setKeysFn?.(true);
+      renderPanel(focusFirst);
+      return;
+    }
+    opts.beforeOpen?.();
+    closing = new AbortController();
+    opts.signal.addEventListener("abort", () => closing?.abort(), {
+      once: true,
+    });
+    const partSignal = closing.signal;
+    const { root, setKeys } = conversationSide(
+      opts.page,
+      opts.main,
+      "progress",
+      partSignal,
+      state,
+    );
+    panelRoot = root;
+    setKeysFn = setKeys;
+    root.id = "progress-history";
+    root.tabIndex = -1;
+    root.innerHTML = `
+      <header class="progress-head">
+        <div class="progress-bar">
+          <span class="progress-title">Progress</span>
+          <span class="progress-span"></span>
+          <button type="button" class="progress-close" aria-label="Close Progress" title="Close (q)">×</button>
+        </div>
+        <div class="progress-filters" role="group" aria-label="Filter milestones">
+          <button type="button" class="progress-filter" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="progress-filter" data-filter="key" aria-pressed="false">Decisions &amp; Shipped</button>
+        </div>
+      </header>
+      <div class="progress-body" id="milestones"></div>
+      <footer class="progress-foot">
+        <button type="button" class="progress-backfill">Build earlier history from transcript…</button>
+        <div class="progress-hint">n/p move · RET jump · f filter · b backfill · q close</div>
+      </footer>
+    `;
+    setKeys(true);
+    opts.onStateChange?.();
+
+    root.addEventListener(
+      "click",
+      (event) => {
+        const target = (event.target as Element).closest<HTMLElement>(
+          "button, a",
+        );
+        if (!target) return;
+        if (target.classList.contains("progress-close")) {
+          close();
+          return;
+        }
+        if (target.classList.contains("progress-filter")) {
+          const next = target.dataset.filter as ProgressFilter | undefined;
+          if (next && next !== filter) {
+            filter = next;
+            renderPanel(true);
+          }
+          return;
+        }
+        if (target.classList.contains("progress-backfill")) {
+          void runBackfill();
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        if (target.dataset.block || target.dataset.agent) {
+          opts.follow(currentPlace(target), target.dataset.block);
+        }
+      },
+      { signal: partSignal },
+    );
+
+    root.addEventListener(
+      "keydown",
+      (event) => {
+        if (!closing || sequencePending()) return;
+        const key = keyName(event);
+        const current = event.target as HTMLElement;
+        const rows = targets();
+        const at = rows.indexOf(current);
+        let next = at;
+        if (key === "q" || key === "C-g" || key === "ESC") {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+          return;
+        }
+        if (key === "f") {
+          event.preventDefault();
+          event.stopPropagation();
+          filter = filter === "all" ? "key" : "all";
+          renderPanel(true);
+          return;
+        }
+        if (key === "b") {
+          event.preventDefault();
+          event.stopPropagation();
+          void runBackfill();
+          return;
+        }
+        if (key === "n" || key === "↓" || key === "C-n")
+          next = at < 0 ? 0 : at + 1;
+        else if (key === "p" || key === "↑" || key === "C-p")
+          next = at < 0 ? 0 : at - 1;
+        else if (key === "M-<" || key === "Home") next = 0;
+        else if (key === "M->" || key === "End") next = rows.length - 1;
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+        rows[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
+      },
+      { signal: partSignal },
+    );
+
+    void fetchProgress(focusFirst);
+  }
 
   return {
+    isOpen: () => closing !== null,
+    open() {
+      if (!closing) {
+        from =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+      }
+      mount(true);
+    },
+    close,
     toggle() {
-      if (history.open) return close();
-      from =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      history.open = true;
-      summary?.focus({ preventScroll: true });
+      if (closing) close();
+      else this.open();
+    },
+    reload() {
+      if (closing) void fetchProgress(false);
     },
     restore(saved: ProgressPlace, prompt: HTMLElement | null) {
-      if (!Array.isArray(saved.expanded) || !Number.isFinite(saved.y)) return;
-      for (const key of saved.expanded) expanded.add(key);
+      if (!Number.isFinite(saved.y)) return;
+      filter = saved.filter === "key" ? "key" : "all";
       returning = saved;
       from = saved.prompt ? prompt : null;
-      history.open = true;
+      mount(false);
     },
-    render(entries: ProgressEntry[]) {
-      items = entries;
-      render(document.activeElement as HTMLElement | null);
+    hasKeys: () => closing !== null && state.keys,
+    focusConversation() {
+      setKeysFn?.(false);
     },
   };
 }

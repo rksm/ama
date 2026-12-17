@@ -23,12 +23,9 @@ import type { AgentView, Store } from "./state.ts";
 
 const INTERVAL = 15 * 60_000;
 
-/** A scheduled wait pauses the lead's heartbeat. Its workers can still report
- * independently. Only new evidence from them permits a batch during the wait. */
+/** A scheduled wait pauses periodic refreshes while the agent waits. */
 function waiting(view: AgentView) {
-  if (!view.record.runner.waits?.some((wait) => !wait.fired)) return false;
-  const since = view.summary?.lastActivity ?? view.summary?.ranAt ?? 0;
-  return !view.team?.some((m) => m.state !== "State unknown" && m.at > since);
+  return !!view.record.runner.waits?.some((wait) => !wait.fired);
 }
 
 function periodic(view: AgentView) {
@@ -41,7 +38,6 @@ export function startAutoSummaries(
   refresher: Pick<Refresher, "refresh" | "refreshLine">,
   log?: LogBuffer | null,
 ): () => void {
-  const started = Date.now();
   const previous = new Map<string, AgentView>();
   /** The waiting summaries, by "<target> <pane>". */
   const agentTimers = new Map<string, { timer: Timer; batch: boolean }>();
@@ -85,23 +81,27 @@ export function startAutoSummaries(
     )
       return;
     const prompt = view.observed?.lastPrompt;
-    const worker =
-      prompt?.origin === "worker" &&
-      prompt.at > (view.summary?.lastActivity ?? 0);
+    const sinceSummary = view.summary?.lastActivity ?? view.summary?.ranAt ?? 0;
+    const userReply = prompt?.origin === "user" && prompt.at > sinceSummary;
+    const worker = prompt?.origin === "worker" && prompt.at > sinceSummary;
+    const autonomousBusy =
+      !userReply && !!view.summary && (hasOngoingWork(view) || waiting(view));
+    const cooldownActive =
+      !!view.summary && Date.now() < view.summary.ranAt + INTERVAL;
     // The prompt origin usually arrives with the facts after the turn
     // starts. Decide whether to batch at the end of the short delay.
-    if (batch && !periodic(view)) return;
-    if (batch && view.summary && Date.now() < view.summary.ranAt + INTERVAL) {
+    if (batch && !periodic(view) && !waiting(view)) return;
+    if (batch && cooldownActive) {
       schedule(targetId, paneId, true);
       return;
     }
     if (
       !batch &&
-      worker &&
       view.summary &&
-      (isWorking(view) || hasOngoingWork(view))
+      ((worker && (isWorking(view) || hasOngoingWork(view))) ||
+        (autonomousBusy && cooldownActive))
     ) {
-      if (periodic(view)) schedule(targetId, paneId, true);
+      if (periodic(view) || waiting(view)) schedule(targetId, paneId, true);
       return;
     }
     // A job that runs may have read the transcript before the change. This
@@ -125,9 +125,9 @@ export function startAutoSummaries(
     // Each summary starts the line's quiet spell again, up to the line's last moment.
     const workspaceId = view.record.workspaceId;
     const key = `${targetId} ${workspaceId}`;
-    const waiting = lines.get(key);
-    clearTimeout(waiting?.timer);
-    const since = waiting?.since ?? performance.now();
+    const waitingLine = lines.get(key);
+    clearTimeout(waitingLine?.timer);
+    const since = waitingLine?.since ?? performance.now();
     const { lineQuiet, lineMax } = store.getConfig().autoSummaries;
     const timer = setTimeout(
       () => {
@@ -168,18 +168,10 @@ export function startAutoSummaries(
         before &&
         ((record.status === "idle") !== (before.record.status === "idle") ||
           record.runner.turns > before.record.runner.turns);
-      // A linked worker can report without prompting the lead or changing
-      // its active count. Ignore old reports arriving with initial snapshots.
-      const report =
-        before &&
-        view.team !== before.team &&
-        view.team?.some(
-          (m) => m.at >= started && m.at > (before.lastActivity ?? 0),
-        );
       const settled =
         before &&
         record.status === "idle" &&
-        (hasOngoingWork(before) || report) &&
+        hasOngoingWork(before) &&
         !hasOngoingWork(view) &&
         !waiting(view);
       if (
@@ -194,7 +186,6 @@ export function startAutoSummaries(
       } else if (
         periodic(view) &&
         view.lastActivity !== null &&
-        (!view.team || (before && view.lastActivity >= started)) &&
         view.lastActivity > (before?.lastActivity ?? 0) &&
         (view.outdated || !view.summary)
       ) {

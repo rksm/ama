@@ -128,21 +128,24 @@ const waitLines = (selector: string) =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`,
   );
 
-test("the overview's row shows each wait of its agent, the soonest first, and the mode line counts the agents with one", async () => {
+test("the overview's row shows a compact wait pill with every wait in its title, and the mode line counts the agents with one", async () => {
   await load(base);
-  await until(`document.querySelectorAll("tr.agent .wait").length === 4`);
-  const lines = await waitLines(`tr.agent[data-key$="waiter"] .wait`);
-  expect(lines[0]).toMatch(
-    /^until (\w{3} \d+ \w{3}, )?\d\d:\d\d · CI of PR 12 has a result\. Read it and go on with the merge\.$/,
+  await until(`document.querySelectorAll("tr.agent .wait").length === 3`);
+  const pill = await js<{ text: string; title: string }>(
+    `(() => { const el = document.querySelector('tr.agent[data-key$="waiter"] .wait'); return { text: el?.textContent ?? "", title: el?.title ?? "" }; })()`,
   );
-  expect(lines[1]).toMatch(/^until \w{3} \d+ \w{3}, \d\d:\d\d · Look at/);
+  expect(pill.text).toMatch(/^until (\w{3} \d+ \w{3}, )?\d\d:\d\d \+1$/);
+  expect(pill.title).toContain(
+    "CI of PR 12 has a result. Read it and go on with the merge.",
+  );
+  expect(pill.title).toContain("Look at");
   expect(await text('[data-ctl="waits"]')).toBe("3 waiting");
   await shot("overview");
 });
 
 test("a one-line row shows the soonest wait in place of the work, and the mode line's toggle shows only the agents with a wait", async () => {
   await load(base);
-  await until(`document.querySelectorAll("tr.agent .wait").length === 4`);
+  await until(`document.querySelectorAll("tr.agent .wait").length === 3`);
   const lead = `tr.agent[data-key$="waiter"] td.text .wait-lead`;
   expect(await text(lead)).toMatch(/^(\w{3} )?\d\d:\d\d \+1$/);
   expect(await text(`tr.agent[data-key$="waiter"] td.text`)).toContain(

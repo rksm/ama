@@ -1043,17 +1043,17 @@ test("progress history opens its source, including older pages and closed conver
       );
       const before = await height();
       await saveSummary("work", workSession, WORK, 1);
-      await until(`!document.getElementById("progress-history").hidden`);
+      await until(`!document.getElementById("progress-button").hidden`);
       await saveSummary("work", workSession, WORK, WORK.length - 1);
       expect(await height()).toBe(before);
     }
     await until(
-      `document.querySelector("#progress-history summary")?.checkVisibility()`,
+      `document.getElementById("progress-button")?.checkVisibility()`,
     );
     const folded = await height();
     const first = `document.activeElement?.matches("#milestones button") && document.activeElement.textContent.includes("First answer received")`;
     if (path === closedPage) {
-      await js(`document.querySelector("#progress-history summary").click()`);
+      await js(`document.getElementById("progress-button").click()`);
     } else {
       const paid = `document.activeElement?.matches("#milestones button") && document.activeElement.textContent.includes("Salary paid")`;
       await js(`document.querySelector("#dock textarea").focus()`);
@@ -1068,7 +1068,7 @@ test("progress history opens its source, including older pages and closed conver
       await press("p");
       await until(paid);
       await press("q");
-      await until(`!document.getElementById("progress-history").open`);
+      await until(`!document.getElementById("progress-history")`);
       await press("C-x p");
       await until(paid);
       await press("M->");
@@ -1082,7 +1082,7 @@ test("progress history opens its source, including older pages and closed conver
     await js("history.back()");
     await until(first);
     expect(
-      await js<boolean>('document.querySelector("#progress-history").open'),
+      await js<boolean>('document.getElementById("progress-history") !== null'),
     ).toBe(true);
     await press("q");
     if (path !== closedPage)

@@ -320,11 +320,12 @@ test("a long turn batches tool events and skips unchanged, waiting and disconnec
   expect(summaries()).toHaveLength(1);
 });
 
-test("a scheduled wait pauses the lead, but fresh team evidence still gets a batch", () => {
+test("a scheduled wait pauses periodic refreshes and throttles autonomous wake-up churn", () => {
   const { store, one, at, summaries } = running();
   const interval = 15 * 60_000;
   const waiting = {
     ...one,
+    status: "idle" as const,
     runner: {
       ...one.runner,
       waits: [
@@ -342,19 +343,20 @@ test("a scheduled wait pauses the lead, but fresh team evidence still gets a bat
       ],
     },
   };
-  const worker = agentOf(
-    record({ id: "worker", parent: one.id, activity: "working" }),
-  );
-  store.applyAgents("local", [waiting, worker]);
-  wait(60_000);
-  store.setMemberActivity("local", worker, {
-    conversation: null,
-    background: false,
-    at: Date.now(),
-  });
-  wait(interval - 60_001);
+  store.applyAgents("local", [waiting]);
+  // Activity alone while waiting does not trigger periodic refresh.
+  store.addActivity("local", waiting, at + 1);
+  wait(AGENT_MS);
   expect(summaries()).toEqual([]);
-  wait(1);
+  // An autonomous turn cycling working -> idle within the 15-minute cooldown batches instead of firing immediately.
+  store.applyAgents("local", [{ ...waiting, status: "working", seq: 4 }]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual([]);
+  store.applyAgents("local", [{ ...waiting, status: "idle", seq: 5 }]);
+  wait(AGENT_MS);
+  expect(summaries()).toEqual([]);
+  // Once 15 minutes pass from the previous summary, the batched refresh runs.
+  wait(interval);
   expect(summaries()).toEqual(["summarize w1:p1"]);
 });
 
@@ -387,58 +389,4 @@ test("worker reports wait while a hidden worker runs, then refresh when the pare
   store.applyAgents("local", [agent(one.id, "idle", 5)]);
   wait(AGENT_MS);
   expect(summaries()).toEqual(["summarize w1:p1"]);
-});
-
-test("linked reports batch during work and refresh an idle lead after the short delay", () => {
-  const store = new Store([{ id: "local", label: "storm" }]);
-  store.setSettings({ autoSummaries: true });
-  store.setStatus("local", "online");
-  const lead = agent("lead", "idle", 1);
-  let at = Date.now() - 60_000;
-  let active = false;
-  store.listen((change) => {
-    if (change.type !== "agents") return;
-    for (const view of change.upsert) {
-      view.team = [
-        {
-          id: "remote:worker",
-          name: "Worker",
-          topic: "Other",
-          state: active ? "Working" : "Idle",
-          active,
-          at,
-        },
-      ];
-      view.workers = Number(active);
-    }
-  });
-  let calls = 0;
-  const stop = startAutoSummaries(store, {
-    refresh: () => ({ queued: ++calls, done: Promise.resolve() }),
-    refreshLine: () => {},
-  });
-  store.applyAgents("local", [lead]);
-  store.addActivity("local", lead, at);
-  wait(AGENT_MS);
-  expect(calls).toBe(0);
-  const report = () => {
-    at = Date.now();
-    store.addActivity("local", lead, at);
-  };
-  active = true;
-  report();
-  wait(AGENT_MS);
-  report();
-  wait(15 * 60_000 - AGENT_MS - 1);
-  expect(calls).toBe(0);
-  wait(1);
-  expect(calls).toBe(1);
-  active = false;
-  report();
-  wait(AGENT_MS);
-  expect(calls).toBe(2);
-  report();
-  wait(AGENT_MS);
-  expect(calls).toBe(3);
-  stop();
 });

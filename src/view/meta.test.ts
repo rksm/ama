@@ -11,7 +11,6 @@ import {
   isEmptyMeta,
   isSummaryCurrent,
   normalizeAgentMeta,
-  progressGroups,
   renameLabelInMeta,
   renameLabelInWorkspace,
   type StoredSummary,
@@ -179,16 +178,4 @@ describe("view/meta", () => {
     expect(isSummaryCurrent(s, 4, "c2", 1000)).toBe(false);
     expect(isSummaryCurrent(undefined, 4, "c1", 1000)).toBe(false);
   });
-});
-
-test("nearly identical progress headlines fold together without hiding a distinct result", () => {
-  const entries = [
-    "Time-based fades remove 20–67 second simulator blackouts",
-    "Time-based fades remove long simulator blackouts",
-    "Frame pacing cuts misses but adds freezes",
-  ].map((text, i) => ({ text, at: 50 - i, block: `${i}.0.a` }));
-  expect([...progressGroups(entries).values()]).toEqual([
-    entries.slice(0, 2),
-    entries.slice(2),
-  ]);
 });

@@ -34,7 +34,7 @@ import { readsTranscript } from "../conversation/read.ts";
 import type { ClaimResult } from "../runner/meta.ts";
 import type { Workspace } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type { AgentMeta, Outcome } from "../view/meta.ts";
+import type { AgentMeta } from "../view/meta.ts";
 import type { SummaryCall } from "../view/stats-summaries.ts";
 import {
   buildView,
@@ -56,7 +56,6 @@ import {
   summaryKey,
 } from "./state.ts";
 import type { SummaryUsage } from "./summary-usage.ts";
-import { readTeam } from "./team-refresh.ts";
 
 export interface RefreshRequest {
   /** Only a manual single-agent refresh forces a call. Auto uses the machine lease. */
@@ -402,7 +401,6 @@ export class Refresher {
       const view = current(first.record);
       if (!view || !this.model()) return;
       const agent = view.record;
-      let progress: Outcome[] | undefined;
       // Coordinate with other dashboards via a machine-side lease for non-forced refreshes.
       if (!job.force) {
         const claimed = JSON.parse(
@@ -425,27 +423,13 @@ export class Refresher {
           return;
         }
         leaseHeld = true;
-        progress = claimed.progress;
       }
       this.options.log?.info(
         "refresh",
         `Summarizing agent ${target.id}:${paneId}`,
       );
-      const { input, digests, assigned } = await readTeam(
-        view,
-        transcript,
-        store,
-        this.targets,
-        client,
-        signal,
-      );
       const run = this.model();
       if (signal.aborted || !current(first.record) || !run) return;
-      const use = input?.workers.length
-        ? "workers"
-        : input?.roster.length
-          ? "topics"
-          : "agent";
       const answer = await client.summarizeAgent(
         {
           agent,
@@ -453,16 +437,12 @@ export class Refresher {
           text,
           firstPrompt: transcript.firstPrompt,
           background: agent.runner.background,
-          ...(input && { team: input }),
-          workers:
-            view.team?.filter((m) => m.active).map((m) => m.name) ??
-            store
-              .workers(target.id, agent.id)
-              .filter(activeWorker)
-              .map((w) => w.name ?? w.id),
+          workers: store
+            .workers(target.id, agent.id)
+            .filter(activeWorker)
+            .map((w) => w.name ?? w.id),
           evidence: {
             previous: view.summary,
-            progress,
             messages: transcript.sources ?? [],
             actions: view.observed?.actions ?? [],
             context: [
@@ -475,30 +455,18 @@ export class Refresher {
           labels: store.labelChoices(key),
           ssh: target.ssh,
         },
-        this.options.usage?.track(run, target.label, use, job.trigger) ?? run,
+        this.options.usage?.track(run, target.label, "agent", job.trigger) ??
+          run,
         signal,
       );
-      const {
-        milestone,
-        team,
-        teamTopics,
-        teamMilestone,
-        outcomes,
-        ...summary
-      } = answer;
+      const { milestone, ...summary } = answer;
       // The labels may have changed while the model ran: a rename, a removal, or
       // a switch in config.yaml. The summary keeps the labels that are still
       // a choice.
       const choices = store.labelChoices(key);
       const labels = (summary.labels ?? []).filter((l) => choices.includes(l));
       const runMs = Math.round(performance.now() - start);
-      for (const digest of team ?? []) digests.set(digest.id, digest);
-      const topics = { ...teamTopics, ...assigned };
       const stored: StoredSummary = {
-        ...(Object.keys(topics).length && { teamTopics: topics }),
-        ...(digests.size && { team: [...digests.values()] }),
-        ...(teamMilestone && agent.conversation && { teamMilestone }),
-        ...(outcomes?.length && agent.conversation && { outcomes }),
         summary: { ...summary, labels },
         ...(milestone && agent.conversation && { milestone }),
         ranAt: Date.now(),

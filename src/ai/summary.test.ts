@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isTeamDigest, isTeamMilestone } from "../view/team-digest.ts";
 import {
   type AgentSummary,
   agentPrompt,
@@ -15,7 +14,6 @@ import {
   DEFAULT_SUMMARY_PROMPT,
   summarizeAgent,
   summarizeWorkspace,
-  type WorkerInput,
 } from "./summary.ts";
 
 const summary: AgentSummary = {
@@ -244,16 +242,22 @@ test("only new, cited findings advance history and a question keeps its own sour
       ...summary,
       questionSource,
       milestone: "Tests\nfailed.",
+      milestoneKind: "setback",
       milestoneSource,
     });
     return summarizeAgent(request, DEFAULT_CODEX);
   };
   expect(await ask(2)).toMatchObject({
     questionBlock: "12.0.a",
-    milestone: { block: "15.1.b", text: "Tests failed", at: 140 },
+    milestone: {
+      block: "15.1.b",
+      text: "Tests failed",
+      at: 140,
+      kind: "setback",
+    },
   });
   const calls = await Bun.file(log).text();
-  expect(calls).toContain("headline of 4–9 words");
+  expect(calls).toContain("headline of 5–10 words");
   expect(calls).toContain(
     "plain, simple language for someone who has not read the conversation",
   );
@@ -263,54 +267,6 @@ test("only new, cited findings advance history and a question keeps its own sour
   const invalid = await ask(9, 2);
   expect(invalid.milestone).toBeUndefined();
   expect(invalid.questionBlock).toBeUndefined();
-});
-
-test("one outcome can join nonadjacent reports and new evidence, with no invented or reused sources", async () => {
-  const progress = [
-    { key: "#11.0.a", title: "Relay patch merged" },
-    { key: "#9.0.b", title: "New layout shipped" },
-    { key: "lab:agent#7.0.c", title: "Relay timeout isolated" },
-  ];
-  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
-    ...summary,
-    milestone: "Relay restored",
-    milestoneSource: 1,
-    outcomes: [
-      ["P2", "P6"],
-      ["P2", "team"],
-      ["P2", "P2"],
-      ["lead", "P1", "P3"],
-      ["P3", "P2"],
-    ],
-  });
-  const result = await summarizeAgent(
-    {
-      agent: { id: "lead", status: "idle" },
-      workspace: "one",
-      text: "Agent: Relay restored",
-      evidence: {
-        previous: null,
-        progress,
-        messages: [{ role: "assistant", at: 5, block: "12.0.d", offset: 0 }],
-        actions: [],
-        context: [],
-      },
-      ssh: null,
-      nameFiles: false,
-      instructions: DEFAULT_SUMMARY_PROMPT,
-      labels: [],
-    },
-    DEFAULT_CODEX,
-  );
-  expect(result.outcomes).toEqual([
-    {
-      title: "Relay patch merged",
-      keys: ["#11.0.a", "lab:agent#7.0.c", "#12.0.d"],
-    },
-  ]);
-  const prompt = await Bun.file(log).text();
-  expect(prompt).toContain("P3 Relay timeout isolated");
-  expect(prompt).not.toContain("lab:agent#7.0.c");
 });
 
 test("waiting on a handoff requires an in-progress summary and a real message, even on refresh", async () => {
@@ -615,148 +571,4 @@ test("the prompt lists what still runs for the agent, which keeps an idle agent 
   const idle = agentPrompt(input);
   expect(idle).toContain("State: idle\n\nRecent messages");
   expect(idle).not.toContain("Still running");
-});
-
-test("the lead cites workers from the same call and keeps an outstanding step until resolved", async () => {
-  const followUp = { at: 20, block: "2.0.b", text: "Merge the patch." };
-  const previous = {
-    id: "local:build",
-    stamp: "old",
-    work: "Build",
-    next: "Verify",
-    followUp,
-  };
-  const build: WorkerInput = {
-    id: previous.id,
-    stamp: "new",
-    name: "Builder",
-    state: "idle",
-    previous,
-    messages: [
-      { role: "user", at: 30, block: "3.0.c", text: "Check the build" },
-      { role: "assistant", at: 40, block: "4.0.d", text: "Build passed" },
-    ],
-  };
-  const tests: WorkerInput = {
-    id: "local:tests",
-    stamp: "tests",
-    name: "Tester",
-    state: "idle",
-    messages: [
-      {
-        role: "assistant",
-        at: 50,
-        block: "5.0.e",
-        text: "Tests passed. Please tag the release.",
-      },
-    ],
-  };
-  const request = {
-    agent: { id: "lead", status: "idle" },
-    workspace: "demo",
-    text: "Agent: I will read the reports.",
-    nameFiles: false,
-    instructions: DEFAULT_SUMMARY_PROMPT,
-    labels: [],
-    ssh: null,
-    team: {
-      workers: [build, tests],
-      topics: ["Release"],
-      roster: [
-        { id: tests.id, name: tests.name },
-        { id: "lab:third", name: "Ship another package" },
-      ],
-    },
-  };
-  const a = {
-    worker: 1,
-    id: "forged",
-    work: "Build",
-    next: "Done",
-    result: "Build passed",
-    resultSource: "W1",
-    followUp: "",
-    followUpSource: "",
-  };
-  const b = {
-    worker: 2,
-    work: "Test",
-    next: "Done",
-    result: "Tests passed",
-    resultSource: "W2",
-    followUp: "Tag the release",
-    followUpSource: "W2",
-  };
-  const text = "Release passes build and tests";
-  const ask = (team: unknown[], teamMilestoneSources = ["W2", "W1"]) => {
-    process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
-      ...summary,
-      team,
-      groups: [
-        { topic: "release", members: [2, 1, 42] },
-        { topic: "Duplicates", members: [1] },
-      ],
-      teamMilestone: `${text}.`,
-      teamMilestoneSources,
-    });
-    return summarizeAgent(request, DEFAULT_CODEX);
-  };
-  const result = await ask([b, a]);
-  const calls = await Bun.file(log).text();
-  expect(calls).toContain('"teamMilestoneSources"');
-  expect(calls).toContain(
-    "Name the affected feature or problem and what changed",
-  );
-  expect(calls).toContain('"source":"W1"');
-  expect(calls).toContain(followUp.text);
-  expect(calls).not.toContain("4.0.d");
-  const built = { at: 40, block: "4.0.d", text: a.result };
-  const tested = { at: 50, block: "5.0.e", text: b.result };
-  expect(calls).toContain("Ship another package");
-  expect(result.teamTopics).toEqual({
-    [tests.id]: "Release",
-    "lab:third": "Release",
-  });
-  expect(result.team).toEqual([
-    {
-      id: tests.id,
-      stamp: tests.stamp,
-      work: b.work,
-      next: b.next,
-      result: tested,
-      followUp: { ...tested, text: b.followUp },
-    },
-    { ...previous, stamp: build.stamp, next: a.next, result: built },
-  ]);
-  expect(result.teamMilestone).toEqual({
-    ...tested,
-    text,
-    worker: tests.id,
-    related: [{ ...built, worker: build.id }],
-  });
-  expect(result.team?.every(isTeamDigest)).toBe(true);
-  expect(isTeamMilestone(result.teamMilestone)).toBe(true);
-  expect(
-    isTeamDigest({ ...previous, followUp: { ...followUp, block: "bad" } }),
-  ).toBe(false);
-  expect(isTeamMilestone({ ...result.teamMilestone, related: [built] })).toBe(
-    false,
-  );
-
-  const invalid = await ask([
-    { ...a, followUpSource: "resolved" },
-    { ...b, resultSource: "W1", followUpSource: "W99" },
-  ]);
-  expect(invalid.team?.[0]?.followUp).toBeUndefined();
-  expect(invalid.team?.[1]?.followUp).toBeUndefined();
-  expect(invalid.team?.[1]?.result).toBeUndefined();
-  expect(invalid.teamMilestone).toBeUndefined();
-
-  build.previous = { ...previous, result: built };
-  expect((await ask([a], ["W1"])).teamMilestone).toBeUndefined();
-  request.team.workers = [];
-  expect((await ask([])).teamTopics?.["lab:third"]).toBe("Release");
-  request.team.roster = [];
-  expect((await ask([a])).team).toBeUndefined();
-  expect(await Bun.file(log).text()).not.toContain("teamMilestone");
 });

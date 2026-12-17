@@ -4,6 +4,7 @@
 
 import { join } from "node:path";
 import type { Server } from "bun";
+import type { extractProgressMilestones } from "../ai/progress.ts";
 import { writeReply } from "../ai/reply.ts";
 import {
   machineFollow,
@@ -40,7 +41,7 @@ import {
   viewJson,
 } from "../view/view.ts";
 import { parseDuration } from "../view/waits.ts";
-import { agentAddress, locateAgent } from "./actions.ts";
+import { agentAddress, findAgent, locateAgent } from "./actions.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
@@ -64,6 +65,7 @@ import {
 } from "./closed.ts";
 import { handleEditConfig, type MachineConfig, watchConfig } from "./config.ts";
 import {
+  backfillProgress,
   CONVERSATION_ACTIONS,
   type ConversationReader,
   handleConversationRequest,
@@ -241,6 +243,8 @@ export interface DashboardOptions {
   liveUndo?: LiveUndo;
   /** Stand-in for `POST /api/status/machines/:machine/sync` in tests. */
   syncMachine?: SyncMachine;
+  /** Stand-in for `POST .../progress/backfill`. Defaults to `extractProgressMilestones`. */
+  extractProgress?: typeof extractProgressMilestones;
   /** Optional environment override for status/log helpers (defaults to process.env). */
   env?: Env;
 }
@@ -635,6 +639,7 @@ async function startDashboardWithLogs(
     browser: options.browser,
     askProgram: options.askProgram,
     writeReply: options.writeReply,
+    extractProgress: options.extractProgress,
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
     searchSessions: options.searchSessions,
@@ -769,6 +774,7 @@ export interface ServeOptions {
   browser?: string[];
   askProgram?: ProgramAsker;
   writeReply?: ReplyWriter;
+  extractProgress?: typeof extractProgressMilestones;
   listSessions?: SessionLister;
   askCopilot?: CopilotAsker;
   searchSessions?: SearchSessions;
@@ -1048,6 +1054,58 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
       // Bun picks these routes over the one above for /reply, /commands, /files, /words, /models, /sessions, and /status.
+      "/api/agents/:machine/:pane/progress/backfill": async (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        const inspect = new URL(req.url).searchParams.get("worker") === "1";
+        const found = findAgent(
+          req.params,
+          store,
+          targets,
+          inspect || undefined,
+        );
+        if (!found) return errorResponse(404, "no such agent");
+        return backfillProgress(
+          req,
+          server,
+          found.agent.record,
+          found.target,
+          machines.get(found.target.id),
+          store,
+          conversations,
+          options.extractProgress,
+          options.stats?.summaries,
+        );
+      },
+      "/api/closed/:machine/:id/progress/backfill": async (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        const entry = closed.findByName(
+          req.params.machine,
+          req.params.id,
+          targets,
+        );
+        if (!entry) return errorResponse(404, "no such closed agent");
+        const target = targets.find((t) => t.id === entry.target);
+        if (!target)
+          return errorResponse(
+            404,
+            `the dashboard no longer lists ${entry.machine}`,
+          );
+        return backfillProgress(
+          req,
+          server,
+          entry.record,
+          target,
+          machines.get(target.id),
+          store,
+          conversations,
+          options.extractProgress,
+          options.stats?.summaries,
+        );
+      },
       "/api/agents/:machine/:pane/address": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (req.method === "GET"

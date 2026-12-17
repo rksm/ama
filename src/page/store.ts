@@ -42,7 +42,11 @@ export const store = {
   } as Settings,
   targets: new Map<
     string,
-    { info: TargetInfo; agents: Map<string, AgentView> }
+    {
+      info: TargetInfo;
+      agents: Map<string, AgentView>;
+      workers: Map<string, AgentView>;
+    }
   >(),
   /** Which agent is Clippy, also while it does not run (CLIPPY.org). */
   clippy: null as Clippy | null,
@@ -71,9 +75,10 @@ export function storeState(): State {
   return {
     staleDays: store.staleDays,
     ...store.settings,
-    targets: [...store.targets.values()].map(({ info, agents }) => ({
+    targets: [...store.targets.values()].map(({ info, agents, workers }) => ({
       ...info,
       agents: [...agents.values()],
+      ...(workers.size ? { workers: [...workers.values()] } : {}),
     })),
     clippy: store.clippy,
   };
@@ -97,10 +102,11 @@ export function apply(change: Change): void {
     ).statusIssues;
     if (Array.isArray(maybeIssues)) store.statusIssues = maybeIssues;
     store.targets.clear();
-    for (const { agents, ...info } of change.state.targets) {
+    for (const { agents, workers, ...info } of change.state.targets) {
       store.targets.set(info.id, {
         info,
         agents: new Map(agents.map((a) => [a.record.id, a])),
+        workers: new Map((workers ?? []).map((a) => [a.record.id, a])),
       });
     }
   } else if (change.type === "target") {
@@ -150,6 +156,10 @@ export function apply(change: Change): void {
     for (const agent of change.upsert)
       target.agents.set(agent.record.id, agent);
     for (const paneId of change.remove) target.agents.delete(paneId);
+    for (const worker of change.workersUpsert ?? [])
+      target.workers.set(worker.record.id, worker);
+    for (const paneId of change.workersRemove ?? [])
+      target.workers.delete(paneId);
   }
 }
 

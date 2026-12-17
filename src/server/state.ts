@@ -27,12 +27,44 @@ import type { Pin } from "../view/pins.ts";
 import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
 import { isKeeperId } from "../view/routines.ts";
 import type { Snippet } from "../view/snippets.ts";
-import type { TeamMember } from "../view/team.ts";
-import type { TeamSettings } from "../view/team-settings.ts";
+import {
+  type ClosedWorkerSummary,
+  groupClosedWorkers,
+  resolveSwarmRoots,
+  SWARM_CLOSED_WINDOW_MS,
+  type SwarmNode,
+  type SwarmSummary,
+  swarmAddress,
+} from "../view/swarms.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
-import { buildTeams, running, type TeamActivity } from "./teams.ts";
 
-export type { ManualStatus, Silence, StoredLine, StoredSummary };
+export interface WorkerActivity {
+  conversation: string | null;
+  at: number;
+  action?: string;
+  background: boolean;
+}
+
+export function running({
+  runner,
+  status,
+}: Pick<RecordView, "runner" | "status">) {
+  return (
+    status === "working" ||
+    runner.activity === "working" ||
+    runner.background.length > 0 ||
+    runner.queue.some((p) => !p.held)
+  );
+}
+
+export type {
+  ClosedWorkerSummary,
+  ManualStatus,
+  Silence,
+  StoredLine,
+  StoredSummary,
+  SwarmSummary,
+};
 
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
@@ -125,7 +157,8 @@ export interface AgentView {
   observed?: Pick<AgentFacts, "actions" | "lastPrompt" | "lastMessage">;
   /** Active workers, even when the overview hides them. */
   workers?: number;
-  team?: TeamMember[];
+  /** Swarm counts on a lead with open workers or recently closed workers (7d). */
+  swarm?: SwarmSummary;
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
   /** The agent’s silence still holds. */
@@ -236,10 +269,14 @@ export interface TargetInfo {
    * shown agent or of such a parent (BRIEF.org, "Branches on the overview").
    */
   closedKin?: AgentView[];
+  /** Workers closed within the last 7 days on this machine, for swarm groups. */
+  closedWorkers?: ClosedWorkerSummary[];
 }
 
 export interface TargetView extends TargetInfo {
   agents: AgentView[];
+  /** Open sub-agents hidden while showSubAgents is off, for group:swarm and swarm: focus. */
+  workers?: AgentView[];
 }
 
 /**
@@ -285,7 +322,14 @@ export type Change =
   | ({ type: "org" } & OrgChangeJson)
   /** The routines of the machines after each read (routines.ts). The stream sends them after the org notes. */
   | { type: "routines"; routines: RoutinesJson }
-  | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
+  | {
+      type: "agents";
+      target: string;
+      upsert: AgentView[];
+      remove: string[];
+      workersUpsert?: AgentView[];
+      workersRemove?: string[];
+    };
 
 interface TargetEntry {
   info: TargetInfo;
@@ -295,6 +339,8 @@ interface TargetEntry {
    * step 5's refreshes and transcript reads.
    */
   agents: Map<string, AgentView>;
+  /** Open sub-agents hidden while showSubAgents is off, for group:swarm and swarm: focus. */
+  workers: Map<string, AgentView>;
   /** The machine's last list of open agents, hidden sub-agents included, so the switch can apply at once. */
   polled: RecordView[];
   /** The workspaces of the last snapshot. */
@@ -322,9 +368,7 @@ export class Store {
     quota: null,
     error: null,
   };
-  private readonly teamSettings = new Map<string, TeamSettings>();
-  private readonly memberActivity = new Map<string, TeamActivity>();
-  private teams = new Map<string, TeamMember[]>();
+  private readonly memberActivity = new Map<string, WorkerActivity>();
   private readonly memberListeners = new Map<() => void, string>();
   private readonly summaries = new Map<string, StoredSummary>();
   private readonly lines = new Map<string, StoredLine>();
@@ -367,10 +411,10 @@ export class Store {
   ) {
     this.clippyMark = saved.clippy ?? null;
     for (const { id, label } of targets) this.addEntry(id, label);
-    // A close, a forget, and a resume change which closed agents are kin.
+    // A close, a forget, and a resume change which closed agents are kin or recent swarm workers.
     this.closed?.listen(() => {
       for (const id of this.targets.keys()) this.showClosedKin(id);
-      this.updateTeams();
+      this.refreshAllSwarmLeads();
     });
   }
 
@@ -386,6 +430,7 @@ export class Store {
     this.targets.set(id, {
       info,
       agents: new Map(),
+      workers: new Map(),
       polled: [],
       workspaces: [],
     });
@@ -400,7 +445,6 @@ export class Store {
   changeTargets(remove: string[], add: { id: string; label: string }[]): void {
     for (const id of remove) this.targets.delete(id);
     for (const { id, label } of add) this.addEntry(id, label);
-    this.updateTeams();
     this.emit({ type: "state", state: this.state() });
   }
 
@@ -408,6 +452,7 @@ export class Store {
     const targets = [...this.targets.values()].map((t) => ({
       ...t.info,
       agents: [...t.agents.values()],
+      ...(t.workers.size ? { workers: [...t.workers.values()] } : {}),
     }));
     return {
       staleDays: this.settings.staleDaysOverride ?? this.config.staleDays,
@@ -435,6 +480,7 @@ export class Store {
     if (!record?.runner.parent) return;
     return (
       this.agent(targetId, id) ??
+      this.targets.get(targetId)?.workers.get(id) ??
       this.agentView(
         targetId,
         record,
@@ -458,30 +504,25 @@ export class Store {
   setMemberActivity(
     target: string,
     record: RecordView,
-    activity: TeamActivity,
+    activity: WorkerActivity,
   ) {
     const key = summaryKey(target, record);
     if (Bun.deepEquals(this.memberActivity.get(key), activity)) return;
     this.memberActivity.set(key, activity);
-    if (record.runner.parent || this.teamSettings.size) this.updateTeams();
-  }
-
-  private updateTeams(replacing?: string) {
-    const previous = this.teams;
-    this.teams = buildTeams(
-      this.targets.values(),
-      this.closed?.saved() ?? [],
-      this.teamSettings,
-      this.summaries,
-      this.memberActivity,
-      this.settings.showSubAgents,
-    );
-    for (const key of new Set([...previous.keys(), ...this.teams.keys()])) {
-      const team = previous.get(key);
-      if (team && Bun.deepEquals(team, this.teams.get(key)))
-        this.teams.set(key, team);
-      else if (!replacing || !key.startsWith(`${replacing} `))
-        this.rebuild(key);
+    const entry = this.targets.get(target);
+    const hidden = entry?.workers.get(record.id);
+    if (entry && hidden && sameConversation(target, hidden.record, record)) {
+      const updated = this.hiddenWorkerView(target, hidden.record, hidden);
+      if (!Bun.deepEquals(updated, hidden)) {
+        entry.workers.set(record.id, updated);
+        this.emit({
+          type: "agents",
+          target,
+          upsert: [],
+          remove: [],
+          workersUpsert: [updated],
+        });
+      }
     }
     for (const notify of this.memberListeners.keys()) notify();
   }
@@ -501,11 +542,18 @@ export class Store {
     return this.targets.get(targetId)?.polled ?? [];
   }
 
-  /** The open agents that the agent started, also while the store hides them as sub-agents. */
+  /** The open agents that belong to this agent's swarm across all machines, also while hidden as sub-agents. */
   workers(targetId: string, agentId: string): RecordView[] {
-    return this.entry(targetId).polled.filter(
-      (a) => a.runner.parent === agentId,
+    const { openNodes, roots } = this.swarmIndex();
+    const lead = openNodes.find(
+      (n) => n.targetId === targetId && n.id === agentId,
     );
+    if (!lead) return [];
+    const found: RecordView[] = [];
+    for (const [worker, root] of roots) {
+      if (root === lead) found.push(worker.record);
+    }
+    return found;
   }
 
   /** All open agents of the machine, hidden sub-agents included, for /status. */
@@ -560,7 +608,6 @@ export class Store {
 
   private syncAgentMeta(key: string, m: AgentMeta): boolean {
     let changed = false;
-    changed = syncMapEntry(this.teamSettings, key, m.team) || changed;
     changed = syncMapEntry(this.storedLabels, key, m.labels) || changed;
     changed = syncMapEntry(this.removedLabels, key, m.removedLabels) || changed;
     changed = syncMapEntry(this.summaries, key, m.summary) || changed;
@@ -583,7 +630,6 @@ export class Store {
     const m = meta ?? {};
     const changed = this.syncAgentMeta(key, m);
     if (changed) {
-      this.updateTeams();
       this.rebuild(key);
     }
     const closedEntry = this.closed?.find(targetId, agentId);
@@ -757,7 +803,6 @@ export class Store {
 
   setSummary(key: string, summary: StoredSummary): void {
     this.summaries.set(key, summary);
-    this.updateTeams();
     this.manualStatuses.delete(key);
     this.errors.delete(key);
     this.rebuild(key);
@@ -1023,9 +1068,7 @@ export class Store {
     error: string | null = null,
     retryAt: number | null = null,
   ): void {
-    const previous = this.entry(id).info.status;
     this.updateInfo(id, { status, error, retryAt });
-    if (previous !== status) this.updateTeams();
   }
 
   setLive(id: string, live: string): void {
@@ -1180,16 +1223,22 @@ export class Store {
   private replaceAgents(id: string, agents: RecordView[]): void {
     const target = this.entry(id);
     target.polled = agents;
+    const swarms = this.swarmSummaries();
     const shown = this.settings.showSubAgents
       ? agents
       : agents.filter((a) => a.runner.parent === null);
+    const hidden = this.settings.showSubAgents
+      ? []
+      : agents.filter((a) => a.runner.parent !== null);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
-    this.updateTeams(id);
     for (const [order, record] of shown.entries()) {
       const old = target.agents.get(record.id);
-      const team = this.teams.get(summaryKey(id, record));
-      const workersChanged = old?.team !== team;
+      const swarmInfo = swarms.get(summaryKey(id, record));
+      const workers = swarmInfo?.activeCount ?? 0;
+      const swarm = swarmInfo?.summary;
+      const workersChanged =
+        (old?.workers ?? 0) !== workers || !Bun.deepEquals(old?.swarm, swarm);
       if (
         old &&
         !workersChanged &&
@@ -1215,7 +1264,7 @@ export class Store {
           ? Math.max(Date.now(), old.lastActivity ?? 0)
           : old.lastActivity
         : null;
-      const view = this.agentView(id, record, order, lastActivity);
+      const view = this.agentView(id, record, order, lastActivity, swarmInfo);
       next.set(record.id, view);
       upsert.push(view);
     }
@@ -1223,12 +1272,222 @@ export class Store {
       (paneId) => !next.has(paneId),
     );
     target.agents = next;
-    if (upsert.length || remove.length)
-      this.emit({ type: "agents", target: id, upsert, remove });
+
+    const nextWorkers = new Map<string, AgentView>();
+    const workersUpsert: AgentView[] = [];
+    for (const record of hidden) {
+      const old = target.workers.get(record.id);
+      const view = this.hiddenWorkerView(id, record, old);
+      nextWorkers.set(record.id, view);
+      if (!old || !Bun.deepEquals(old, view)) workersUpsert.push(view);
+    }
+    const workersRemove = [...target.workers.keys()].filter(
+      (paneId) => !nextWorkers.has(paneId),
+    );
+    target.workers = nextWorkers;
+
+    if (
+      upsert.length ||
+      remove.length ||
+      workersUpsert.length ||
+      workersRemove.length
+    ) {
+      this.emit({
+        type: "agents",
+        target: id,
+        upsert,
+        remove,
+        ...(workersUpsert.length ? { workersUpsert } : {}),
+        ...(workersRemove.length ? { workersRemove } : {}),
+      });
+    }
+    for (const notify of this.memberListeners.keys()) notify();
     this.showClosedKin(id);
+    this.refreshSwarmLeads(id, swarms);
   }
 
-  /** Sets the target's closed kin (TargetInfo.closedKin) from its shown agents and the closed list. */
+  private hiddenWorkerView(
+    targetId: string,
+    record: RecordView,
+    old?: AgentView,
+  ): AgentView {
+    const key = summaryKey(targetId, record);
+    const activity = this.memberActivity.get(key);
+    const same =
+      old !== undefined && sameConversation(targetId, old.record, record);
+    const matchesConv =
+      activity !== undefined &&
+      activity.conversation === (record.conversation?.value ?? null);
+    const lastActivity =
+      (matchesConv && activity.at > 0 ? activity.at : null) ??
+      (same ? old.lastActivity : null);
+    const view = this.agentView(targetId, record, -1, lastActivity, null);
+    if (matchesConv && activity.action && activity.at > 0) {
+      view.observed = {
+        ...view.observed,
+        actions: [{ at: activity.at, text: activity.action }],
+      };
+    }
+    return view;
+  }
+
+  private swarmIndex() {
+    const openNodes: (SwarmNode & { record: RecordView })[] = [];
+    for (const [targetId, target] of this.targets) {
+      for (const record of target.polled) {
+        openNodes.push({
+          targetId,
+          targetLabel: target.info.label,
+          id: record.id,
+          parent: record.runner.parent,
+          record,
+        });
+      }
+    }
+    const roots = resolveSwarmRoots(openNodes);
+    return { openNodes, roots };
+  }
+
+  private recentClosedWorkers(
+    targetId?: string,
+    now = Date.now(),
+  ): ClosedWorkerSummary[] {
+    const cutoff = now - SWARM_CLOSED_WINDOW_MS;
+    const ids = targetId ? [targetId] : [...this.targets.keys()];
+    const result: ClosedWorkerSummary[] = [];
+    for (const id of ids) {
+      const target = this.targets.get(id);
+      if (!target) continue;
+      const openIds = new Set(target.polled.map((a) => a.id));
+      for (const e of this.closed?.ofMachine(id) ?? []) {
+        const parent = e.record.runner.parent;
+        if (parent === null || openIds.has(e.record.id) || e.closedAt < cutoff)
+          continue;
+        result.push({
+          id: e.record.id,
+          name: e.record.name || e.record.id,
+          parent,
+          closedAt: e.closedAt,
+          target: id,
+          machine: target.info.label,
+          ...(e.summary?.summary.work ? { work: e.summary.summary.work } : {}),
+        });
+      }
+    }
+    return result.sort(
+      (a, b) => b.closedAt - a.closedAt || a.id.localeCompare(b.id),
+    );
+  }
+
+  private swarmSummaries(): Map<
+    string,
+    { activeCount: number; summary: SwarmSummary }
+  > {
+    const { openNodes, roots } = this.swarmIndex();
+    const closedByLead = groupClosedWorkers(
+      openNodes,
+      roots,
+      this.recentClosedWorkers(),
+    );
+    const openByLead = new Map<
+      SwarmNode & { record: RecordView },
+      (SwarmNode & { record: RecordView })[]
+    >();
+    for (const [worker, lead] of roots) {
+      const list = openByLead.get(lead);
+      if (list) list.push(worker);
+      else openByLead.set(lead, [worker]);
+    }
+    const result = new Map<
+      string,
+      { activeCount: number; summary: SwarmSummary }
+    >();
+    for (const lead of openNodes) {
+      if (lead.parent !== null) continue;
+      const openWorkers = openByLead.get(lead) ?? [];
+      const closedCount = closedByLead.get(lead)?.length ?? 0;
+      if (openWorkers.length === 0 && closedCount === 0) continue;
+      let activeCount = 0;
+      let active = 0;
+      let blocked = 0;
+      let idle = 0;
+      let blockedWorker: SwarmSummary["blockedWorker"];
+      const sorted = [...openWorkers].sort(
+        (a, b) =>
+          a.targetLabel.localeCompare(b.targetLabel) ||
+          a.id.localeCompare(b.id),
+      );
+      for (const w of sorted) {
+        if (activeWorker(w.record)) activeCount++;
+        if (w.record.status === "blocked") {
+          blocked++;
+          if (!blockedWorker) {
+            blockedWorker = {
+              id: swarmAddress(w.targetLabel, w.id),
+              target: w.targetId,
+              machine: w.targetLabel,
+              agentId: w.id,
+              name: w.record.name || w.id,
+            };
+          }
+        } else if (activeWorker(w.record)) {
+          active++;
+        } else {
+          idle++;
+        }
+      }
+      result.set(`${lead.targetId} ${lead.id}`, {
+        activeCount,
+        summary: {
+          active,
+          blocked,
+          idle,
+          closed: closedCount,
+          ...(blockedWorker ? { blockedWorker } : {}),
+        },
+      });
+    }
+    return result;
+  }
+
+  private refreshSwarmLeads(
+    skipTargetId: string | null,
+    swarms = this.swarmSummaries(),
+  ): void {
+    for (const [targetId, target] of this.targets) {
+      if (targetId === skipTargetId) continue;
+      const upsert: AgentView[] = [];
+      for (const view of target.agents.values()) {
+        if (view.record.runner.parent !== null) continue;
+        const info = swarms.get(summaryKey(targetId, view.record));
+        const workers = info?.activeCount ?? 0;
+        const swarm = info?.summary;
+        if (
+          (view.workers ?? 0) === workers &&
+          Bun.deepEquals(view.swarm, swarm)
+        )
+          continue;
+        const updated = this.agentView(
+          targetId,
+          view.record,
+          view.order,
+          view.lastActivity,
+          info ?? null,
+        );
+        target.agents.set(view.record.id, updated);
+        upsert.push(updated);
+      }
+      if (upsert.length) {
+        this.emit({ type: "agents", target: targetId, upsert, remove: [] });
+      }
+    }
+  }
+
+  private refreshAllSwarmLeads(): void {
+    this.refreshSwarmLeads(null);
+  }
+
+  /** Sets the target's closed kin (TargetInfo.closedKin) and recent closed workers from the closed list. */
   private showClosedKin(id: string): void {
     const { agents } = this.entry(id);
     const closed = new Map(
@@ -1257,14 +1516,18 @@ export class Store {
     const views = kin
       .sort((a, b) => a.record.id.localeCompare(b.record.id))
       .map((e) => ({
-        ...this.agentView(id, e.record, -1, e.lastActivity),
+        ...this.agentView(id, e.record, -1, e.lastActivity, null),
         // What the dashboard knew when the agent closed.
         summary: e.summary,
         manualStatus: e.manualStatus,
         outdated: e.outdated,
       }));
-    // A machine without closed kin names none, as before there were any.
-    this.updateInfo(id, { closedKin: views.length ? views : undefined });
+    const closedWorkers = this.recentClosedWorkers(id);
+    // A machine without closed kin or closed workers names none, as before there were any.
+    this.updateInfo(id, {
+      closedKin: views.length ? views : undefined,
+      closedWorkers: closedWorkers.length ? closedWorkers : undefined,
+    });
   }
 
   private agentView(
@@ -1272,24 +1535,22 @@ export class Store {
     record: RecordView,
     order: number,
     lastActivity: number | null,
+    swarmInfo?: { activeCount: number; summary: SwarmSummary } | null,
   ): AgentView {
     const key = summaryKey(targetId, record);
-    const old = this.agent(targetId, record.id);
+    const old =
+      this.agent(targetId, record.id) ??
+      this.targets.get(targetId)?.workers.get(record.id);
     const previous =
       old && sameConversation(targetId, old.record, record) ? old : undefined;
-    const team = record.runner.closed ? undefined : this.teams.get(key);
-    const workers = team?.filter((m) => m.active).length;
-    if (team || previous?.team) {
-      // Only a change of active count or a real event advances the heartbeat.
-      // Renaming a group or reconnecting a dashboard carries no new evidence.
-      const latest = team?.reduce((at, m) => Math.max(at, m.at), 0) ?? 0;
-      const changed =
-        previous &&
-        previous.workers !== workers &&
-        (previous.workers || workers);
-      lastActivity =
-        Math.max(lastActivity ?? 0, latest, changed ? Date.now() : 0) || null;
-    }
+    const computedSwarm =
+      swarmInfo !== undefined
+        ? swarmInfo
+        : record.runner.closed || record.runner.parent !== null
+          ? null
+          : (this.swarmSummaries().get(key) ?? null);
+    const workers = computedSwarm?.activeCount ?? 0;
+    const swarm = computedSwarm?.summary;
     const stored = this.summaries.get(key);
     const summary =
       stored &&
@@ -1316,8 +1577,8 @@ export class Store {
         ? { phaseSince: Date.now() }
         : previous?.phaseSince && { phaseSince: previous.phaseSince }),
       ...(previous?.observed && { observed: previous.observed }),
-      ...(workers && { workers }),
-      ...(team && { team }),
+      ...(workers ? { workers } : {}),
+      ...(swarm ? { swarm } : {}),
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),
@@ -1405,8 +1666,22 @@ export class Store {
         target.agents.set(view.record.id, updated);
         upsert.push(updated);
       }
-      if (upsert.length) {
-        this.emit({ type: "agents", target: id, upsert, remove: [] });
+      const workersUpsert: AgentView[] = [];
+      for (const view of target.workers.values()) {
+        if (summaryKey(id, view.record) !== key) continue;
+        const updated = this.hiddenWorkerView(id, view.record, view);
+        if (Bun.deepEquals(updated, view)) continue;
+        target.workers.set(view.record.id, updated);
+        workersUpsert.push(updated);
+      }
+      if (upsert.length || workersUpsert.length) {
+        this.emit({
+          type: "agents",
+          target: id,
+          upsert,
+          remove: [],
+          ...(workersUpsert.length ? { workersUpsert } : {}),
+        });
       }
       if (target.workspaces.some((w) => lineKey(id, w.id) === key)) {
         this.updateInfo(id, { workspaces: this.workspaceViews(id) });

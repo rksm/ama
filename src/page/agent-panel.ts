@@ -478,7 +478,12 @@ async function changeAttachments(
 }
 
 export function agentUrl(machine: string, pane: string, action: string) {
-  return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
+  const target =
+    store.targets.get(machine) ??
+    [...store.targets.values()].find((t) => t.info.label === machine);
+  const worker = target?.workers.has(pane) && !target.agents.has(pane);
+  const sep = action.includes("?") ? "&" : "?";
+  return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}${worker ? `${sep}worker=1` : ""}`;
 }
 
 /** Sends an action. Returns the error, or undefined when it worked. */

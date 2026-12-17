@@ -100,6 +100,7 @@ import {
   windowShort,
 } from "../view/quota.ts";
 import { fmt } from "../view/stats.ts";
+import { resolveSwarmRoots, swarmAddress } from "../view/swarms.ts";
 import {
   age,
   buildView,
@@ -290,7 +291,11 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
-import { type ProgressPlace, progressList } from "./progress.ts";
+import {
+  createProgressDrawer,
+  type ProgressDrawer,
+  type ProgressPlace,
+} from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
@@ -339,7 +344,6 @@ import { subagentRows } from "./subagents.ts";
 import { askSwitch, switchDialogKey } from "./switch-dialog.ts";
 import { followTiedNotes } from "./tied-notes.ts";
 import { timerMs } from "./timers.ts";
-import { workersPart } from "./workers.ts";
 
 // In Clippy's box, the address has the argument ?box (clippy.ts), and the
 // view is compact: its mode line is the box's bar, with minimize and close,
@@ -383,6 +387,7 @@ const MARKUP = `
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
       <button type="button" class="segment" id="waits" data-command="cancel-wait" aria-haspopup="menu" aria-expanded="false" hidden><span class="wait-head"></span><span class="wait-text muted"></span> <span class="drop">▾</span></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
+      <a class="segment" id="swarm-link" hidden></a>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
@@ -396,11 +401,7 @@ const MARKUP = `
     <button type="button" class="gutter" id="summary-time"></button>
     <div id="summary" class="summary"></div>
     <div class="summary-actions">
-      <button id="worker-count" type="button" data-command="show-workers" hidden></button>
-      <details id="progress-history" hidden>
-        <summary>Progress history</summary>
-        <div id="milestones"></div>
-      </details>
+      <button type="button" id="progress-button" class="progress-button" data-command="show-progress" aria-expanded="false" hidden>Progress</button>
     </div>
   </section>
   <p id="notice" class="notice toast" role="status"></p>
@@ -1828,7 +1829,6 @@ export function openConversation(
     page.append(root);
     /** The log of the branches, once the view registered its own keys, which the frame keeps the place of. */
     let log: LogPart | null = null;
-    let workers: ReturnType<typeof workersPart> | undefined;
     /** Whether the view is Clippy's box (see the markup's comment). */
     const boxed = start.address.searchParams.has("box");
     root.classList.toggle("box", boxed);
@@ -1845,11 +1845,9 @@ export function openConversation(
     const returning = start.address.hash === "#progress" && memory?.progress;
     if (returning)
       start = { ...start, place: readPlace(memory?.place) ?? start.place };
-    // Consume the arguments so reload does not follow the link again.
-    const requested = start.address.searchParams.get("workers") === "1";
-    if (start.address.hash || requested) {
+    // Consume the hash so reload does not follow the link again.
+    if (start.address.hash) {
       const url = new URL(start.address);
-      url.searchParams.delete("workers");
       setAddress(root, url.pathname + url.search);
     }
     /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
@@ -2229,46 +2227,62 @@ export function openConversation(
     }, 60_000);
     signal.addEventListener("abort", () => clearInterval(quotaTicker));
 
-    const history = byId<HTMLDetailsElement>("progress-history");
-    const milestones = byId("milestones");
+    const progressButton = byId<HTMLButtonElement>("progress-button");
     let progressKey = "";
-    const list = progressList(history, (progress, block) => {
-      remember(root, {
-        card: cards.snapshot(),
-        progress,
-        session,
-        place: placeOf(root),
-      });
-      setAddress(root, "#progress");
-      // Worker links follow the frame's regular agent-link path.
-      if (block) go(root, `#block=${block}`, true);
-    });
-    history.addEventListener("toggle", () => {
-      byId("header-line").hidden = !summaryShown && !history.open;
-      if (history.open) {
-        history.querySelector("summary")?.focus({ preventScroll: true });
-        void showProgress();
-      }
-    });
-
-    async function showProgress(): Promise<void> {
-      const key = progressKey;
-      if (!key || !history.open) return;
+    const loadProgress = async (): Promise<ProgressEntry[]> => {
+      const key = progressKey || "agent";
       if (progress?.key !== key) {
         progress = { key, request: getJson<ProgressEntry[]>(api("progress")) };
       }
       const pending = progress;
-      if (!milestones.childElementCount) milestones.textContent = "Loading…";
       try {
-        const items = await pending.request;
-        if (signal.aborted || key !== progressKey) return;
-        if (history.open) list.render(items);
+        return await pending.request;
       } catch (err) {
         if (pending === progress) progress = undefined;
-        if (!signal.aborted && key === progressKey)
-          milestones.textContent = `Could not load progress: ${errorMessage(err)}`;
+        throw err;
       }
-    }
+    };
+    const backfillProgressHistory = async (): Promise<ProgressEntry[]> => {
+      const merged = await postJson<ProgressEntry[]>(
+        api("progress/backfill"),
+        {},
+      );
+      const key = progressKey || "agent";
+      progress = { key, request: Promise.resolve(merged) };
+      return merged;
+    };
+    const canShowProgress = () => subagentId === null && !boxed;
+    const progressDrawer: ProgressDrawer = createProgressDrawer({
+      page,
+      main: root,
+      signal,
+      load: loadProgress,
+      backfill: backfillProgressHistory,
+      canBackfill: () =>
+        canShowProgress() &&
+        Boolean(
+          closedEntry?.session ?? agentMessage?.agent?.record.conversation,
+        ),
+      follow: (savedProgress, block) => {
+        remember(root, {
+          card: cards.snapshot(),
+          progress: savedProgress,
+          session,
+          place: placeOf(root),
+        });
+        setAddress(root, "#progress");
+        // Worker links follow the frame's regular agent-link path.
+        if (block) go(root, `#block=${block}`, true);
+      },
+      beforeOpen: () => log?.close(),
+      onStateChange: () => {
+        progressButton.setAttribute(
+          "aria-expanded",
+          String(progressDrawer.isOpen()),
+        );
+      },
+      echo,
+    });
 
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
@@ -2451,6 +2465,51 @@ export function openConversation(
         waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click lists them to cancel one${cancelKey ? ` (${cancelKey})` : ""}.`;
       }
 
+      const swarmLink = byId<HTMLAnchorElement>("swarm-link");
+      let swarmHref = "";
+      let swarmText = "";
+      let swarmTitle = "";
+      if (!readOnly && agent) {
+        if (agent.swarm) {
+          const id = swarmAddress(shown.machine, agent.record.id);
+          const open =
+            agent.swarm.blocked + agent.swarm.active + agent.swarm.idle;
+          swarmHref = `/?group=swarm&swarm=${encodeURIComponent(id)}`;
+          swarmText = open
+            ? `Swarm · ${open} open`
+            : `Swarm · ${agent.swarm.closed} closed`;
+          swarmTitle = "View this swarm on the overview";
+        } else if (agent.record.runner.parent !== null) {
+          const openNodes = [...store.targets.values()].flatMap((t) =>
+            [...t.agents.values(), ...t.workers.values()].map((a) => ({
+              targetId: t.info.id,
+              targetLabel: t.info.label,
+              id: a.record.id,
+              parent: a.record.runner.parent,
+            })),
+          );
+          const me = openNodes.find(
+            (n) =>
+              (n.targetLabel === shown.machine ||
+                n.targetId === shown.machine) &&
+              n.id === agent.record.id,
+          );
+          const lead = me ? resolveSwarmRoots(openNodes).get(me) : undefined;
+          if (lead) {
+            const id = swarmAddress(lead.targetLabel, lead.id);
+            swarmHref = `/?group=swarm&swarm=${encodeURIComponent(id)}`;
+            swarmText = "Swarm";
+            swarmTitle = `View swarm led by ${lead.targetLabel}:${lead.id}`;
+          }
+        }
+      }
+      swarmLink.hidden = !swarmHref;
+      if (swarmHref) {
+        swarmLink.href = swarmHref;
+        swarmLink.textContent = swarmText;
+        swarmLink.title = swarmTitle;
+      }
+
       // The server ends the stream on purpose to read again, so a closed
       // stream that the browser reopens is normal.
       byId("connection").hidden = connected || gone || readOnly;
@@ -2470,22 +2529,9 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
-      const count = byId("worker-count");
-      const total = agent?.team?.length ?? 0;
-      count.hidden = !total || boxed;
-      if (total) {
-        count.textContent = `Workers ${total}`;
-        count.title = [
-          `${agent?.workers ?? 0} active`,
-          commandKey("show-workers"),
-        ]
-          .filter(Boolean)
-          .join(" · ");
-      }
-      history.title = [
-        commandKey("show-progress"),
-        "n/p move · TAB reports · RET open · q close",
-      ]
+      const showBtn = canShowProgress();
+      progressButton.hidden = !showBtn;
+      progressButton.title = ["Progress timeline", commandKey("show-progress")]
         .filter(Boolean)
         .join(" · ");
       const latest =
@@ -2493,15 +2539,14 @@ export function openConversation(
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
           : undefined;
       const conversation = closedEntry?.session ?? agent?.record.conversation;
-      // Grouping can change older headlines without adding a milestone.
-      const key = latest
-        ? JSON.stringify([conversation?.value, latest, agent?.summary?.ranAt])
-        : "";
+      const key = JSON.stringify([
+        conversation?.value ?? null,
+        latest ?? null,
+        agent?.summary?.ranAt ?? null,
+      ]);
       if (key !== progressKey) {
         progressKey = key;
-        history.hidden = !latest;
-        if (!latest) history.open = false;
-        void showProgress();
+        if (progressDrawer.isOpen()) progressDrawer.reload();
       }
 
       const working = !gone && agentMessage?.agent?.record.status === "working";
@@ -2656,17 +2701,20 @@ export function openConversation(
           command("copy-folder", "Copy the folder", !agentCwd()),
           command("copy-name", "Copy the name", false),
           command("show-runner-log", "View runner log", false),
-          ...(!boxed && !readOnly
-            ? [command("show-workers", "Workers", gone)]
-            : []),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
             ? []
             : [command("refresh-summary", "Refresh the summary", gone)]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
-            ...(!history.hidden
-              ? [toggle("show-progress", "Progress history", history.open)]
+            ...(canShowProgress()
+              ? [
+                  toggle(
+                    "show-progress",
+                    "Progress timeline",
+                    progressDrawer.isOpen(),
+                  ),
+                ]
               : []),
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
@@ -2970,7 +3018,7 @@ export function openConversation(
           }
         }
       }
-      byId("header-line").hidden = !summaryShown && !history.open;
+      byId("header-line").hidden = !summaryShown;
       const agent = [
         agentMessage,
         gone,
@@ -5080,8 +5128,7 @@ export function openConversation(
         if (
           (started ||
             (savedFocusPrompt() && !keepSelection && !linked && !toEnd)) &&
-          inActiveWindow(root) &&
-          !workers?.showing()
+          inActiveWindow(root)
         )
           agentPanel.focus();
         started = false;
@@ -5098,8 +5145,7 @@ export function openConversation(
      * has the keys.
      */
     function focusEmpty(): void {
-      if (transcript === undefined || entries.size > 0 || workers?.showing())
-        return;
+      if (transcript === undefined || entries.size > 0) return;
       if (byId("dock").hidden || !inActiveWindow(root)) return;
       if (matchMedia("(pointer: coarse)").matches) return;
       const focus = document.activeElement;
@@ -6329,9 +6375,7 @@ export function openConversation(
       // into the log of the branches on the left, while it shows.
       if (direction === "left") return cards.leave() || !!log?.enter();
       if (direction === "right")
-        return (
-          (!inField && !cards.active() && cards.enter()) || !!workers?.enter()
-        );
+        return !inField && !cards.active() && cards.enter();
       // Another text field, as the block editor, keeps windmove's keys.
       if (!inPanel && inField) return false;
       cards.leave();
@@ -6421,7 +6465,7 @@ export function openConversation(
       blocks: ITEMS,
       // The point in a note's text has the keys meanwhile.
       block: () => (cards.active() ? null : selectedBlock()),
-      has: () => !cards.active() && !workers?.hasKeys(),
+      has: () => !cards.active(),
       // The block editor has its own text field. An option's number is no
       // text of the question.
       skip: ".margin, .card-box, .text-editor, .option-key",
@@ -6460,7 +6504,6 @@ export function openConversation(
       card: SavedCardEdit | null;
       /** The log of the branches, while it shows (log.ts). */
       log?: unknown;
-      workers?: unknown;
     }
 
     /** The view's part of the reload snapshot. The view after the reload gets it as `start.saved`. */
@@ -6488,7 +6531,6 @@ export function openConversation(
         },
         card: cards.snapshot(),
         log: log?.snapshot(),
-        workers: workers?.snapshot(),
       };
     }
 
@@ -7029,7 +7071,7 @@ export function openConversation(
     /** q: the back link's page. Clippy's box has no way back: q minimizes it, as cancel does. */
     function goBack(): void {
       if (boxed) minimizeClippy();
-      else if (!workers?.back()) go(root, byId<HTMLAnchorElement>("back").href);
+      else go(root, byId<HTMLAnchorElement>("back").href);
     }
 
     /**
@@ -7243,7 +7285,7 @@ export function openConversation(
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),
         openLog: (block) => {
-          workers?.close();
+          progressDrawer.close();
           if (log) log.open(block);
           else echo("A subagent's page shows no branches");
         },
@@ -7404,20 +7446,12 @@ export function openConversation(
       },
       "view-block": () => void viewBlock(),
 
-      "show-workers": () => {
-        if (!workers || (closed && !workers.showing()))
-          return echo("Open Workers from a live lead");
-        log?.close();
-        history.open = false;
-        workers.open();
-      },
       "show-progress": () => {
-        if (history.hidden || boxed) return echo("No progress recorded yet");
-        byId("header-line").hidden = false;
-        list.toggle();
+        if (!canShowProgress())
+          return echo("Progress timeline is not available here");
+        progressDrawer.toggle();
       },
       "show-summary": (arg) => {
-        history.open = false;
         const everywhere = hasPrefixArg(arg);
         showSummary(!summaryShown, everywhere);
         if (everywhere)
@@ -7717,7 +7751,7 @@ export function openConversation(
         run: RUN,
         items: ITEMS,
         panel: byId("dock"),
-        hasKeys: () => !log?.hasKeys() && !workers?.hasKeys(),
+        hasKeys: () => !log?.hasKeys(),
         focusPanel: () => {
           if (byId("dock").hidden || readOnly) return false;
           agentPanel.focus();
@@ -7794,11 +7828,10 @@ export function openConversation(
       if (
         returning &&
         memory?.session === session &&
-        !history.hidden &&
+        canShowProgress() &&
         inActiveWindow(root)
       ) {
-        byId("header-line").hidden = false;
-        list.restore(
+        progressDrawer.restore(
           returning,
           agentPanel.node.querySelector("textarea.overtype-input"),
         );
@@ -7870,7 +7903,6 @@ export function openConversation(
 
     const changed = (change?: Change) => {
       log?.changed(change);
-      workers?.changed(change?.type === "config");
       if (change?.type === "routines") return renderRun();
       if (change?.type === "quota") {
         renderQuota();
@@ -8055,14 +8087,6 @@ export function openConversation(
         agent: pane,
         saved: (start.saved as ViewSaved | undefined)?.log,
       });
-    if (subagentId === null && !boxed) {
-      workers = workersPart(page, root, signal, {
-        current: `${machine}:${pane}`,
-        saved: (start.saved as ViewSaved | undefined)?.workers,
-        logOpen: !!log?.snapshot(),
-      });
-      if (requested && !closed) RUN["show-workers"]();
-    }
     // A view that comes after the first page, as a split's new window does,
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");

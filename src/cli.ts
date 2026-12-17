@@ -269,6 +269,7 @@ Filters, as on the page and in GET /api/agents:
                                silenced; only this flag shows silenced agents
   --machine NAME               a machine's label or ID
   --workspace MACHINE:ID       such as storm:w1
+  --swarm MACHINE:ID           only one swarm (lead and its workers), such as agent-3:neat-quail-debqf
   --search TEXT
   --label L,L,...              the agents with all these labels; "none": those
                                without a label; "!L": those without L, as in
@@ -279,7 +280,7 @@ Filters, as on the page and in GET /api/agents:
   --waits all|only             "only": the agents with a wait (ama wait)
   --check all|only             "only": quiet turns and unfinished idle work
   --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity|cache
-  --group workspace|status|machine|none
+  --group workspace|swarm|status|machine|none
 
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.
 --format defaults to md, a Markdown table like the page.
@@ -911,6 +912,7 @@ function parseFlags(args: string[]) {
       status: text,
       machine: text,
       workspace: text,
+      swarm: text,
       search: text,
       label: text,
       stale: text,
@@ -1413,9 +1415,11 @@ function statusCell(agent: AgentJson): string {
   const attention =
     source === "inferred" && agent.status === "needs_you"
       ? ", inferred"
-      : source === "inferred" || source === "request" || source === "worker"
-        ? `, ${attentionLabel(source, agent.requestCount ?? 1)}`
-        : "";
+      : source === "worker"
+        ? `, ${attentionLabel(source, agent.swarm?.blocked ?? 1)}`
+        : source === "inferred" || source === "request"
+          ? `, ${attentionLabel(source, agent.requestCount ?? 1)}`
+          : "";
   const working = agent.working && agent.state === "blocked" ? ", working" : "";
   return `${label}${state}${working}${manual}${attention}${progress}${cleanup}`;
 }
@@ -1444,13 +1448,6 @@ function nextCell(agent: AgentJson, now: number): string {
         `Waiting on ${text} (${age(Date.parse(at), now)})`,
         `ama:${agent.id}#${block}`,
       ),
-    );
-  }
-  if (agent.team) {
-    const { open, active, requests } = agent.team;
-    parts.unshift(
-      `Workers · ${active} active · ${open - active} idle`,
-      ...requests.map((id) => markdownLink(`Request · ${id}`, `ama:${id}`)),
     );
   }
   if (agent.advisory) parts.unshift(`Check on · ${agent.advisory}`);

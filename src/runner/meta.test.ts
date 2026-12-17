@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
   changeWorkspaceLabels,
   claimAgentSummary,
   claimWorkspaceLine,
+  mergeAgentProgress,
   readAgentMeta,
   readProgress,
   readWorkspace,
@@ -161,11 +162,21 @@ describe("runner/meta", () => {
     expect(afterSummary.summary?.summary.work).toBe("Build meta");
   });
 
-  test("progress stays with its conversation and repeated summaries keep its time", async () => {
+  test("progress survives conversation switches, merges legacy files, strips outcome, and suppresses near-duplicates", async () => {
     const dir = await seedAgent("a1");
     const summary = sampleSummary();
-    const first = { at: 1000, text: "Built", block: "12.0.abc" };
-    const next = { at: 2000, text: "Tested", block: "34.1.def" };
+    const first = {
+      at: 1000,
+      text: "Built the initial parser",
+      block: "12.0.abc",
+      kind: "shipped" as const,
+    };
+    const next = {
+      at: 2000,
+      text: "Tested the streaming reader",
+      block: "34.1.def",
+      kind: "finding" as const,
+    };
     const save = (value: StoredSummary) => setAgentSummary(paths, "a1", value);
     expect(isStoredSummary({ ...summary, milestone: first })).toBe(true);
     for (const bad of [{ at: 1.5 }, { block: "bad" }, { text: " " }])
@@ -173,99 +184,70 @@ describe("runner/meta", () => {
         isStoredSummary({ ...summary, milestone: { ...first, ...bad } }),
       ).toBe(false);
     await save(summary);
-    expect(await readProgress(dir, "conv-a1")).toEqual([]);
+    expect(await readProgress(dir)).toEqual([]);
     await save({ ...summary, milestone: first });
+    // Exact duplicate text or near-duplicate within 30 min is skipped.
     await save({ ...summary, milestone: { ...next, text: first.text } });
+    await save({
+      ...summary,
+      milestone: {
+        at: 1500,
+        text: "Built the initial parser",
+        block: "22.0.xyz",
+      },
+    });
     expect((await save(summary)).summary?.milestone).toEqual(first);
     await save({ ...summary, milestone: next });
     await save({ ...summary, milestone: first });
     expect((await readAgentMeta(dir)).summary?.milestone).toEqual(next);
+
+    // Switching conversations keeps existing agent progress intact.
     const other = { ...summary, conversation: "/other/session" };
-    expect((await save(other)).summary?.milestone).toBeUndefined();
-    await save({ ...other, milestone: first });
-    expect(await readProgress(dir, other.conversation)).toEqual([first]);
-    expect((await save(summary)).summary?.milestone).toEqual(next);
-    expect(await readProgress(dir, "conv-a1")).toEqual([next, first]);
-  });
+    expect((await save(other)).summary?.milestone).toEqual(next);
+    expect(await readProgress(dir)).toEqual([next, first]);
 
-  test("a lead and its workers can cite the same block address in different conversations", async () => {
-    const dir = await seedAgent("a1");
-    const milestone = { at: 1000, block: "12.0.abc", text: "Ship on Friday" };
-    const related = { ...milestone, worker: "cloud:review", text: "Confirmed" };
-    const teamMilestone = {
-      ...milestone,
-      at: 2000,
-      text: "Build and review passed",
-      worker: "local:build",
-      related: [related],
-    };
-    const summary = { ...sampleSummary(), milestone, teamMilestone };
-    expect(isStoredSummary(summary)).toBe(true);
-    expect(
-      isStoredSummary({
-        ...summary,
-        teamMilestone: { ...teamMilestone, worker: "bad" },
-      }),
-    ).toBe(false);
-    const saved = await setAgentSummary(paths, "a1", summary);
-    expect(saved.summary?.milestone).toEqual(teamMilestone);
-    expect(saved.summary?.teamMilestone).toBeUndefined();
-    await setAgentSummary(paths, "a1", { ...summary, teamMilestone: related });
-    expect(await readProgress(dir, "conv-a1")).toEqual([
-      teamMilestone,
-      milestone,
-    ]);
-  });
-
-  test("grouping history retains every source and passes one headline per outcome to the next summary", async () => {
-    const dir = await seedAgent("a1");
-    const summary = sampleSummary();
-    const milestone = { at: 1000, block: "12.0.a", text: "Relay delay traced" };
-    const teamMilestone = {
-      at: 2000,
-      block: "12.0.a",
-      worker: "lab:tester",
-      text: "Relay tests pass",
-    };
-    await setAgentSummary(paths, "a1", {
-      ...summary,
-      milestone,
-      teamMilestone,
-    });
-    const keys = ["#12.0.a", "lab:tester#12.0.a"];
-    const title = "Relay fix clears delay";
-    const outcome = { key: "#12.0.a", title };
-    expect(
-      isStoredSummary({ ...summary, outcomes: [{ title, keys: [""] }] }),
-    ).toBe(false);
-    const grouped = await setAgentSummary(paths, "a1", {
-      ...summary,
-      outcomes: [{ title, keys }],
-    });
-    expect(grouped.summary?.outcomes).toBeUndefined();
-    expect(grouped.summary?.milestone).toEqual({ ...teamMilestone, outcome });
-    const claim = await claimAgentSummary(paths, "a1", {
-      owner: "one",
-      seq: 10,
-      conversation: "conv-a1",
-      lastActivity: 4000,
-    });
-    expect(claim).toEqual({
-      ok: true,
-      progress: [{ ...outcome, title: teamMilestone.text }],
-    });
-    await setAgentSummary(
-      paths,
-      "a1",
-      {
-        ...summary,
-        outcomes: [{ title: "Stale", keys: ["#12.0.a", "#99.0.x"] }],
-      },
-      "one",
+    // Legacy progress-<hash>.json entries merge in and strip legacy outcome tags.
+    await writeFile(
+      join(dir, "progress-deadbeef01.json"),
+      JSON.stringify([
+        {
+          at: 500,
+          text: "Legacy finding before switch",
+          block: "5.0.old1",
+          outcome: "Old outcome group",
+        },
+      ]),
     );
-    expect(await readProgress(dir, "conv-a1")).toEqual([
-      { ...teamMilestone, outcome },
-      { ...milestone, outcome },
+    expect(await readProgress(dir)).toEqual([
+      next,
+      first,
+      {
+        at: 500,
+        text: "Legacy finding before switch",
+        block: "5.0.old1",
+      },
+    ]);
+
+    // Backfill merges earlier milestones without overwriting existing blocks.
+    const backfilled = await mergeAgentProgress(paths, "a1", [
+      {
+        at: 200,
+        text: "Settled scope for relay work",
+        block: "2.0.bf1",
+        kind: "decision",
+      },
+      {
+        at: 1000,
+        text: "Duplicate block should be ignored",
+        block: "12.0.abc",
+        kind: "shipped",
+      },
+    ]);
+    expect(backfilled.map((e) => e.block)).toEqual([
+      "34.1.def",
+      "12.0.abc",
+      "5.0.old1",
+      "2.0.bf1",
     ]);
   });
 

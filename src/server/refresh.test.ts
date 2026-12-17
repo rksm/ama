@@ -18,7 +18,6 @@ import {
   UnknownTarget,
 } from "./refresh.ts";
 import { lineKey, Store, type StoredSummary, summaryKey } from "./state.ts";
-import { SummaryUsage } from "./summary-usage.ts";
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
@@ -1028,8 +1027,7 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   );
 
   // Non-forced refresh when claim returns ok writes summary with owner to release lease
-  const progress = [{ key: "#1.0.a", title: "Earlier result" }];
-  claimAnswer = { ok: true, progress };
+  claimAnswer = { ok: true };
   calls.length = 0;
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
@@ -1039,178 +1037,9 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   await settle(ai);
   await next;
   expect(ai.inputs).toHaveLength(2);
-  expect(ai.inputs[1]?.evidence?.progress).toEqual(progress);
   const setCall = calls.find(
     (c) => c.args.join(" ") === "agent meta set w1:p1",
   );
   expect(setCall && JSON.parse(setCall.stdin).owner).toBe("dash-a");
   refresher.stop();
-});
-
-test("one call groups a large team while only reading twelve changed transcripts", async () => {
-  const members = Array.from({ length: 50 }, (_, i) =>
-    agent(`worker-${i}`, {
-      name: `Report ${i}`,
-      runner: agentOf(record({ parent: "lead" })).runner,
-    }),
-  );
-  const { store, ai, refresher } = setup([agent("lead"), ...members]);
-  ai.summarizeAgent = async (input) => {
-    ai.inputs.push(input);
-    return {
-      ...summary("Review"),
-      teamTopics: Object.fromEntries(
-        (input.team?.roster ?? []).map((m) => [m.id, "Review"]),
-      ),
-    };
-  };
-  const refresh = () =>
-    refresher.refresh({
-      scope: "agent",
-      machine: "local",
-      paneId: "lead",
-      force: false,
-    }).done;
-  await refresh();
-  expect(ai.inputs[0]?.team?.roster).toHaveLength(50);
-  expect(ai.calls).toHaveLength(13);
-  expect(
-    store.agent("local", "lead")?.team?.filter((m) => m.topic === "Review"),
-  ).toHaveLength(50);
-  await refresh();
-  expect(ai.inputs).toHaveLength(2);
-  expect(ai.inputs[1]?.team).toBeUndefined();
-  expect(store.agent("local", "lead")?.team?.[0]?.topic).toBe("Review");
-  refresher.stop();
-});
-
-test("one lead call reads changed workers and rechecks outstanding steps, retaining other evidence", async () => {
-  const lead = agent("lead");
-  const { store, machines, ai } = setup([lead]);
-  const remote = { id: "other", label: "cloud", ssh: ["fake"] };
-  const id = "cloud:builder";
-  const digest = {
-    id,
-    stamp: "old/1/1",
-    work: "Build",
-    next: "Verify",
-    topic: "Build",
-  };
-  const pending = {
-    ...digest,
-    id: "storm:pending",
-    followUp: { at: 1, block: "1.0.b", text: "Verify." },
-  };
-  const unchanged = { ...digest, id: "storm:unchanged" };
-  const failed = { ...digest, id: "cloud:failed" };
-  store.setSummary(summaryKey(local.id, lead), {
-    summary: summary("old"),
-    stateChangeSeq: 1,
-    lastActivity: 1,
-    ranAt: 1,
-    effort: "low",
-    runMs: 1,
-    team: [digest, pending, unchanged, failed],
-  });
-  const lookup = store.agent.bind(store);
-  store.agent = (target, pane) => {
-    const view = lookup(target, pane);
-    if (!view || pane !== "lead") return view;
-    return {
-      ...view,
-      team: [
-        { ...digest, stamp: "new/2/3", topic: "Release" },
-        pending,
-        unchanged,
-        { ...failed, stamp: "old/2/2" },
-      ].map((m) => ({
-        ...m,
-        name: m.id,
-        state: m.id === id ? "Working" : "Idle",
-        active: m.id === id,
-        at: 3,
-      })),
-    };
-  };
-  store.findRecord = (target, pane) =>
-    target === remote.id ? agent(pane) : undefined;
-  const reads: string[] = [];
-  const result = { at: 3, block: "3.0.a", text: "Built." };
-  const teamMilestone = { ...result, worker: id };
-  const usage = new SummaryUsage();
-  const refresher = new Refresher(store, [local, remote], {
-    usage,
-    machines,
-    concurrency: 1,
-    client: {
-      async readTranscript(record, ssh) {
-        reads.push(record.id);
-        if (record.id === "lead") return ai.readTranscript(record);
-        if (record.id === "failed") throw new Error("offline");
-        expect(ssh).toEqual(remote.ssh);
-        return {
-          lastActivity: null,
-          firstPrompt: null,
-          context: null,
-          excerpt: "User:\nBuild\n\nAgent:\nBuilt.",
-          sources: [
-            { offset: 0, at: 2, block: "2.0.a", role: "user" },
-            { offset: 13, at: 3, block: result.block, role: "assistant" },
-          ],
-        };
-      },
-      async summarizeAgent(input, codex) {
-        codex.onUsage?.(
-          {
-            model: "gpt-6-luna",
-            input: 500,
-            cacheRead: 0,
-            cacheWrite: 0,
-            output: 10,
-          },
-          false,
-        );
-        ai.inputs.push(input);
-        return {
-          ...summary("Build"),
-          teamMilestone,
-          teamTopics: { "cloud:builder": "Wrong", "cloud:failed": "Wrong" },
-          team: [
-            { ...digest, stamp: "new/2/3", result },
-            { ...digest, id: pending.id },
-          ],
-        };
-      },
-      summarizeWorkspace: ai.summarizeWorkspace,
-    },
-  });
-  await refresher.refresh({
-    scope: "agent",
-    machine: "local",
-    paneId: "lead",
-    force: false,
-  }).done;
-  expect(usage.calls).toHaveLength(1);
-  expect(usage.calls[0]).toMatchObject({
-    machine: "storm",
-    use: "workers",
-    trigger: "manual",
-  });
-  expect(reads).toEqual(["lead", "builder", "failed"]);
-  expect(ai.inputs).toHaveLength(1);
-  expect(ai.inputs[0]?.workers).toEqual([id]);
-  const workers = ai.inputs[0]?.team?.workers;
-  expect(workers?.map((w) => w.previous)).toEqual([pending, undefined]);
-  expect(workers?.[1]?.messages[1]).toEqual({ ...result, role: "assistant" });
-  const stored = store.agent("local", "lead")?.summary;
-  expect(stored?.teamMilestone).toEqual(teamMilestone);
-  expect(stored?.summary).toEqual({ ...summary("Build"), labels: [] });
-  expect(stored?.team).toEqual([
-    { ...digest, id: pending.id },
-    unchanged,
-    failed,
-    { ...digest, stamp: "new/2/3", result },
-  ]);
-  expect(stored?.teamTopics?.[id]).toBe("Release");
-  expect(stored?.teamTopics?.[failed.id]).toBe("Build");
 });
