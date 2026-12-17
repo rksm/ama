@@ -2609,7 +2609,13 @@ The palette's "Unsilence all" ends every silence, on every machine, and sets no 
 
 ** Workers
 
-The overview shows the lead's active and idle worker counts and alerts. The conversation header stays clear of worker controls. The dashboard keeps the team, including quiet workers, workers closed in the last week and older unresolved reports.
+The overview shows the lead's active and idle worker counts and alerts. Click the counts or press =C-x w= on a lead to see Workers on the right of its conversation. In the conversation, =C-x w= and the agent's menu open it too. The full-height panel and the conversation scroll independently. Workers and the branch log take turns sharing the window with the conversation. Drag the divider or use =[= and =]= in Workers to change its width. Below 760 pixels the part with the keys fills the window.
+
+- Reading the team :: Attention comes first, then topics. Quiet or closed starts folded. It holds workers inactive for 24 hours and workers closed in the last week. Unresolved issues stay in Attention even after a close.
+- Moving :: =s-f= steps right into Workers and =s-b= back. Use =n= and =p= for rows, =M-n= and =M-p= for topics, and =u= for the current topic. =TAB= folds a topic or shows a worker's details. The text has the same cursor, selection, search and copy commands as a Notes document.
+- Filtering :: =/= filters by name, ID, state, topic, work and results, including folded rows. =RET= returns to the list. Clearing the filter restores the previous folds.
+- Visiting :: =SPC= or =M-RET= previews a worker alongside the list. =RET= gives the conversation the keys, as a preview also does on a narrow screen. A follow-up opens at its evidence. =q= returns from a worker to the lead with the team still in place. On the lead, =q= in Workers closes the panel.
+- Organizing :: =a= links an independent agent by machine and ID or agent link. =m= moves a worker, =r= renames a topic, =-= removes a link, and =d= dismisses a follow-up.
 
 A lead includes its workers and their workers across machines. For a parent ID, ama prefers the same machine and otherwise requires a unique match. Existing links to independent agents, moves and topic renames stay with the lead.
 

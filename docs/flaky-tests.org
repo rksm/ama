@@ -6,6 +6,13 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** Browser checks while removing the Workers bar
+
+- Seen :: [2026-12-17 Thu] at a2d295b4 on storm with four groups of browser checks alongside ~just test~. The one-minute load reached 17. All three files passed on the next run without the other groups.
+- =test/keys-motion.ts= :: A live update preserved the keyframes but the browser assigned start times between the two reads. The first read saw null.
+- =test/keys-notes.ts= :: The outline on disk still had Last below Glaze after the command in the document.
+- =test/keys-routines-machine.ts= :: The overview still showed errand-r1 after the API stopped listing it.
+
 ** Workers rollout on storm
 
 - Seen :: [2026-12-17 Thu] at 2abed7d2 with three groups of browser checks alongside the unit and machine checks. The one-minute load reached 20. After the empty Workers bar was removed in bac5a5ba, the prompt height, card hover, artifact focus and dock resize checks passed.

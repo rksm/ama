@@ -2115,6 +2115,9 @@
   main {
     position: relative;
   }
+}
+
+@scope (.conversation, .workers) {
   .point {
     position: absolute;
     width: 2px;
@@ -2123,6 +2126,7 @@
   }
   /* It shows while the list has the keys, and hides while they go elsewhere: to the panel, a text field, or another window. */
   :scope.keys-elsewhere .point,
+  :scope.inactive-part .point,
   .window:not(.active) :scope .point {
     display: none;
   }
