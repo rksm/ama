@@ -322,7 +322,12 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
   - Seen :: [2026-12-07 Mon], in two full ~just keys~ runs on the branch ~routines~ at 3238b5ce, while Rust builds of another project ran on storm. At a load of 8 to 10, 7 checks failed and only 612 of 665 ran: the health badge's check and four "never scrolls sideways" checks among them. At a load that rose from 2.7 to about 15, 6 of 665 failed: the draft check of =keys-cards.ts=, its two notes checks in a narrow window, and two checks of =keys-notes.ts= ("a change of a file on disk shows without a reload…", "a link to a place opens the file at its heading"). Both files passed alone at a load of 2.9, 38 of 38 and 50 of 50. A run that starts at a low load is no proof: look at the load at its end too.
 - An edit during ~just keys~ :: Bun's dev server bundles the pages from the worktree and reloads them at each saved file, so unrelated checks fail in the middle of a run. Commit first, run, and edit only after the run.
 
-** Two tests of =src/runner/claude.test.ts= read a half-written line of the fake Claude's log
+** Tests of =src/runner/claude.test.ts= read a half-written line of the fake Claude's log
 
 - File :: =src/runner/claude.test.ts=, in ~just test~ and alone.
 - Seen :: [2026-12-16 Wed], twice, on the branch ~meta-ama~ (the data feed's steps 5 and 7, which do not touch the Claude adapter or this file): "a resume after a rewind that no turn followed starts at the rewind" in ~just test~ at a high load, and "a fork at a cut, or of a rewind that no turn followed, goes on in a copy that ends before that prompt" in ~just test~ and then in one of four runs of the file alone at a load of about 5. Both failed with =SyntaxError: JSON Parse error: Unterminated string= in ~sent()~ (line 145), which parses each line of the log that the fake Claude still writes. The file passed alone in the other runs, 59 of 59.
+- Seen :: [2026-12-17 Thu] at 5baf25ab while ~just test~ and ~just keys~ ran together on storm. The rewind to the first prompt after a switch hit the same parse error in ~afterSwitch~ via ~args~. All 59 tests in the file passed alone.
+
+** The trigger menu times out in =test/keys-routines.ts=
+
+- Seen :: [2026-12-17 Thu] at 5baf25ab in ~just keys~ alongside ~just test~ on storm. Load averages after the run were 4.83, 5.49 and 8.50. The trigger row test timed out waiting for “Remove the trigger…” at line 2549. Chrome reported that ~routineOf~ in =routines-actions.ts= read ~routines~ from undefined. The test passed alone.
