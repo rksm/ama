@@ -1,3 +1,4 @@
+import { extractCallCommands, SHELL_TOOLS } from "../conversation/commands.ts";
 import {
   type Entry,
   markMerged,
@@ -73,10 +74,15 @@ function promptOrigin(entry: Extract<Entry, { kind: "prompt" }>) {
 // the machine. Never copy a tool name, title, command or patch text.
 function editLabel(args: unknown): string {
   if (!args || typeof args !== "object") return "File edit";
-  const { path, file_path, changes } = args as Record<string, unknown>;
+  const { path, file_path, Path, TargetFile, changes } = args as Record<
+    string,
+    unknown
+  >;
   const file =
     path ??
     file_path ??
+    Path ??
+    TargetFile ??
     (changes && typeof changes === "object" ? Object.keys(changes)[0] : null);
   const name = typeof file === "string" ? file.split("/").at(-1) : null;
   return name &&
@@ -88,46 +94,64 @@ function editLabel(args: unknown): string {
     : "File edit";
 }
 
-function commandLabel(command: string): string {
-  if (/[;&|\n]/.test(command)) return "Command";
-  if (/^(?:(?:just|bun|cargo|npm|go) test|pytest)(?:\s|$)/.test(command))
+// The stats reader handles quoting, wrappers and shell syntax. Its command
+// keys can contain user input, so use them only to choose a fixed label.
+function commandLabel(call: Call): string {
+  const commands = extractCallCommands(call);
+  const [key] = commands;
+  if (!key) return call.tool === "exec" ? "Script" : "Command";
+  if (commands.length > 1) return "Command sequence";
+  if (/^(?:(?:just|bun|cargo|npm|pnpm|yarn|go) test|pytest)$/.test(key))
     return "Test command";
-  if (/^(?:just|bun|cargo|npm run|nix|go) build(?:\s|$)/.test(command))
+  if (
+    /^(?:just|bun|cargo|nix|go|yarn|pnpm) build$/.test(key) ||
+    (key === "npm run" && /^npm run build(?:\s|$)/.test(call.input.trimStart()))
+  )
     return "Build command";
-  if (/^(?:just|cargo) check(?:\s|$)/.test(command)) return "Code check";
-  if (/^git commit(?:\s|$)/.test(command)) return "Commit command";
-  if (/^(?:rg|grep|git grep)(?:\s|$)/.test(command)) return "Search";
+  if (/^(?:just|cargo) check$/.test(key)) return "Code check";
+  if (key === "git commit") return "Commit command";
+  if (/^git (?:diff|show|log|status)$/.test(key)) return "Git inspection";
+  if (/^(?:rg|grep|git grep|find|fd)$/.test(key)) return "Search";
+  if (/^(?:cat|head|tail|less)$/.test(key)) return "File inspection";
   return "Command";
 }
 
 function action(call: Call): string {
+  if (SHELL_TOOLS.has(call.tool) || call.tool === "exec")
+    return commandLabel(call);
   switch (call.tool.toLowerCase()) {
     case "edit":
     case "write":
     case "patch":
     case "apply_patch":
+    case "write_file":
+    case "edit_file":
+    case "replace_file_content":
       return editLabel(call.arguments);
-    case "shell":
-    case "bash":
-      return commandLabel(call.input.replace(/^# in [^\n]*\n/, "").trimStart());
-    case "exec": {
-      // Recognize a literal command at the start of a script. Never run or
-      // display the script, or interpret output as the command's exit code.
-      const command = call.input.match(
-        /^\s*(?:(?:const|let) \w+\s*=\s*)?(?:text\()?await tools\.exec_command\(\{\s*cmd:\s*["']([^"'\\\n]+)["']\s*[,}]/,
-      )?.[1];
-      return command ? commandLabel(command) : "Script";
-    }
+    case "grep_search":
+    case "find_by_name":
+    case "list_dir":
     case "web_search":
     case "grep":
     case "glob":
       return "Search";
+    case "read_file":
+    case "view_file":
     case "read":
       return "File read";
     case "taskcreate":
     case "taskupdate":
+    case "update_steps":
     case "update_plan":
       return "Task update";
+    case "manage_task": {
+      const args = call.arguments;
+      if (args && typeof args === "object" && "Action" in args) {
+        if (args.Action === "status") return "Task status check";
+        if (args.Action === "kill") return "Task stop";
+      }
+      return "Background task action";
+    }
     case "spawn_agent":
       return "Worker launch";
     case "wait_agent":

@@ -903,7 +903,7 @@ export function openOverview(
         : "";
       // A narrow window shows the age without "ago".
       const now = Date.now();
-      const action = latestAction(row.agent);
+      const action = isWorking(row.agent) ? latestAction(row.agent) : undefined;
       const milestone = stored?.milestone;
       const message = row.agent.observed?.lastMessage;
       const details = [

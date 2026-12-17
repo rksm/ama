@@ -155,7 +155,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Status from the record                      | yes    | yes   | yes     | yes         | `src/server/records.ts`                                               |
 | Transcript lookup from the conversation     | yes    | yes   | yes     | yes         | `configFolder`, `findTranscript` in `src/conversation/read.ts`        |
 | Last activity                               | yes    | yes   | yes     | yes         | `readTranscript` in `src/ai/transcript.ts`, `src/runner/facts.ts`     |
-| Recent actions and last agent message | partial | partial | partial | partial | `src/runner/observations.ts` reads a bounded tail of shared entries. Simple literal commands in Codex scripts get the same labels as shell calls. Other scripts stay generic. |
+| Recent actions and last agent message | partial | partial | partial | partial | `src/runner/observations.ts` reads a bounded tail of shared entries. The stats command reader classifies shell calls and literal commands in Codex scripts. Antigravity file operations, step updates and background tasks get fixed labels. |
 | How full the context is                     | yes    | yes   | yes     | yes         | the record's `context`                                                |
 | Session cost in the conversation mode line  | no     | no    | yes     | no          | the record's `cost`, `renderCost` in `src/page/conversation.ts`       |
 | AI summary of the agent                     | yes    | yes   | yes     | not checked | `summaryItems` in `read.ts`                                           |
