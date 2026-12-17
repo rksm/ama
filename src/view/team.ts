@@ -1,0 +1,23 @@
+import type { CitedText } from "./meta.ts";
+
+export interface TeamMember {
+  id: string; // machine label:agent id
+  name: string;
+  state: string; // Working, Waiting, Idle, Closed, State unknown, Blocked, Done...
+  active: boolean;
+  at: number; // last activity ms
+  topic: string;
+  linked?: boolean; // can detach
+  closed?: boolean;
+  work?: string;
+  next?: string;
+  result?: CitedText;
+  request?: string; // human action
+  followUp?: CitedText; // overdue
+}
+
+export type TeamEdit =
+  | { action: "add" | "remove"; id: string }
+  | { action: "move"; id: string; topic: string }
+  | { action: "rename"; from: string; topic: string }
+  | { action: "dismiss"; id: string; block: string };
