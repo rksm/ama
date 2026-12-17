@@ -87,7 +87,11 @@ export interface ProgressDrawerOptions {
   load: () => Promise<ProgressEntry[]>;
   backfill: () => Promise<ProgressEntry[]>;
   canBackfill: () => boolean;
-  follow: (place: ProgressPlace, block?: string) => void;
+  follow: (
+    place: ProgressPlace,
+    block: string | undefined,
+    keepFocus: boolean,
+  ) => void;
   beforeOpen?: () => void;
   onStateChange?: () => void;
   echo: (text: string) => void;
@@ -101,6 +105,7 @@ export interface ProgressDrawer {
   reload(): void;
   restore(saved: ProgressPlace, prompt: HTMLElement | null): void;
   hasKeys(): boolean;
+  enter(): boolean;
   focusConversation(): void;
 }
 
@@ -111,6 +116,9 @@ export function createProgressDrawer(
   let closing: AbortController | null = null;
   let panelRoot: HTMLElement | null = null;
   let setKeysFn: ((here: boolean) => void) | null = null;
+  let onePartFn: (() => boolean) | null = null;
+  let resizeFn: ((delta: number) => void) | null = null;
+  let lastSource = "";
   let from: HTMLElement | null = null;
   let returning: ProgressPlace | undefined;
   let filter: ProgressFilter = "all";
@@ -294,10 +302,21 @@ export function createProgressDrawer(
     closing = null;
     panelRoot = null;
     setKeysFn = null;
+    onePartFn = null;
+    resizeFn = null;
     if (restoreFocus?.isConnected) {
       restoreFocus.focus({ preventScroll: true });
     }
     opts.onStateChange?.();
+  }
+
+  function focusRow(): void {
+    const rows = targets();
+    const target =
+      (lastSource ? rows.find((r) => sourceOf(r) === lastSource) : undefined) ??
+      rows[0];
+    if (target) target.focus({ preventScroll: true });
+    else panelRoot?.focus({ preventScroll: true });
   }
 
   function mount(focusFirst: boolean): void {
@@ -312,7 +331,7 @@ export function createProgressDrawer(
       once: true,
     });
     const partSignal = closing.signal;
-    const { root, setKeys } = conversationSide(
+    const { root, setKeys, onePart, resize } = conversationSide(
       opts.page,
       opts.main,
       "progress",
@@ -321,6 +340,8 @@ export function createProgressDrawer(
     );
     panelRoot = root;
     setKeysFn = setKeys;
+    onePartFn = onePart;
+    resizeFn = resize;
     root.id = "progress-history";
     root.tabIndex = -1;
     root.innerHTML = `
@@ -338,11 +359,28 @@ export function createProgressDrawer(
       <div class="progress-body" id="milestones"></div>
       <footer class="progress-foot">
         <button type="button" class="progress-backfill">Build earlier history from transcript…</button>
-        <div class="progress-hint">n/p move · RET jump · f filter · b backfill · q close</div>
+        <div class="progress-hint">n/p move · RET jump · M-RET preview · f filter · b backfill · q close</div>
       </footer>
     `;
     setKeys(true);
     opts.onStateChange?.();
+
+    const activate = (target: HTMLElement, keepFocus: boolean) => {
+      lastSource = sourceOf(target);
+      const keep = keepFocus && !(onePartFn?.() ?? false);
+      opts.follow(currentPlace(target), target.dataset.block, keep);
+    };
+
+    root.addEventListener(
+      "focusin",
+      (event) => {
+        const el = (event.target as Element).closest<HTMLElement>(
+          "[data-block], a[data-agent]",
+        );
+        if (el) lastSource = sourceOf(el);
+      },
+      { signal: partSignal },
+    );
 
     root.addEventListener(
       "click",
@@ -367,10 +405,9 @@ export function createProgressDrawer(
           void runBackfill();
           return;
         }
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
         if (target.dataset.block || target.dataset.agent) {
-          opts.follow(currentPlace(target), target.dataset.block);
+          activate(target, event.altKey);
         }
       },
       { signal: partSignal },
@@ -391,6 +428,33 @@ export function createProgressDrawer(
           close();
           return;
         }
+        if (key === "s-b") {
+          event.preventDefault();
+          event.stopPropagation();
+          setKeys(false);
+          return;
+        }
+        if (key === "[" || key === "]") {
+          event.preventDefault();
+          event.stopPropagation();
+          resizeFn?.(key === "[" ? 0.05 : -0.05);
+          return;
+        }
+        if (key === "RET" || key === "M-RET" || key === "SPC") {
+          const row = current.closest<HTMLElement>(
+            "[data-block], a[data-agent]",
+          );
+          if (row) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (row.dataset.block) {
+              activate(row, key !== "RET");
+            } else if (row instanceof HTMLAnchorElement) {
+              row.click();
+            }
+            return;
+          }
+        }
         if (key === "f") {
           event.preventDefault();
           event.stopPropagation();
@@ -410,7 +474,18 @@ export function createProgressDrawer(
           next = at < 0 ? 0 : at - 1;
         else if (key === "M-<" || key === "Home") next = 0;
         else if (key === "M->" || key === "End") next = rows.length - 1;
-        else return;
+        else {
+          // Keep unmodified single keys from acting on the unfocused conversation.
+          if (
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            event.key.length === 1
+          ) {
+            event.stopPropagation();
+          }
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         rows[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
@@ -443,11 +518,18 @@ export function createProgressDrawer(
     restore(saved: ProgressPlace, prompt: HTMLElement | null) {
       if (!Number.isFinite(saved.y)) return;
       filter = saved.filter === "key" ? "key" : "all";
+      lastSource = saved.source;
       returning = saved;
       from = saved.prompt ? prompt : null;
       mount(false);
     },
     hasKeys: () => closing !== null && state.keys,
+    enter() {
+      if (!closing) return false;
+      setKeysFn?.(true);
+      focusRow();
+      return true;
+    },
     focusConversation() {
       setKeysFn?.(false);
     },

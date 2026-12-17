@@ -2263,7 +2263,21 @@ export function openConversation(
         Boolean(
           closedEntry?.session ?? agentMessage?.agent?.record.conversation,
         ),
-      follow: (savedProgress, block) => {
+      follow: (savedProgress, block, keepFocus) => {
+        if (block) {
+          const target = blockOfHash(`#block=${block}`);
+          if (target) {
+            void goToBlock(target);
+            if (!keepFocus) {
+              progressDrawer.focusConversation();
+              jumpBack = () => {
+                progressDrawer.enter();
+              };
+            }
+          }
+          return;
+        }
+        // Legacy worker links navigate to that worker's conversation and remember Progress for Back.
         remember(root, {
           card: cards.snapshot(),
           progress: savedProgress,
@@ -2271,8 +2285,6 @@ export function openConversation(
           place: placeOf(root),
         });
         setAddress(root, "#progress");
-        // Worker links follow the frame's regular agent-link path.
-        if (block) go(root, `#block=${block}`, true);
       },
       beforeOpen: () => log?.close(),
       onStateChange: () => {
@@ -6374,8 +6386,15 @@ export function openConversation(
       // block, also from the note's text field. s-b from the block goes on
       // into the log of the branches on the left, while it shows.
       if (direction === "left") return cards.leave() || !!log?.enter();
-      if (direction === "right")
-        return !inField && !cards.active() && cards.enter();
+      if (direction === "right") {
+        if (inField) return false;
+        if (cards.active()) {
+          if (!progressDrawer.isOpen()) return false;
+          cards.leave();
+          return progressDrawer.enter();
+        }
+        return cards.enter() || progressDrawer.enter();
+      }
       // Another text field, as the block editor, keeps windmove's keys.
       if (!inPanel && inField) return false;
       cards.leave();

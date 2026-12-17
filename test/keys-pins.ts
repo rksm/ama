@@ -1075,16 +1075,30 @@ test("progress history opens its source, including older pages and closed conver
     }
     await until(first);
     expect(await height()).toBe(folded);
+    // M-RET jumps to the block in the conversation while keeping Progress open and focused.
+    await press("M-RET");
+    await until(
+      `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
+    );
+    expect(
+      await js<boolean>('document.getElementById("progress-history") !== null'),
+    ).toBe(true);
+    await until(first);
+    // RET jumps to the block, keeps Progress open, and focuses the conversation.
     await press("RET");
     await until(
       `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
     );
-    await js("history.back()");
-    await until(first);
     expect(
-      await js<boolean>('document.getElementById("progress-history") !== null'),
+      await js<boolean>(
+        'document.getElementById("progress-history")?.classList.contains("inactive-part") === true',
+      ),
     ).toBe(true);
+    // M-, steps back into Progress, and q closes it.
+    await press("M-,");
+    await until(first);
     await press("q");
+    await until(`!document.getElementById("progress-history")`);
     if (path !== closedPage)
       await until(`document.activeElement?.matches("#dock textarea")`);
   }
