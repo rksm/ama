@@ -116,7 +116,11 @@ test("dismiss a missed step and follow the saved progress link into the worker's
             followUp: { ...result, text: "Verify fix" },
           },
         ],
-        teamMilestone: { ...result, worker: id },
+        teamMilestone: {
+          ...result,
+          text: "A long earlier milestone about the relay. ".repeat(6),
+          worker: id,
+        },
       },
     }),
   );
@@ -132,6 +136,15 @@ test("dismiss a missed step and follow the saved progress link into the worker's
   await until('document.querySelector("#name")?.textContent.includes("lead")');
   expect(await js<boolean>('!!document.querySelector("#workers")')).toBe(false);
   await click("#progress-history:not([hidden]) > summary");
+  await until('!!document.querySelector("#milestones .headline")');
+  expect(
+    await js<boolean>(`(() => {
+    const title = document.querySelector("#milestones .headline");
+    const link = document.querySelector("#milestones a");
+    return title.title === title.textContent && title.scrollWidth > title.clientWidth && title.offsetHeight <= 23 &&
+      link.getBoundingClientRect().right <= title.parentElement.getBoundingClientRect().right + 1;
+  })()`),
+  ).toBe(true);
   await click('#milestones a[data-agent^="local:worker#"]');
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
@@ -183,8 +196,18 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   expect(await js<number>(`${side}.offsetWidth`)).toBeGreaterThan(width);
   await press("[ TAB");
   await until(`!${side}.querySelector(".member")`);
-  await press("TAB n");
+  await press("TAB");
+  const layout = () =>
+    js<
+      number[]
+    >(`[...document.querySelectorAll(".workers .member, .workers .member strong, .workers .work")].flatMap(el => {
+    const box = el.getBoundingClientRect();
+    return [box.top, box.left, box.height];
+  })`);
+  const before = await layout();
+  await press("n");
   await until(worker);
+  expect(await layout()).toEqual(before);
   await press("TAB");
   await until(`${side}.querySelector(".selected .actions")`);
   await press("C-f C-f");
@@ -203,10 +226,18 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   await press("s-f");
   await until(teamKeys);
   expect(await js<number>(`${caret}.focusOffset`)).toBe(at);
+  await press("S-TAB");
+  await until(`!${side}.querySelector(".member")`);
   await press("/");
+  await until(`document.activeElement === ${side}.querySelector("input")`);
   await type("worker");
   await press("RET");
   await until(worker);
+  expect(
+    await js<boolean>(
+      `document.activeElement === ${side}.querySelector("input")`,
+    ),
+  ).toBe(false);
   await press("SPC");
   await until(`${workerPage} && ${teamKeys} && ${worker}`);
   await until(
@@ -223,6 +254,11 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   await until(`${leadPage} && ${teamKeys} && ${worker}`);
   await press("q");
   await until(`!${side}`);
+  await until(
+    'document.querySelector("#worker-count")?.textContent === "Workers 1"',
+  );
+  await click("#worker-count");
+  await until(teamKeys);
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
 
@@ -243,6 +279,10 @@ test("C-x w opens from the prompt, moves, renames, links and removes with keys",
   await until(`${side}.querySelectorAll(".member").length === 2`);
   await press("M-n");
   expect(await js<string>(here)).toStartWith("topic ");
+  await press("S-TAB");
+  await until(
+    `!${side}.querySelector(".member") && ${side}.querySelectorAll(".topic").length === 2`,
+  );
   await press("/");
   await type("other");
   await press("RET");

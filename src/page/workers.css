@@ -137,17 +137,11 @@
     gap: 2ch;
     flex-wrap: wrap;
   }
-  .description {
-    min-width: 0;
-  }
   .work {
     margin-left: 0.5ch;
   }
-  .member.selected .work {
-    display: block;
-    margin: 0;
-  }
-  .member:not(.selected) .description {
+  .description {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

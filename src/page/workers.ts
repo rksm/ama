@@ -70,6 +70,7 @@ const MARKUP = `
 <footer class="hints">
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
+  <span><kbd data-key="toggle-fold-all"></kbd> collapse all</span>
   <span><kbd data-key="preview-worker"></kbd> preview</span>
   <span><kbd data-key="visit-worker"></kbd> open</span>
   <span><kbd data-key="windmove-left"></kbd> conversation</span>
@@ -167,12 +168,28 @@ export function workersPart(
       go(main, agentHref(state.lead));
     }
 
+    // A filtered view can open topics without changing their normal folds.
+    const topicKey = (key: string) =>
+      state.filter.trim() ? `filter ${key}` : key;
+
+    function collapseAll() {
+      const group = keys.selectedItem()?.group;
+      const topics = keys
+        .shownItems()
+        .filter((row) => row.header)
+        .map((row) => topicKey(row.key));
+      state.folded = [...new Set([...state.folded, ...topics])];
+      state.expanded = [];
+      render();
+      if (group) keys.select(group, true);
+      point.follow();
+    }
+
     function fold() {
       const item = keys.selectedItem();
       if (!item) return;
       const list = item.header ? state.folded : state.expanded;
-      const name =
-        item.header && state.filter.trim() ? `filter ${item.key}` : item.key;
+      const name = item.header ? topicKey(item.key) : item.key;
       const index = list.indexOf(name);
       if (index >= 0) list.splice(index, 1);
       else list.push(name);
@@ -261,6 +278,7 @@ export function workersPart(
         if (!point.recenter()) keys.recenter();
       },
       "toggle-fold": fold,
+      "toggle-fold-all": collapseAll,
       "filter-workers": () => {
         input.focus();
         input.select();

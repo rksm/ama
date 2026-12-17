@@ -394,10 +394,13 @@ const MARKUP = `
   <section class="header-line" id="header-line" aria-label="Summary">
     <button type="button" class="gutter" id="summary-time"></button>
     <div id="summary" class="summary"></div>
-    <details id="progress-history" hidden>
-      <summary>Progress history</summary>
-      <div id="milestones"></div>
-    </details>
+    <div class="summary-actions">
+      <button id="worker-count" type="button" data-command="show-workers" hidden></button>
+      <details id="progress-history" hidden>
+        <summary>Progress history</summary>
+        <div id="milestones"></div>
+      </details>
+    </div>
   </section>
   <p id="notice" class="notice toast" role="status"></p>
 </header>
@@ -2234,23 +2237,37 @@ export function openConversation(
         milestones.replaceChildren(
           ...items.map((item) => {
             const { at, block, text } = item;
+            const time = el("time", "", when(at));
+            const headline = el("span", "headline", text);
+            headline.title = text;
             if ("worker" in item) {
               const entry = el("div");
-              entry.append(el("time", "", when(at)), text);
+              const links = el("span", "sources");
+              entry.append(time, headline, links);
               for (const citation of [item, ...(item.related ?? [])]) {
                 const source = workerSource(citation);
-                const link = el("a", "", citation.worker);
+                const link = el(
+                  "a",
+                  "",
+                  item.related?.length
+                    ? `↗${links.childElementCount + 1}`
+                    : "↗",
+                );
                 link.href = source.href;
                 link.dataset.agent = source.name;
-                link.title = citation.text;
-                entry.append(" · ", link);
+                link.title = `${citation.worker} · ${citation.text}`;
+                link.setAttribute(
+                  "aria-label",
+                  `Open report from ${citation.worker}`,
+                );
+                links.append(link);
               }
               return entry;
             }
             const jump = el("button");
             jump.type = "button";
-            jump.append(el("time", "", when(at)), text);
-            jump.title = `Go to the block from ${when(at)}`;
+            jump.append(time, headline);
+            jump.title = text;
             jump.onclick = () => {
               history.open = false;
               void goToPinned(block);
@@ -2466,6 +2483,18 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
+      const count = byId("worker-count");
+      const total = agent?.team?.length ?? 0;
+      count.hidden = !total || boxed;
+      if (total) {
+        count.textContent = `Workers ${total}`;
+        count.title = [
+          `${agent?.workers ?? 0} active`,
+          commandKey("show-workers"),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      }
       const latest =
         subagentId === null
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
@@ -7380,6 +7409,7 @@ export function openConversation(
         if (!workers || (closed && !workers.showing()))
           return echo("Open Workers from a live lead");
         log?.close();
+        history.open = false;
         workers.open();
       },
       "show-summary": (arg) => {

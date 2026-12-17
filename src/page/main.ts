@@ -1008,7 +1008,7 @@ export function openOverview(
         ? ` <button type="button" class="link" data-act="dismiss-report" ${ids} data-worker="${esc(report.id)}" data-block="${esc(report.followUp.block)}" aria-label="Dismiss report from ${esc(report.name)}">Dismiss</button>`
         : "";
       const teamCounts = team.length
-        ? `<span class="worker-count"><a href="${esc(conversationUrl(row))}?workers=1">Workers · ${counts}</a>${dismiss}</span>`
+        ? `<span class="worker-count"><a href="${esc(conversationUrl(row))}?workers=1">Workers ${team.length} · ${counts}</a>${dismiss}</span>`
         : "";
       const request = requests.find((m) => m.hidden) ?? requests[0];
       const who = request && agentParts(request.id);

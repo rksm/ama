@@ -4321,6 +4321,11 @@ export const WORKERS = [
         keys: ["TAB"],
       },
       {
+        name: "toggle-fold-all",
+        label: "Collapse every topic and worker",
+        keys: ["S-TAB"],
+      },
+      {
         name: "filter-workers",
         label: "Filter by name, topic or work",
         keys: ["/"],
