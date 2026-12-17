@@ -199,7 +199,7 @@ function withEvidence(input: SummaryInput) {
     ...recent,
   ].filter(Boolean);
   const instructions = `${input.instructions}
-- Use needs_you only when Robert has an outstanding action. A recommendation in a completed review alone needs no answer. Keep an unanswered decision while other work continues. Recheck it against Robert's replies. Put the question in next. Set questionSource to the number of the agent message asking it, or 0 when absent.
+- Keep an unanswered decision in needs_you while other work continues. Recheck it against Robert's replies. Put the question in next. Set questionSource to the number of the agent message asking it, or 0 when absent.
 - For in_progress, who owns the next step? If next describes work handed to another agent or person, or an external event that must happen first, fill in waitingOn and waitSource. Delegation counts even without the word "waiting".
   - "I sent the patch to the build agent to test." or "I started the build agent. It is testing the patch." → waitingOn="the build agent’s test results".
   - "I’ll update the design when the adapter lands." → waitingOn="the adapter to land".
@@ -322,7 +322,8 @@ ${runs.join("\n")}
     : "";
   return `${instructions}
 ${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}${labels.length ? `- labels: the labels from this list that clearly fit the work: ${labels.join(", ")}. Robert sorts his agents with them, by topic, priority, or stage of the work. Pick none when in doubt, and leave the list empty when none fits.\n` : ""}
-State is what the agent does now: working (it runs a turn), blocked (a question or an approval waits for Robert), or idle (it waits for input).
+State is what the agent does now. Working means a turn is running, blocked means a question or approval awaits Robert, and idle means the agent is between turns.
+Use needs_you only when Robert has an outstanding action. A recommendation in a completed review alone needs no answer.
 
 Workspace: ${workspace}
 Agent: ${agent.harness ?? "unknown"}

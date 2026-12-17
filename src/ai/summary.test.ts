@@ -196,6 +196,10 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
   expect(calls).not.toContain("- files:");
   expect(calls).toContain("Workspace: demo\n");
   expect(calls).toContain("State: idle\n");
+  // Closed summaries have no numbered evidence, but use the same status rule.
+  expect(calls).toContain(
+    "A recommendation in a completed review alone needs no answer.",
+  );
   expect(calls).toContain(input);
   // It ran in a temporary directory, removed afterwards.
   const cwd = calls.match(/^cwd: (.*)$/m)?.[1] ?? "";
