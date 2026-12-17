@@ -1441,12 +1441,6 @@ const OVERVIEW_FORK = {
   label: "Create branch from agent",
 } as const;
 
-const SHOW_WORKERS = {
-  name: "show-workers",
-  label: "Show the lead's workers",
-  keys: ["C-x w"],
-} as const;
-
 /** The overview's bindings. */
 export const OVERVIEW = [
   {
@@ -1576,7 +1570,6 @@ export const OVERVIEW = [
         label: "Select previous branch of family",
         keys: ["M-P"],
       },
-      SHOW_WORKERS,
       {
         name: "branch-log",
         label: "Open conversation with branch graph log",
@@ -2528,7 +2521,6 @@ export const CONVERSATION = [
     title: "The view",
     context: "list",
     commands: [
-      SHOW_WORKERS,
       {
         name: "show-progress",
         label: "Toggle progress history",
@@ -4293,94 +4285,6 @@ export const STATUS_LOG = [
   EDITING,
 ] as const satisfies Table;
 
-/** The lead's team, on the right of a conversation. Text movement uses the same point as Notes. */
-export const WORKERS = [
-  {
-    title: "Moving and selecting text in Workers",
-    context: "list",
-    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
-  },
-  {
-    title: "Moving through the team",
-    context: "list",
-    commands: [
-      { name: "next-row", label: "Next row", keys: ["n"] },
-      { name: "previous-row", label: "Previous row", keys: ["p"] },
-      { name: "first-row", label: "First row", keys: ["M-<"] },
-      { name: "last-row", label: "Last row", keys: ["M->"] },
-      { name: "widen-workers", label: "Widen Workers", keys: ["]"] },
-      { name: "narrow-workers", label: "Narrow Workers", keys: ["["] },
-      { name: "next-topic", label: "Next topic", keys: ["M-n"] },
-      { name: "previous-topic", label: "Previous topic", keys: ["M-p"] },
-      {
-        name: "group-header",
-        label: "Go to this topic's heading",
-        keys: ["u"],
-      },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
-      { name: "recenter", label: "Recenter the cursor", keys: ["C-l"] },
-      {
-        name: "toggle-fold",
-        label: "Fold or expand topic or worker details",
-        keys: ["TAB"],
-      },
-      {
-        name: "toggle-fold-all",
-        label: "Cycle topic headings, worker rows and full details",
-        keys: ["S-TAB"],
-      },
-      {
-        name: "filter-workers",
-        label: "Filter by name, topic or work",
-        keys: ["/"],
-      },
-      {
-        name: "preview-worker",
-        label: "Preview the worker or report and keep the keys here",
-        keys: ["SPC", "M-RET"],
-      },
-      {
-        name: "visit-worker",
-        label: "Open the worker or report",
-        keys: ["RET"],
-      },
-      { name: "back-to-lead", label: "Show the lead again", keys: ["^"] },
-      { ...SHOW_WORKERS, label: "Close Workers" },
-      {
-        name: "quit-workers",
-        label: "Return to the lead or close Workers",
-        keys: ["q"],
-      },
-      HELP,
-    ],
-  },
-  {
-    title: "Managing the team",
-    context: "list",
-    commands: [
-      { name: "add-worker", label: "Link an independent agent", keys: ["a"] },
-      {
-        name: "move-worker",
-        label: "Move this worker to a topic",
-        keys: ["m"],
-      },
-      { name: "rename-topic", label: "Rename this topic", keys: ["r"] },
-      {
-        name: "unlink-worker",
-        label: "Remove this worker's link",
-        keys: ["-"],
-      },
-      { name: "dismiss-report", label: "Dismiss this follow-up", keys: ["d"] },
-    ],
-  },
-  AVY,
-  GLOBAL_LISTS,
-  EVERYWHERE,
-  WINDOWS,
-  EDITING,
-] as const satisfies Table;
-
 /**
  * The log's bindings (log.ts, BRIEF.org, "The log of branches"): a
  * conversation's branches as a graph, whose cursor the conversation in the
@@ -4700,7 +4604,6 @@ export const TABLES = {
   status: STATUS,
   "status-log": STATUS_LOG,
   log: LOG,
-  workers: WORKERS,
   palette: PALETTE,
   "branch-menu": BRANCH_MENU,
   "merge-menu": MERGE_MENU,

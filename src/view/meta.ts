@@ -10,13 +10,6 @@ import {
   type PinChange,
   pinBlockError,
 } from "./pins.ts";
-import {
-  isTeamDigest,
-  isTeamMilestone,
-  type TeamDigest,
-  type TeamMilestone,
-} from "./team-digest.ts";
-import { isTeamSettings, type TeamSettings } from "./team-settings.ts";
 import { labelError } from "./view.ts";
 
 export const SUMMARY_STATUSES = ["needs_you", "in_progress", "done"] as const;
@@ -55,58 +48,17 @@ export function isCitedText(value: unknown): value is CitedText {
   );
 }
 
-/** A headline groups evidence without changing the source text or its time. */
-export interface Outcome {
-  key: string;
-  title: string;
-}
-
-export type ProgressEntry = (CitedText | TeamMilestone) & { outcome?: Outcome };
-
-export function progressKey(item: ProgressEntry): string {
-  return (
-    item.outcome?.key ?? `${"worker" in item ? item.worker : ""}#${item.block}`
-  );
-}
-
-/** Older conversations may never get another summary. Fold adjacent
- * near-duplicates in the view only, preserving the original evidence. */
-export function progressGroups(items: ProgressEntry[]) {
-  const groups = Map.groupBy(items, progressKey);
-  let previous: ProgressEntry[] | undefined;
-  let words = new Set<string>();
-  for (const [key, entries] of groups) {
-    const current = new Set(
-      entries[0]?.text.toLowerCase().match(/[#\p{L}\d]{3,}/gu),
-    );
-    const common = words.intersection(current).size;
-    if (
-      previous &&
-      common >= 5 &&
-      common >= 0.8 * Math.max(words.size, current.size)
-    ) {
-      previous.push(...entries);
-      groups.delete(key);
-    } else {
-      words = current;
-      previous = entries;
-    }
-  }
-  return groups;
-}
-
-function nonempty(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
+/** A milestone recorded in progress history. Legacy entries on disk may carry `worker`. */
+export type ProgressEntry = CitedText & {
+  worker?: string;
+};
 
 export function isProgressEntry(value: unknown): value is ProgressEntry {
   return (
     isCitedText(value) &&
-    (!("outcome" in value) ||
-      (isRecord(value.outcome) &&
-        nonempty(value.outcome.key) &&
-        nonempty(value.outcome.title))) &&
-    (!("worker" in value) ? !("related" in value) : isTeamMilestone(value))
+    (!("worker" in value) ||
+      value.worker === undefined ||
+      (typeof value.worker === "string" && value.worker.trim().length > 0))
   );
 }
 
@@ -114,12 +66,6 @@ export function isProgressEntry(value: unknown): value is ProgressEntry {
 export interface StoredSummary {
   summary: AgentSummary;
   milestone?: ProgressEntry;
-  team?: TeamDigest[];
-  teamTopics?: Record<string, string>;
-  /** A second history entry in the same write. Only the newest entry is published. */
-  teamMilestone?: TeamMilestone;
-  /** Applies to history under the same lock as the new entries. Never sent in the feed. */
-  outcomes?: { title: string; keys: string[] }[];
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -158,7 +104,6 @@ export interface Silence {
  * metadata.
  */
 export interface AgentMeta {
-  team?: TeamSettings;
   /** Hand-set labels on this agent, sorted and deduplicated. */
   labels?: string[];
   /** AI labels Robert removed from this agent so later summaries skip them. */
@@ -224,22 +169,6 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     (v.conversation == null || typeof v.conversation === "string") &&
     (v.milestone === undefined ||
       (!!v.conversation && isProgressEntry(v.milestone))) &&
-    isTeamSettings({ topics: v.teamTopics }) &&
-    (v.team === undefined ||
-      (Array.isArray(v.team) && v.team.every(isTeamDigest))) &&
-    (v.teamMilestone === undefined ||
-      (!!v.conversation && isTeamMilestone(v.teamMilestone))) &&
-    (v.outcomes === undefined ||
-      (!!v.conversation &&
-        Array.isArray(v.outcomes) &&
-        v.outcomes.every(
-          (o) =>
-            isRecord(o) &&
-            nonempty(o.title) &&
-            Array.isArray(o.keys) &&
-            o.keys.length > 0 &&
-            o.keys.every(nonempty),
-        ))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     (v.summary.questionBlock === undefined ||
@@ -277,7 +206,6 @@ function cleanLabels(
 export function normalizeAgentMeta(value: unknown): AgentMeta {
   if (!isRecord(value)) return {};
   const out: AgentMeta = {};
-  if (isTeamSettings(value.team)) out.team = value.team;
   if (isLabels(value.labels)) {
     const labels = cleanLabels(value.labels);
     if (labels) out.labels = labels;
@@ -303,7 +231,6 @@ export function normalizeAgentMeta(value: unknown): AgentMeta {
 
 export function isEmptyMeta(meta: AgentMeta): boolean {
   return (
-    meta.team === undefined &&
     meta.labels === undefined &&
     meta.removedLabels === undefined &&
     meta.summary === undefined &&

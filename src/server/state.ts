@@ -27,10 +27,26 @@ import type { Pin } from "../view/pins.ts";
 import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
 import { isKeeperId } from "../view/routines.ts";
 import type { Snippet } from "../view/snippets.ts";
-import type { TeamMember } from "../view/team.ts";
-import type { TeamSettings } from "../view/team-settings.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
-import { buildTeams, running, type TeamActivity } from "./teams.ts";
+
+export interface WorkerActivity {
+  conversation: string | null;
+  at: number;
+  action?: string;
+  background: boolean;
+}
+
+export function running({
+  runner,
+  status,
+}: Pick<RecordView, "runner" | "status">) {
+  return (
+    status === "working" ||
+    runner.activity === "working" ||
+    runner.background.length > 0 ||
+    runner.queue.some((p) => !p.held)
+  );
+}
 
 export type { ManualStatus, Silence, StoredLine, StoredSummary };
 
@@ -125,7 +141,6 @@ export interface AgentView {
   observed?: Pick<AgentFacts, "actions" | "lastPrompt" | "lastMessage">;
   /** Active workers, even when the overview hides them. */
   workers?: number;
-  team?: TeamMember[];
   summary: StoredSummary | null;
   manualStatus: ManualStatus | null;
   /** The agent’s silence still holds. */
@@ -322,9 +337,7 @@ export class Store {
     quota: null,
     error: null,
   };
-  private readonly teamSettings = new Map<string, TeamSettings>();
-  private readonly memberActivity = new Map<string, TeamActivity>();
-  private teams = new Map<string, TeamMember[]>();
+  private readonly memberActivity = new Map<string, WorkerActivity>();
   private readonly memberListeners = new Map<() => void, string>();
   private readonly summaries = new Map<string, StoredSummary>();
   private readonly lines = new Map<string, StoredLine>();
@@ -370,7 +383,6 @@ export class Store {
     // A close, a forget, and a resume change which closed agents are kin.
     this.closed?.listen(() => {
       for (const id of this.targets.keys()) this.showClosedKin(id);
-      this.updateTeams();
     });
   }
 
@@ -400,7 +412,6 @@ export class Store {
   changeTargets(remove: string[], add: { id: string; label: string }[]): void {
     for (const id of remove) this.targets.delete(id);
     for (const { id, label } of add) this.addEntry(id, label);
-    this.updateTeams();
     this.emit({ type: "state", state: this.state() });
   }
 
@@ -458,31 +469,11 @@ export class Store {
   setMemberActivity(
     target: string,
     record: RecordView,
-    activity: TeamActivity,
+    activity: WorkerActivity,
   ) {
     const key = summaryKey(target, record);
     if (Bun.deepEquals(this.memberActivity.get(key), activity)) return;
     this.memberActivity.set(key, activity);
-    if (record.runner.parent || this.teamSettings.size) this.updateTeams();
-  }
-
-  private updateTeams(replacing?: string) {
-    const previous = this.teams;
-    this.teams = buildTeams(
-      this.targets.values(),
-      this.closed?.saved() ?? [],
-      this.teamSettings,
-      this.summaries,
-      this.memberActivity,
-      this.settings.showSubAgents,
-    );
-    for (const key of new Set([...previous.keys(), ...this.teams.keys()])) {
-      const team = previous.get(key);
-      if (team && Bun.deepEquals(team, this.teams.get(key)))
-        this.teams.set(key, team);
-      else if (!replacing || !key.startsWith(`${replacing} `))
-        this.rebuild(key);
-    }
     for (const notify of this.memberListeners.keys()) notify();
   }
 
@@ -560,7 +551,6 @@ export class Store {
 
   private syncAgentMeta(key: string, m: AgentMeta): boolean {
     let changed = false;
-    changed = syncMapEntry(this.teamSettings, key, m.team) || changed;
     changed = syncMapEntry(this.storedLabels, key, m.labels) || changed;
     changed = syncMapEntry(this.removedLabels, key, m.removedLabels) || changed;
     changed = syncMapEntry(this.summaries, key, m.summary) || changed;
@@ -583,7 +573,6 @@ export class Store {
     const m = meta ?? {};
     const changed = this.syncAgentMeta(key, m);
     if (changed) {
-      this.updateTeams();
       this.rebuild(key);
     }
     const closedEntry = this.closed?.find(targetId, agentId);
@@ -757,7 +746,6 @@ export class Store {
 
   setSummary(key: string, summary: StoredSummary): void {
     this.summaries.set(key, summary);
-    this.updateTeams();
     this.manualStatuses.delete(key);
     this.errors.delete(key);
     this.rebuild(key);
@@ -1023,9 +1011,7 @@ export class Store {
     error: string | null = null,
     retryAt: number | null = null,
   ): void {
-    const previous = this.entry(id).info.status;
     this.updateInfo(id, { status, error, retryAt });
-    if (previous !== status) this.updateTeams();
   }
 
   setLive(id: string, live: string): void {
@@ -1185,11 +1171,10 @@ export class Store {
       : agents.filter((a) => a.runner.parent === null);
     const next = new Map<string, AgentView>();
     const upsert: AgentView[] = [];
-    this.updateTeams(id);
     for (const [order, record] of shown.entries()) {
       const old = target.agents.get(record.id);
-      const team = this.teams.get(summaryKey(id, record));
-      const workersChanged = old?.team !== team;
+      const workers = this.activeWorkersCount(id, record.id);
+      const workersChanged = (old?.workers ?? 0) !== workers;
       if (
         old &&
         !workersChanged &&
@@ -1225,7 +1210,12 @@ export class Store {
     target.agents = next;
     if (upsert.length || remove.length)
       this.emit({ type: "agents", target: id, upsert, remove });
+    for (const notify of this.memberListeners.keys()) notify();
     this.showClosedKin(id);
+  }
+
+  private activeWorkersCount(targetId: string, agentId: string): number {
+    return this.workers(targetId, agentId).filter(activeWorker).length;
   }
 
   /** Sets the target's closed kin (TargetInfo.closedKin) from its shown agents and the closed list. */
@@ -1277,19 +1267,9 @@ export class Store {
     const old = this.agent(targetId, record.id);
     const previous =
       old && sameConversation(targetId, old.record, record) ? old : undefined;
-    const team = record.runner.closed ? undefined : this.teams.get(key);
-    const workers = team?.filter((m) => m.active).length;
-    if (team || previous?.team) {
-      // Only a change of active count or a real event advances the heartbeat.
-      // Renaming a group or reconnecting a dashboard carries no new evidence.
-      const latest = team?.reduce((at, m) => Math.max(at, m.at), 0) ?? 0;
-      const changed =
-        previous &&
-        previous.workers !== workers &&
-        (previous.workers || workers);
-      lastActivity =
-        Math.max(lastActivity ?? 0, latest, changed ? Date.now() : 0) || null;
-    }
+    const workers = record.runner.closed
+      ? 0
+      : this.activeWorkersCount(targetId, record.id);
     const stored = this.summaries.get(key);
     const summary =
       stored &&
@@ -1316,8 +1296,7 @@ export class Store {
         ? { phaseSince: Date.now() }
         : previous?.phaseSince && { phaseSince: previous.phaseSince }),
       ...(previous?.observed && { observed: previous.observed }),
-      ...(workers && { workers }),
-      ...(team && { team }),
+      ...(workers ? { workers } : {}),
       summary,
       manualStatus: this.manualStatuses.get(key) ?? null,
       silenced: this.silences.has(key),

@@ -1413,7 +1413,7 @@ function statusCell(agent: AgentJson): string {
   const attention =
     source === "inferred" && agent.status === "needs_you"
       ? ", inferred"
-      : source === "inferred" || source === "request" || source === "worker"
+      : source === "inferred" || source === "request"
         ? `, ${attentionLabel(source, agent.requestCount ?? 1)}`
         : "";
   const working = agent.working && agent.state === "blocked" ? ", working" : "";
@@ -1444,13 +1444,6 @@ function nextCell(agent: AgentJson, now: number): string {
         `Waiting on ${text} (${age(Date.parse(at), now)})`,
         `ama:${agent.id}#${block}`,
       ),
-    );
-  }
-  if (agent.team) {
-    const { open, active, requests } = agent.team;
-    parts.unshift(
-      `Workers · ${active} active · ${open - active} idle`,
-      ...requests.map((id) => markdownLink(`Request · ${id}`, `ama:${id}`)),
     );
   }
   if (agent.advisory) parts.unshift(`Check on · ${agent.advisory}`);

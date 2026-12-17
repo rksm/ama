@@ -339,7 +339,6 @@ import { subagentRows } from "./subagents.ts";
 import { askSwitch, switchDialogKey } from "./switch-dialog.ts";
 import { followTiedNotes } from "./tied-notes.ts";
 import { timerMs } from "./timers.ts";
-import { workersPart } from "./workers.ts";
 
 // In Clippy's box, the address has the argument ?box (clippy.ts), and the
 // view is compact: its mode line is the box's bar, with minimize and close,
@@ -396,7 +395,6 @@ const MARKUP = `
     <button type="button" class="gutter" id="summary-time"></button>
     <div id="summary" class="summary"></div>
     <div class="summary-actions">
-      <button id="worker-count" type="button" data-command="show-workers" hidden></button>
       <details id="progress-history" hidden>
         <summary>Progress history</summary>
         <div id="milestones"></div>
@@ -1828,7 +1826,6 @@ export function openConversation(
     page.append(root);
     /** The log of the branches, once the view registered its own keys, which the frame keeps the place of. */
     let log: LogPart | null = null;
-    let workers: ReturnType<typeof workersPart> | undefined;
     /** Whether the view is Clippy's box (see the markup's comment). */
     const boxed = start.address.searchParams.has("box");
     root.classList.toggle("box", boxed);
@@ -1845,11 +1842,9 @@ export function openConversation(
     const returning = start.address.hash === "#progress" && memory?.progress;
     if (returning)
       start = { ...start, place: readPlace(memory?.place) ?? start.place };
-    // Consume the arguments so reload does not follow the link again.
-    const requested = start.address.searchParams.get("workers") === "1";
-    if (start.address.hash || requested) {
+    // Consume the hash so reload does not follow the link again.
+    if (start.address.hash) {
       const url = new URL(start.address);
-      url.searchParams.delete("workers");
       setAddress(root, url.pathname + url.search);
     }
     /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
@@ -2470,18 +2465,6 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
-      const count = byId("worker-count");
-      const total = agent?.team?.length ?? 0;
-      count.hidden = !total || boxed;
-      if (total) {
-        count.textContent = `Workers ${total}`;
-        count.title = [
-          `${agent?.workers ?? 0} active`,
-          commandKey("show-workers"),
-        ]
-          .filter(Boolean)
-          .join(" · ");
-      }
       history.title = [
         commandKey("show-progress"),
         "n/p move · TAB reports · RET open · q close",
@@ -2656,9 +2639,6 @@ export function openConversation(
           command("copy-folder", "Copy the folder", !agentCwd()),
           command("copy-name", "Copy the name", false),
           command("show-runner-log", "View runner log", false),
-          ...(!boxed && !readOnly
-            ? [command("show-workers", "Workers", gone)]
-            : []),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
             ? []
@@ -5080,8 +5060,7 @@ export function openConversation(
         if (
           (started ||
             (savedFocusPrompt() && !keepSelection && !linked && !toEnd)) &&
-          inActiveWindow(root) &&
-          !workers?.showing()
+          inActiveWindow(root)
         )
           agentPanel.focus();
         started = false;
@@ -5098,8 +5077,7 @@ export function openConversation(
      * has the keys.
      */
     function focusEmpty(): void {
-      if (transcript === undefined || entries.size > 0 || workers?.showing())
-        return;
+      if (transcript === undefined || entries.size > 0) return;
       if (byId("dock").hidden || !inActiveWindow(root)) return;
       if (matchMedia("(pointer: coarse)").matches) return;
       const focus = document.activeElement;
@@ -6329,9 +6307,7 @@ export function openConversation(
       // into the log of the branches on the left, while it shows.
       if (direction === "left") return cards.leave() || !!log?.enter();
       if (direction === "right")
-        return (
-          (!inField && !cards.active() && cards.enter()) || !!workers?.enter()
-        );
+        return !inField && !cards.active() && cards.enter();
       // Another text field, as the block editor, keeps windmove's keys.
       if (!inPanel && inField) return false;
       cards.leave();
@@ -6421,7 +6397,7 @@ export function openConversation(
       blocks: ITEMS,
       // The point in a note's text has the keys meanwhile.
       block: () => (cards.active() ? null : selectedBlock()),
-      has: () => !cards.active() && !workers?.hasKeys(),
+      has: () => !cards.active(),
       // The block editor has its own text field. An option's number is no
       // text of the question.
       skip: ".margin, .card-box, .text-editor, .option-key",
@@ -6460,7 +6436,6 @@ export function openConversation(
       card: SavedCardEdit | null;
       /** The log of the branches, while it shows (log.ts). */
       log?: unknown;
-      workers?: unknown;
     }
 
     /** The view's part of the reload snapshot. The view after the reload gets it as `start.saved`. */
@@ -6488,7 +6463,6 @@ export function openConversation(
         },
         card: cards.snapshot(),
         log: log?.snapshot(),
-        workers: workers?.snapshot(),
       };
     }
 
@@ -7029,7 +7003,7 @@ export function openConversation(
     /** q: the back link's page. Clippy's box has no way back: q minimizes it, as cancel does. */
     function goBack(): void {
       if (boxed) minimizeClippy();
-      else if (!workers?.back()) go(root, byId<HTMLAnchorElement>("back").href);
+      else go(root, byId<HTMLAnchorElement>("back").href);
     }
 
     /**
@@ -7243,7 +7217,6 @@ export function openConversation(
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),
         openLog: (block) => {
-          workers?.close();
           if (log) log.open(block);
           else echo("A subagent's page shows no branches");
         },
@@ -7404,13 +7377,6 @@ export function openConversation(
       },
       "view-block": () => void viewBlock(),
 
-      "show-workers": () => {
-        if (!workers || (closed && !workers.showing()))
-          return echo("Open Workers from a live lead");
-        log?.close();
-        history.open = false;
-        workers.open();
-      },
       "show-progress": () => {
         if (history.hidden || boxed) return echo("No progress recorded yet");
         byId("header-line").hidden = false;
@@ -7717,7 +7683,7 @@ export function openConversation(
         run: RUN,
         items: ITEMS,
         panel: byId("dock"),
-        hasKeys: () => !log?.hasKeys() && !workers?.hasKeys(),
+        hasKeys: () => !log?.hasKeys(),
         focusPanel: () => {
           if (byId("dock").hidden || readOnly) return false;
           agentPanel.focus();
@@ -7870,7 +7836,6 @@ export function openConversation(
 
     const changed = (change?: Change) => {
       log?.changed(change);
-      workers?.changed(change?.type === "config");
       if (change?.type === "routines") return renderRun();
       if (change?.type === "quota") {
         renderQuota();
@@ -8055,14 +8020,6 @@ export function openConversation(
         agent: pane,
         saved: (start.saved as ViewSaved | undefined)?.log,
       });
-    if (subagentId === null && !boxed) {
-      workers = workersPart(page, root, signal, {
-        current: `${machine}:${pane}`,
-        saved: (start.saved as ViewSaved | undefined)?.workers,
-        logOpen: !!log?.snapshot(),
-      });
-      if (requested && !closed) RUN["show-workers"]();
-    }
     // A view that comes after the first page, as a split's new window does,
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");

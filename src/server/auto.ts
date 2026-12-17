@@ -23,12 +23,9 @@ import type { AgentView, Store } from "./state.ts";
 
 const INTERVAL = 15 * 60_000;
 
-/** A scheduled wait pauses the lead's heartbeat. Its workers can still report
- * independently. Only new evidence from them permits a batch during the wait. */
+/** A scheduled wait pauses periodic refreshes while the agent waits. */
 function waiting(view: AgentView) {
-  if (!view.record.runner.waits?.some((wait) => !wait.fired)) return false;
-  const since = view.summary?.lastActivity ?? view.summary?.ranAt ?? 0;
-  return !view.team?.some((m) => m.state !== "State unknown" && m.at > since);
+  return !!view.record.runner.waits?.some((wait) => !wait.fired);
 }
 
 function periodic(view: AgentView) {
@@ -41,7 +38,6 @@ export function startAutoSummaries(
   refresher: Pick<Refresher, "refresh" | "refreshLine">,
   log?: LogBuffer | null,
 ): () => void {
-  const started = Date.now();
   const previous = new Map<string, AgentView>();
   /** The waiting summaries, by "<target> <pane>". */
   const agentTimers = new Map<string, { timer: Timer; batch: boolean }>();
@@ -168,18 +164,10 @@ export function startAutoSummaries(
         before &&
         ((record.status === "idle") !== (before.record.status === "idle") ||
           record.runner.turns > before.record.runner.turns);
-      // A linked worker can report without prompting the lead or changing
-      // its active count. Ignore old reports arriving with initial snapshots.
-      const report =
-        before &&
-        view.team !== before.team &&
-        view.team?.some(
-          (m) => m.at >= started && m.at > (before.lastActivity ?? 0),
-        );
       const settled =
         before &&
         record.status === "idle" &&
-        (hasOngoingWork(before) || report) &&
+        hasOngoingWork(before) &&
         !hasOngoingWork(view) &&
         !waiting(view);
       if (
@@ -194,7 +182,6 @@ export function startAutoSummaries(
       } else if (
         periodic(view) &&
         view.lastActivity !== null &&
-        (!view.team || (before && view.lastActivity >= started)) &&
         view.lastActivity > (before?.lastActivity ?? 0) &&
         (view.outdated || !view.summary)
       ) {

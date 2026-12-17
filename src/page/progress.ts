@@ -1,6 +1,6 @@
 // Each conversation window keeps its own position in the history. The
 // underlying request is shared across windows by the conversation buffer.
-import { type ProgressEntry, progressGroups } from "../view/meta.ts";
+import type { ProgressEntry } from "../view/meta.ts";
 import { when } from "../view/view.ts";
 import { workerSource } from "./agent-links.ts";
 import { clock } from "./blocks.ts";
@@ -9,44 +9,28 @@ import { sequencePending } from "./keyboard.ts";
 import { keyName } from "./keys.ts";
 
 function row(entry: ProgressEntry): string {
-  const { at, text, block } = entry;
+  const { at, text, block, worker } = entry;
   const time = `<time title="${esc(when(at))}">${clock(at)}</time>`;
   const headline = `<span class="headline" title="${esc(text)}">${esc(text)}</span>`;
-  if (!("worker" in entry))
+  if (!worker)
     return `<button type="button" class="milestone" data-block="${esc(block)}">${time}${headline}</button>`;
-
-  const links = [entry, ...(entry.related ?? [])].map((item, index) => {
-    const { name, href } = workerSource(item);
-    const label = entry.related?.length ? `↗${index + 1}` : "↗";
-    return `<a href="${esc(href)}" data-agent="${esc(name)}" title="${esc(item.worker)} · ${esc(item.text)}" aria-label="Open report from ${esc(item.worker)}">${label}</a>`;
-  });
-  return `<div class="milestone">${time}${headline}<span class="sources">${links.join("")}</span></div>`;
+  const { name, href } = workerSource({ worker, block });
+  const link = `<a href="${esc(href)}" data-agent="${esc(name)}" title="${esc(worker)} · ${esc(text)}" aria-label="Open report from ${esc(worker)}">↗</a>`;
+  return `<div class="milestone">${time}${headline}<span class="sources">${link}</span></div>`;
 }
 
 function outline(items: ProgressEntry[], expanded: Set<string>) {
-  const groups = progressGroups(items);
   const recent = 8;
   const lines: string[] = [];
-  for (const [key, entries] of groups) {
+  for (const item of items) {
     if (lines.length === recent) {
       const open = expanded.has("older");
       lines.push(
-        `<button type="button" data-expand="older" aria-expanded="${open}">Earlier progress (${groups.size - recent})</button>`,
+        `<button type="button" data-expand="older" aria-expanded="${open}">Earlier progress (${items.length - recent})</button>`,
       );
       if (!open) break;
     }
-    const first = entries[0];
-    if (!first) continue;
-    const latest = row(first);
-    if (entries.length === 1) {
-      lines.push(latest);
-      continue;
-    }
-    const open = expanded.has(key);
-    lines.push(`<section data-outcome="${esc(key)}">
-      <div class="outcome-line">${latest}<button type="button" data-expand="${esc(key)}" aria-expanded="${open}" aria-label="Show or hide ${entries.length} reports">${entries.length} reports</button></div>
-      ${open ? `<div class="reports">${entries.map((item) => row(item)).join("")}</div>` : ""}
-    </section>`);
+    lines.push(row(item));
   }
   return lines.join("");
 }

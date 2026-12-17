@@ -82,8 +82,7 @@ import {
   type MergePlan,
   mergeBodyError,
 } from "../view/merge.ts";
-import { isTeamEdit } from "../view/team-settings.ts";
-import { canMarkUnread, isUnread, splitName } from "../view/view.ts";
+import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
   type ClosePlan,
@@ -133,7 +132,6 @@ const ACTIONS = new Set([
   "stop",
   "dequeue",
   "steer-queue",
-  "team",
   "answer",
   "read",
   "unread",
@@ -367,54 +365,6 @@ export async function runnerRoute(
       offerRestart,
     );
   const body = await req.json().catch(() => ({}));
-  if (path.action === "team") {
-    if (!isTeamEdit(body))
-      return errorResponse(400, "Invalid worker, topic or evidence link");
-    const team = found.agent.team ?? [];
-    const members =
-      body.action === "rename"
-        ? team.filter((m) => m.topic === body.from).map((m) => m.id)
-        : [];
-    if (body.action === "rename") {
-      if (!members.length)
-        return errorResponse(409, "This topic no longer exists");
-    } else {
-      const current = team.find((m) => m.id === body.id);
-      if (body.action === "add") {
-        const [label, id] = splitName(body.id) ?? [];
-        const target = targets.find((t) => t.label === label);
-        const worker = target && id && store.record(target.id, id);
-        if (
-          !worker ||
-          worker.runner.parent ||
-          worker.runner.branch ||
-          worker === found.agent.record
-        )
-          return errorResponse(
-            400,
-            "Choose another open independent agent by machine:ID",
-          );
-        if (current) return errorResponse(409, "Already a member");
-      } else if (
-        !current ||
-        (body.action === "remove" && !current.linked) ||
-        (body.action === "dismiss" && current.followUp?.block !== body.block)
-      )
-        return errorResponse(409, "The worker or report has changed");
-    }
-    try {
-      const meta = JSON.parse(
-        await machine.run(
-          ["agent", "meta", "set", pane],
-          JSON.stringify({ action: "team", change: body, members }),
-        ),
-      );
-      store.applyAgentMeta(found.target.id, pane, meta);
-      return Response.json({});
-    } catch (err) {
-      return errorResponse(502, errorMessage(err));
-    }
-  }
   // The page's ID and time of a prompt or a stop, unless it sent none.
   const made = {
     ...(body?.id !== undefined && { id: body.id }),

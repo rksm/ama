@@ -103,7 +103,6 @@ export function statusOf(agent: AgentView): Status {
 export function attentionOf(agent: AgentView) {
   if (agent.silenced) return null;
   if (agent.record.status === "blocked") return "request";
-  if (agent.team?.some((m) => m.hidden && m.request)) return "worker";
   if (agent.manualStatus)
     return agent.manualStatus === "needs_you" ? "manual" : null;
   return agent.summary?.summary.status === "needs_you" ? "inferred" : null;
@@ -116,8 +115,6 @@ export function attentionLabel(
   switch (source) {
     case "request":
       return count === 1 ? "1 request" : `${count} requests`;
-    case "worker":
-      return "Needs you · worker";
     case "inferred":
       return "Needs you · inferred";
     case "manual":
@@ -152,47 +149,12 @@ export function latestAction(agent: AgentView) {
   return action && action.at === agent.lastActivity ? action.text : undefined;
 }
 
-/** The summary identifies a missed step. The clock only decides when to show it.
- * The lead's lastActivity includes other workers and cannot measure its own idle time. */
-export function visibleTeam(agent: AgentView, now: number) {
-  const working = isWorking(agent);
-  const dependency = agent.summary?.summary.waitingOn;
-  const paused =
-    agent.silenced ||
-    agent.record.runner.closed ||
-    agent.record.runner.waits?.some((wait) => !wait.fired) ||
-    (dependency && now - dependency.at < 24 * 3_600_000);
-  const since = Math.max(
-    agent.phaseSince ?? 0,
-    working ? 0 : (agent.observed?.lastMessage ?? 0),
-    working ? 0 : (agent.observed?.lastPrompt?.at ?? 0),
-  );
-  const delay = working ? 3_600_000 : 15 * 60_000;
-  return agent.team?.map((member) => {
-    if (!member.followUp) return member;
-    if (
-      !paused &&
-      member.state !== "State unknown" &&
-      now - Math.max(since, member.followUp.at) >= delay
-    )
-      return member;
-    return { ...member, followUp: undefined };
-  });
-}
-
 /** Show a cited dependency instead of warning about an idle agent.
  * Only fresh evidence can extend its grace period, never a summary refresh. */
 function checkOn(
   agent: AgentView,
   now: number,
 ): Pick<Row, "advisory" | "waitingOn"> {
-  const reports = agent.team?.filter((m) => m.followUp);
-  if (reports?.[0]) {
-    const first = reports[0];
-    return {
-      advisory: `Check ${first.name} · ${first.followUp?.text}${reports.length > 1 ? ` (+${reports.length - 1} more)` : ""}`,
-    };
-  }
   if (
     agent.silenced ||
     attentionOf(agent) ||
@@ -878,10 +840,7 @@ export function buildView(
   kept?: { machine: string; id: string },
   runOf?: (target: TargetInfo, agent: AgentView) => "waits" | "hides" | null,
 ): View {
-  const rowOf = (target: TargetInfo, current: AgentView): Row => {
-    const agent = current.team
-      ? { ...current, team: visibleTeam(current, now) }
-      : current;
+  const rowOf = (target: TargetInfo, agent: AgentView): Row => {
     const workspace = target.workspaces.find(
       (w) => w.id === agent.record.workspaceId,
     );
@@ -1120,12 +1079,6 @@ export interface AgentJson {
   lastProgress?: string;
   milestone?: string;
   workers?: number;
-  team?: {
-    open: number;
-    active: number;
-    requests: string[];
-    followUps: string[];
-  };
   questionBlock?: string;
   waitingOn?: { text: string; at: string; block: string };
   advisory?: string;
@@ -1432,13 +1385,8 @@ function agentJson(row: Row): AgentJson {
     }),
     ...(row.target.status !== "online" && { stateUnknown: true }),
     ...(attention && { attention }),
-    ...((attention === "request" || attention === "worker") && {
-      requestCount:
-        record.runner.requests.length +
-        (row.agent.team?.reduce(
-          (sum, m) => sum + (m.hidden ? (m.requestCount ?? 0) : 0),
-          0,
-        ) ?? 0),
+    ...(attention === "request" && {
+      requestCount: record.runner.requests.length,
     }),
     ...(isWorking(row.agent) && { working: true }),
     ...(latestAction(row.agent) && { lastAction: latestAction(row.agent) }),
@@ -1450,14 +1398,6 @@ function agentJson(row: Row): AgentJson {
       milestone: summary.milestone.text,
     }),
     ...(row.agent.workers && { workers: row.agent.workers }),
-    ...(row.agent.team && {
-      team: {
-        open: row.agent.team.filter((m) => !m.closed).length,
-        active: row.agent.workers ?? 0,
-        requests: row.agent.team.filter((m) => m.request).map((m) => m.id),
-        followUps: row.agent.team.filter((m) => m.followUp).map((m) => m.id),
-      },
-    }),
     ...(attention === "inferred" &&
       summary?.summary.questionBlock && {
         questionBlock: summary.summary.questionBlock,

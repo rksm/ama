@@ -260,18 +260,6 @@
     color: var(--dim);
     font: 13px / 21px var(--prose);
   }
-  #worker-count {
-    cursor: pointer;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    border: 0;
-    padding: 0;
-    white-space: nowrap;
-  }
-  #worker-count:hover {
-    text-decoration: underline;
-  }
   :where(#progress-history) summary {
     cursor: pointer;
   }
@@ -2178,7 +2166,7 @@
   }
 }
 
-@scope (.conversation, .workers) {
+@scope (.conversation) {
   .point {
     position: absolute;
     width: 2px;

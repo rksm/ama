@@ -22,9 +22,7 @@ import {
   isSummaryCurrent,
   type ManualStatus,
   normalizeAgentMeta,
-  type Outcome,
   type ProgressEntry,
-  progressKey,
   renameLabelInMeta,
   renameLabelInWorkspace,
   type Silence,
@@ -373,7 +371,7 @@ interface SummaryLease {
 export type LeaseKind = "agent" | "workspace";
 
 export type ClaimResult =
-  | { ok: true; progress?: Outcome[] }
+  | { ok: true }
   | { ok: false; reason: "busy"; owner: string; expiresAt: number }
   | {
       ok: false;
@@ -464,29 +462,12 @@ export async function claimAgentSummary(
           };
         }
       }
-      // Include recent headlines in the existing round trip. A busy lead can
-      // return to the same finding after several unrelated worker reports.
-      const progress: Outcome[] = [];
-      if (opts.conversation) {
-        const history = await readProgress(
-          agentDir(paths, id),
-          opts.conversation,
-        );
-        const seen = new Set<string>();
-        for (const item of history) {
-          const key = progressKey(item);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          progress.push({ key, title: item.text });
-          if (progress.length === 24) break;
-        }
-      }
       await writeWhole(file, {
         owner: opts.owner,
         acquiredAt: now,
         expiresAt: now + ttl,
       } satisfies SummaryLease);
-      return { ok: true, ...(progress.length && { progress }) };
+      return { ok: true };
     },
     `${key}.lock`,
   );
@@ -605,49 +586,21 @@ export async function setAgentSummary(
   owner?: string,
 ): Promise<AgentMeta> {
   const meta = await updateAgentMeta(paths, id, async (cur) => {
-    const { conversation, milestone, teamMilestone, outcomes, ...rest } =
-      summary;
+    const { conversation, milestone, ...rest } = summary;
     if (!conversation) return applyAgentSummary(cur, summary);
     const dir = agentDir(paths, id);
     // Write history first under meta.lock. Retrying after a failed meta write
     // picks up the same milestone without adding it twice.
     const history = await readProgress(dir, conversation);
     const count = history.length;
-    const source = (item: ProgressEntry) =>
-      "worker" in item ? item.worker : undefined;
-    for (const entry of [milestone, teamMilestone]) {
-      if (!entry || entry.text.trim() === history[0]?.text.trim()) continue;
-      if (
-        history.some(
-          (item) =>
-            (source(item) === source(entry) && item.block === entry.block) ||
-            ("related" in item &&
-              item.related?.some(
-                (r) => r.worker === source(entry) && r.block === entry.block,
-              )),
-        )
-      )
-        continue;
-      history.unshift(entry);
+    if (
+      milestone &&
+      milestone.text.trim() !== history[0]?.text.trim() &&
+      !history.some((item) => !item.worker && item.block === milestone.block)
+    ) {
+      history.unshift(milestone);
     }
-    let grouped = false;
-    if (outcomes?.length) {
-      const groups = Map.groupBy(history, progressKey);
-      for (const { title, keys } of outcomes) {
-        // A dropped duplicate or a concurrent write can invalidate a proposal.
-        // Never join the remaining evidence under a now unsupported headline.
-        if (!keys[0] || !keys.every((key) => groups.has(key))) continue;
-        const outcome = { key: keys[0], title };
-        for (const key of keys) {
-          for (const entry of groups.get(key) ?? []) {
-            entry.outcome = outcome;
-            grouped = true;
-          }
-          groups.delete(key);
-        }
-      }
-    }
-    if (history.length !== count || grouped) {
+    if (history.length !== count) {
       // Forced refreshes on two dashboards can finish out of order.
       history.sort((a, b) => b.at - a.at);
       await writeWhole(progressFile(dir, conversation), history);

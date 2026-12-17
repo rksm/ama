@@ -24,7 +24,6 @@ import {
   STATUS,
   STATUS_LOG,
   type Table,
-  WORKERS,
 } from "./keys.ts";
 
 export type CommandSection =
@@ -111,8 +110,7 @@ export type PageTableName =
   | "notes"
   | "status"
   | "status-log"
-  | "log"
-  | "workers";
+  | "log";
 
 export interface CommandSpec {
   /** Canonical Emacs-style command name shown in M-x. */
@@ -139,7 +137,6 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   status: "Status & Logs",
   "status-log": "Status & Logs",
   log: "Branching",
-  workers: "Agents",
 };
 
 /** Context-local section promoted ahead of everything when focus sits there. */
@@ -526,21 +523,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   // Branching & Merging
   "new-branch": { mx: "branch-new", section: "Branching" },
   "reset-branch": { mx: "branch-reset", section: "Branching" },
-  "widen-workers": { mx: "workers-widen", section: "Agents" },
-  "narrow-workers": { mx: "workers-narrow", section: "Agents" },
-  "next-topic": { mx: "worker-next-topic", section: "Agents" },
-  "previous-topic": { mx: "worker-previous-topic", section: "Agents" },
-  "show-workers": { mx: "workers", section: "Agents" },
-  "filter-workers": { mx: "worker-filter", section: "Agents" },
-  "preview-worker": { mx: "worker-preview", section: "Agents" },
-  "visit-worker": { mx: "worker-visit", section: "Agents" },
-  "back-to-lead": { mx: "worker-back-to-lead", section: "Agents" },
-  "quit-workers": { mx: "workers-quit", section: "Agents" },
-  "add-worker": { mx: "worker-add", section: "Agents" },
-  "move-worker": { mx: "worker-move", section: "Agents" },
-  "rename-topic": { mx: "worker-rename-topic", section: "Agents" },
-  "unlink-worker": { mx: "worker-unlink", section: "Agents" },
-  "dismiss-report": { mx: "worker-dismiss-report", section: "Agents" },
   "branch-log": { mx: "branch-log", section: "Branching" },
   "next-branch": { mx: "branch-next", section: "Branching" },
   "previous-branch": { mx: "branch-previous", section: "Branching" },
@@ -1084,7 +1066,6 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [STATUS, "status"],
   [STATUS_LOG, "status-log"],
   [LOG, "log"],
-  [WORKERS, "workers"],
 ]);
 
 /** Identifies a known page table from keys.ts. */
