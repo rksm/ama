@@ -242,7 +242,7 @@ const WORKSPACE_SCHEMA = {
 };
 
 const HEADLINE =
-  'Use a headline of 4–9 words, at most 64 characters. Lead with the outcome. Keep a material caveat or uncertainty. Omit articles, next steps, and final punctuation. Examples of style only: "Relay cap improves speech but freezes video", "Release on hold after latency regression".';
+  'Use a headline of 4–9 words, at most 64 characters. Write in plain, simple language for someone who has not read the conversation. Name the affected feature or problem and what changed. Prefer the effect people notice. Avoid unexplained abbreviations, code names, ticket numbers and vague references like "the fix". Keep important limits and uncertainty, including whether a result comes from a simulation. Omit next steps and final punctuation. Examples of style only: "Video still freezes on slow connections", "Faster sign-in fails on older phones", "Simulated calls recover sooner after signal loss".';
 
 /** Number only genuine sources. The model never supplies a date or block address. */
 function withEvidence(input: SummaryInput) {

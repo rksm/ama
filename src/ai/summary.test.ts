@@ -253,6 +253,9 @@ test("only new, cited findings advance history and a question keeps its own sour
   });
   const calls = await Bun.file(log).text();
   expect(calls).toContain("headline of 4–9 words");
+  expect(calls).toContain(
+    "plain, simple language for someone who has not read the conversation",
+  );
   expect(calls).toContain("[2 new] Test command failed");
   expect(calls).not.toContain("Old activity");
   expect((await ask(1)).milestone).toBeUndefined();
@@ -640,6 +643,9 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   const result = await ask([b, a]);
   const calls = await Bun.file(log).text();
   expect(calls).toContain('"teamMilestoneSources"');
+  expect(calls).toContain(
+    "Name the affected feature or problem and what changed",
+  );
   expect(calls).toContain('"source":"W1"');
   expect(calls).toContain(followUp.text);
   expect(calls).not.toContain("4.0.d");

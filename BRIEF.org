@@ -2733,7 +2733,7 @@ Progress history tracks completed work, decisions that change direction, confirm
 
 Show the eight newest outcomes first. =TAB= shows the reports behind a headline or opens Earlier progress. =S-TAB= folds all reports and older outcomes. =RET= opens the newest source for a headline, or the selected report’s source. Browser Back returns to the open history with the same folds, source, and reading position.
 
-The lead’s and workers’ progress entries use short headlines with the outcome first. Aim for four to nine words and at most 64 characters. Keep important caveats. Progress history displays each entry on one line. Hovering over clipped text shows its full wording. Compact source links name the worker on hover.
+The lead’s and workers’ progress entries use short headlines in plain language. Name what changed and its effect so someone who has not read the conversation understands the result. Avoid unexplained abbreviations, code names and ticket numbers. Aim for four to nine words and at most 64 characters. Keep important caveats. Progress history displays each entry on one line. Hovering over clipped text shows its full wording. Compact source links name the worker on hover.
 
 The agent's machine stores progress for each conversation under its metadata lock in =agents/<id>/progress-<digest>.json=. Only the newest entry goes in the normal feed. The conversation page opens Progress history on demand and jumps to a source with the same block navigation as pins. It keeps older entries for the life of the conversation. There is no separate call to reconstruct old history. A harness switch starts another conversation key.
 
