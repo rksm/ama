@@ -838,7 +838,7 @@ test("an explicit dependency returns to Check on after 24 hours without new evid
     at: NOW - 24 * HOUR,
     block: "12.0.a",
   };
-  stored.summary.waitingOn = waitingOn;
+  stored.summary.waitingOn = { ...waitingOn, text: "Waiting on CI for PR 42" };
   const idle = agent("w1:handoff", {}, { summary: stored });
   const s = { ...state(), targets: [target("local", "storm", [idle])] };
   const check = (now: number) =>

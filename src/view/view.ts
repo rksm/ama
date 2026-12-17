@@ -178,8 +178,11 @@ function checkOn(
     agent.manualStatus === "done"
   )
     return {};
-  const { waitingOn } = agent.summary.summary;
-  if (waitingOn) {
+  // Some stored summaries include the prefix that the overview and CLI add.
+  const dependency = agent.summary.summary.waitingOn;
+  const text = dependency?.text.replace(/^waiting (?:on|for)(?:\s+|$)/i, "");
+  if (dependency && text) {
+    const waitingOn = { ...dependency, text };
     return now - waitingOn.at >= 24 * 3_600_000
       ? {
           waitingOn,
