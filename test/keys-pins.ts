@@ -107,7 +107,7 @@ async function saveSummary(
   id: string,
   conversation: string,
   lines: string[],
-  progress: boolean,
+  index?: number,
 ) {
   await setAgentSummary(sessionPaths(session.name, process.env), id, {
     conversation,
@@ -117,13 +117,14 @@ async function saveSummary(
       next: "Finished",
       links: [],
     },
-    milestone: progress
-      ? {
-          at: Date.parse(JSON.parse(lines[1] as string).timestamp),
-          block: addressOf(lines, 1),
-          text: "First answer received",
-        }
-      : undefined,
+    milestone:
+      index !== undefined
+        ? {
+            at: Date.parse(JSON.parse(lines[index] as string).timestamp),
+            block: addressOf(lines, index),
+            text: index === 1 ? "First answer received" : "Salary paid",
+          }
+        : undefined,
     ranAt: Date.now(),
     lastActivity: null,
     stateChangeSeq: 1,
@@ -153,7 +154,7 @@ beforeAll(async () => {
     join(session.dir, "config.yaml"),
     `clippy-profile: fake\nemacs-selection: true\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
   );
-  await saveSummary("old", oldSession, OLD, true);
+  await saveSummary("old", oldSession, OLD, 1);
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   await waitFor(async () => {
@@ -1030,7 +1031,7 @@ test("C-x r N on a pinned block and Write a note in C-x r L on marked pins write
 test("progress history opens its source, including older pages and closed conversations", async () => {
   const height = () =>
     js<number>(`document.getElementById("header-line").offsetHeight`);
-  await saveSummary("work", workSession, WORK, false);
+  await saveSummary("work", workSession, WORK);
   for (const [path, block] of [
     ["/agents/local/work", addressOf(WORK, 1)],
     [closedPage, oldPinBlock],
@@ -1041,20 +1042,40 @@ test("progress history opens its source, including older pages and closed conver
         `document.querySelector("#summary .work")?.textContent === "Review the list"`,
       );
       const before = await height();
-      await saveSummary("work", workSession, WORK, true);
+      await saveSummary("work", workSession, WORK, 1);
       await until(`!document.getElementById("progress-history").hidden`);
+      await saveSummary("work", workSession, WORK, WORK.length - 1);
       expect(await height()).toBe(before);
     }
     await until(
       `document.querySelector("#progress-history summary")?.checkVisibility()`,
     );
     const folded = await height();
-    await js(`document.querySelector("#progress-history summary").click()`);
-    await until(
-      `document.querySelector("#milestones button")?.textContent.includes("First answer received")`,
-    );
+    const first = `document.activeElement?.matches("#milestones button") && document.activeElement.textContent.includes("First answer received")`;
+    if (path === closedPage) {
+      await js(`document.querySelector("#progress-history summary").click()`);
+    } else {
+      const paid = `document.activeElement?.matches("#milestones button") && document.activeElement.textContent.includes("Salary paid")`;
+      await js(`document.querySelector("#dock textarea").focus()`);
+      await press("C-x p");
+      await until(paid);
+      await press("C-x p");
+      await until(`document.activeElement?.matches("#dock textarea")`);
+      await press("C-x p");
+      await until(paid);
+      await press("n");
+      await until(first);
+      await press("p");
+      await until(paid);
+      await press("q");
+      await until(`!document.getElementById("progress-history").open`);
+      await press("C-x p");
+      await until(paid);
+      await press("M->");
+    }
+    await until(first);
     expect(await height()).toBe(folded);
-    await js(`document.querySelector("#milestones button").click()`);
+    await press("RET");
     await until(
       `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(block)}`,
     );

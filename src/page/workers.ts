@@ -286,6 +286,7 @@ export function workersPart(
       "preview-worker": () => void visit(true),
       "visit-worker": () => void visit(false),
       "back-to-lead": back,
+      "show-workers": close,
       "quit-workers": () => (visiting ? back() : close()),
       "add-worker": add,
       "move-worker": () => topic(false),

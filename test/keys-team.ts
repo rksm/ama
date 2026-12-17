@@ -145,7 +145,10 @@ test("dismiss a missed step and follow the saved progress link into the worker's
       link.getBoundingClientRect().right <= title.parentElement.getBoundingClientRect().right + 1;
   })()`),
   ).toBe(true);
-  await click('#milestones a[data-agent^="local:worker#"]');
+  await until(
+    `document.activeElement.matches('#milestones a[data-agent^="local:worker#"]')`,
+  );
+  await press("RET");
   await until(
     'document.querySelector("#entries > .selected")?.textContent.includes("Relay timeout fixed")',
   );
@@ -259,6 +262,12 @@ test("Workers opens on the right, has a text cursor, and keeps its place through
   );
   await click("#worker-count");
   await until(teamKeys);
+  await press("C-x w");
+  await until(`!${side} && ${leadPage}`);
+  await press("C-x w n SPC");
+  await until(`${workerPage} && ${teamKeys}`);
+  await press("/ C-x w");
+  await until(`!${side} && ${workerPage}`);
   expect(dashboard.store.state().showSubAgents).toBe(false);
 });
 

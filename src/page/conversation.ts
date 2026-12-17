@@ -139,7 +139,6 @@ import {
   markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
-  workerSource,
 } from "./agent-links.ts";
 import {
   act,
@@ -290,6 +289,7 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
+import { progressList } from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
@@ -2221,7 +2221,14 @@ export function openConversation(
     const history = byId<HTMLDetailsElement>("progress-history");
     const milestones = byId("milestones");
     let progressKey = "";
-    history.addEventListener("toggle", () => void showProgress());
+    const list = progressList(history, (block) => void goToPinned(block));
+    history.addEventListener("toggle", () => {
+      byId("header-line").hidden = !summaryShown && !history.open;
+      if (history.open) {
+        history.querySelector("summary")?.focus({ preventScroll: true });
+        void showProgress();
+      }
+    });
 
     async function showProgress(): Promise<void> {
       const key = progressKey;
@@ -2230,52 +2237,11 @@ export function openConversation(
         progress = { key, request: getJson<ProgressEntry[]>(api("progress")) };
       }
       const pending = progress;
-      milestones.textContent = "Loading…";
+      if (!milestones.childElementCount) milestones.textContent = "Loading…";
       try {
         const items = await pending.request;
         if (signal.aborted || key !== progressKey) return;
-        milestones.replaceChildren(
-          ...items.map((item) => {
-            const { at, block, text } = item;
-            const time = el("time", "", when(at));
-            const headline = el("span", "headline", text);
-            headline.title = text;
-            if ("worker" in item) {
-              const entry = el("div");
-              const links = el("span", "sources");
-              entry.append(time, headline, links);
-              for (const citation of [item, ...(item.related ?? [])]) {
-                const source = workerSource(citation);
-                const link = el(
-                  "a",
-                  "",
-                  item.related?.length
-                    ? `↗${links.childElementCount + 1}`
-                    : "↗",
-                );
-                link.href = source.href;
-                link.dataset.agent = source.name;
-                link.title = `${citation.worker} · ${citation.text}`;
-                link.setAttribute(
-                  "aria-label",
-                  `Open report from ${citation.worker}`,
-                );
-                links.append(link);
-              }
-              return entry;
-            }
-            const jump = el("button");
-            jump.type = "button";
-            jump.append(time, headline);
-            jump.title = text;
-            jump.onclick = () => {
-              history.open = false;
-              void goToPinned(block);
-            };
-            return jump;
-          }),
-        );
-        milestones.scrollTop = 0;
+        if (history.open) list.render(items);
       } catch (err) {
         if (pending === progress) progress = undefined;
         if (!signal.aborted && key === progressKey)
@@ -2495,6 +2461,12 @@ export function openConversation(
           .filter(Boolean)
           .join(" · ");
       }
+      history.title = [
+        commandKey("show-progress"),
+        "n/p move · RET open · q close",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const latest =
         subagentId === null
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
@@ -2669,6 +2641,9 @@ export function openConversation(
             : [command("refresh-summary", "Refresh the summary", gone)]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
+            ...(!history.hidden
+              ? [toggle("show-progress", "Progress history", history.open)]
+              : []),
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
@@ -2971,7 +2946,7 @@ export function openConversation(
           }
         }
       }
-      byId("header-line").hidden = !summaryShown;
+      byId("header-line").hidden = !summaryShown && !history.open;
       const agent = [
         agentMessage,
         gone,
@@ -7412,7 +7387,13 @@ export function openConversation(
         history.open = false;
         workers.open();
       },
+      "show-progress": () => {
+        if (history.hidden || boxed) return echo("No progress recorded yet");
+        byId("header-line").hidden = false;
+        list.toggle();
+      },
       "show-summary": (arg) => {
+        history.open = false;
         const everywhere = hasPrefixArg(arg);
         showSummary(!summaryShown, everywhere);
         if (everywhere)

@@ -322,6 +322,13 @@
     color: var(--dim);
     font: 13px / 21px var(--mono);
   }
+  #milestones .milestone:focus-within {
+    background: var(--sel);
+    box-shadow: inset 3px 0 var(--selected-bar);
+  }
+  #milestones .milestone {
+    padding-inline: 8px;
+  }
   :where(#milestones) button:hover {
     text-decoration: underline;
   }

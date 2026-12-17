@@ -2370,6 +2370,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =s-f=, =C-c n o= | step into the notes beside the selected block. There the keys of a note apply, and =s-b= or =ESC= steps back to the block |
 | =C-c n b= | show the notes beside their blocks, or hide them |
 | =C-c n l= | list the conversation's notes in the palette, and step into the picked one |
+| =C-x p= | Toggle Progress history, also from the prompt box. Use =n= and =p=, arrows, or =C-n= and =C-p= to move, =M-<= and =M->= for the ends, =RET= to open the source, and =q=, =C-g= or =ESC= to return. |
 | =t= then =s= | Show the summary on or off: the whole header line. Every conversation page keeps the choice |
 | =t= then =c= | Show context on or off |
 | =t= then =t= | Show tool calls on or off, with their runs |
@@ -2614,7 +2615,7 @@ The overview shows the lead's active and idle worker counts and alerts. Click th
 - Reading the team :: Attention comes first, then topics. Quiet or closed starts folded. It holds workers inactive for 24 hours and workers closed in the last week. Unresolved issues stay in Attention even after a close.
 - Moving :: =s-f= steps right into Workers and =s-b= back. Use =n= and =p= for rows, =M-n= and =M-p= for topics, and =u= for the current topic. =TAB= folds a topic or shows a worker’s details. =S-TAB= collapses all topics and details. Moving the cursor only changes the highlight. The text has the same cursor, selection, search and copy commands as a Notes document.
 - Filtering :: =/= filters by name, ID, state, topic, work and results, including folded rows. =RET= returns to the list. Clearing the filter restores the previous folds.
-- Visiting :: =SPC= or =M-RET= previews a worker alongside the list. =RET= gives the conversation the keys, as a preview also does on a narrow screen. A follow-up opens at its evidence. =q= returns from a worker to the lead with the team still in place. On the lead, =q= in Workers closes the panel.
+- Visiting :: =SPC= or =M-RET= previews a worker alongside the list. =RET= gives the conversation the keys, as a preview also does on a narrow screen. A follow-up opens at its evidence. =q= returns from a worker to the lead with the team still in place. On the lead, =q= in Workers closes the panel. In Workers, =C-x w= closes the panel and keeps the conversation on screen, even during a preview.
 - Organizing :: =a= links an independent agent by machine and ID or agent link. =m= moves a worker, =r= renames a topic, =-= removes a link, and =d= dismisses a follow-up.
 
 A lead includes its workers and their workers across machines. For a parent ID, ama prefers the same machine and otherwise requires a unique match. Existing links to independent agents, moves and topic renames stay with the lead.

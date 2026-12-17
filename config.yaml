@@ -973,6 +973,7 @@ keys:
     copy-block-link: [w l]
     view-block: ["C-c '"]
     show-runner-log: []
+    show-progress: [C-x p]
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]
