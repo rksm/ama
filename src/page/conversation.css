@@ -260,87 +260,21 @@
     color: var(--dim);
     font: 13px / 21px var(--prose);
   }
-  :where(#progress-history) summary {
+  .progress-button {
+    padding: 1px 7px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: transparent;
+    color: var(--dim-raised);
+    font: 500 12px / 18px var(--mono);
     cursor: pointer;
-  }
-  #milestones {
-    position: absolute;
-    inset-inline: max(12px, var(--page-inset));
-    top: 100%;
-    max-height: 30vh;
-    padding: 6px 12px;
-    background: var(--summary);
-    border: 1px solid var(--ml-sep);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  #milestones .outcome-line {
-    display: flex;
-    align-items: baseline;
-  }
-  #milestones .reports {
-    margin-left: 2ch;
-    border-left: 1px solid var(--rule);
-  }
-  #milestones [data-expand] {
-    flex: none;
     white-space: nowrap;
-    background: none;
-    border: 0;
-    padding: 3px 8px;
-    color: var(--dim);
-    font: 13px / 22px var(--mono);
-    cursor: pointer;
   }
-  #milestones [data-expand]::before {
-    content: "▸ ";
-  }
-  #milestones [aria-expanded="true"]::before {
-    content: "▾ ";
-  }
-  #milestones .milestone {
-    min-width: 0;
-    display: flex;
-    align-items: baseline;
-    gap: 1ch;
-    width: 100%;
-    white-space: nowrap;
-    padding: 3px 8px;
-    border: 0;
-    background: none;
-    color: var(--text);
-    font: 15px / 22px var(--prose);
-    text-align: start;
-    cursor: pointer;
-  }
-  :where(#milestones) .headline {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 88ch;
-  }
-  :where(#milestones) .sources {
-    display: flex;
-    flex: none;
-    gap: 0.6ch;
-    max-width: 40%;
-    overflow-x: auto;
-    font: 13px / 21px var(--mono);
-  }
-  #milestones div.milestone {
-    cursor: auto;
-  }
-  :where(#milestones) time {
-    flex: none;
-    color: var(--dim);
-    font: 13px / 21px var(--mono);
-  }
-  #milestones .milestone:focus-within,
-  #milestones [data-expand]:focus {
+  .progress-button:hover,
+  .progress-button[aria-expanded="true"] {
     background: var(--sel);
-    box-shadow: inset 3px 0 var(--selected-bar);
-  }
-  :where(#milestones) button:hover {
-    text-decoration: underline;
+    border-color: var(--edge);
+    color: var(--text);
   }
   .summary .work {
     font-weight: 600;

@@ -64,6 +64,7 @@ import {
   applyAgentLabels,
   applyWorkspaceLabels,
   isManualStatus,
+  isProgressEntry,
   isSilence,
   isStoredLine,
   isStoredSummary,
@@ -113,6 +114,7 @@ import {
   changeWorkspaceLabels,
   claimAgentSummary,
   claimWorkspaceLine,
+  mergeAgentProgress,
   readAgentMeta,
   readProgress,
   releaseSummaryLease,
@@ -1094,7 +1096,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const [action, ...rest] = positionals;
     if (!action) {
       throw new UsageError(
-        "give an action: get, progress, set, line, claim, release, rename-label, or unsilence-all",
+        "give an action: get, progress, backfill, set, line, claim, release, rename-label, or unsilence-all",
       );
     }
     switch (action) {
@@ -1109,10 +1111,21 @@ const AGENT_COMMANDS: Record<string, Command> = {
         const id = oneId(rest);
         const dir = agentDir(paths, id);
         if (!(await exists(dir))) throw new Error(`no agent ${id}`);
-        const { conversation } = await readStdinJson("meta progress");
-        if (typeof conversation !== "string" || !conversation)
-          throw new UsageError("give a conversation key");
-        console.log(JSON.stringify(await readProgress(dir, conversation)));
+        console.log(JSON.stringify(await readProgress(dir)));
+        return 0;
+      }
+      case "backfill": {
+        const id = oneId(rest);
+        const data = await readStdinJson("meta backfill");
+        if (
+          !Array.isArray(data.entries) ||
+          !data.entries.every(isProgressEntry)
+        ) {
+          throw new UsageError("give an entries list of progress entries");
+        }
+        console.log(
+          JSON.stringify(await mergeAgentProgress(paths, id, data.entries)),
+        );
         return 0;
       }
       case "set": {

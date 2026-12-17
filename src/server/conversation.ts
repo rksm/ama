@@ -25,7 +25,11 @@
 // See BRIEF.org, "Agent conversation page".
 
 import type { Server } from "bun";
-import type { Entry } from "../conversation/entries.ts";
+import {
+  type BackfillMessage,
+  extractProgressMilestones,
+} from "../ai/progress.ts";
+import { type Entry, rewindRanges } from "../conversation/entries.ts";
 import {
   mergePromptHistory,
   type PastPrompt,
@@ -52,13 +56,17 @@ import {
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
 import type { ReplyPart } from "../runner/runner.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { blockPart } from "../view/agent-links.ts";
+import type { ProgressEntry } from "../view/meta.ts";
 import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { FollowFn } from "./follows.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { type PageStreams, RETRY } from "./page-streams.ts";
+import { SUMMARIES_OFF, summaryModel } from "./refresh.ts";
 import type { AgentView, Store } from "./state.ts";
+import type { SummaryUsage } from "./summary-usage.ts";
 
 /** A message on an agent's live stream. The page imports this type. */
 export type LiveMessage =
@@ -214,20 +222,109 @@ function promptCache(
   return cache;
 }
 
-/** Open and closed pages read only the conversation named by the agent's record. */
+/** Open and closed pages read the agent's progress timeline (keyed by agent ID). */
 export async function serveProgress(
   record: AgentView["record"],
   machine: MachineClient | undefined,
 ): Promise<Response> {
   if (!machine) return errorResponse(404, "no such machine");
-  const conversation = record.conversation?.value;
-  if (!conversation) return errorResponse(404, "no conversation");
   try {
-    const history = await machine.run(
-      ["agent", "meta", "progress", record.id],
-      JSON.stringify({ conversation }),
-    );
+    const history = await machine.run(["agent", "meta", "progress", record.id]);
     return Response.json(JSON.parse(history), { headers: NO_STORE });
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+}
+
+const MAX_BACKFILL_PAGES = 10;
+
+async function collectBackfillMessages(
+  record: AgentView["record"],
+  target: Target,
+  reader: ConversationReader,
+  signal: AbortSignal,
+): Promise<BackfillMessage[]> {
+  if (!record.conversation || !reader.readsTranscript(record)) return [];
+  const pages: Entry[][] = [];
+  let page = await reader.newestPage(record, target.ssh, signal);
+  if (!page) return [];
+  pages.push(page.entries);
+  let before = page.before;
+  for (let i = 1; i < MAX_BACKFILL_PAGES && before !== null; i++) {
+    page = await reader.olderPage(record, target.ssh, before, signal);
+    if (!page || page.entries.length === 0) break;
+    pages.push(page.entries);
+    before = page.before;
+  }
+  const allEntries = pages.reverse().flat();
+  const rewound = rewindRanges(allEntries);
+  const isRewound = (at: number) =>
+    rewound.some((r) => at > r.after && at < r.at);
+  const messages: BackfillMessage[] = [];
+  for (const entry of allEntries) {
+    if (entry.kind !== "prompt" && entry.kind !== "reply") continue;
+    if (isRewound(entry.at)) continue;
+    const text = entry.text.trim();
+    if (!text) continue;
+    const block = blockPart(entry);
+    const at = entry.time ? Date.parse(entry.time) : Number.NaN;
+    if (!block || !Number.isFinite(at)) continue;
+    messages.push({
+      block,
+      at,
+      role: entry.kind === "prompt" ? "user" : "assistant",
+      text,
+    });
+  }
+  return messages;
+}
+
+/** POST .../progress/backfill: extracts earlier historical milestones from transcript pages and persists them. */
+export async function backfillProgress(
+  req: Request,
+  server: Server<undefined>,
+  record: AgentView["record"],
+  target: Target,
+  machine: MachineClient | undefined,
+  store: Store,
+  reader: ConversationReader,
+  extract: typeof extractProgressMilestones = extractProgressMilestones,
+  usage?: SummaryUsage,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  if (!machine) return errorResponse(404, "no such machine");
+  const model = summaryModel(store);
+  if (!model) return errorResponse(409, SUMMARIES_OFF);
+  server.timeout(req, 0);
+  try {
+    const existingRaw = await machine.run([
+      "agent",
+      "meta",
+      "progress",
+      record.id,
+    ]);
+    const existing = JSON.parse(existingRaw) as ProgressEntry[];
+    const messages = await collectBackfillMessages(
+      record,
+      target,
+      reader,
+      req.signal,
+    );
+    if (messages.length === 0) {
+      return Response.json(existing, { headers: NO_STORE });
+    }
+    const run = usage?.track(model, target.label, "agent", "manual") ?? model;
+    const extracted = await extract(
+      messages,
+      existing.map((e) => e.text),
+      run,
+      req.signal,
+    );
+    const mergedRaw = await machine.run(
+      ["agent", "meta", "backfill", record.id],
+      JSON.stringify({ entries: extracted }),
+    );
+    return Response.json(JSON.parse(mergedRaw), { headers: NO_STORE });
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }

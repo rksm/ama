@@ -291,7 +291,11 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
-import { type ProgressPlace, progressList } from "./progress.ts";
+import {
+  createProgressDrawer,
+  type ProgressDrawer,
+  type ProgressPlace,
+} from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
@@ -397,10 +401,7 @@ const MARKUP = `
     <button type="button" class="gutter" id="summary-time"></button>
     <div id="summary" class="summary"></div>
     <div class="summary-actions">
-      <details id="progress-history" hidden>
-        <summary>Progress history</summary>
-        <div id="milestones"></div>
-      </details>
+      <button type="button" id="progress-button" class="progress-button" data-command="show-progress" aria-expanded="false" hidden>Progress</button>
     </div>
   </section>
   <p id="notice" class="notice toast" role="status"></p>
@@ -2226,46 +2227,62 @@ export function openConversation(
     }, 60_000);
     signal.addEventListener("abort", () => clearInterval(quotaTicker));
 
-    const history = byId<HTMLDetailsElement>("progress-history");
-    const milestones = byId("milestones");
+    const progressButton = byId<HTMLButtonElement>("progress-button");
     let progressKey = "";
-    const list = progressList(history, (progress, block) => {
-      remember(root, {
-        card: cards.snapshot(),
-        progress,
-        session,
-        place: placeOf(root),
-      });
-      setAddress(root, "#progress");
-      // Worker links follow the frame's regular agent-link path.
-      if (block) go(root, `#block=${block}`, true);
-    });
-    history.addEventListener("toggle", () => {
-      byId("header-line").hidden = !summaryShown && !history.open;
-      if (history.open) {
-        history.querySelector("summary")?.focus({ preventScroll: true });
-        void showProgress();
-      }
-    });
-
-    async function showProgress(): Promise<void> {
-      const key = progressKey;
-      if (!key || !history.open) return;
+    const loadProgress = async (): Promise<ProgressEntry[]> => {
+      const key = progressKey || "agent";
       if (progress?.key !== key) {
         progress = { key, request: getJson<ProgressEntry[]>(api("progress")) };
       }
       const pending = progress;
-      if (!milestones.childElementCount) milestones.textContent = "Loading…";
       try {
-        const items = await pending.request;
-        if (signal.aborted || key !== progressKey) return;
-        if (history.open) list.render(items);
+        return await pending.request;
       } catch (err) {
         if (pending === progress) progress = undefined;
-        if (!signal.aborted && key === progressKey)
-          milestones.textContent = `Could not load progress: ${errorMessage(err)}`;
+        throw err;
       }
-    }
+    };
+    const backfillProgressHistory = async (): Promise<ProgressEntry[]> => {
+      const merged = await postJson<ProgressEntry[]>(
+        api("progress/backfill"),
+        {},
+      );
+      const key = progressKey || "agent";
+      progress = { key, request: Promise.resolve(merged) };
+      return merged;
+    };
+    const canShowProgress = () => subagentId === null && !boxed;
+    const progressDrawer: ProgressDrawer = createProgressDrawer({
+      page,
+      main: root,
+      signal,
+      load: loadProgress,
+      backfill: backfillProgressHistory,
+      canBackfill: () =>
+        canShowProgress() &&
+        Boolean(
+          closedEntry?.session ?? agentMessage?.agent?.record.conversation,
+        ),
+      follow: (savedProgress, block) => {
+        remember(root, {
+          card: cards.snapshot(),
+          progress: savedProgress,
+          session,
+          place: placeOf(root),
+        });
+        setAddress(root, "#progress");
+        // Worker links follow the frame's regular agent-link path.
+        if (block) go(root, `#block=${block}`, true);
+      },
+      beforeOpen: () => log?.close(),
+      onStateChange: () => {
+        progressButton.setAttribute(
+          "aria-expanded",
+          String(progressDrawer.isOpen()),
+        );
+      },
+      echo,
+    });
 
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
@@ -2512,10 +2529,9 @@ export function openConversation(
       summary.className = `summary ${shown.status.kind}`;
       summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
-      history.title = [
-        commandKey("show-progress"),
-        "n/p move · TAB reports · RET open · q close",
-      ]
+      const showBtn = canShowProgress();
+      progressButton.hidden = !showBtn;
+      progressButton.title = ["Progress timeline", commandKey("show-progress")]
         .filter(Boolean)
         .join(" · ");
       const latest =
@@ -2523,15 +2539,14 @@ export function openConversation(
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
           : undefined;
       const conversation = closedEntry?.session ?? agent?.record.conversation;
-      // Grouping can change older headlines without adding a milestone.
-      const key = latest
-        ? JSON.stringify([conversation?.value, latest, agent?.summary?.ranAt])
-        : "";
+      const key = JSON.stringify([
+        conversation?.value ?? null,
+        latest ?? null,
+        agent?.summary?.ranAt ?? null,
+      ]);
       if (key !== progressKey) {
         progressKey = key;
-        history.hidden = !latest;
-        if (!latest) history.open = false;
-        void showProgress();
+        if (progressDrawer.isOpen()) progressDrawer.reload();
       }
 
       const working = !gone && agentMessage?.agent?.record.status === "working";
@@ -2692,8 +2707,14 @@ export function openConversation(
             : [command("refresh-summary", "Refresh the summary", gone)]),
           ...[
             toggle("show-summary", "Show summary", summaryShown),
-            ...(!history.hidden
-              ? [toggle("show-progress", "Progress history", history.open)]
+            ...(canShowProgress()
+              ? [
+                  toggle(
+                    "show-progress",
+                    "Progress timeline",
+                    progressDrawer.isOpen(),
+                  ),
+                ]
               : []),
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
@@ -2997,7 +3018,7 @@ export function openConversation(
           }
         }
       }
-      byId("header-line").hidden = !summaryShown && !history.open;
+      byId("header-line").hidden = !summaryShown;
       const agent = [
         agentMessage,
         gone,
@@ -7264,6 +7285,7 @@ export function openConversation(
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),
         openLog: (block) => {
+          progressDrawer.close();
           if (log) log.open(block);
           else echo("A subagent's page shows no branches");
         },
@@ -7425,12 +7447,11 @@ export function openConversation(
       "view-block": () => void viewBlock(),
 
       "show-progress": () => {
-        if (history.hidden || boxed) return echo("No progress recorded yet");
-        byId("header-line").hidden = false;
-        list.toggle();
+        if (!canShowProgress())
+          return echo("Progress timeline is not available here");
+        progressDrawer.toggle();
       },
       "show-summary": (arg) => {
-        history.open = false;
         const everywhere = hasPrefixArg(arg);
         showSummary(!summaryShown, everywhere);
         if (everywhere)
@@ -7807,11 +7828,10 @@ export function openConversation(
       if (
         returning &&
         memory?.session === session &&
-        !history.hidden &&
+        canShowProgress() &&
         inActiveWindow(root)
       ) {
-        byId("header-line").hidden = false;
-        list.restore(
+        progressDrawer.restore(
           returning,
           agentPanel.node.querySelector("textarea.overtype-input"),
         );

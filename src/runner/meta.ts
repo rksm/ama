@@ -555,27 +555,138 @@ export async function releaseSummaryLease(
   );
 }
 
-// A conversation key may itself be a path. Only its digest goes in the filename.
-function progressFile(dir: string, conversation: string): string {
-  const key = new Bun.CryptoHasher("sha256").update(conversation).digest("hex");
-  return join(dir, `progress-${key}.json`);
+const PROGRESS_FILE = "progress.json";
+const NEAR_DUP_WINDOW_MS = 30 * 60_000;
+
+function progressPath(dir: string): string {
+  return join(dir, PROGRESS_FILE);
 }
 
-export async function readProgress(
-  dir: string,
-  conversation: string,
-): Promise<ProgressEntry[]> {
+/** Keeps only the active timeline fields (stripping legacy outcome/related tags). */
+function cleanProgressEntry(entry: ProgressEntry): ProgressEntry {
+  return {
+    at: entry.at,
+    text: entry.text.trim(),
+    block: entry.block,
+    ...(entry.kind ? { kind: entry.kind } : {}),
+    ...(entry.worker ? { worker: entry.worker } : {}),
+  };
+}
+
+function progressTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3),
+  );
+}
+
+function isNearDuplicate(a: ProgressEntry, b: ProgressEntry): boolean {
+  if (Math.abs(a.at - b.at) > NEAR_DUP_WINDOW_MS) return false;
+  if (a.text.trim().toLowerCase() === b.text.trim().toLowerCase()) return true;
+  const ta = progressTokens(a.text);
+  const tb = progressTokens(b.text);
+  if (ta.size < 2 || tb.size < 2) return false;
+  let shared = 0;
+  for (const w of ta) if (tb.has(w)) shared++;
+  const union = ta.size + tb.size - shared;
+  return union > 0 && shared / union >= 0.75;
+}
+
+/** Merges new progress entries into existing ones, preserving existing entries on conflicts. */
+export function mergeProgressEntries(
+  existing: readonly ProgressEntry[],
+  incoming: readonly ProgressEntry[],
+): ProgressEntry[] {
+  const byKey = new Map<string, ProgressEntry>();
+  const keyOf = (e: ProgressEntry) => `${e.worker ?? ""}\0${e.block}`;
+  const merged: ProgressEntry[] = [];
+  for (const raw of existing) {
+    const item = cleanProgressEntry(raw);
+    const key = keyOf(item);
+    if (byKey.has(key)) continue;
+    byKey.set(key, item);
+    merged.push(item);
+  }
+  for (const raw of incoming) {
+    const item = cleanProgressEntry(raw);
+    const key = keyOf(item);
+    if (byKey.has(key)) continue;
+    if (merged.some((prev) => isNearDuplicate(prev, item))) continue;
+    byKey.set(key, item);
+    merged.push(item);
+  }
+  merged.sort((a, b) => b.at - a.at || b.block.localeCompare(a.block));
+  return merged;
+}
+
+async function readProgressFile(path: string): Promise<ProgressEntry[]> {
   try {
-    const history: unknown = JSON.parse(
-      await readFile(progressFile(dir, conversation), "utf8"),
-    );
-    if (!Array.isArray(history) || !history.every(isProgressEntry))
-      throw new Error("invalid progress history");
-    return history;
+    const raw: unknown = JSON.parse(await readFile(path, "utf8"));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(isProgressEntry).map(cleanProgressEntry);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;
   }
+}
+
+/**
+ * Reads an agent's chronological progress timeline from `progress.json`
+ * together with any legacy `progress-<hash>.json` files, deduplicated by
+ * source block and sorted newest first.
+ */
+export async function readProgress(
+  dir: string,
+  _conversation?: string,
+): Promise<ProgressEntry[]> {
+  const primary = await readProgressFile(progressPath(dir));
+  let legacyFiles: string[] = [];
+  try {
+    legacyFiles = (await readdir(dir))
+      .filter((name) => /^progress-[0-9a-f]+\.json$/.test(name))
+      .sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  const byKey = new Map<string, ProgressEntry>();
+  const keyOf = (e: ProgressEntry) => `${e.worker ?? ""}\0${e.block}`;
+  for (const item of primary) byKey.set(keyOf(item), item);
+  for (const file of legacyFiles) {
+    try {
+      for (const item of await readProgressFile(join(dir, file))) {
+        const key = keyOf(item);
+        if (!byKey.has(key)) byKey.set(key, item);
+      }
+    } catch {
+      // Ignore a corrupt legacy progress file rather than breaking history.
+    }
+  }
+  return [...byKey.values()].sort(
+    (a, b) => b.at - a.at || b.block.localeCompare(a.block),
+  );
+}
+
+/** Merges backfilled progress entries into an agent's `progress.json` under `meta.lock`. */
+export async function mergeAgentProgress(
+  paths: SessionPaths,
+  id: string,
+  entries: readonly ProgressEntry[],
+): Promise<ProgressEntry[]> {
+  if (!isName(id)) throw new Error(`bad agent ID: ${id}`);
+  const dir = agentDir(paths, id);
+  if (!(await dirExists(dir))) throw new Error(`no agent ${id}`);
+  return withLock(
+    dir,
+    async () => {
+      const existing = await readProgress(dir);
+      const merged = mergeProgressEntries(existing, entries);
+      await writeWhole(progressPath(dir), merged);
+      return merged;
+    },
+    "meta.lock",
+  );
 }
 
 /** Stores a new summary on an agent (clearing `manualStatus`) and releases any lease held by `owner`. */
@@ -587,28 +698,20 @@ export async function setAgentSummary(
 ): Promise<AgentMeta> {
   const meta = await updateAgentMeta(paths, id, async (cur) => {
     const { conversation, milestone, ...rest } = summary;
-    if (!conversation) return applyAgentSummary(cur, summary);
     const dir = agentDir(paths, id);
     // Write history first under meta.lock. Retrying after a failed meta write
     // picks up the same milestone without adding it twice.
-    const history = await readProgress(dir, conversation);
-    const count = history.length;
-    if (
-      milestone &&
-      milestone.text.trim() !== history[0]?.text.trim() &&
-      !history.some((item) => !item.worker && item.block === milestone.block)
-    ) {
-      history.unshift(milestone);
-    }
-    if (history.length !== count) {
-      // Forced refreshes on two dashboards can finish out of order.
-      history.sort((a, b) => b.at - a.at);
-      await writeWhole(progressFile(dir, conversation), history);
+    const existing = await readProgress(dir);
+    const merged = milestone
+      ? mergeProgressEntries(existing, [milestone])
+      : existing;
+    if (merged.length !== existing.length) {
+      await writeWhole(progressPath(dir), merged);
     }
     return applyAgentSummary(cur, {
       ...rest,
-      conversation,
-      ...(history[0] && { milestone: history[0] }),
+      ...(conversation !== undefined && { conversation }),
+      ...(merged[0] && { milestone: merged[0] }),
     });
   });
   if (owner) await releaseSummaryLease(paths, "agent", id, owner);

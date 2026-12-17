@@ -1,11 +1,11 @@
 // A conversation shares its window with either the branch log on the
-// left or the lead's team on the right. Only the focused part takes keys.
+// left or the progress timeline drawer on the right. Only the focused part takes keys.
 import { dragDivider } from "./part-divider.ts";
 
 export function conversationSide(
   page: HTMLElement,
   main: HTMLElement,
-  side: "log" | "workers",
+  side: "log" | "progress",
   signal: AbortSignal,
   state: { keys: boolean },
 ) {
@@ -16,7 +16,7 @@ export function conversationSide(
   divider.setAttribute("role", "separator");
   divider.setAttribute(
     "aria-label",
-    left ? "Resize the log of branches" : "Resize Workers",
+    left ? "Resize the log of branches" : "Resize Progress",
   );
   if (left) page.prepend(root, divider);
   else page.append(divider, root);
@@ -27,7 +27,7 @@ export function conversationSide(
     signal,
     {
       key: `ama-${side}-split`,
-      share: left ? 0.4 : 0.6,
+      share: left ? 0.4 : 0.62,
       minFirst: 240,
     },
   );
