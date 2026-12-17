@@ -1022,7 +1022,8 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   );
 
   // Non-forced refresh when claim returns ok writes summary with owner to release lease
-  claimAnswer = { ok: true };
+  const progress = [{ key: "#1.0.a", title: "Earlier result" }];
+  claimAnswer = { ok: true, progress };
   calls.length = 0;
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1, folder: "/tmp" }],
@@ -1032,6 +1033,7 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   await settle(ai);
   await next;
   expect(ai.inputs).toHaveLength(2);
+  expect(ai.inputs[1]?.evidence?.progress).toEqual(progress);
   const setCall = calls.find(
     (c) => c.args.join(" ") === "agent meta set w1:p1",
   );

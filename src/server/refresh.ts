@@ -33,7 +33,7 @@ import { readsTranscript } from "../conversation/read.ts";
 import type { ClaimResult } from "../runner/meta.ts";
 import type { Workspace } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type { AgentMeta } from "../view/meta.ts";
+import type { AgentMeta, Outcome } from "../view/meta.ts";
 import {
   buildView,
   DEFAULT_FILTERS,
@@ -381,6 +381,7 @@ export class Refresher {
       const view = current(first.record);
       if (!view || !this.codex()) return;
       const agent = view.record;
+      let progress: Outcome[] | undefined;
       // Coordinate with other dashboards via a machine-side lease for non-forced refreshes.
       if (!job.force) {
         const claimed = JSON.parse(
@@ -403,6 +404,7 @@ export class Refresher {
           return;
         }
         leaseHeld = true;
+        progress = claimed.progress;
       }
       this.options.log?.info(
         "refresh",
@@ -434,6 +436,7 @@ export class Refresher {
               .map((w) => w.name ?? w.id),
           evidence: {
             previous: view.summary,
+            progress,
             messages: transcript.sources ?? [],
             actions: view.observed?.actions ?? [],
             context: [
@@ -449,7 +452,14 @@ export class Refresher {
         codex,
         signal,
       );
-      const { milestone, team, teamTopics, teamMilestone, ...summary } = answer;
+      const {
+        milestone,
+        team,
+        teamTopics,
+        teamMilestone,
+        outcomes,
+        ...summary
+      } = answer;
       // The labels may have changed while Codex ran: a rename, a removal, or
       // a switch in config.yaml. The summary keeps the labels that are still
       // a choice.
@@ -462,6 +472,7 @@ export class Refresher {
         ...(Object.keys(topics).length && { teamTopics: topics }),
         ...(digests.size && { team: [...digests.values()] }),
         ...(teamMilestone && agent.conversation && { teamMilestone }),
+        ...(outcomes?.length && agent.conversation && { outcomes }),
         summary: { ...summary, labels },
         ...(milestone && agent.conversation && { milestone }),
         ranAt: Date.now(),

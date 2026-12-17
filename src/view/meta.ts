@@ -55,10 +55,31 @@ export function isCitedText(value: unknown): value is CitedText {
   );
 }
 
-export type ProgressEntry = CitedText | TeamMilestone;
+/** A headline groups evidence without changing the source text or its time. */
+export interface Outcome {
+  key: string;
+  title: string;
+}
+
+export type ProgressEntry = (CitedText | TeamMilestone) & { outcome?: Outcome };
+
+export function progressKey(item: ProgressEntry): string {
+  return (
+    item.outcome?.key ?? `${"worker" in item ? item.worker : ""}#${item.block}`
+  );
+}
+
+function nonempty(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function isProgressEntry(value: unknown): value is ProgressEntry {
   return (
     isCitedText(value) &&
+    (!("outcome" in value) ||
+      (isRecord(value.outcome) &&
+        nonempty(value.outcome.key) &&
+        nonempty(value.outcome.title))) &&
     (!("worker" in value) ? !("related" in value) : isTeamMilestone(value))
   );
 }
@@ -71,6 +92,8 @@ export interface StoredSummary {
   teamTopics?: Record<string, string>;
   /** A second history entry in the same write. Only the newest entry is published. */
   teamMilestone?: TeamMilestone;
+  /** Applies to history under the same lock as the new entries. Never sent in the feed. */
+  outcomes?: { title: string; keys: string[] }[];
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -180,6 +203,17 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
       (Array.isArray(v.team) && v.team.every(isTeamDigest))) &&
     (v.teamMilestone === undefined ||
       (!!v.conversation && isTeamMilestone(v.teamMilestone))) &&
+    (v.outcomes === undefined ||
+      (!!v.conversation &&
+        Array.isArray(v.outcomes) &&
+        v.outcomes.every(
+          (o) =>
+            isRecord(o) &&
+            nonempty(o.title) &&
+            Array.isArray(o.keys) &&
+            o.keys.length > 0 &&
+            o.keys.every(nonempty),
+        ))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     (v.summary.questionBlock === undefined ||

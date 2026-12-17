@@ -217,6 +217,55 @@ describe("runner/meta", () => {
     ]);
   });
 
+  test("grouping history retains every source and passes one headline per outcome to the next summary", async () => {
+    const dir = await seedAgent("a1");
+    const summary = sampleSummary();
+    const milestone = { at: 1000, block: "12.0.a", text: "Relay delay traced" };
+    const teamMilestone = {
+      at: 2000,
+      block: "12.0.a",
+      worker: "lab:tester",
+      text: "Relay tests pass",
+    };
+    await setAgentSummary(paths, "a1", {
+      ...summary,
+      milestone,
+      teamMilestone,
+    });
+    const keys = ["#12.0.a", "lab:tester#12.0.a"];
+    const title = "Relay fix clears delay";
+    const outcome = { key: "#12.0.a", title };
+    expect(
+      isStoredSummary({ ...summary, outcomes: [{ title, keys: [""] }] }),
+    ).toBe(false);
+    const grouped = await setAgentSummary(paths, "a1", {
+      ...summary,
+      outcomes: [{ title, keys }],
+    });
+    expect(grouped.summary?.outcomes).toBeUndefined();
+    expect(grouped.summary?.milestone).toEqual({ ...teamMilestone, outcome });
+    const claim = await claimAgentSummary(paths, "a1", {
+      owner: "one",
+      seq: 10,
+      conversation: "conv-a1",
+      lastActivity: 4000,
+    });
+    expect(claim).toEqual({ ok: true, progress: [outcome] });
+    await setAgentSummary(
+      paths,
+      "a1",
+      {
+        ...summary,
+        outcomes: [{ title: "Stale", keys: ["#12.0.a", "#99.0.x"] }],
+      },
+      "one",
+    );
+    expect(await readProgress(dir, "conv-a1")).toEqual([
+      { ...teamMilestone, outcome },
+      { ...milestone, outcome },
+    ]);
+  });
+
   test("workspace label removal also removes from open agents in that workspace", async () => {
     await seedWorkspace("w1");
     const openDir = await seedAgent("a1", "w1", false);

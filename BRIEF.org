@@ -2729,6 +2729,10 @@ The server keeps a link only if its URL appears in the input, and a file only if
 
 An open agent's summary can also name a source for an inferred question and one new finding, decision, setback, correction or deliverable. The model picks a numbered source in the excerpt or observations. Ama takes the block address and time from that source. It skips a change without new evidence, a repeated block, or the same text as the last change. A new summary by itself leaves the progress time alone.
 
+Progress history tracks completed work, decisions that change direction, confirmed findings and setbacks that change the plan. Starting a task, rerunning a check or repeating a result adds no entry. In the same call as a normal summary, the model sees the latest 24 distinct outcomes and can join reports about the same change, even across intervening work. A forced refresh sees the latest outcome. The model names the reports by ID. Ama checks those references, groups them under one headline and keeps each original time, text and link. A new headline alone leaves the progress time alone.
+
+Show the eight newest outcomes first. =TAB= shows the reports behind a headline or opens Earlier progress. =S-TAB= folds all reports and older outcomes. =RET= opens the newest source for a headline, or the selected report’s source.
+
 The lead’s and workers’ progress entries use short headlines with the outcome first. Aim for four to nine words and at most 64 characters. Keep important caveats. Progress history displays each entry on one line. Hovering over clipped text shows its full wording. Compact source links name the worker on hover.
 
 The agent's machine stores progress for each conversation under its metadata lock in =agents/<id>/progress-<digest>.json=. Only the newest entry goes in the normal feed. The conversation page opens Progress history on demand and jumps to a source with the same block navigation as pins. It keeps older entries for the life of the conversation. There is no separate call to reconstruct old history. A harness switch starts another conversation key.

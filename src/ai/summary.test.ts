@@ -261,6 +261,53 @@ test("only new, cited findings advance history and a question keeps its own sour
   expect(invalid.questionBlock).toBeUndefined();
 });
 
+test("one outcome can join nonadjacent reports and new evidence, with no invented or reused sources", async () => {
+  const title = "Connection restored after relay fix";
+  const progress = [
+    { key: "#11.0.a", title: "Relay patch merged" },
+    { key: "#9.0.b", title: "New layout shipped" },
+    { key: "lab:agent#7.0.c", title: "Relay timeout isolated" },
+  ];
+  process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
+    ...summary,
+    milestone: "Relay restored",
+    milestoneSource: 1,
+    outcomes: [
+      { title, entries: ["P2", "P6"] },
+      { title, entries: ["P2", "team"] },
+      { title, entries: ["P2", "P2"] },
+      { title: "a".repeat(65), entries: ["P1", "P2"] },
+      { title, entries: ["lead", "P1", "P3"] },
+      { title, entries: ["P3", "P2"] },
+    ],
+  });
+  const result = await summarizeAgent(
+    {
+      agent: { id: "lead", status: "idle" },
+      workspace: "one",
+      text: "Agent: Relay restored",
+      evidence: {
+        previous: null,
+        progress,
+        messages: [{ role: "assistant", at: 5, block: "12.0.d", offset: 0 }],
+        actions: [],
+        context: [],
+      },
+      ssh: null,
+      nameFiles: false,
+      instructions: DEFAULT_SUMMARY_PROMPT,
+      labels: [],
+    },
+    DEFAULT_CODEX,
+  );
+  expect(result.outcomes).toEqual([
+    { title, keys: ["#11.0.a", "lab:agent#7.0.c", "#12.0.d"] },
+  ]);
+  const prompt = await Bun.file(log).text();
+  expect(prompt).toContain("P3 Relay timeout isolated");
+  expect(prompt).not.toContain("lab:agent#7.0.c");
+});
+
 test("waiting on a handoff requires an in-progress summary and a real message, even on refresh", async () => {
   const request = {
     agent: { id: "p", status: "idle" },

@@ -2463,7 +2463,7 @@ export function openConversation(
       }
       history.title = [
         commandKey("show-progress"),
-        "n/p move · RET open · q close",
+        "n/p move · TAB reports · RET open · q close",
       ]
         .filter(Boolean)
         .join(" · ");
@@ -2472,7 +2472,10 @@ export function openConversation(
           ? (closedEntry?.milestone ?? agent?.summary?.milestone)
           : undefined;
       const conversation = closedEntry?.session ?? agent?.record.conversation;
-      const key = latest ? JSON.stringify([conversation?.value, latest]) : "";
+      // Grouping can change older headlines without adding a milestone.
+      const key = latest
+        ? JSON.stringify([conversation?.value, latest, agent?.summary?.ranAt])
+        : "";
       if (key !== progressKey) {
         progressKey = key;
         history.hidden = !latest;
