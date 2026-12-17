@@ -546,3 +546,44 @@ test("at full width, one long error leaves every agent's work its share of the t
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
 });
+
+test("an idle handoff links to its evidence and reappears in Check on after a day", async () => {
+  const store = dashboard?.store;
+  const agent = store?.agent("local", waits);
+  if (!store || !agent?.summary) throw new Error("no summary");
+  const stored = agent.summary;
+  const showWait = (hours: number) =>
+    store.applyAgentMeta("local", waits, {
+      summary: {
+        ...stored,
+        lastActivity: agent.lastActivity,
+        stateChangeSeq: agent.record.seq,
+        summary: {
+          work: WORK,
+          next: "Review the result.",
+          status: "in_progress",
+          links: [],
+          waitingOn: {
+            text: "CI for PR 42",
+            block: "12.0.a",
+            at: Date.now() - hours * 3_600_000,
+          },
+        },
+      },
+    });
+  showWait(1);
+  await load(new URL("/?show=all", base).href);
+  await until(
+    `${rowOf(waits)}?.querySelector("td.text")?.textContent === "Waiting on CI for PR 42"`,
+  );
+  expect(
+    await js<string>(`${rowOf(waits)}.querySelector("td.note .wait a").hash`),
+  ).toBe("#block=12.0.a");
+  await load(new URL("/?show=all&check=only", base).href);
+  await until(`!!document.querySelector('[data-ctl="remove-check"]')`);
+  expect(await js<boolean>(`!!${rowOf(waits)}`)).toBe(false);
+  showWait(25);
+  await until(
+    `${rowOf(waits)}?.querySelector("td.text")?.textContent.includes("No update on this wait")`,
+  );
+});

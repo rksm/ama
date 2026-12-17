@@ -25,18 +25,20 @@ export interface AgentSummary {
   status: ManualStatus;
   next: string;
   questionBlock?: string;
+  waitingOn?: CitedText;
   links: SummaryLink[];
   files?: string[];
   labels?: string[];
 }
 
-export interface Milestone {
+/** A finding or dependency with the time and address of its evidence. */
+export interface CitedText {
   at: number;
   text: string;
   block: string;
 }
 
-export function isMilestone(value: unknown): value is Milestone {
+export function isCitedText(value: unknown): value is CitedText {
   return (
     isRecord(value) &&
     isTime(value.at) &&
@@ -49,7 +51,7 @@ export function isMilestone(value: unknown): value is Milestone {
 /** A stored agent summary, with what BRIEF.org's "Storage" asks to keep. */
 export interface StoredSummary {
   summary: AgentSummary;
-  milestone?: Milestone;
+  milestone?: CitedText;
   /** When the summary ran, in ms since the epoch. */
   ranAt: number;
   /** The agent's last activity when the summary ran. */
@@ -152,11 +154,14 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     isTime(v.ranAt) &&
     (v.conversation == null || typeof v.conversation === "string") &&
     (v.milestone === undefined ||
-      (!!v.conversation && isMilestone(v.milestone))) &&
+      (!!v.conversation && isCitedText(v.milestone))) &&
     typeof v.summary.work === "string" &&
     typeof v.summary.next === "string" &&
     (v.summary.questionBlock === undefined ||
       pinBlockError(v.summary.questionBlock) === null) &&
+    (v.summary.waitingOn === undefined ||
+      (v.summary.status === "in_progress" &&
+        isCitedText(v.summary.waitingOn))) &&
     SUMMARY_STATUSES.includes(v.summary.status) &&
     Array.isArray(v.summary.links) &&
     (v.summary.files === undefined || Array.isArray(v.summary.files)) &&

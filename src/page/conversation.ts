@@ -88,7 +88,7 @@ import {
   isKeepingWarm,
   nextKeepWarmPingAt,
 } from "../view/keep-warm.ts";
-import type { Milestone } from "../view/meta.ts";
+import type { CitedText } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -672,7 +672,7 @@ export function openConversation(
   /** A closed agent's entry, once it loaded. The header then shows it. */
   let closedEntry: ClosedAgentJson | null = null;
   // Split views share the read, but each opens its own disclosure.
-  let progress: { key: string; request: Promise<Milestone[]> } | undefined;
+  let progress: { key: string; request: Promise<CitedText[]> } | undefined;
   /** Whether a resume of the closed agent runs, so a second R waits for it. */
   let resumingClosed = false;
   /** The agent's subagents, as the server last listed them. On a subagent's page, the header shows its own. */
@@ -2214,7 +2214,7 @@ export function openConversation(
       const key = progressKey;
       if (!key || !history.open) return;
       if (progress?.key !== key) {
-        progress = { key, request: getJson<Milestone[]>(api("progress")) };
+        progress = { key, request: getJson<CitedText[]>(api("progress")) };
       }
       const pending = progress;
       milestones.textContent = "Loading…";

@@ -17,11 +17,11 @@ import {
   applyManualStatus,
   applySilence,
   applyWorkspaceLabels,
+  type CitedText,
   clearSilence,
-  isMilestone,
+  isCitedText,
   isSummaryCurrent,
   type ManualStatus,
-  type Milestone,
   normalizeAgentMeta,
   renameLabelInMeta,
   renameLabelInWorkspace,
@@ -564,12 +564,12 @@ function progressFile(dir: string, conversation: string): string {
 export async function readProgress(
   dir: string,
   conversation: string,
-): Promise<Milestone[]> {
+): Promise<CitedText[]> {
   try {
     const history: unknown = JSON.parse(
       await readFile(progressFile(dir, conversation), "utf8"),
     );
-    if (!Array.isArray(history) || !history.every(isMilestone))
+    if (!Array.isArray(history) || !history.every(isCitedText))
       throw new Error("invalid progress history");
     return history;
   } catch (err) {

@@ -830,6 +830,37 @@ test("Check on shows quiet turns and unfinished idle work only with current evid
   expect(remote?.advisory).toBeUndefined();
 });
 
+test("an explicit dependency returns to Check on after 24 hours without new evidence", () => {
+  const stored = summary("in_progress");
+  if (!stored) throw new Error("no summary");
+  const waitingOn = {
+    text: "CI for PR 42",
+    at: NOW - 24 * HOUR,
+    block: "12.0.a",
+  };
+  stored.summary.waitingOn = waitingOn;
+  const idle = agent("w1:handoff", {}, { summary: stored });
+  const s = { ...state(), targets: [target("local", "storm", [idle])] };
+  const check = (now: number) =>
+    buildView(s, { ...DEFAULT_FILTERS, checkOnly: true }, now).shown;
+  expect(check(NOW - 1)).toHaveLength(0);
+  stored.ranAt = NOW;
+  expect(check(NOW)[0]?.advisory).toContain("No update on this wait");
+  expect(
+    viewJson(s, DEFAULT_FILTERS, NOW).groups[0]?.agents[0]?.waitingOn,
+  ).toEqual({ ...waitingOn, at: new Date(waitingOn.at).toISOString() });
+  stored.summary.waitingOn = { ...waitingOn, at: NOW - HOUR, block: "24.0.b" };
+  expect(check(NOW)).toHaveLength(0);
+  idle.record.status = "working";
+  expect(check(NOW)[0]?.advisory).toContain("no activity observed");
+  expect(check(NOW)[0]?.waitingOn).toBeUndefined();
+  idle.record.status = "idle";
+  idle.outdated = true;
+  expect(
+    buildView(s, DEFAULT_FILTERS, NOW).shown[0]?.waitingOn,
+  ).toBeUndefined();
+});
+
 test("the waits filter keeps the agents with a wait", () => {
   const runner = agent("x").record.runner;
   const wait = {
