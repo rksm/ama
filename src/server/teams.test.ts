@@ -134,7 +134,6 @@ test("a missed step has its own clock, independent of other workers, and dismiss
     id,
     stamp,
     work: "Build",
-    topic: "Release",
     next: "Waiting on review",
     followUp,
     result: { at, block: "2.0.b", text: "Built" },
@@ -152,10 +151,11 @@ test("a missed step has its own clock, independent of other workers, and dismiss
     stateChangeSeq: 1,
     runMs: 1,
     effort: "low",
+    teamTopics: { [id]: "Release" },
     team: [digest],
   };
   store.applyAgentMeta("local", "lead", { summary });
-  expect(member()).toMatchObject(digest);
+  expect(member()).toMatchObject({ ...digest, topic: "Release" });
   const minute = 60_000;
   const reports = (now: number) =>
     buildView(store.state(), { ...DEFAULT_FILTERS, checkOnly: true }, now)
@@ -242,5 +242,5 @@ test("a missed step has its own clock, independent of other workers, and dismiss
     },
   ]);
   expect(member()?.followUp).toBeUndefined();
-  expect(member()?.topic).toBe("Other");
+  expect(member()?.topic).toBe("Release");
 });

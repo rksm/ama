@@ -68,6 +68,7 @@ export interface StoredSummary {
   summary: AgentSummary;
   milestone?: ProgressEntry;
   team?: TeamDigest[];
+  teamTopics?: Record<string, string>;
   /** A second history entry in the same write. Only the newest entry is published. */
   teamMilestone?: TeamMilestone;
   /** When the summary ran, in ms since the epoch. */
@@ -174,6 +175,7 @@ export function isStoredSummary(value: unknown): value is StoredSummary {
     (v.conversation == null || typeof v.conversation === "string") &&
     (v.milestone === undefined ||
       (!!v.conversation && isProgressEntry(v.milestone))) &&
+    isTeamSettings({ topics: v.teamTopics }) &&
     (v.team === undefined ||
       (Array.isArray(v.team) && v.team.every(isTeamDigest))) &&
     (v.teamMilestone === undefined ||

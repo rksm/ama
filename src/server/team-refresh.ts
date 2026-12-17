@@ -35,23 +35,23 @@ export async function readTeam(
   const members = view.team ?? [];
   const previous = new Map(view.summary?.team?.map((d) => [d.id, d]));
   const digests = new Map<string, TeamDigest>();
-  const topics = new Set<string>();
+  // Group by name across the roster, independently of the excerpt budget.
+  const assigned: Record<string, string> = {};
+  const roster: { id: string; name: string }[] = [];
   const recheck =
     lead.lastActivity &&
     Date.parse(lead.lastActivity) > (view.summary?.lastActivity ?? 0);
   const candidates = [];
   for (const member of members) {
     const { id, stamp, topic } = member;
-    if (topic !== "Other") topics.add(topic);
+    if (topic !== "Other") assigned[id] = topic;
+    else if (roster.length < 100) roster.push({ id, name: member.name });
     let prior = previous.get(id);
     if (stamp && prior?.stamp.split("/")[0] !== stamp.split("/")[0])
       prior = undefined;
-    if (prior) {
-      if (topic !== "Other") prior = { ...prior, topic };
-      digests.set(id, prior);
-    }
+    if (prior) digests.set(id, prior);
     if (!stamp || member.state === "State unknown") continue;
-    const pending = !!(recheck && prior?.followUp);
+    const pending = !!(recheck && member.followUp);
     if (prior?.stamp === stamp && !pending) continue;
     candidates.push({ member, stamp, prior, pending });
   }
@@ -101,6 +101,10 @@ export async function readTeam(
   }
   return {
     digests,
-    input: workers.length ? { workers, topics: [...topics] } : undefined,
+    assigned,
+    input:
+      workers.length || roster.length
+        ? { workers, roster, topics: [...new Set(Object.values(assigned))] }
+        : undefined,
   };
 }

@@ -1039,6 +1039,43 @@ test("refresher coordinates via machine leases and skips Codex when busy or curr
   refresher.stop();
 });
 
+test("one call groups a large team while only reading twelve changed transcripts", async () => {
+  const members = Array.from({ length: 50 }, (_, i) =>
+    agent(`worker-${i}`, {
+      name: `Report ${i}`,
+      runner: agentOf(record({ parent: "lead" })).runner,
+    }),
+  );
+  const { store, ai, refresher } = setup([agent("lead"), ...members]);
+  ai.summarizeAgent = async (input) => {
+    ai.inputs.push(input);
+    return {
+      ...summary("Review"),
+      teamTopics: Object.fromEntries(
+        (input.team?.roster ?? []).map((m) => [m.id, "Review"]),
+      ),
+    };
+  };
+  const refresh = () =>
+    refresher.refresh({
+      scope: "agent",
+      machine: "local",
+      paneId: "lead",
+      force: false,
+    }).done;
+  await refresh();
+  expect(ai.inputs[0]?.team?.roster).toHaveLength(50);
+  expect(ai.calls).toHaveLength(13);
+  expect(
+    store.agent("local", "lead")?.team?.filter((m) => m.topic === "Review"),
+  ).toHaveLength(50);
+  await refresh();
+  expect(ai.inputs).toHaveLength(2);
+  expect(ai.inputs[1]?.team).toBeUndefined();
+  expect(store.agent("local", "lead")?.team?.[0]?.topic).toBe("Review");
+  refresher.stop();
+});
+
 test("one lead call reads changed workers and rechecks outstanding steps, retaining other evidence", async () => {
   const lead = agent("lead");
   const { store, machines, ai } = setup([lead]);
@@ -1117,6 +1154,7 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
         return {
           ...summary("Build"),
           teamMilestone,
+          teamTopics: { "cloud:builder": "Wrong", "cloud:failed": "Wrong" },
           team: [
             { ...digest, stamp: "new/2/3", result },
             { ...digest, id: pending.id },
@@ -1145,6 +1183,8 @@ test("one lead call reads changed workers and rechecks outstanding steps, retain
     { ...digest, id: pending.id },
     unchanged,
     failed,
-    { ...digest, stamp: "new/2/3", topic: "Release", result },
+    { ...digest, stamp: "new/2/3", result },
   ]);
+  expect(stored?.teamTopics?.[id]).toBe("Release");
+  expect(stored?.teamTopics?.[failed.id]).toBe("Build");
 });

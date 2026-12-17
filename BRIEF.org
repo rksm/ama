@@ -2615,7 +2615,7 @@ A lead includes its workers and their workers across machines. For a parent ID, 
 
 An open request on a hidden worker puts the lead in Needs you even during a turn. The row names the worker and links to its conversation. When sub-agents have rows of their own, only the worker counts toward Needs you. Opening a worker from the team leaves Show sub-agents alone.
 
-While auto is on, a worker report joins the lead's next summary. During ongoing work, changes accumulate for up to 15 minutes. When work settles, the lead refreshes after the usual short delay. A worker's topic stays stable once assigned. A manual move or rename takes precedence. Large teams fill in over successive lead summaries.
+While auto is on, a worker report joins the lead's next summary. During ongoing work, changes accumulate for up to 15 minutes. When work settles, the lead refreshes after the usual short delay. A worker's topic stays stable once assigned. A manual move or rename takes precedence. In one lead summary, ama groups up to 100 unassigned workers by name into broad topics. It can reuse earlier topics or add up to six new ones. The detailed reports on large teams fill in over successive summaries.
 
 Check on flags a worker report only when the summary finds an explicit step for the lead that appears to have gone unanswered. The lead gets 15 idle minutes or an hour of unrelated work after the report. An active scheduled wait or fresh evidence of an explicit handoff defers the warning. The worker's line shows the step and links to the report. Dismiss hides just that report. A worker's open request for Robert appears immediately and separately.
 

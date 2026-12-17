@@ -5,7 +5,6 @@ export interface TeamDigest {
   /** Machine label and agent ID, separated by a colon. */
   id: string;
   stamp: string;
-  topic: string;
   work: string;
   next: string;
   result?: CitedText;
@@ -26,7 +25,7 @@ export function isTeamDigest(value: unknown): value is TeamDigest {
   const d = value as Partial<TeamDigest>;
   return (
     memberId(d.id) &&
-    [d.stamp, d.topic, d.work, d.next].every(
+    [d.stamp, d.work, d.next].every(
       (s) => typeof s === "string" && s.trim().length > 0,
     ) &&
     (d.result === undefined || isCitedText(d.result)) &&

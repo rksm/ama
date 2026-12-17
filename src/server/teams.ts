@@ -110,12 +110,12 @@ export function buildTeams(
     group.delete(lead);
     if (!group.size) continue;
     const team: TeamMember[] = [];
-    const saved = summaries.get(lead.key);
-    const digests = new Map(
-      saved?.conversation === (lead.record.conversation?.value ?? null)
-        ? saved.team?.map((d) => [d.id, d])
-        : [],
-    );
+    const storedLead = summaries.get(lead.key);
+    const saved =
+      storedLead?.conversation === (lead.record.conversation?.value ?? null)
+        ? storedLead
+        : undefined;
+    const digests = new Map(saved?.team?.map((d) => [d.id, d]));
     for (const { record, closed, online, key, id } of group) {
       const { runner, conversation } = record;
       const session = Bun.hash(conversation?.value ?? "").toString(36);
@@ -165,7 +165,7 @@ export function buildTeams(
         active,
         state,
         ...(!showWorkers && request && runner.parent && { hidden: true }),
-        topic: prefs?.topics?.[id] ?? digest?.topic ?? "Other",
+        topic: prefs?.topics?.[id] ?? saved?.teamTopics?.[id] ?? "Other",
         ...(linked.has(id) && { linked: true }),
         ...(closed && { closed: true }),
         ...(request && {

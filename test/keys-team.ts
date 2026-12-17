@@ -139,13 +139,13 @@ test("dismiss a missed step and follow the saved progress link into the worker's
           status: "in_progress",
           links: [],
         },
+        teamTopics: { [id]: "Relay" },
         team: [
           {
             id,
             stamp,
             work: "Fix timeout",
             next: "Review",
-            topic: "Relay",
             result,
             followUp: { ...result, text: "Verify fix" },
           },

@@ -509,7 +509,6 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   const previous = {
     id: "local:build",
     stamp: "old",
-    topic: "Release",
     work: "Build",
     next: "Verify",
     followUp,
@@ -547,12 +546,18 @@ test("the lead cites workers from the same call and keeps an outstanding step un
     instructions: DEFAULT_SUMMARY_PROMPT,
     labels: [],
     ssh: null,
-    team: { workers: [build, tests], topics: ["Release"] },
+    team: {
+      workers: [build, tests],
+      topics: ["Release"],
+      roster: [
+        { id: tests.id, name: tests.name },
+        { id: "lab:third", name: "Ship another package" },
+      ],
+    },
   };
   const a = {
     worker: 1,
     id: "forged",
-    topic: "Other",
     work: "Build",
     next: "Done",
     result: "Build passed",
@@ -562,7 +567,6 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   };
   const b = {
     worker: 2,
-    topic: "release",
     work: "Test",
     next: "Done",
     result: "Tests passed",
@@ -575,6 +579,10 @@ test("the lead cites workers from the same call and keeps an outstanding step un
     process.env.FAKE_CODEX_OUTPUT = JSON.stringify({
       ...summary,
       team,
+      groups: [
+        { topic: "release", members: [2, 1, 42] },
+        { topic: "Duplicates", members: [1] },
+      ],
       teamMilestone: text,
       teamMilestoneSources,
     });
@@ -588,11 +596,15 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   expect(calls).not.toContain("4.0.d");
   const built = { at: 40, block: "4.0.d", text: a.result };
   const tested = { at: 50, block: "5.0.e", text: b.result };
+  expect(calls).toContain("Ship another package");
+  expect(result.teamTopics).toEqual({
+    [tests.id]: "Release",
+    "lab:third": "Release",
+  });
   expect(result.team).toEqual([
     {
       id: tests.id,
       stamp: tests.stamp,
-      topic: "Release",
       work: b.work,
       next: b.next,
       result: tested,
@@ -627,6 +639,8 @@ test("the lead cites workers from the same call and keeps an outstanding step un
   build.previous = { ...previous, result: built };
   expect((await ask([a], ["W1"])).teamMilestone).toBeUndefined();
   request.team.workers = [];
+  expect((await ask([])).teamTopics?.["lab:third"]).toBe("Release");
+  request.team.roster = [];
   expect((await ask([a])).team).toBeUndefined();
   expect(await Bun.file(log).text()).not.toContain("teamMilestone");
 });

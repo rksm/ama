@@ -408,7 +408,7 @@ export class Refresher {
         "refresh",
         `Summarizing agent ${target.id}:${paneId}`,
       );
-      const { input, digests } = await readTeam(
+      const { input, digests, assigned } = await readTeam(
         view,
         transcript,
         store,
@@ -449,21 +449,17 @@ export class Refresher {
         codex,
         signal,
       );
-      const { milestone, team, teamMilestone, ...summary } = answer;
+      const { milestone, team, teamTopics, teamMilestone, ...summary } = answer;
       // The labels may have changed while Codex ran: a rename, a removal, or
       // a switch in config.yaml. The summary keeps the labels that are still
       // a choice.
       const choices = store.labelChoices(key);
       const labels = (summary.labels ?? []).filter((l) => choices.includes(l));
       const runMs = Math.round(performance.now() - start);
-      for (const digest of team ?? []) {
-        const topic = view.team?.find((m) => m.id === digest.id)?.topic;
-        digests.set(
-          digest.id,
-          topic && topic !== "Other" ? { ...digest, topic } : digest,
-        );
-      }
+      for (const digest of team ?? []) digests.set(digest.id, digest);
+      const topics = { ...teamTopics, ...assigned };
       const stored: StoredSummary = {
+        ...(Object.keys(topics).length && { teamTopics: topics }),
         ...(digests.size && { team: [...digests.values()] }),
         ...(teamMilestone && agent.conversation && { teamMilestone }),
         summary: { ...summary, labels },
