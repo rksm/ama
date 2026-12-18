@@ -127,11 +127,16 @@ async function start(
   return { adapter, events };
 }
 
-/** What the fake Claude got: its arguments first, then each line it read. */
+/**
+ * What the fake Claude got: its arguments first, then each line it read. The
+ * fake may still be appending a line, so the text after the last newline is
+ * left out.
+ */
 async function sent(): Promise<Record<string, unknown>[]> {
   const text = await readFile(join(root, "fake.log"), "utf8");
   return text
     .split("\n")
+    .slice(0, -1)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 }
