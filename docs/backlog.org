@@ -16,6 +16,17 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
 - [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
 
+* Conversation scrolling
+
+Carried over from the review of the conversation page's scrolling, the gaps, and the radar, which went live on 2026-12-18 (see =BRIEF.org=, "Agent conversation page"):
+
+- [ ] *Radar keys:* Robert picked the radar mouse first. A suggested set: one key focuses the radar, =n= and =p= move its mark with the card, =RET= goes there, and =C-g= leaves. Ask him once he used it.
+- [ ] *Radar on a phone and in Clippy's box:* neither shows one. On a phone it could be an edge to drag along, with the card at the finger.
+- [ ] *Style cost per block:* each render's style work grows with the blocks on the page: about 1 ms per appended block with 103 blocks, and 6 to 9 ms with 1,477 (a fully loaded 68 MB transcript). The ~main:has(#entries > .selected)~ rules in =conversation.css= are the likely cause, not yet confirmed. Gaps keep most pages small, so it shows only after much loading.
+- [ ] *Steps over gaps:* =n=, =p=, =M-n=, and =M-p= step over a gap's marker without loading it, and ~sharedBefore~ counts a branch's shared prompts among the loaded ones only.
+- [ ] *A fling on a phone past a gap:* a finger's scroll stops at a gap's marker for 1.5 s after the finger last moved; a longer fling can pass it.
+- [ ] *An earlier stint's span:* in a chain, a page back from the end of an earlier stint reads that stint's newest page and does not stop at ~from~ (=chainSpan= in =src/conversation/chain.ts=). Rare, as a gap there needs a jump into that stint.
+
 * Branches
 
 Carried over from the branches and merges, which went live on 2026-12-05 (see =BRIEF.org=, "Branches and merges"):

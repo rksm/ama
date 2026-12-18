@@ -5505,6 +5505,9 @@ export function openConversation(
     let pinned = true;
     /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
     let keyScrolled = false;
+    /** Until when the view's scroll is Robert's own, from his wheel or finger, and whether he drags the scrollbar (stopAtGap). */
+    let ownUntil = 0;
+    let dragsBar = false;
     /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
@@ -5516,6 +5519,7 @@ export function openConversation(
     view.addEventListener(
       "scroll",
       () => {
+        if (dragsBar || performance.now() < ownUntil) stopAtGap(lastScroll.top);
         const now = scrollPlace(view);
         const down = scrolledDown(lastScroll, now);
         lastScroll = now;
@@ -5548,6 +5552,7 @@ export function openConversation(
       "wheel",
       (e) => {
         if (inPanel(e)) return;
+        ownUntil = performance.now() + 300;
         if (e.deltaY < 0) pinned = false;
         // Wheeling down when already at the bottom emits no scroll event.
         else if (e.deltaY > 0 && atBottom()) {
@@ -5572,6 +5577,8 @@ export function openConversation(
         // A finger that moves down scrolls the page up.
         if (y > touchY && !inPanel(e)) pinned = false;
         touchY = y;
+        // A fling goes on after the finger left.
+        if (!inPanel(e)) ownUntil = performance.now() + 1500;
       },
       { passive: true },
     );
@@ -5583,8 +5590,57 @@ export function openConversation(
     // and the trackpad still do. Revisit when Robert drags such a thumb and the
     // page jumps back down.
     view.addEventListener("pointerdown", (e) => {
-      if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
+      if (e.target !== view || e.offsetX < view.clientWidth) return;
+      pinned = false;
+      dragsBar = true;
     });
+    for (const type of ["pointerup", "pointercancel"])
+      document.addEventListener(type, () => (dragsBar = false), { signal });
+    // A key or a click can jump past a gap, also right after a wheel's scroll.
+    document.addEventListener("keydown", () => (ownUntil = 0), {
+      capture: true,
+      signal,
+    });
+    view.addEventListener("click", () => (ownUntil = 0), { signal });
+
+    /**
+     * Robert's own scroll, by the wheel, a finger, the scrollbar, or a key
+     * that scrolls a screen, stops at the marker of a gap that did not load,
+     * at the edge of the reading area: it never passes the part of the
+     * conversation that the gap stands for, which loads as the marker comes
+     * near (gapObserver). The page's jumps, as M-<, a link, or the radar's,
+     * go past it. After a failed load, the scroll passes again. `from` is
+     * the view's scrollTop before the scroll.
+     */
+    function stopAtGap(from: number): void {
+      const to = view.scrollTop;
+      if (to === from || gapError || gone) return;
+      const area = readingArea();
+      // How far the scroll moved the page's content down on the screen.
+      const moved = from - to;
+      // A marker that the scroll stopped at stands at the edge, and a load
+      // can move it from there by a few pixels: within EDGE, it still
+      // stands at the edge.
+      const EDGE = 24;
+      for (const marker of container.querySelectorAll<HTMLElement>(
+        ":scope > .gap",
+      )) {
+        if (marker.hidden) continue;
+        const { top, bottom } = marker.getBoundingClientRect();
+        if (moved > 0 && top - moved <= area.top + EDGE && top > area.top) {
+          view.scrollTop += top - area.top;
+          return;
+        }
+        if (
+          moved < 0 &&
+          bottom - moved >= area.bottom - EDGE &&
+          bottom < area.bottom
+        ) {
+          view.scrollTop -= area.bottom - bottom;
+          return;
+        }
+      }
+    }
 
     /**
      * Selects the last block and follows new entries again, with the cursor
@@ -6866,7 +6922,9 @@ export function openConversation(
       const signed = direction * n;
       const { top, bottom } = readingArea();
       if (signed < 0) pinned = false;
+      const before = view.scrollTop;
       view.scrollTop += signed * (bottom - top);
+      stopAtGap(before);
     }
 
     /** C-v and M-v in the list. In a box, the cursor follows the scroll, and the conversation keeps its following of the bottom. */
@@ -6910,6 +6968,7 @@ export function openConversation(
       const { top, bottom, scroller } = partArea(shown[0] ?? null);
       const before = scroller.scrollTop;
       scroller.scrollTop += direction * (bottom - top);
+      if (scroller === view) stopAtGap(before);
       if (part !== "conversation" && scroller.scrollTop === before) {
         point.toPartEdge(part, direction > 0 ? "forward" : "backward");
         return;
