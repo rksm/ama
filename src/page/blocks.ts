@@ -240,6 +240,13 @@ export function entriesOf(block: Block): Entry[] {
   return block.items.flatMap(entriesOf);
 }
 
+/** A size in bytes, as the page names one: 812 B, 34 kB, 1.2 MB, 51 MB. */
+export function size(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}
+
 /** A time in the gutter: the clock today, and else the day and the clock. */
 export function clock(ms: number): string {
   const date = new Date(ms);

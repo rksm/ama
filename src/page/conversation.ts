@@ -53,6 +53,7 @@ import type {
   LineEntries,
   LiveMessage,
   OlderPage,
+  Outline,
   SubagentList,
   TaskOutput,
 } from "../server/conversation.ts";
@@ -169,6 +170,7 @@ import {
   pendingRewindPrompt,
   rewindLabel,
   runLabel,
+  size,
 } from "./blocks.ts";
 import {
   type BranchAt,
@@ -295,6 +297,7 @@ import {
 } from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
+import { mountRadar, type RadarRow, radarRows } from "./radar.ts";
 import {
   askResumeFolder,
   openResume,
@@ -428,6 +431,8 @@ const MARKUP = `
 </main>
 <!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as M-> does. -->
 <button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
+<!-- The radar (radar.ts): a row per prompt of the conversation, beside the scrollbar. A click goes to the prompt. -->
+<nav id="radar" class="radar" aria-label="Prompts" hidden></nav>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
   <!-- A quota window of the agent's pool near its limit, or a pool that no account serves (renderQuota). -->
@@ -643,6 +648,12 @@ export function openConversation(
   /** The gap before the oldest loaded entry, while the page lacks the conversation's start. */
   const topGap = () => (gaps[0]?.start === null ? gaps[0] : undefined);
   /**
+   * Every prompt of the conversation, for the radar (radar.ts). Null until
+   * it came, and when it cannot come, as from a machine whose ama lacks it:
+   * the radar then shows the loaded prompts.
+   */
+  let outline: Outline | null = null;
+  /**
    * After a harness switch, the conversation's stints, oldest first, as the
    * live stream's page named them: where each one's own part starts, its
    * harness, and its model. An older page names the same ones. Empty for a
@@ -755,6 +766,8 @@ export function openConversation(
       stints = message.page?.stints ?? [];
       loading = null;
       gapError = null;
+      outline = null;
+      if (transcript) void loadOutline();
       for (const entry of message.page?.entries ?? []) add(entry);
       settle(message.page?.entries ?? []);
       settleLocal();
@@ -1364,6 +1377,19 @@ export function openConversation(
       gapError = errorMessage(err);
       update();
       return false;
+    }
+  }
+
+  /** Loads the outline of the conversation for the radar. */
+  async function loadOutline(): Promise<void> {
+    const started = epoch;
+    try {
+      const answer = await getJson<Outline>(api("outline"));
+      if (started !== epoch) return;
+      outline = answer;
+      update();
+    } catch {
+      // The radar shows the loaded prompts.
     }
   }
 
@@ -1993,6 +2019,25 @@ export function openConversation(
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
+    const radar = mountRadar({
+      node: byId("radar"),
+      view,
+      head: root.querySelector(".page-head") as HTMLElement,
+      dock: byId("dock"),
+      blockOf: (key) => nodes.get(key)?.node,
+      jump: (row) => void goToPrompt(row),
+      signal,
+    });
+    /** Whether a frame to place the radar's box after a scroll is asked for. */
+    let radarFrame = false;
+    const followRadar = () => {
+      if (radarFrame) return;
+      radarFrame = true;
+      requestAnimationFrame(() => {
+        radarFrame = false;
+        radar.follow();
+      });
+    };
     // A subagent's page goes back to its agent, and a closed agent's to the
     // Recently closed page.
     if (readOnly) {
@@ -3152,6 +3197,13 @@ export function openConversation(
       }
       if (hint === "page") startPage();
       fitBar();
+      radar.show(
+        radarRows(
+          outline,
+          loaded().filter((e) => e.kind === "prompt"),
+          Math.max(outline?.end ?? 0, lastAt()),
+        ),
+      );
       // Not at a reconnect, which sends an empty page again: Robert may have
       // gone to the list since.
       if (newSession) focusEmpty();
@@ -4024,12 +4076,6 @@ export function openConversation(
       const { at, bytes, count } = entry.imageLine;
       const what = count === 1 ? "the image" : `the ${count} images`;
       return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
-    }
-
-    function size(bytes: number): string {
-      if (bytes < 1000) return `${bytes} B`;
-      if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
-      return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
     }
 
     /** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
@@ -5164,6 +5210,39 @@ export function openConversation(
     async function goToPinned(address: string): Promise<boolean> {
       const linked = blockOfHash(`#block=${address}`);
       if (!linked) return false;
+      return jump(linked, (there) => there.dataset.block === address);
+    }
+
+    /**
+     * The radar's click: goes to the row's prompt, also in a gap, as M-.
+     * goes to a pin. The outline's `n` can be one less than the block's
+     * after a rewind (radarRows), so the prompt is the one at either.
+     */
+    async function goToPrompt(row: RadarRow): Promise<void> {
+      await untilLoaded();
+      const gap = gaps.find((g) => (g.start ?? 0) <= row.at && row.at < g.end);
+      if (gap && !gone && !entries.has(row.key)) await loadGap(gap, row.at);
+      const n = Number(row.key.split(" ")[1]);
+      const prompt = [n, n + 1]
+        .map((k) => entries.get(`${row.at} ${k}`))
+        .find((e) => e?.kind === "prompt");
+      const key = prompt ? keyOf(prompt) : row.key;
+      await jump(
+        // The key names the prompt's block itself, which no link stamps.
+        { key, same: () => true, match: null },
+        (there) => there.dataset.key === key,
+      );
+    }
+
+    /**
+     * Goes to the linked block, and keeps the place before for M-,. Returns
+     * whether it went there: the selected block is then the one that
+     * `arrived` names.
+     */
+    async function jump(
+      linked: NonNullable<ReturnType<typeof blockOfHash>>,
+      arrived: (there: HTMLElement) => boolean,
+    ): Promise<boolean> {
       const from = {
         top: view.scrollTop,
         key: selectedItem()?.key,
@@ -5174,8 +5253,7 @@ export function openConversation(
       };
       await goToBlock(linked);
       const there = selectedBlock();
-      if (there?.dataset.block !== address || there.closest("#dock"))
-        return false;
+      if (!there || !arrived(there) || there.closest("#dock")) return false;
       jumpBack = () => {
         if (from.key) select(from.key);
         const before = view.scrollTop;
@@ -5417,6 +5495,7 @@ export function openConversation(
         const down = scrolledDown(lastScroll, now);
         lastScroll = now;
         view.classList.toggle("scrolled", now.top > 0);
+        followRadar();
         const bottom = isAtBottom(now);
         // Also a key move that reaches the bottom shows what came.
         if (bottom) newBelow.hidden = true;
@@ -5667,6 +5746,7 @@ export function openConversation(
       // The echo area sits above the panel, so it covers no part of the prompt box.
       setEchoBottom(root, dock.offsetHeight + 16);
       scheduleFitDock();
+      radar.follow();
     });
     measure.observe(view);
     measure.observe(bar);

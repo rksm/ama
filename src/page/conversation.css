@@ -309,6 +309,123 @@
     cursor: pointer;
   }
 
+  /* The radar (radar.ts): a row per prompt beside the scrollbar, between
+     the head and the dock, which radar.ts measures to set its top, right,
+     and height. A bar's color says whose the prompt is, hatching marks the
+     rows that the page did not load, and a box the part in view.
+     lessismore: a phone and Clippy's box show no radar. Revisit when Robert
+     wants it there, as an edge to drag along. */
+  #radar {
+    position: fixed;
+    z-index: 5;
+    width: 30px;
+    cursor: pointer;
+  }
+  :scope.narrow #radar {
+    width: 11px;
+  }
+  /* Narrow, the column ends before the radar. */
+  @media (pointer: fine) {
+    :scope.narrow:not(.box):has(> #radar:not([hidden])) {
+      --end: 16px;
+    }
+  }
+  :scope.box #radar {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    #radar {
+      display: none;
+    }
+  }
+  #radar > .bars {
+    position: absolute;
+    inset: 0;
+  }
+  #radar .row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  #radar .row.unloaded {
+    background: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--edge) 45%, transparent) 0 1px,
+      transparent 1px 5px
+    );
+  }
+  #radar .bar {
+    height: clamp(1px, calc(100% - 3px), 4px);
+    background: var(--text);
+  }
+  #radar .bar:is(.agent, .agents, .ama) {
+    background: var(--edge);
+  }
+  #radar .bar.wait {
+    background: var(--wait);
+  }
+  #radar .row.unloaded > .bar {
+    opacity: 0.4;
+  }
+  #radar > :is(.in-view, .hot) {
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    pointer-events: none;
+  }
+  #radar > .in-view {
+    border: 1px solid var(--focus);
+    background: color-mix(in srgb, var(--working) 13%, transparent);
+  }
+  #radar > .hot {
+    background: color-mix(in srgb, var(--working) 30%, transparent);
+  }
+  .radar-card {
+    position: absolute;
+    right: calc(100% + 12px);
+    width: min(46ch, 60cqw);
+    padding: 7px 10px 8px;
+    color: var(--text);
+    background: var(--menu);
+    border: 1px solid var(--ml-sep);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+    font: 13px / 19px var(--mono);
+    pointer-events: none;
+  }
+  .radar-card .meta {
+    display: flex;
+    gap: 1ch;
+    color: var(--dim-raised);
+    white-space: nowrap;
+  }
+  .radar-card .who {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .radar-card .who.wait {
+    color: var(--wait);
+  }
+  .radar-card .meta .count {
+    margin-left: auto;
+  }
+  .radar-card .text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 21px;
+  }
+  .radar-card .hint {
+    margin-top: 3px;
+    color: var(--dim-raised);
+    font-style: italic;
+  }
+
   /* Every block of the transcript fills the column. A prompt's and a reply's head stand in the gutter. */
   #entries > *,
   #streamed > *,
