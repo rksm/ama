@@ -71,11 +71,7 @@ import {
 } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
-import {
-  isNotice,
-  type ReadMessage,
-  readAgentMessages,
-} from "../view/agent-messages.ts";
+import type { ReadMessage } from "../view/agent-messages.ts";
 import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
@@ -91,6 +87,7 @@ import {
 } from "../view/keep-warm.ts";
 import type { ProgressEntry } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
+import { readPrompt } from "../view/prompt.ts";
 import {
   modelQuota,
   poolName,
@@ -126,7 +123,6 @@ import {
 import {
   byText,
   readFiredPrompt,
-  splitFiredPrompts,
   type Wait,
   waitLine,
   waitText,
@@ -3701,34 +3697,19 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          // A batch holds Robert's text, then agents' messages, then fired
-          // waits' prompts (src/runner/queue.ts), each part maybe empty.
-          const { mine: rest, fired } = splitFiredPrompts(entry.text);
-          const read = readAgentMessages(rest);
-          const mine = read ? read.mine : rest;
+          const { who, mine, messages, fired, notice } = readPrompt(entry.text);
           const wake = wakeDetails(fired);
-          const onlyWake = wake.length > 0 && !mine && !read;
-          const notice = !fired && isNotice(entry.text);
+          const onlyWake = wake.length > 0 && !mine && !messages;
           const node = el(
             "article",
             onlyWake
               ? "prompt wake"
               : notice
                 ? "prompt notice"
-                : read
+                : messages
                   ? "prompt agents"
                   : "prompt",
           );
-          const who =
-            wake.length && !mine
-              ? "wait"
-              : notice
-                ? "ama"
-                : read && !mine
-                  ? read.messages.length === 1
-                    ? "agent"
-                    : "agents"
-                  : "you";
           // M-p and M-n step only through Robert's own prompts.
           if (who === "you") node.dataset.prompt = "";
           const absorbed = entry.absorbed
@@ -3752,8 +3733,8 @@ export function openConversation(
             ...(onlyWake
               ? []
               : [
-                  read
-                    ? messagesNode(mine, read.messages)
+                  messages
+                    ? messagesNode(mine, messages)
                     : html("markdown", markdown.prompt(mine, machine)),
                 ]),
             ...wake,
