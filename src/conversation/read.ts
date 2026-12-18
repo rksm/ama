@@ -751,6 +751,34 @@ export async function olderPage(
   return readPage(agent, ssh, before, signal);
 }
 
+/**
+ * The part of the transcript that a page reads into a gap of the loaded
+ * entries (the conversation page's Gap): back from `before` and not past
+ * `from`, or on from `after` and not past `until`. Each offset is a line
+ * start that an earlier page gave out, `after` 0 is the conversation's
+ * start, and null is no limit.
+ */
+export type Span =
+  | { before: number; from: number | null }
+  | { after: number; until: number | null };
+
+/** The page of `span`, or null without a transcript or for an offset that starts no line (olderPage). */
+export async function spanPage(
+  agent: Agent,
+  ssh: Ssh,
+  span: Span,
+  signal?: AbortSignal,
+): Promise<Page | null> {
+  if ("before" in span) {
+    if (!isOffset(span.before)) return null;
+    if (span.from !== null && !isOffset(span.from)) return null;
+    return readPage(agent, ssh, span.before, signal, span.from ?? undefined);
+  }
+  if (!isOffset(span.after)) return null;
+  if (span.until !== null && !isOffset(span.until)) return null;
+  return readPageAfter(agent, ssh, span.after, span.until, signal);
+}
+
 /** How far back seedCalls reads at most. */
 const SEED_BYTES = PAGE_BYTES;
 
@@ -841,71 +869,113 @@ echo "$base $floor $start"
   }
 }
 
+/** A transcript line that a page read, with its byte offset and its length without the newline. */
+type PageLine = { at: number; text: string; bytes: number };
+
+/**
+ * The page of `lines`, oldest first: their clipped entries, with the
+ * dividers of cache misses, whose fold starts from the calls before the
+ * first line, or from none at the conversation's start (`before` null).
+ * The line at `newer` was the newer page's first, which shows its dividers.
+ */
+async function pageOf(
+  file: Source,
+  lines: PageLine[],
+  before: number | null,
+  end: number,
+  newer: number | null,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Page> {
+  // The fold of cache misses starts from the calls before the page. Each
+  // divider belongs to the page that holds its call's line, so it shows
+  // once, even where its call's output starts on the older page.
+  const calls =
+    before === null
+      ? noCalls()
+      : await seedCalls(file, lines[0]?.at ?? end, ssh, signal);
+  const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
+  const entries: Entry[] = [];
+  const usage: UsageAt[] = [];
+  const parsed: { line: unknown; entries: Entry[] }[] = [];
+  for (const line of lines) {
+    const one = await reader(line.at, line.text, line.bytes);
+    const clipped = one.entries.map(clip);
+    entries.push(...clipped);
+    parsed.push({ line: one.line, entries: clipped });
+    // A divider goes before the blocks of the line where its call's output
+    // starts, which may be an earlier line (missDividers).
+    const dividers = missDividers(calls, line.at, one.items);
+    for (const divider of line.at === newer ? [] : dividers) {
+      const i = entries.findIndex((e) => e.at >= divider.at);
+      entries.splice(i === -1 ? entries.length : i, 0, divider);
+    }
+    for (const item of one.items)
+      if (item.kind === "usage")
+        usage.push({ at: line.at, tokens: item.tokens, window: item.window });
+  }
+  await loadAntigravityImages(file, parsed, ssh, signal, {
+    maxBytes: LINE_BYTES,
+    pageBytes: PAGE_BYTES,
+    defer: true,
+  });
+  return {
+    entries,
+    usage,
+    before,
+    end,
+    ...(file.chain && { chain: file.chain }),
+  };
+}
+
+/**
+ * The line that starts at `at`, the first of the newer page, which an older
+ * page parses again with the line before it, or null for a line above
+ * LINE_BYTES, which parses the same either way, or for no line there.
+ */
+async function newerLine(
+  file: Source,
+  at: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<PageLine | null> {
+  const line = await runScript(
+    `${sourceScript(file)}
+${startsLine(at)} || exit 1
+bytes ${at} ${LINE_BYTES + 1} | head -n 1`,
+    ssh,
+    signal,
+    "reading an older page",
+  );
+  if (!line?.endsWith("\n")) return null;
+  const text = line.slice(0, -1);
+  return { at, text, bytes: Buffer.byteLength(text) };
+}
+
 /**
  * Reads windows of the transcript back from `before`, or from the file's
  * end, until the page is full. One script per window prints
- * its size, the window's start, whether the window ends at a line start, and
- * $base, then prints each line of the window with its byte offset in the
- * window. `cut` keeps a line of an image from crossing the network in full.
+ * its size, the window's start, whether the window ends at a line start,
+ * $base, and where reading stops, then prints each line of the window with
+ * its byte offset in the window. `cut` keeps a line of an image from
+ * crossing the network in full. With `from`, a line start, reading stops
+ * there, as at the conversation's start, and the page's `before` is `from`.
  */
 async function readPage(
   agent: Agent,
   ssh: Ssh,
   before: number | null,
   signal?: AbortSignal,
+  from?: number,
 ): Promise<Page | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
-  let collected: { at: number; text: string; bytes: number }[] = [];
+  let collected: PageLine[] = [];
   let count = 0;
   /** The newer page's first line, with which an older page ends. */
   const newer = before;
-  const finish = async (before: number | null, end: number): Promise<Page> => {
-    // The fold of cache misses starts from the calls before the page. Each
-    // divider belongs to the page that holds its call's line, so it shows
-    // once, even where its call's output starts on the older page.
-    const calls =
-      before === null
-        ? noCalls()
-        : await seedCalls(file, collected[0]?.at ?? end, ssh, signal);
-    const reader = await branchReader(
-      file,
-      collected[0]?.at ?? end,
-      ssh,
-      signal,
-    );
-    const entries: Entry[] = [];
-    const usage: UsageAt[] = [];
-    const parsed: { line: unknown; entries: Entry[] }[] = [];
-    for (const line of collected) {
-      const one = await reader(line.at, line.text, line.bytes);
-      const clipped = one.entries.map(clip);
-      entries.push(...clipped);
-      parsed.push({ line: one.line, entries: clipped });
-      // A divider goes before the blocks of the line where its call's output
-      // starts, which may be an earlier line (missDividers).
-      const dividers = missDividers(calls, line.at, one.items);
-      for (const divider of line.at === newer ? [] : dividers) {
-        const i = entries.findIndex((e) => e.at >= divider.at);
-        entries.splice(i === -1 ? entries.length : i, 0, divider);
-      }
-      for (const item of one.items)
-        if (item.kind === "usage")
-          usage.push({ at: line.at, tokens: item.tokens, window: item.window });
-    }
-    await loadAntigravityImages(file, parsed, ssh, signal, {
-      maxBytes: LINE_BYTES,
-      pageBytes: PAGE_BYTES,
-      defer: true,
-    });
-    return {
-      entries,
-      usage,
-      before,
-      end,
-      ...(file.chain && { chain: file.chain }),
-    };
-  };
+  const finish = (before: number | null, end: number) =>
+    pageOf(file, collected, before, end, newer, ssh, signal);
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;
   let length = WINDOW_BYTES;
@@ -913,18 +983,8 @@ async function readPage(
   // An older page starts the window before the newer page's first line. A
   // line above LINE_BYTES parses the same either way, so it stays out.
   if (before !== null && isOffset(before)) {
-    const line = await runScript(
-      `${sourceScript(file)}
-${startsLine(before)} || exit 1
-bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
-      ssh,
-      signal,
-      "reading an older page",
-    );
-    if (line?.endsWith("\n")) {
-      const text = line.slice(0, -1);
-      collected.push({ at: before, text, bytes: Buffer.byteLength(text) });
-    }
+    const line = await newerLine(file, before, ssh, signal);
+    if (line) collected.push(line);
   }
   const pageWhat =
     before === null ? "reading the newest page" : "reading an older page";
@@ -935,9 +995,11 @@ bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
     const output = await runScript(
       `${sourceScript(file)}
 end=${end ?? "$size"}
-start=$((end - ${length} > base ? end - ${length} : base))
+floor=$((${from ?? 0} > base ? ${from ?? 0} : base))
+${from === undefined ? "" : `${startsLine("$floor")} || exit 1`}
+start=$((end - ${length} > floor ? end - ${length} : floor))
 ${startsLine("$end")} && complete=1 || complete=0
-echo "$size $start $complete $base"
+echo "$size $start $complete $base $floor"
 [ $start -gt $end ] || bytes "$start" "$((end - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
@@ -946,7 +1008,7 @@ echo "$size $start $complete $base"
     if (output === null) return null;
     const [head = "", ...rows] = output.split("\n");
     rows.pop(); // the empty rest after the last newline
-    const [size = 0, start = 0, complete = 0, base = 0] = head
+    const [size = 0, start = 0, complete = 0, base = 0, floor = 0] = head
       .trim()
       .split(/\s+/)
       .map(Number);
@@ -961,10 +1023,10 @@ echo "$size $start $complete $base"
       const at = start + Number(row.slice(0, colon));
       return { at, text: row.slice(colon + 1) };
     });
-    // The window cuts its first line, unless it starts at the conversation's start.
-    if (start > base) lines.shift();
+    // The window cuts its first line, unless it starts where reading stops.
+    if (start > floor) lines.shift();
     // The window lies inside one long line. A larger one finds its start.
-    if (start > base && lines.length === 0) {
+    if (start > floor && lines.length === 0) {
       length *= 2;
       continue;
     }
@@ -981,11 +1043,110 @@ echo "$size $start $complete $base"
     });
     collected = [...windowLines, ...collected];
 
-    if (start === base) return finish(null, pageEnd);
+    if (start === floor) return finish(floor > base ? floor : null, pageEnd);
     end = lines[0]?.at ?? linesEnd;
     if (count >= PAGE_ENTRIES || read >= PAGE_BYTES) {
       return finish(end, pageEnd);
     }
+    length = Math.min(length * 2, PAGE_BYTES - read);
+  }
+}
+
+/**
+ * The page of entries that starts at byte `after`, a line start, or at the
+ * conversation's start when `after` lies before it, and ends at `until`, a
+ * line start, or at the file's end, unless it is full before: windows of the
+ * transcript forward, as readPage reads them back. Like an older page, a
+ * page that reaches `until` ends with the entries of the line there again.
+ * Its `before` is where it starts, or null at the conversation's start, and
+ * its `end` where it ends. Null without a transcript, or when `after` or
+ * `until` starts no line.
+ */
+async function readPageAfter(
+  agent: Agent,
+  ssh: Ssh,
+  after: number,
+  until: number | null,
+  signal?: AbortSignal,
+): Promise<Page | null> {
+  const file = await source(agent, ssh, signal);
+  if (!file) return null;
+  const collected: PageLine[] = [];
+  let count = 0;
+  let read = 0;
+  let length = WINDOW_BYTES;
+  let next = after; // where the next window starts
+  let first: number | null = null; // where the page starts
+  let base = 0;
+  const finish = async (end: number, reached: boolean) => {
+    const line =
+      reached && until !== null
+        ? await newerLine(file, until, ssh, signal)
+        : null;
+    if (line) collected.push(line);
+    const start = first ?? end;
+    return pageOf(
+      file,
+      collected,
+      start > base ? start : null,
+      end,
+      line ? until : null,
+      ssh,
+      signal,
+    );
+  };
+  for (;;) {
+    const output = await runScript(
+      `${sourceScript(file)}
+start=$((${next} > base ? ${next} : base))
+stop=${until ?? "$size"}
+[ "$stop" -le "$size" ] || stop=$size
+${startsLine("$start")} || exit 1
+${until === null ? "" : `${startsLine("$stop")} || exit 1`}
+end=$((start + ${length} < stop ? start + ${length} : stop))
+${startsLine("$end")} && complete=1 || complete=0
+echo "$size $start $end $complete $base $stop"
+[ $end -le $start ] || bytes "$start" "$((end - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+      "reading a newer page",
+    );
+    if (output === null) return null;
+    const [head = "", ...rows] = output.split("\n");
+    rows.pop(); // the empty rest after the last newline
+    const [size = 0, start = 0, end = 0, complete = 0, fileBase = 0, stop = 0] =
+      head.trim().split(/\s+/).map(Number);
+    file.base = base = fileBase;
+    file.size = size;
+    first ??= start;
+    const lines = rows.map((row) => {
+      const colon = row.indexOf(":");
+      return {
+        at: start + Number(row.slice(0, colon)),
+        text: row.slice(colon + 1),
+      };
+    });
+    // A window that ends inside a line holds only its start, and the next
+    // window starts with it. At the file's end, that is a line that is still
+    // being written, and the page ends before it.
+    const cut = complete ? undefined : lines.pop();
+    const linesEnd = cut?.at ?? end;
+    if (!lines.length) {
+      if (end >= stop) return finish(linesEnd, linesEnd >= stop);
+      length *= 2;
+      continue;
+    }
+    const windowLines = lines.map((line, i) => {
+      const bytes = (lines[i + 1]?.at ?? linesEnd) - line.at - 1;
+      count += parseLine(file.parse, line.at, line.text, bytes, undefined)
+        .entries.length;
+      return { ...line, bytes };
+    });
+    collected.push(...windowLines);
+    read += linesEnd - start;
+    if (linesEnd >= stop || count >= PAGE_ENTRIES || read >= PAGE_BYTES)
+      return finish(linesEnd, linesEnd >= stop);
+    next = linesEnd;
     length = Math.min(length * 2, PAGE_BYTES - read);
   }
 }

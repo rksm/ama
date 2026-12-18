@@ -4,7 +4,10 @@
 //   entry, the agent's view, session changes, and the reply that the harness
 //   writes now. See LiveMessage.
 // - GET conversation?before=<offset>: the page of entries that ends before
-//   the offset, or the newest page without it.
+//   the offset, or the newest page without it. With &from=<offset>, it
+//   reads back no further than that. GET conversation?after=<offset>&until=
+//   <offset>: the page that starts at `after` (0 for the conversation's
+//   start) and ends at `until` at most. See Span in read.ts.
 // - GET entry?at=<offset>&previous=<offset>: the entries of one transcript
 //   line in full, parsed with the line before it when `previous` names that.
 // - GET subagents: the agent's subagents. See SubagentList.
@@ -49,9 +52,11 @@ import {
   type promptsWith,
   type readsTranscript,
   type readTaskOutput,
+  type Span,
   type Ssh,
   type StintStart,
   SUBAGENT_ID,
+  type spanPage,
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
 import type { ReplyPart } from "../runner/runner.ts";
@@ -120,6 +125,8 @@ export interface OlderPage {
   entries: Entry[];
   /** Where the next older page ends, or null at the file's start. */
   before: number | null;
+  /** The page of a span's: where it ends, and where a page after it starts. */
+  end?: number;
   /**
    * After a harness switch, the conversation's stints, oldest first: a
    * reply names the program of the last stint that starts at or before it.
@@ -157,6 +164,7 @@ export interface ConversationReader {
   readModel: typeof readModel;
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
+  spanPage: typeof spanPage;
   lineEntries: typeof lineEntries;
   promptsWith: typeof promptsWith;
   follow: FollowFn;
@@ -503,8 +511,9 @@ export function handleSubagentRequest(
 /**
  * GET conversation?before=<offset> and GET entry?at=<offset> of an agent
  * that the server lists or a closed one: the page of entries that ends
- * before the offset, or the newest page without `before`, and the entries
- * of one line in full. `action` is "conversation" or "entry".
+ * before the offset, or the newest page without `before`, or the page of a
+ * span (&from, or after and until), and the entries of one line in full.
+ * `action` is "conversation" or "entry".
  */
 export async function serveTranscript(
   req: Request,
@@ -518,16 +527,35 @@ export async function serveTranscript(
     errorResponse(400, `${name} must be a byte offset: a whole number`);
   try {
     if (action === "conversation") {
-      const before = params.has("before")
-        ? byteOffset(params.get("before"))
-        : undefined;
-      if (before === null) return badOffset("before");
-      const page =
-        before === undefined
+      /** The offset of the parameter, undefined without it, or null when it is no offset. */
+      const offset = (name: string) =>
+        params.has(name) ? byteOffset(params.get(name)) : undefined;
+      const before = offset("before");
+      const from = offset("from");
+      const after = offset("after");
+      const until = offset("until");
+      for (const [name, value] of Object.entries({
+        before,
+        from,
+        after,
+        until,
+      }))
+        if (value === null) return badOffset(name);
+      const span: Span | null =
+        after !== undefined && after !== null
+          ? { after, until: until ?? null }
+          : before !== undefined && before !== null && from != null
+            ? { before, from }
+            : null;
+      const page = span
+        ? await reader.spanPage(agent, ssh, span, req.signal)
+        : before === undefined || before === null
           ? await reader.newestPage(agent, ssh, req.signal)
           : await reader.olderPage(agent, ssh, before, req.signal);
       if (!page) return errorResponse(404, "no transcript");
-      const older = pageAnswer(page);
+      const older = span
+        ? { ...pageAnswer(page), end: page.end }
+        : pageAnswer(page);
       return Response.json(older, { headers: NO_STORE });
     }
     const at = byteOffset(params.get("at"));

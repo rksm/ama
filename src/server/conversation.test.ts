@@ -115,6 +115,20 @@ function fakeReader() {
       if (!pages[transcriptName(agent)]) return null;
       return { entries: [reply(before - 10, "older")], before: 0, end: before };
     },
+    async spanPage(agent, _ssh, span) {
+      if (!pages[transcriptName(agent)]) return null;
+      return "after" in span
+        ? {
+            entries: [reply(span.after, "newer")],
+            before: span.after,
+            end: span.after + 10,
+          }
+        : {
+            entries: [reply(span.before - 10, "back")],
+            before: span.from,
+            end: span.before,
+          };
+    },
     async lineEntries(agent, _ssh, at, _signal, previous) {
       if (!pages[transcriptName(agent)] || at !== 0) return null;
       if (previous !== undefined) return [reply(0, `after ${previous}`)];
@@ -249,6 +263,18 @@ test("an older page and a line in full, with the machine's label or ID", async (
   // A Codex prompt loads with the line before it, which holds its images.
   const withPrevious = await get("storm/w1:p1/entry?at=0&previous=3");
   expect(await withPrevious.json()).toEqual({ entries: [reply(0, "after 3")] });
+});
+
+test("a page of a span reads into a gap, forward from its start or back to it, and names its end", async () => {
+  const { get } = setup();
+  expect(
+    await (await get("storm/w1:p1/conversation?after=0&until=200")).json(),
+  ).toEqual({ entries: [reply(0, "newer")], before: 0, end: 10 });
+  expect(
+    await (await get("storm/w1:p1/conversation?before=100&from=40")).json(),
+  ).toEqual({ entries: [reply(90, "back")], before: 40, end: 100 });
+  for (const query of ["after=0&until=x", "before=100&from=-1", "after=1.5"])
+    expect((await get(`storm/w1:p1/conversation?${query}`)).status).toBe(400);
 });
 
 test("without an offset, the conversation is the newest page", async () => {

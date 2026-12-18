@@ -17,6 +17,7 @@ import {
   chainFollow,
   chainLine,
   chainPage,
+  chainSpan,
   machineFollow,
   newestOffset,
   type OwnPart,
@@ -924,6 +925,24 @@ test("a stint of many pages pages back into the stint before, through each one's
       ...Array.from({ length: 250 }, (_, i) => `prompt: b ${i}`),
     ],
   );
+  // Pages forward from the start, as M-< loads them into the gap above the
+  // newest page, give the same entries: each stint's own part, without the
+  // first stint's later resume or the second's imported part.
+  const newest = pages.at(-1);
+  const until = newest?.before ?? -1;
+  const forward = new Map<string, Entry>();
+  for (let after = 0; after < until; ) {
+    const page = await chainSpan(agent, null, { after, until });
+    expect(page?.before ?? 0).toBe(after);
+    for (const e of page?.entries ?? []) forward.set(`${e.at} ${e.n}`, e);
+    after = page?.end ?? until;
+  }
+  for (const e of newest?.entries ?? []) forward.set(`${e.at} ${e.n}`, e);
+  expect(
+    [...forward.values()]
+      .sort((a, b) => a.at - b.at || a.n - b.n)
+      .map((e) => brief(e).split(" ").slice(0, 3).join(" ")),
+  ).toEqual(entries.map((e) => brief(e).split(" ").slice(0, 3).join(" ")));
 });
 
 test("an earlier stint whose transcript is gone reads as one divider, and the stints around it as usual", async () => {

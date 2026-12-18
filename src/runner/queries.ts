@@ -6,7 +6,7 @@
 // new shape takes a new kind.
 
 import { readTranscript } from "../ai/transcript.ts";
-import { chainLine, chainPage } from "../conversation/chain.ts";
+import { chainLine, chainPage, chainSpan } from "../conversation/chain.ts";
 import { tryWriteEditedCopy } from "../conversation/edited-copy.ts";
 import {
   type RunnerConversation,
@@ -19,6 +19,7 @@ import {
   missingTranscripts,
   newestPage,
   readTaskOutput,
+  type Span,
 } from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import type { BackgroundTask } from "../conversation/tasks.ts";
@@ -79,6 +80,11 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
   page(input) {
     const { agent, before } = input as { agent: Agent; before: number | null };
     return chainPage(agent, null, before);
+  },
+  /** A page of a gap of the conversation page (machineSpan in chain.ts). */
+  span(input) {
+    const { agent, span } = input as { agent: Agent; span: Span };
+    return chainSpan(agent, null, span);
   },
   /** The entries of a transcript line (machineLine in chain.ts). */
   line(input) {

@@ -10,6 +10,7 @@ import {
   machineFollow,
   machineLine,
   machinePage,
+  machineSpan,
 } from "../conversation/chain.ts";
 import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
@@ -617,6 +618,7 @@ async function startDashboardWithLogs(
       newestPage: (agent, ssh, signal) => machinePage(agent, ssh, null, signal),
       olderPage: (agent, ssh, before, signal) =>
         machinePage(agent, ssh, before, signal),
+      spanPage: machineSpan,
       lineEntries: machineLine,
       // One follower per agent for all its pages, on the agent's machine.
       follow: shareFollows((agent, ssh, from, onEntries, chain, check) =>

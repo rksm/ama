@@ -698,6 +698,9 @@ const reader: ConversationReader = {
     if (agent.conversation?.value !== "kept") return null;
     return { entries: [reply(0, "older")], before: null, end: before };
   },
+  async spanPage() {
+    return null;
+  },
   async lineEntries(agent, _ssh, at) {
     if (agent.conversation?.value !== "kept" || at !== 0) return null;
     return [reply(0, "whole line")];
