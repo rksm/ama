@@ -5365,6 +5365,97 @@ test("a call that starts a subagent loads the list again, and the call links to 
   );
 });
 
+test("Load all loads the whole conversation a page at a time, the mode line shows how much came, and its Cancel stops the load and keeps what came", async () => {
+  // A conversation of about 4 MB, in pages of about 1 MB each (read.ts).
+  const turns = 300;
+  const output = "x".repeat(12_000);
+  const id = crypto.randomUUID();
+  await Bun.write(
+    join(TRANSCRIPT_DIR, `${id}.jsonl`),
+    Array.from(
+      { length: turns },
+      (_, i) =>
+        user(`Prompt ${i}.`) +
+        call(`c${i}`, "Bash", output) +
+        reply(`Reply ${i}.`),
+    ).join(""),
+  );
+  const long = await session.agent("long", workspace, {
+    folder: "/tmp",
+    continue: id,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) =>
+      g.agents.some((a) => a.agentId === long && a.session?.agent === "claude"),
+    );
+  }, "the long conversation's session");
+  await load(new URL(`agents/local/${encodeURIComponent(long)}`, base).href);
+  const marker = `document.querySelector("#entries > .gap")`;
+  const loadAll = `[...${marker}.querySelectorAll("button")].find((b) => b.textContent === "Load all")`;
+  await until(`!!${marker} && !!${loadAll}`);
+  const prompts = () => count("#entries > .prompt");
+  const first = await prompts();
+  const shows = () =>
+    js<boolean>(`!document.getElementById("load-all").hidden`);
+
+  // Slow pages, so that the Cancel comes while they load.
+  await cdp("Network.enable");
+  await cdp("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: 800,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  try {
+    await js(`${loadAll}.click()`);
+    await waitFor(async () => (await prompts()) > first, "the first page");
+    expect(await shows()).toBe(true);
+    expect(await text("#load-all-size")).toMatch(/^[\d.]+ MB of [\d.]+ MB$/);
+    await js(`document.getElementById("load-all-cancel").click()`);
+    expect(await shows()).toBe(false);
+    // The page that loaded at the Cancel still comes, and no other.
+    await until(`!${marker}.textContent.includes("Loading")`);
+    await Bun.sleep(1_000);
+    const kept = await prompts();
+    expect(kept).toBeGreaterThan(first);
+    expect(kept).toBeLessThan(turns);
+    expect(await count("#entries > .gap")).toBe(1);
+  } finally {
+    await cdp("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await cdp("Network.disable");
+  }
+
+  // The command loads the rest, and says when nothing is left.
+  await press("M-x");
+  await type("conversation-load-all");
+  await press("RET");
+  await until(
+    `document.getElementById("top").textContent === "The start of the conversation."`,
+  );
+  await waitFor(async () => !(await shows()), "the end of the load");
+  expect(await prompts()).toBe(turns);
+  expect(await count("#entries > .gap")).toBe(0);
+  await press("M-x");
+  await type("conversation-load-all");
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await text("#echo")) === "The page holds the whole conversation",
+    "the echo",
+  );
+
+  // The other checks expect the one agent.
+  await session.ama(["agent", "close", long]);
+});
+
 test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the page stays", async () => {
   await load(page);
   await leavePromptBox();

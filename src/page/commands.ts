@@ -285,6 +285,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   rewind: { mx: "conversation-rewind", section: "Conversation" },
   "view-block": { mx: "conversation-view-block", section: "Conversation" },
+  "load-all": { mx: "conversation-load-all", section: "Conversation" },
   "show-progress": {
     mx: "conversation-toggle-progress",
     section: "Conversation",

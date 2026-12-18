@@ -2,7 +2,8 @@
 // the agent's live stream (LiveMessage in src/server/conversation.ts), loads
 // the parts of the transcript that come near the view, and loads a whole
 // transcript line on request. It holds the newest page first, and a gap
-// stands for each part between loaded parts that it did not load yet.
+// stands for each part between loaded parts that it did not load yet. On
+// Robert's word, it loads all of them (loadAll).
 //
 // At /closed/<machine>/<id>, the page shows a closed agent read-only: it loads the
 // entry for the header and the newest page once, and opens no live stream.
@@ -389,6 +390,9 @@ const MARKUP = `
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <a class="segment" id="swarm-link" hidden></a>
       <span class="spacer"></span>
+      <!-- While the whole conversation loads (loadAll): how much of it came, and a button that stops the load. -->
+      <span class="segment" id="load-all" role="status" hidden>Loading <span class="gauge"><span></span></span><span id="load-all-size"></span></span>
+      <button type="button" class="segment" id="load-all-cancel" data-command="load-all" title="Stop loading. The parts that loaded stay." hidden>Cancel</button>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
       <!-- In Clippy's box only (clippy.ts): the mode line is the box's bar. -->
@@ -1416,6 +1420,42 @@ export function openConversation(
   /** Waits until no page loads into a gap. */
   async function untilLoaded(): Promise<void> {
     while (loading) await new Promise((done) => setTimeout(done, 50));
+  }
+
+  /** The load of the whole conversation while it runs (loadAll): the bytes that the gaps held at its start. */
+  let loadingAll: { total: number } | null = null;
+  /** The bytes of the transcript that the gaps hold. */
+  const gapBytes = () =>
+    gaps.reduce((sum, gap) => sum + gap.end - (gap.start ?? 0), 0);
+
+  /**
+   * Loads all of the conversation that the page lacks, a page at a time:
+   * each gap back from its end, the newest gap first, as a scroll up would.
+   * It ends when no gap is left, when Robert stops it (stopLoadAll), when a
+   * page fails, or when a new page comes. What loaded stays.
+   */
+  async function loadAll(): Promise<void> {
+    if (loadingAll || gone || gaps.length === 0) return;
+    const run = { total: gapBytes() };
+    const started = epoch;
+    const going = () => loadingAll === run && started === epoch && !gone;
+    loadingAll = run;
+    update();
+    while (going()) {
+      await untilLoaded();
+      const gap = gaps.at(-1);
+      if (!gap || !going() || !(await loadGap(gap, "back"))) break;
+    }
+    if (loadingAll !== run) return;
+    loadingAll = null;
+    update();
+    if (gapError) notice(`Could not load the whole conversation: ${gapError}`);
+  }
+
+  /** Stops the load of the whole conversation. The page that loads now still comes. */
+  function stopLoadAll(): void {
+    loadingAll = null;
+    update();
   }
 
   // ---------------------------------------------------------------------------
@@ -3506,6 +3546,7 @@ export function openConversation(
       renderStreamed();
       renderSent();
       renderTop();
+      renderLoadAll();
       updateSelection();
       point.restore();
     }
@@ -4251,20 +4292,33 @@ export function openConversation(
       } else top.replaceChildren();
     }
 
+    /** The mode line's progress of the load of the whole conversation (loadAll), with its Cancel. */
+    function renderLoadAll(): void {
+      const segment = byId("load-all");
+      segment.hidden = byId("load-all-cancel").hidden = !loadingAll;
+      if (!loadingAll) return;
+      const { total } = loadingAll;
+      const done = total - gapBytes();
+      (segment.querySelector(".gauge > span") as HTMLElement).style.width =
+        `${Math.round((100 * done) / total)}%`;
+      byId("load-all-size").textContent = `${size(done)} of ${size(total)}`;
+    }
+
     /** Each gap's marker, with what it showed, so a gap that stays keeps its node and its button's focus. */
     const gapNodes = new WeakMap<Gap, { node: HTMLElement; shows: string }>();
     /** The gap of each marker, for the observer. */
     const gapOfNode = new WeakMap<Element, Gap>();
 
     /**
-     * The marker of a gap: what the page lacks there, and buttons that load
-     * a page into it from either end. The gap before the oldest entries
-     * loads back only: forward it starts at the conversation's start, as M-<.
+     * The marker of a gap: what the page lacks there, buttons that load a
+     * page into it from either end, and one that loads all gaps (loadAll).
+     * The gap before the oldest entries loads back only: forward it starts
+     * at the conversation's start, as M-<.
      */
     function gapNode(gap: Gap): HTMLElement {
       const shows = JSON.stringify([
         loading === gap,
-        loading !== null,
+        loading !== null || loadingAll !== null,
         gapError,
         gone,
       ]);
@@ -4273,14 +4327,19 @@ export function openConversation(
       const node = known?.node ?? el("div", "gap");
       gapNodes.set(gap, { node, shows });
       gapOfNode.set(node, gap);
-      const button = (label: string, title: string, from: "back" | number) => {
+      const button = (label: string, title: string, load: () => unknown) => {
         const it = el("button", "button", label);
         it.type = "button";
         it.title = title;
-        it.disabled = loading !== null;
-        it.addEventListener("click", () => void loadGap(gap, from));
+        it.disabled = loading !== null || loadingAll !== null;
+        it.addEventListener("click", () => void load());
         return it;
       };
+      const all = button(
+        "Load all",
+        "Load the whole conversation, a page at a time",
+        loadAll,
+      );
       if (gone)
         // The server reads only the transcripts of agents it lists.
         node.replaceChildren(
@@ -4293,26 +4352,32 @@ export function openConversation(
           button(
             gapError ? "Try again" : "Load older entries",
             "Load the entries before the oldest ones here",
-            "back",
+            () => loadGap(gap, "back"),
           ),
+          " ",
+          all,
         );
-      else
+      else {
+        const start = gap.start;
         node.replaceChildren(
           gapError
             ? `Could not load these entries: ${gapError} `
-            : `${size(gap.end - gap.start)} of the conversation not loaded `,
+            : `${size(gap.end - start)} of the conversation not loaded `,
           button(
             "Load forward",
             "Load the entries right after the part above",
-            gap.start,
+            () => loadGap(gap, start),
           ),
           " ",
           button(
             "Load back",
             "Load the entries right before the part below",
-            "back",
+            () => loadGap(gap, "back"),
           ),
+          " ",
+          all,
         );
+      }
       return node;
     }
 
@@ -7688,6 +7753,14 @@ export function openConversation(
               const above = parts[parts.indexOf(here) - 1];
               if (above) point.toPartEdge(above, "backward");
             }, false),
+      // Loads the whole conversation, or stops its load (loadAll), as the
+      // mode line's Cancel does.
+      "load-all": () => {
+        if (loadingAll) stopLoadAll();
+        else if (gaps.length === 0)
+          echo("The page holds the whole conversation");
+        else void loadAll();
+      },
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),

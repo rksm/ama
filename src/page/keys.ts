@@ -2347,6 +2347,11 @@ export const CONVERSATION = [
         keys: ["M->"],
       },
       {
+        name: "load-all",
+        label: "Load the whole conversation, or stop its load",
+        keys: [],
+      },
+      {
         name: "page-down",
         label: "Scroll down one screen",
         keys: ["C-v", "PgDn"],
