@@ -6,7 +6,12 @@
 // new shape takes a new kind.
 
 import { readTranscript } from "../ai/transcript.ts";
-import { chainLine, chainPage, chainSpan } from "../conversation/chain.ts";
+import {
+  chainLine,
+  chainOutline,
+  chainPage,
+  chainSpan,
+} from "../conversation/chain.ts";
 import { tryWriteEditedCopy } from "../conversation/edited-copy.ts";
 import {
   type RunnerConversation,
@@ -94,6 +99,11 @@ export const QUERIES: Record<string, (input: unknown) => Promise<unknown>> = {
       previous?: number;
     };
     return chainLine(agent, null, at, undefined, previous);
+  },
+  /** The outline of a conversation: its prompts (machineOutline in chain.ts). */
+  outline(input) {
+    const { agent } = input as { agent: Agent };
+    return chainOutline(agent, null);
   },
 
   /** The excerpt, first prompt, last activity, and context of a transcript (src/server/refresh.ts, reply.ts). */

@@ -9,6 +9,7 @@ import { writeReply } from "../ai/reply.ts";
 import {
   machineFollow,
   machineLine,
+  machineOutline,
   machinePage,
   machineSpan,
 } from "../conversation/chain.ts";
@@ -620,6 +621,7 @@ async function startDashboardWithLogs(
         machinePage(agent, ssh, before, signal),
       spanPage: machineSpan,
       lineEntries: machineLine,
+      readOutline: machineOutline,
       // One follower per agent for all its pages, on the agent's machine.
       follow: shareFollows((agent, ssh, from, onEntries, chain, check) =>
         machineFollow(agent, ssh, from, onEntries, chain, undefined, check),

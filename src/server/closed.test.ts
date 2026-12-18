@@ -705,6 +705,11 @@ const reader: ConversationReader = {
     if (agent.conversation?.value !== "kept" || at !== 0) return null;
     return [reply(0, "whole line")];
   },
+  async readOutline(agent) {
+    if (agent.conversation?.value !== "kept") return null;
+    const prompt = { at: 0, n: 0, who: "you" as const, text: "first" };
+    return { prompts: [{ ...prompt, time: null }], end: 100 };
+  },
   async promptsWith() {
     return [];
   },
@@ -1242,6 +1247,13 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   const line = await get(path(kept, "entry?at=0"));
   expect(line.headers.get("cache-control")).toBe("no-store");
   expect(await line.json()).toEqual({ entries: [reply(0, "whole line")] });
+  const outline = await get(path(kept, "outline"));
+  expect(outline.headers.get("cache-control")).toBe("no-store");
+  expect(await outline.json()).toEqual({
+    prompts: [{ at: 0, n: 0, who: "you", text: "first", time: null }],
+    end: 100,
+  });
+  expect((await get(path(gone, "outline"))).status).toBe(404);
 
   expect((await get(path(kept, "conversation?before=x"))).status).toBe(400);
   expect((await get(path(kept, "entry"))).status).toBe(400);

@@ -19,6 +19,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { countTraffic } from "../shared/traffic.ts";
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
 import { branchStartPrefix, sideName } from "./marker.ts";
+import { type Outline, readOutline } from "./outline.ts";
 import { onMachine } from "./query.ts";
 import {
   type Agent,
@@ -735,6 +736,60 @@ export async function newestOffset(
     ? { at: found.at }
     : { ranIn: sideName(stintsOf(agent, parts)[found.stint] as StintStart) };
 }
+
+/**
+ * The outline of the chain (outline.ts): each stint's prompts at the page's
+ * offsets, as chainPage places entries, and the end of the page's
+ * transcript. An earlier stint whose transcript is gone, or cannot be read,
+ * lists none. Null as readOutline gives it, and when the newest stint's
+ * transcript is gone.
+ */
+export async function chainOutline(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Outline | null> {
+  const { conversation } = agent;
+  if (!conversation || agent.subagent !== undefined || !isChain(conversation))
+    return readOutline(agent, ssh, signal);
+  const parts = await readChain(conversation, ssh, signal);
+  const last = parts.length - 1;
+  const read = await Promise.all(
+    parts.map((_, i) => {
+      const outline = readOutline(ownAgent(parts, i), ssh, signal);
+      // An earlier stint that cannot be read fails only its own pages.
+      return i === last ? outline : outline.catch(() => null);
+    }),
+  );
+  const newest = read[last];
+  if (!newest) return null;
+  const page = (i: number, offset: number) => {
+    const { start, at } = parts[i] as OwnPart;
+    return at + offset - start;
+  };
+  return {
+    prompts: read.flatMap((outline, i) =>
+      (outline?.prompts ?? []).map((p) => ({ ...p, at: page(i, p.at) })),
+    ),
+    end: page(last, newest.end),
+  };
+}
+
+/** chainOutline on the agent's machine, as machinePage. */
+export const machineOutline = (
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Outline | null> =>
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "outline",
+        { agent: chainAgent(agent) },
+        () => chainOutline(agent, null, signal),
+        signal,
+      )
+    : Promise.resolve(null);
 
 /** What one stint hands to the next model: its harness, its model, and the entries of its own part. */
 export type StintEntries = {

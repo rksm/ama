@@ -2044,7 +2044,7 @@ ${blocks.join("\n")}
  * which the next line's parse gets as `previous`. A line above LINE_BYTES
  * arrives cut, so it becomes a large item, and the next line gets that.
  */
-function parseLine(
+export function parseLine(
   parse: Parse,
   at: number,
   text: string,
