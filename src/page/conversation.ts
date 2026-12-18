@@ -515,6 +515,26 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/**
+ * About how tall a prompt's or a reply's block is before it lays out: a
+ * line of the column takes LINE_PX for each LINE_CHARS characters, and an
+ * empty line, a paragraph's gap, half of that. Other blocks keep the
+ * stylesheet's 32 px, as most are a folded line. With 32 px for all, the
+ * scrollbar of a long transcript told a third of its height.
+ */
+function likelyHeight(block: ItemBlock): number | null {
+  if (block.kind !== "entry") return null;
+  const { entry } = block;
+  if (entry.kind !== "prompt" && entry.kind !== "reply") return null;
+  let lines = 0;
+  for (const line of entry.text.split("\n"))
+    lines += line.trim() ? Math.ceil(line.length / LINE_CHARS) : 0.5;
+  return Math.round(BLOCK_PX + lines * LINE_PX);
+}
+const LINE_CHARS = 84;
+const LINE_PX = 25;
+const BLOCK_PX = 30;
+
 /** A div with HTML from markdown.ts. */
 function html(className: string, content: string): HTMLElement {
   const node = el("div", className);
@@ -3573,6 +3593,11 @@ export function openConversation(
       node.dataset.what = blockWhat(block);
       const part = blockAddress(block);
       if (part) node.dataset.block = part;
+      // Until it first lays out (content-visibility in conversation.css), a
+      // prompt or a reply takes the height that its text likely takes, so
+      // the scrollbar tells the conversation's length.
+      const height = likelyHeight(block);
+      if (height !== null) node.style.containIntrinsicSize = `auto ${height}px`;
       return node;
     }
 
