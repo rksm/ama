@@ -225,6 +225,20 @@ const nextFrames = () =>
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
   );
 
+/**
+ * Scrolls up a little as Robert does, and waits until the wheel's smooth
+ * scroll ends. A scroll of the page's own (scrollIntoView) leaves it
+ * following the bottom, which it goes back to once the blocks around lay
+ * out and the page's height changes.
+ */
+async function wheelUp() {
+  const ended = js(
+    `new Promise((done) => ${SCROLLER}.addEventListener("scrollend", done, { once: true }))`,
+  );
+  await wheel(-120);
+  await ended;
+}
+
 /** Moves the selection up from the selected block to an earlier one. */
 async function selectBlock(index: number) {
   const keys = await blocks();
@@ -4028,6 +4042,7 @@ test("a rewind to a prompt after a cut one keeps the page's own fold until the t
 });
 
 test("a double click on inline code selects all of the code", async () => {
+  await wheelUp();
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
     const code = [...document.querySelectorAll("#entries :not(pre) > code")].at(-1);
     code.scrollIntoView({ block: "center" });
@@ -4078,6 +4093,7 @@ test("a click on a link leaves the keys with the page, so RET goes to the prompt
 });
 
 test("a code block's button shows on hover and copies the code", async () => {
+  await wheelUp();
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
     const button = document.querySelector("#entries [data-copy-code]");
     button.scrollIntoView({ block: "center" });
