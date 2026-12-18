@@ -52,10 +52,11 @@ conversation:
   # bottom already, and otherwise stays where Robert scrolled to.
   scroll-to-bottom-on-send: true
   # Whether a conversation opens with its tool calls and their runs shown:
-  # true or false. t t shows or hides them on the page.
+  # true or false. t t shows or hides tool calls and thinking together, and
+  # M-x conversation-toggle-tools toggles tool calls alone.
   show-tools: true
   # Whether a conversation opens with its thinking shown: true or false.
-  # t T shows or hides it on the page.
+  # t T shows or hides thinking alone, and t t with tool calls.
   show-thinking: true
 
 # The overview. Each overview takes these settings at its next load.
@@ -986,7 +987,8 @@ keys:
     show-progress: [C-x p]
     show-summary: [t s]
     show-context: [t c]
-    show-tools: [t t]
+    show-tools-and-thinking: [t t]
+    show-tools: []
     show-thinking: [t T]
     collapse-agent-messages: [t m]
     prompt: [RET]

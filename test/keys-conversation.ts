@@ -370,7 +370,8 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Refresh the summaryg",
     "✓Show summaryt s",
     "Show contextt c",
-    "✓Show tool callst t",
+    "✓Show tool calls and thinkingt t",
+    "✓Show tool calls",
     "✓Show thinkingt T",
     "✓Collapse agent messagest m",
     "Expand allS-TAB",
@@ -691,13 +692,79 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await blocks()).toHaveLength(6);
 });
 
-test("t t hides the tool calls and their runs, and shows them again", async () => {
-  const all = await blocks();
-  await press("t t");
-  // The prompts and the replies stay: the call t1 and the run of t2 and t3 go.
-  expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
-  await press("t t");
-  expect(await blocks()).toEqual(all);
+test("t t hides tool calls and thinking together, and shows them again", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      line({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "A thought.", signature: "s" },
+          ],
+        },
+      }) + reply("After the thought."),
+    );
+    await waitFor(async () => (await blocks()).length === 8, "the thinking");
+    const all = await blocks();
+    // Prompts and replies stay: call t1, run of t2 and t3, and thinking go.
+    const withoutBoth = [all[0], all[2], all[3], all[5], all[7]];
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    // When only one is shown, t t hides both first, then shows both.
+    await press("t T");
+    expect(await blocks()).toEqual(all.filter((_, i) => i !== 6));
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t T");
+    expect(await blocks()).toEqual([
+      all[0],
+      all[2],
+      all[3],
+      all[5],
+      all[6],
+      all[7],
+    ]);
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    // Show tool calls in the name's menu still toggles tool calls alone.
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu-item")].find((b) => b.textContent === "✓Show tool calls")?.click()`,
+    );
+    expect(await blocks()).toEqual([
+      all[0],
+      all[2],
+      all[3],
+      all[5],
+      all[6],
+      all[7],
+    ]);
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu-item")].find((b) => b.textContent === "Show tool calls")?.click()`,
+    );
+    expect(await blocks()).toEqual(all);
+    await js(`document.activeElement.blur()`);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+  await waitFor(async () => (await blocks()).length === 6, "blocks restored");
 });
 
 test("t T hides the thinking, and shows it again", async () => {
@@ -724,20 +791,27 @@ test("t T hides the thinking, and shows it again", async () => {
   } finally {
     await Bun.write(transcript, saved);
   }
+  await waitFor(async () => (await blocks()).length === 6, "blocks restored");
 });
 
-test("with config.yaml's conversation.show-tools false, a conversation opens without its tool calls, and t t shows them", async () => {
+test("with config.yaml's conversation.show-tools and show-thinking false, a conversation opens without them, and t t shows them", async () => {
   const all = await blocks();
   const file = join(session.dir, "config.yaml");
   const saved = await Bun.file(file).text();
-  const showTools = () =>
-    js<unknown>(
-      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.showTools`,
+  const savedConv = () =>
+    js<{ showTools?: unknown; showThinking?: unknown }>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation ?? {}`,
     );
-  await Bun.write(file, `${saved}conversation:\n  show-tools: false\n`);
+  await Bun.write(
+    file,
+    `${saved}conversation:\n  show-tools: false\n  show-thinking: false\n`,
+  );
   try {
-    await waitFor(async () => (await showTools()) === false, "the setting");
-    // load clears the saved view, so the page opens without it.
+    await waitFor(async () => {
+      const c = await savedConv();
+      return c.showTools === false && c.showThinking === false;
+    }, "the settings");
+    // load clears the saved view, so the page opens without them.
     const detour = new URL("/not-a-page", page).href;
     await cdp("Page.navigate", { url: detour });
     await until(`location.href === ${JSON.stringify(detour)}`);
@@ -750,7 +824,10 @@ test("with config.yaml's conversation.show-tools false, a conversation opens wit
   } finally {
     await Bun.write(file, saved);
   }
-  await waitFor(async () => (await showTools()) === true, "the setting back");
+  await waitFor(async () => {
+    const c = await savedConv();
+    return c.showTools === true && c.showThinking === true;
+  }, "the settings back");
 });
 
 test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {

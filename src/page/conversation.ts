@@ -1222,17 +1222,25 @@ export function openConversation(
     update();
   }
 
-  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
+  /** Whether tool calls and runs of them show (see render): t t (with thinking), M-x conversation-toggle-tools, and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
   let showTools = !address.searchParams.has("box") && savedShowTools();
   function toggleTools(): void {
     showTools = !showTools;
     update();
   }
 
-  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
+  /** Whether thinking shows (see render): t T, t t (with tool calls), and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
   let showThinking = !address.searchParams.has("box") && savedShowThinking();
   function toggleThinking(): void {
     showThinking = !showThinking;
+    update();
+  }
+
+  /** Hides both tool calls and thinking when either shows, and shows both when both hide (t t and the name's menu). */
+  function toggleToolsAndThinking(): void {
+    const next = !(showTools || showThinking);
+    showTools = next;
+    showThinking = next;
     update();
   }
 
@@ -2729,6 +2737,11 @@ export function openConversation(
                 ]
               : []),
             toggle("show-context", "Show context", showContext),
+            toggle(
+              "show-tools-and-thinking",
+              "Show tool calls and thinking",
+              showTools || showThinking,
+            ),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
             toggle(
@@ -7481,6 +7494,7 @@ export function openConversation(
           );
       },
       "show-context": toggleContext,
+      "show-tools-and-thinking": toggleToolsAndThinking,
       "show-tools": toggleTools,
       "show-thinking": toggleThinking,
       "collapse-agent-messages": toggleMessages,

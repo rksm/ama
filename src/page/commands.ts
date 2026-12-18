@@ -297,6 +297,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "conversation-toggle-context",
     section: "Conversation",
   },
+  "show-tools-and-thinking": {
+    mx: "conversation-toggle-tools-and-thinking",
+    section: "Conversation",
+  },
   "show-tools": { mx: "conversation-toggle-tools", section: "Conversation" },
   "show-thinking": {
     mx: "conversation-toggle-thinking",

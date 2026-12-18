@@ -2532,7 +2532,12 @@ export const CONVERSATION = [
         keys: ["t s"],
       },
       { name: "show-context", label: "Toggle context blocks", keys: ["t c"] },
-      { name: "show-tools", label: "Toggle tool-call blocks", keys: ["t t"] },
+      {
+        name: "show-tools-and-thinking",
+        label: "Toggle tool-call and thinking blocks",
+        keys: ["t t"],
+      },
+      { name: "show-tools", label: "Toggle tool-call blocks", keys: [] },
       {
         name: "show-thinking",
         label: "Toggle thinking blocks",
