@@ -5247,11 +5247,11 @@ export function move(
 
 /**
  * The selection after the shown rows changed. The selected row keeps it
- * while the row shows, also at a new place. When the row went, the selection
- * stays in the row's group while the group shows: the row now at its old
- * position takes it if that row is in the group, and else the group's last
- * row. That is its last agent, or its header when Robert folded the group.
- * Without the group, the row now at the old position takes it. While no rows
+ * while the row shows, also at a new place. When the row went, its nearest
+ * neighbour that still shows takes it: the next one, else the one before,
+ * in the row's group while the group shows. So a group keeps it, at its
+ * header when Robert folded the group, and rows that came above, as a
+ * conversation's older page brings, do not move it away. While no rows
  * show, the selection stays for when they come, such as the rows of a page
  * that just loaded.
  */
@@ -5268,9 +5268,16 @@ export function keepSelection(
     return selected;
   const at = before.findIndex((r) => r.key === selected);
   const group = before[at]?.group;
-  const there = after[Math.min(Math.max(at, 0), after.length - 1)];
-  if (there?.group === group) return there?.key;
-  return (after.findLast((r) => r.group === group) ?? there)?.key;
+  const shows = new Set(after.map((r) => r.key));
+  const nearest = (inGroup: boolean) => {
+    const fits = (r: ShownRow) =>
+      shows.has(r.key) && (!inGroup || r.group === group);
+    return (
+      before.slice(at + 1).find(fits) ??
+      before.slice(0, Math.max(at, 0)).findLast(fits)
+    );
+  };
+  return (nearest(true) ?? nearest(false) ?? after[0])?.key;
 }
 
 // ---------------------------------------------------------------------------
