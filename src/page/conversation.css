@@ -878,6 +878,17 @@
   #top {
     overflow-anchor: none;
   }
+  /* Chrome anchors the scroll on the first part of the page that shows
+     whole. Where no block does, as inside a long reply, it took one of the
+     empty parts after the entries, and the view moved down with them while
+     the reply that the agent writes grew: PgUp from the bottom went back
+     there. */
+  #sent,
+  #tasks,
+  #run-verdict,
+  #end {
+    overflow-anchor: none;
+  }
   #top {
     color: var(--dim);
     font-size: 13px;
