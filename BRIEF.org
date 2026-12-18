@@ -2345,8 +2345,8 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-c C-n= | the start of the next block, and after the last block the start of the prompt box |
 | =C-n=, =C-p=, =↓=, =↑= | the next or previous line of the cursor in a block's text, also into the next block (see [[*The cursor in a block's text]]). In a block without text, the next or previous block |
 | =C-s=, =C-r= | search the text of all loaded blocks, forward or backward |
-| =M-n= | next prompt, and after the last prompt the prompt box, which holds the next one |
-| =M-p= | previous prompt. In the prompt box: the last prompt |
+| =M-n= | next prompt of Robert's own, and after the last one the prompt box, which holds the next one. Prompts that hold only agents' messages, fired waits, or ama's notices are skipped |
+| =M-p= | previous prompt of Robert's own. In the prompt box: the last one |
 | =M-<= | the start of the part that holds the cursor: the conversation's first loaded block, the pin box's block, or the side chat's first block (see [[*Pins]]). Pressed again there, the start of the part above. The prompt box's =M-<= at the box's start goes on to the start of the part above it. Older entries load as before, when the top comes into view |
 | =M->= | the end of the part that holds the cursor: the conversation's last block, and the page follows new entries again, the pin box's block, or the side chat's last block. Pressed again there, the end of the part below, and below the last part the end of the prompt box's text |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up, of the part that holds the cursor: the conversation, the pin box, or the side chat (see [[*Pins]]). The cursor comes along into the box's view, and a box that scrolls no further puts it at the box's end or start |

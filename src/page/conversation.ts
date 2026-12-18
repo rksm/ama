@@ -3612,7 +3612,18 @@ export function openConversation(
                   ? "prompt agents"
                   : "prompt",
           );
-          node.dataset.prompt = "";
+          const who =
+            wake.length && !mine
+              ? "wait"
+              : notice
+                ? "ama"
+                : read && !mine
+                  ? read.messages.length === 1
+                    ? "agent"
+                    : "agents"
+                  : "you";
+          // M-p and M-n step only through Robert's own prompts.
+          if (who === "you") node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
                 tag(
@@ -3623,15 +3634,7 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length && !mine
-                ? "wait"
-                : notice
-                  ? "ama"
-                  : read && !mine
-                    ? read.messages.length === 1
-                      ? "agent"
-                      : "agents"
-                    : "you",
+              who,
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.

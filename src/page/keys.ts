@@ -5138,7 +5138,7 @@ export interface ShownRow {
   header: boolean;
   /** An agent that waits for Robert (data-waiting): its merged status is Blocked or Needs you. */
   waiting: boolean;
-  /** A prompt block on the conversation page (data-prompt). */
+  /** A prompt of Robert's own on the conversation page (data-prompt), the stops of M-p and M-n. */
   prompt: boolean;
   /** The key of the item's group (data-group). */
   group: string;
