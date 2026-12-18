@@ -686,6 +686,21 @@ test("profiles replace the defaults of their names, and take the rest from their
     expect(() => parseConfig(`profiles:\n  ${bad}\n`)).toThrow(problem);
 });
 
+test("a shared machine list skips the local host but keeps other sessions", () => {
+  const text = `machines:
+  - {label: storm, ssh: storm, session: storm}
+  - {label: tuxedo, ssh: tuxedo, session: tuxedo}
+  - {label: extra, ssh: storm, session: extra}
+quota: {machine: storm}
+`;
+  const storm = parseConfig(text, "storm");
+  const tuxedo = parseConfig(text, "tuxedo");
+  expect(storm.machines.map((m) => m.label)).toEqual(["tuxedo", "extra"]);
+  expect(tuxedo.machines.map((m) => m.label)).toEqual(["storm", "extra"]);
+  expect(storm.quota.machine).toBeNull();
+  expect(tuxedo.quota.machine).toBe("storm");
+});
+
 test("machines lists the machines besides this one, each with a label, an SSH target, a session, and the live sync on or off", () => {
   expect(DEFAULT_CONFIG.machines).toEqual([]);
   const text =

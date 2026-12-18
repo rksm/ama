@@ -12,6 +12,7 @@
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
   DEFAULT_REPLY,
@@ -488,7 +489,7 @@ export function approverChoice(
 }
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
-export function parseConfig(text: string): Config {
+export function parseConfig(text: string, host = hostname()): Config {
   const data: unknown = Bun.YAML.parse(text);
   // An empty file, or one with only comments, sets nothing.
   if (data === null) return DEFAULT_CONFIG;
@@ -656,6 +657,16 @@ export function parseConfig(text: string): Config {
       `quota.machine must be null or the label of a machine of machines, not ${JSON.stringify(quotaMachine)}`,
     );
   if (problems.length) throw new Error(problems.join("; "));
+
+  // Dashboards can share a machine list. Keep explicit aliases and other sessions.
+  const self = config.machines.find(
+    (m) => m.label === host && m.ssh === host && m.session === host,
+  );
+  if (self) {
+    config.machines = config.machines.filter((m) => m !== self);
+    if (quotaMachine === host)
+      config.quota = { ...config.quota, machine: null };
+  }
   return config;
 }
 
