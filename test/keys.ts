@@ -3715,6 +3715,7 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
     "Silence",
     "Mark unread",
     "Keep cache warm…",
+    "Communication policy…",
     "MCP servers…",
     "Close",
   ]);
