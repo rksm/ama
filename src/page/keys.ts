@@ -929,6 +929,17 @@ export const MANAGE_MCP = {
 } as const;
 
 /**
+ * Opens the inter-agent communication policy dialog (policy-dialog.ts). The
+ * overview and the conversation page bind it without default keys; clicking
+ * the policy badge opens it too.
+ */
+export const POLICY = {
+  name: "policy",
+  label: "Communication policy",
+  keys: [],
+} as const;
+
+/**
  * Starts a new conversation for a runner's agent, with its harness's own
  * command (runner-actions.ts). The overview and the conversation page bind
  * it in the list and in the agent panel, as stop.
@@ -1652,6 +1663,7 @@ export const OVERVIEW = [
       KEEP_WARM,
       RESTART,
       MANAGE_MCP,
+      POLICY,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -2347,6 +2359,11 @@ export const CONVERSATION = [
         keys: ["M->"],
       },
       {
+        name: "load-all",
+        label: "Load the whole conversation, or stop its load",
+        keys: [],
+      },
+      {
         name: "page-down",
         label: "Scroll down one screen",
         keys: ["C-v", "PgDn"],
@@ -2532,7 +2549,12 @@ export const CONVERSATION = [
         keys: ["t s"],
       },
       { name: "show-context", label: "Toggle context blocks", keys: ["t c"] },
-      { name: "show-tools", label: "Toggle tool-call blocks", keys: ["t t"] },
+      {
+        name: "show-tools-and-thinking",
+        label: "Toggle tool-call and thinking blocks",
+        keys: ["t t"],
+      },
+      { name: "show-tools", label: "Toggle tool-call blocks", keys: [] },
       {
         name: "show-thinking",
         label: "Toggle thinking blocks",
@@ -2627,6 +2649,7 @@ export const CONVERSATION = [
       COMPACT_WINDOW,
       RESTART,
       MANAGE_MCP,
+      POLICY,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -5133,7 +5156,7 @@ export interface ShownRow {
   header: boolean;
   /** An agent that waits for Robert (data-waiting): its merged status is Blocked or Needs you. */
   waiting: boolean;
-  /** A prompt block on the conversation page (data-prompt). */
+  /** A prompt of Robert's own on the conversation page (data-prompt), the stops of M-p and M-n. */
   prompt: boolean;
   /** The key of the item's group (data-group). */
   group: string;
@@ -5242,11 +5265,11 @@ export function move(
 
 /**
  * The selection after the shown rows changed. The selected row keeps it
- * while the row shows, also at a new place. When the row went, the selection
- * stays in the row's group while the group shows: the row now at its old
- * position takes it if that row is in the group, and else the group's last
- * row. That is its last agent, or its header when Robert folded the group.
- * Without the group, the row now at the old position takes it. While no rows
+ * while the row shows, also at a new place. When the row went, its nearest
+ * neighbour that still shows takes it: the next one, else the one before,
+ * in the row's group while the group shows. So a group keeps it, at its
+ * header when Robert folded the group, and rows that came above, as a
+ * conversation's older page brings, do not move it away. While no rows
  * show, the selection stays for when they come, such as the rows of a page
  * that just loaded.
  */
@@ -5263,9 +5286,16 @@ export function keepSelection(
     return selected;
   const at = before.findIndex((r) => r.key === selected);
   const group = before[at]?.group;
-  const there = after[Math.min(Math.max(at, 0), after.length - 1)];
-  if (there?.group === group) return there?.key;
-  return (after.findLast((r) => r.group === group) ?? there)?.key;
+  const shows = new Set(after.map((r) => r.key));
+  const nearest = (inGroup: boolean) => {
+    const fits = (r: ShownRow) =>
+      shows.has(r.key) && (!inGroup || r.group === group);
+    return (
+      before.slice(at + 1).find(fits) ??
+      before.slice(0, Math.max(at, 0)).findLast(fits)
+    );
+  };
+  return (nearest(true) ?? nearest(false) ?? after[0])?.key;
 }
 
 // ---------------------------------------------------------------------------

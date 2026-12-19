@@ -759,6 +759,20 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
     message: { entries: [{ kind: "reply", text: "Done." }] },
   });
 
+  // The outline lists the conversation's prompts, up to the transcript's end.
+  expect(await (await fetch(api("outline"))).json()).toEqual({
+    prompts: [
+      {
+        at: 0,
+        n: 0,
+        who: "you",
+        text: "Echo what I type.",
+        time: expect.any(String),
+      },
+    ],
+    end: statSync(file).size,
+  });
+
   // A blocked agent's question reaches the stream and the API, and leaves
   // when the agent stops waiting.
   await session.prompt(pane, "ask choice");

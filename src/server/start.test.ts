@@ -515,3 +515,48 @@ test.if(Bun.which("direnv") !== null)(
     }
   },
 );
+
+test("a start forwards a valid policy and rejects an invalid one", async () => {
+  const { runs, route } = setup();
+  const dir = tmpdir();
+  const bad = await route(
+    {
+      profile: "work",
+      id: "a2",
+      folder: dir,
+      name: "bad-policy",
+      policy: { promptCooldown: "nope" },
+    },
+    "w1",
+  );
+  expect(bad?.status).toBe(400);
+  expect(runs).toEqual([]);
+
+  const ok = await route(
+    {
+      profile: "work",
+      id: "a3",
+      folder: dir,
+      name: "auditor",
+      policy: {
+        allowPrompt: ["lead-1"],
+        promptCooldown: "30m",
+        allowSteer: false,
+        maxWaits: 1,
+        minWaitInterval: "30m",
+      },
+    },
+    "w1",
+  );
+  expect(ok?.status).toBe(200);
+  expect(runs[0]?.stdin).toMatchObject({
+    id: "a3",
+    policy: {
+      allowPrompt: ["lead-1"],
+      promptCooldown: 1_800_000,
+      allowSteer: false,
+      maxWaits: 1,
+      minWaitInterval: 1_800_000,
+    },
+  });
+});

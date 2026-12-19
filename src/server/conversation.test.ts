@@ -12,6 +12,7 @@ import type {
   ConversationReader,
   LiveMessage,
   OlderPage,
+  Outline,
   PromptHistory,
   SubagentList,
   TaskOutput,
@@ -115,10 +116,31 @@ function fakeReader() {
       if (!pages[transcriptName(agent)]) return null;
       return { entries: [reply(before - 10, "older")], before: 0, end: before };
     },
+    async spanPage(agent, _ssh, span) {
+      if (!pages[transcriptName(agent)]) return null;
+      return "after" in span
+        ? {
+            entries: [reply(span.after, "newer")],
+            before: span.after,
+            end: span.after + 10,
+          }
+        : {
+            entries: [reply(span.before - 10, "back")],
+            before: span.from,
+            end: span.before,
+          };
+    },
     async lineEntries(agent, _ssh, at, _signal, previous) {
       if (!pages[transcriptName(agent)] || at !== 0) return null;
       if (previous !== undefined) return [reply(0, `after ${previous}`)];
       return [reply(0, "x".repeat(5_000))];
+    },
+    async readOutline(agent) {
+      const name = transcriptName(agent);
+      const page = pages[name];
+      if (!page) return null;
+      const prompt = { at: 0, n: 0, who: "you" as const, text: name };
+      return { prompts: [{ ...prompt, time: null }], end: page.end };
     },
     async promptsWith() {
       return [];
@@ -249,6 +271,40 @@ test("an older page and a line in full, with the machine's label or ID", async (
   // A Codex prompt loads with the line before it, which holds its images.
   const withPrevious = await get("storm/w1:p1/entry?at=0&previous=3");
   expect(await withPrevious.json()).toEqual({ entries: [reply(0, "after 3")] });
+});
+
+test("a page of a span reads into a gap, forward from its start or back to it, and names its end", async () => {
+  const { get } = setup();
+  expect(
+    await (await get("storm/w1:p1/conversation?after=0&until=200")).json(),
+  ).toEqual({ entries: [reply(0, "newer")], before: 0, end: 10 });
+  expect(
+    await (await get("storm/w1:p1/conversation?before=100&from=40")).json(),
+  ).toEqual({ entries: [reply(90, "back")], before: 40, end: 100 });
+  for (const query of ["after=0&until=x", "before=100&from=-1", "after=1.5"])
+    expect((await get(`storm/w1:p1/conversation?${query}`)).status).toBe(400);
+});
+
+test("GET outline lists the conversation's prompts, also a subagent's", async () => {
+  const { get } = setup();
+  const prompt = { at: 0, n: 0, who: "you" as const, time: null };
+  const outline = await get("storm/w1:p1/outline");
+  expect(outline.headers.get("cache-control")).toBe("no-store");
+  expect((await outline.json()) as Outline).toEqual({
+    prompts: [{ ...prompt, text: "s1" }],
+    end: 100,
+  });
+  const sub = await get("storm/w1:p1/subagents/a1/outline");
+  expect(await sub.json()).toEqual({
+    prompts: [{ ...prompt, text: "s1 a1" }],
+    end: 20,
+  });
+  // No session, and no transcript yet.
+  expect((await get("storm/w1:p2/outline")).status).toBe(404);
+  expect((await get("storm/w1:p3/outline")).status).toBe(404);
+  expect((await get("storm/w9:p9/outline")).status).toBe(404);
+  const post = await get("storm/w1:p1/outline", { method: "POST" });
+  expect(post.status).toBe(405);
 });
 
 test("without an offset, the conversation is the newest page", async () => {

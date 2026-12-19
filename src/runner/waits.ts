@@ -37,6 +37,11 @@ import { parseArgs } from "node:util";
 import { errorMessage } from "../shared/errors.ts";
 import { randomId } from "../shared/ids.ts";
 import {
+  type AgentPolicy,
+  checkWaitPolicy,
+  violatingWaits,
+} from "../view/policy.ts";
+import {
   byText,
   DEFAULT_EVERY,
   everyText,
@@ -379,7 +384,20 @@ async function setCommand(
     sent: null,
   };
   await withLock(dir, async () => {
-    const taken = new Set((await readWaits(session, env)).map((w) => w.id));
+    const all = await readWaits(session, env);
+    // Re-read the agent's record under the lock so concurrent waits and live
+    // policy updates cannot race past maxWaits or minWaitInterval.
+    const latest = await readRecord(agentFolder(session, agent, env));
+    const decision = checkWaitPolicy({
+      policy: latest?.policy,
+      activeWaits: all.filter((w) => w.agent === agent && w.fired === null),
+      check,
+      every,
+      by,
+      now,
+    });
+    if (!decision.allowed) throw new Error(decision.reason);
+    const taken = new Set(all.map((w) => w.id));
     do wait.id = randomId().slice(0, 6);
     while (taken.has(wait.id));
     await writeWhole(join(dir, `${wait.id}.json`), wait);
@@ -521,6 +539,32 @@ export async function cancelAgentWaits(
       );
     for (const w of gone) await rm(join(dir, `${w.id}.json`), { force: true });
     return gone.map((w) => w.id);
+  });
+}
+
+/**
+ * Cancels any active (unfired) waits of `agent` that violate `policy`,
+ * under the waits folder lock, and returns the cancelled wait IDs.
+ */
+export async function pruneViolatingWaits(
+  session: string,
+  agent: string,
+  policy: AgentPolicy | null,
+  env: Env,
+): Promise<string[]> {
+  if (!policy) return [];
+  const dir = waitsDir(session, env);
+  const current = (await readWaits(session, env)).filter(
+    (w) => w.agent === agent && w.fired === null,
+  );
+  if (violatingWaits(current, policy).length === 0) return [];
+  return withLock(dir, async () => {
+    const fresh = (await readWaits(session, env)).filter(
+      (w) => w.agent === agent && w.fired === null,
+    );
+    const ids = violatingWaits(fresh, policy);
+    for (const id of ids) await rm(join(dir, `${id}.json`), { force: true });
+    return ids;
   });
 }
 

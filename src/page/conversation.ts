@@ -1,7 +1,9 @@
 // The agent conversation page at /agents/<machine label>/<pane>. It follows
 // the agent's live stream (LiveMessage in src/server/conversation.ts), loads
-// older pages when the top comes into view, and loads a whole transcript
-// line on request.
+// the parts of the transcript that come near the view, and loads a whole
+// transcript line on request. It holds the newest page first, and a gap
+// stands for each part between loaded parts that it did not load yet. On
+// Robert's word, it loads all of them (loadAll).
 //
 // At /closed/<machine>/<id>, the page shows a closed agent read-only: it loads the
 // entry for the header and the newest page once, and opens no live stream.
@@ -20,7 +22,7 @@
 // text, except Markdown, which goes through markdown.ts.
 //
 // It is a page module as frame.ts says. openConversation opens the buffer
-// of an address once per tab: the entries, the older pages, the live
+// of an address once per tab: the entries, the gaps, the live
 // stream, the agent, the folds, the notice, the sent marks, the streamed
 // reply, and the read mark. Each window that shows it builds a view of it
 // (mountView), with its own nodes, selection, scroll and follow of the
@@ -52,6 +54,7 @@ import type {
   LineEntries,
   LiveMessage,
   OlderPage,
+  Outline,
   SubagentList,
   TaskOutput,
 } from "../server/conversation.ts";
@@ -70,11 +73,7 @@ import {
 } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
-import {
-  isNotice,
-  type ReadMessage,
-  readAgentMessages,
-} from "../view/agent-messages.ts";
+import type { ReadMessage } from "../view/agent-messages.ts";
 import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
@@ -90,6 +89,14 @@ import {
 } from "../view/keep-warm.ts";
 import type { ProgressEntry } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
+import {
+  formatCooldownLeft,
+  hasPolicy,
+  policyBadgeText,
+  policyCooldownRemaining,
+  policySummaryLines,
+} from "../view/policy.ts";
+import { readPrompt } from "../view/prompt.ts";
 import {
   modelQuota,
   poolName,
@@ -125,7 +132,6 @@ import {
 import {
   byText,
   readFiredPrompt,
-  splitFiredPrompts,
   type Wait,
   waitLine,
   waitText,
@@ -172,6 +178,7 @@ import {
   pendingRewindPrompt,
   rewindLabel,
   runLabel,
+  size,
 } from "./blocks.ts";
 import {
   type BranchAt,
@@ -291,6 +298,7 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
+import { openPolicyDialog } from "./policy-dialog.ts";
 import {
   createProgressDrawer,
   type ProgressDrawer,
@@ -298,6 +306,7 @@ import {
 } from "./progress.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
+import { mountRadar, type RadarRow, radarRows } from "./radar.ts";
 import {
   askResumeFolder,
   openResume,
@@ -382,6 +391,7 @@ const MARKUP = `
       <!-- A click sets a Claude agent's auto-compact window (compact-window-dialog.ts). -->
       <button type="button" class="segment" id="context" data-command="compact-window" hidden></button>
       <button type="button" class="segment" id="cache" data-command="keep-warm" hidden></button>
+      <button type="button" class="segment policy-segment" id="policy" data-command="policy" hidden></button>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
@@ -389,6 +399,9 @@ const MARKUP = `
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <a class="segment" id="swarm-link" hidden></a>
       <span class="spacer"></span>
+      <!-- While the whole conversation loads (loadAll): how much of it came, and a button that stops the load. -->
+      <span class="segment" id="load-all" role="status" hidden>Loading <span class="gauge"><span></span></span><span id="load-all-size"></span></span>
+      <button type="button" class="segment" id="load-all-cancel" data-command="load-all" title="Stop loading. The parts that loaded stay." hidden>Cancel</button>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
       <!-- In Clippy's box only (clippy.ts): the mode line is the box's bar. -->
@@ -431,6 +444,8 @@ const MARKUP = `
 </main>
 <!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as M-> does. -->
 <button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
+<!-- The radar (radar.ts): a row per prompt of the conversation, beside the scrollbar. A click goes to the prompt. -->
+<nav id="radar" class="radar" aria-label="Prompts" hidden></nav>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
   <!-- A quota window of the agent's pool near its limit, or a pool that no account serves (renderQuota). -->
@@ -512,6 +527,26 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (text !== undefined) node.textContent = text;
   return node;
 }
+
+/**
+ * About how tall a prompt's or a reply's block is before it lays out: a
+ * line of the column takes LINE_PX for each LINE_CHARS characters, and an
+ * empty line, a paragraph's gap, half of that. Other blocks keep the
+ * stylesheet's 32 px, as most are a folded line. With 32 px for all, the
+ * scrollbar of a long transcript told a third of its height.
+ */
+function likelyHeight(block: ItemBlock): number | null {
+  if (block.kind !== "entry") return null;
+  const { entry } = block;
+  if (entry.kind !== "prompt" && entry.kind !== "reply") return null;
+  let lines = 0;
+  for (const line of entry.text.split("\n"))
+    lines += line.trim() ? Math.ceil(line.length / LINE_CHARS) : 0.5;
+  return Math.round(BLOCK_PX + lines * LINE_PX);
+}
+const LINE_CHARS = 84;
+const LINE_PX = 25;
+const BLOCK_PX = 30;
 
 /** A div with HTML from markdown.ts. */
 function html(className: string, content: string): HTMLElement {
@@ -631,8 +666,26 @@ export function openConversation(
   let epoch = 0;
   /** False when the agent has no transcript that the dashboard reads. Undefined before the first page. */
   let transcript: boolean | undefined;
-  /** Where the next older page ends, or null at the file's start. */
-  let before: number | null = null;
+  /**
+   * A part of the transcript that the page did not load, between loaded
+   * entries: from `start`, where a page forward goes on, or the
+   * conversation's start for null, to `end`, where a page back goes on.
+   * Both are line starts. The page always holds the newest page, so a gap
+   * ends at a loaded entry. M-< and a jump load their own page into a gap
+   * and split it, and a gap fills from the end that comes into view
+   * (loadGap).
+   */
+  type Gap = { start: number | null; end: number };
+  /** The gaps, oldest first. The first starts at null until the page holds the conversation's start. */
+  let gaps: Gap[] = [];
+  /** The gap before the oldest loaded entry, while the page lacks the conversation's start. */
+  const topGap = () => (gaps[0]?.start === null ? gaps[0] : undefined);
+  /**
+   * Every prompt of the conversation, for the radar (radar.ts). Null until
+   * it came, and when it cannot come, as from a machine whose ama lacks it:
+   * the radar then shows the loaded prompts.
+   */
+  let outline: Outline | null = null;
   /**
    * After a harness switch, the conversation's stints, oldest first, as the
    * live stream's page named them: where each one's own part starts, its
@@ -661,8 +714,10 @@ export function openConversation(
         (e.merged !== undefined ||
           (e.kind === "divider" && (e.merge || e.mergeEnd) !== undefined)),
     );
-  let loadingOlder = false;
-  let olderError: string | null = null;
+  /** The gap that a page loads into now. One loads at a time. */
+  let loading: Gap | null = null;
+  /** Why the last load into a gap failed. Gaps then load only on a click, which tries again. */
+  let gapError: string | null = null;
 
   type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
   /** The last agent message that had an agent. When the agent goes, the header keeps it. */
@@ -739,10 +794,13 @@ export function openConversation(
       pinLines.clear();
       opened.clear();
       transcript = message.page !== null;
-      before = message.page?.before ?? null;
+      const before = message.page?.before ?? null;
+      gaps = before === null ? [] : [{ start: null, end: before }];
       stints = message.page?.stints ?? [];
-      loadingOlder = false;
-      olderError = null;
+      loading = null;
+      gapError = null;
+      outline = null;
+      if (transcript) void loadOutline();
       for (const entry of message.page?.entries ?? []) add(entry);
       settle(message.page?.entries ?? []);
       settleLocal();
@@ -1199,7 +1257,7 @@ export function openConversation(
   signal.addEventListener("abort", () => clearInterval(outputPoll));
 
   // ---------------------------------------------------------------------------
-  // Folds, whole lines, and older pages
+  // Folds, whole lines, and gaps
 
   /**
    * The keys of the open folds: of each open <details>, and of each item of
@@ -1222,17 +1280,25 @@ export function openConversation(
     update();
   }
 
-  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
+  /** Whether tool calls and runs of them show (see render): t t (with thinking), M-x conversation-toggle-tools, and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
   let showTools = !address.searchParams.has("box") && savedShowTools();
   function toggleTools(): void {
     showTools = !showTools;
     update();
   }
 
-  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
+  /** Whether thinking shows (see render): t T, t t (with tool calls), and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
   let showThinking = !address.searchParams.has("box") && savedShowThinking();
   function toggleThinking(): void {
     showThinking = !showThinking;
+    update();
+  }
+
+  /** Hides both tool calls and thinking when either shows, and shows both when both hide (t t and the name's menu). */
+  function toggleToolsAndThinking(): void {
+    const next = !(showTools || showThinking);
+    showTools = next;
+    showThinking = next;
     update();
   }
 
@@ -1298,34 +1364,107 @@ export function openConversation(
     }
   }
 
-  async function loadOlder(): Promise<void> {
-    if (before === null || loadingOlder || gone) return;
+  /**
+   * Loads a page into `gap`: back from its end ("back"), or forward from
+   * the line at `from`, its start or a line inside it, as M-< and a jump to
+   * a block do. The gap then shrinks, splits around the page, or goes.
+   * Returns whether the page came; when it did not, gapError says why.
+   */
+  async function loadGap(gap: Gap, from: "back" | number): Promise<boolean> {
+    if (loading || gone || !gaps.includes(gap)) return false;
     const started = epoch;
-    loadingOlder = true;
-    olderError = null;
+    loading = gap;
+    gapError = null;
     update();
+    const query =
+      from === "back"
+        ? `before=${gap.end}${gap.start === null ? "" : `&from=${gap.start}`}`
+        : `after=${from}&until=${gap.end}`;
     try {
-      const page = await getJson<OlderPage>(
-        api(`conversation?before=${before}`),
-      );
-      if (started !== epoch) return;
-      // The older entries go in above the view, and the render keeps the
-      // distance from the bottom ("older"), after the live entries that wait
-      // for the next frame went in below.
+      const page = await getJson<OlderPage>(api(`conversation?${query}`));
+      if (started !== epoch) return false;
+      // The page's entries go in around the view, and the render keeps the
+      // block in view still ("load"), after the live entries that wait for
+      // the next frame went in.
       update();
-      // An older page from a stint's start does not repeat the newer page's
-      // first line, where one inside a stint does: the keys keep each line once.
+      // A page back repeats the first line of the part below it, as a page
+      // forward does at its end: the keys keep each line once.
       for (const entry of page.entries) add(entry);
-      before = page.before;
-      loadingOlder = false;
+      // A page starts where its `before` says, or at the conversation's
+      // start, and a page back ends at the gap's end.
+      const pageStart = page.before;
+      const pageEnd = from === "back" ? gap.end : (page.end ?? gap.end);
+      const above =
+        pageStart !== null && (gap.start === null || pageStart > gap.start)
+          ? [{ start: gap.start, end: pageStart }]
+          : [];
+      const below = pageEnd < gap.end ? [{ start: pageEnd, end: gap.end }] : [];
+      gaps.splice(gaps.indexOf(gap), 1, ...above, ...below);
+      loading = null;
       settleLocal();
-      update("older");
+      update("load");
+      return true;
     } catch (err) {
-      if (started !== epoch) return;
-      loadingOlder = false;
-      olderError = errorMessage(err);
+      if (started !== epoch) return false;
+      loading = null;
+      gapError = errorMessage(err);
       update();
+      return false;
     }
+  }
+
+  /** Loads the outline of the conversation for the radar. */
+  async function loadOutline(): Promise<void> {
+    const started = epoch;
+    try {
+      const answer = await getJson<Outline>(api("outline"));
+      if (started !== epoch) return;
+      outline = answer;
+      update();
+    } catch {
+      // The radar shows the loaded prompts.
+    }
+  }
+
+  /** Waits until no page loads into a gap. */
+  async function untilLoaded(): Promise<void> {
+    while (loading) await new Promise((done) => setTimeout(done, 50));
+  }
+
+  /** The load of the whole conversation while it runs (loadAll): the bytes that the gaps held at its start. */
+  let loadingAll: { total: number } | null = null;
+  /** The bytes of the transcript that the gaps hold. */
+  const gapBytes = () =>
+    gaps.reduce((sum, gap) => sum + gap.end - (gap.start ?? 0), 0);
+
+  /**
+   * Loads all of the conversation that the page lacks, a page at a time:
+   * each gap back from its end, the newest gap first, as a scroll up would.
+   * It ends when no gap is left, when Robert stops it (stopLoadAll), when a
+   * page fails, or when a new page comes. What loaded stays.
+   */
+  async function loadAll(): Promise<void> {
+    if (loadingAll || gone || gaps.length === 0) return;
+    const run = { total: gapBytes() };
+    const started = epoch;
+    const going = () => loadingAll === run && started === epoch && !gone;
+    loadingAll = run;
+    update();
+    while (going()) {
+      await untilLoaded();
+      const gap = gaps.at(-1);
+      if (!gap || !going() || !(await loadGap(gap, "back"))) break;
+    }
+    if (loadingAll !== run) return;
+    loadingAll = null;
+    update();
+    if (gapError) notice(`Could not load the whole conversation: ${gapError}`);
+  }
+
+  /** Stops the load of the whole conversation. The page that loads now still comes. */
+  function stopLoadAll(): void {
+    loadingAll = null;
+    update();
   }
 
   // ---------------------------------------------------------------------------
@@ -1503,12 +1642,16 @@ export function openConversation(
   }
 
   // ---------------------------------------------------------------------------
-  // A reload for new code (reload.ts) keeps the older pages that the buffer
-  // loaded and its open folds, and each view keeps its own part (mountView).
+  // A reload for new code (reload.ts) keeps the parts of the transcript that
+  // the buffer loaded and its open folds, and each view keeps its own part
+  // (mountView).
 
   interface Saved {
     session: string | null | undefined;
-    before: number | null;
+    /** Where the oldest loaded page started, in snapshots from before the gaps, or null at the conversation's start. */
+    before?: number | null;
+    /** The gaps of the loaded parts. Older snapshots lack them. */
+    gaps?: Gap[];
     opened: string[];
     /** Whether the header line showed (t s). Older snapshots lack it. */
     summaryShown?: boolean;
@@ -1517,7 +1660,7 @@ export function openConversation(
   /** The buffer's part of the reload snapshot. Open gets it after the reload as `saved`. */
   const snapshot = (): Saved => ({
     session,
-    before,
+    gaps,
     opened: [...opened],
     summaryShown,
   });
@@ -1533,16 +1676,28 @@ export function openConversation(
     // The first page built its folds closed. Older ones open as they build.
     setFolds(last.opened, true);
     update();
-    while (
-      before !== null &&
-      (last.before === null || before > last.before) &&
-      !olderError &&
-      !gone &&
-      !signal.aborted &&
-      started === epoch
-    ) {
-      if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
-      else await loadOlder();
+    const want =
+      last.gaps ??
+      (last.before == null ? [] : [{ start: null, end: last.before }]);
+    // The parts that the page held, each from the end of a gap, or from the
+    // conversation's start, to the start of the next gap. Each loads forward
+    // from its start, as M-< loads the conversation's start.
+    const parts = [
+      ...(want[0]?.start === null ? [] : [{ start: 0, end: want[0]?.start }]),
+      ...want.map((gap, i) => ({ start: gap.end, end: want[i + 1]?.start })),
+    ];
+    const going = () =>
+      !gapError && !gone && !signal.aborted && started === epoch;
+    for (const part of parts) {
+      for (;;) {
+        await untilLoaded();
+        const end = part.end ?? Number.POSITIVE_INFINITY;
+        const gap = gaps.find(
+          (g) => g.end > part.start && (g.start ?? 0) < end,
+        );
+        if (!gap || !going()) break;
+        await loadGap(gap, Math.max(part.start, gap.start ?? 0));
+      }
     }
     if (started === epoch && !signal.aborted) update();
   }
@@ -1555,10 +1710,10 @@ export function openConversation(
    * What a render cannot tell from the state: "live" renders at the next
    * animation frame, once for a burst of live changes. "page" drops the
    * nodes of the page before, and starts at the place or at the bottom.
-   * "older" keeps the distance from the bottom while older entries go in
-   * above.
+   * "load" keeps the block in view still while a page of a gap goes in
+   * around it.
    */
-  type Hint = "live" | "page" | "older";
+  type Hint = "live" | "page" | "load";
 
   /** The views of the buffer, one per window that shows it. */
   const views = new Set<{
@@ -1647,12 +1802,15 @@ export function openConversation(
 
   /**
    * A listed agent's live stream, which resumes after the last event ID. A
-   * read-only page has none. The frame's stream names new code.
+   * read-only page has none. The frame's stream names new code. Only the
+   * page's own address opens a hidden worker (?worker=1), not agentUrl's
+   * flag for every worker that the store holds: any other page of a hidden
+   * sub-agent says that the dashboard hides it.
    */
   const live = readOnly
     ? null
     : openStream(
-        api("live") +
+        `/api${agentPage("live")}` +
           (address.searchParams.get("worker") === "1" ? "?worker=1" : ""),
         {
           message: (e) => receive(JSON.parse(e.data) as LiveMessage),
@@ -1933,6 +2091,25 @@ export function openConversation(
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
+    const radar = mountRadar({
+      node: byId("radar"),
+      view,
+      head: root.querySelector(".page-head") as HTMLElement,
+      dock: byId("dock"),
+      blockOf: (key) => nodes.get(key)?.node,
+      jump: (row) => void goToPrompt(row),
+      signal,
+    });
+    /** Whether a frame to place the radar's box after a scroll is asked for. */
+    let radarFrame = false;
+    const followRadar = () => {
+      if (radarFrame) return;
+      radarFrame = true;
+      requestAnimationFrame(() => {
+        radarFrame = false;
+        radar.follow();
+      });
+    };
     // A subagent's page goes back to its agent, and a closed agent's to the
     // Recently closed page.
     if (readOnly) {
@@ -2093,6 +2270,33 @@ export function openConversation(
     }
 
     /**
+     * Compact clickable mode-line segment shown when an agent has an active
+     * communication or wait policy (BRIEF.org, "Communication policies").
+     */
+    function renderPolicy(now: number): void {
+      const segment = byId("policy");
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const policy = agent?.record.runner.policy;
+      segment.hidden = !agent || !hasPolicy(policy);
+      if (!agent || !hasPolicy(policy)) return;
+      segment.textContent = policyBadgeText(policy);
+      const lines = policySummaryLines(policy);
+      const rem = policyCooldownRemaining(
+        policy,
+        agent.record.runner.policyState,
+        now,
+      );
+      if (rem.promptMs > 0) {
+        lines.push(`Prompt cooldown: ${formatCooldownLeft(rem.promptMs)} left`);
+      }
+      if (rem.steerMs > 0) {
+        lines.push(`Steer cooldown: ${formatCooldownLeft(rem.steerMs)} left`);
+      }
+      lines.push("Click to view or edit policy.");
+      segment.title = lines.join("\n");
+    }
+
+    /**
      * The quota of the agent's pool: the mode line's segment shows the
      * pool's week, or the window that Robert picked, and "out until" first
      * while no account serves the model. A window with less than 10% left
@@ -2109,6 +2313,7 @@ export function openConversation(
       warning.hidden = true;
       renderCost(now);
       renderCache(now);
+      renderPolicy(now);
       if (!found || segment.hidden) return;
       const { model, quota } = found;
       const name = poolName(quota.provider);
@@ -2729,6 +2934,11 @@ export function openConversation(
                 ]
               : []),
             toggle("show-context", "Show context", showContext),
+            toggle(
+              "show-tools-and-thinking",
+              "Show tool calls and thinking",
+              showTools || showThinking,
+            ),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
             toggle(
@@ -3013,6 +3223,7 @@ export function openConversation(
         runs = new Map();
       }
       const fromBottom = view.scrollHeight - view.scrollTop;
+      const anchor = hint === "load" ? blockInView() : null;
       const toast = byId("notice");
       const toastSig = `${noticeText}\0${noticeLogUrl ?? ""}`;
       if (toast.dataset.sig !== toastSig) {
@@ -3066,19 +3277,33 @@ export function openConversation(
       const last = lastAt();
       if (last > shownLastAt && hint !== "page") markNewBelow(fromBottom);
       shownLastAt = last;
-      if (hint === "older") {
+      if (hint === "load") {
         // Chrome's scroll anchoring does not keep the view still at the very
-        // top of the page, so the page keeps its distance from the bottom
-        // itself. A page that follows the bottom stays there: a scroll would
-        // cut the glide to the bottom after a send short.
-        view.scrollTop = pinned
-          ? view.scrollHeight
-          : view.scrollHeight - fromBottom;
+        // top of the page, and may anchor on a block below a gap that grows
+        // above it, so the page keeps the block in view still itself, or
+        // else its distance from the bottom. A page that follows the bottom
+        // stays there: a scroll would cut the glide to the bottom after a
+        // send short.
+        const node = anchor && blockOf(anchor.key);
+        if (pinned) view.scrollTop = view.scrollHeight;
+        else if (anchor && node)
+          view.scrollTop +=
+            node.getBoundingClientRect().top -
+            view.getBoundingClientRect().top -
+            anchor.y;
+        else view.scrollTop = view.scrollHeight - fromBottom;
         lastScroll = scrollPlace(view);
-        watchTop();
+        watchGaps();
       }
       if (hint === "page") startPage();
       fitBar();
+      radar.show(
+        radarRows(
+          outline,
+          loaded().filter((e) => e.kind === "prompt"),
+          Math.max(outline?.end ?? 0, lastAt()),
+        ),
+      );
       // Not at a reconnect, which sends an empty page again: Robert may have
       // gone to the list since.
       if (newSession) focusEmpty();
@@ -3092,7 +3317,7 @@ export function openConversation(
      * that render's updateSelection gave it, also one out of view, since a
      * wheel's scroll moves no selection, or else selects the last block.
      * lessismore: a place whose first block in view is older than the first
-     * page, as after older pages loaded, starts at the bottom, as a new page
+     * page, as after a gap loaded, starts at the bottom, as a new page
      * does, also when its selection is on the first page. Revisit when Robert
      * comes back to the older part of a long conversation often.
      */
@@ -3138,7 +3363,24 @@ export function openConversation(
       // The note that had the keys takes them again, in the active window,
       // which holds the document's one selection.
       if (saved?.note && inActiveWindow(root)) cards.restoreTo(saved.note);
-      watchTop();
+      watchGaps();
+    }
+
+    /** The conversation's block of `key`, which shows. */
+    const blockOf = (key: string) =>
+      root.querySelector<HTMLElement>(
+        `${BLOCKS}[data-key="${CSS.escape(key)}"]`,
+      );
+
+    /** The first block in the reading area, and its distance from the view's top, which a load keeps. */
+    function blockInView(): { key: string; y: number } | null {
+      const top = view.getBoundingClientRect().top;
+      for (const node of container.querySelectorAll<HTMLElement>(BLOCKS)) {
+        const box = node.getBoundingClientRect();
+        if (box.bottom > top && node.dataset.key !== undefined)
+          return { key: node.dataset.key, y: box.top - top };
+      }
+      return null;
     }
 
     /** The node of each call or entry on the page, by block key, with its block, the entries it shows, and the subagent it links to. */
@@ -3169,9 +3411,28 @@ export function openConversation(
             : [],
         ),
       );
-      const sorted = loaded()
-        .filter((e) => !(e.kind === "large" && imageLines.has(e.at)))
-        .sort((a, b) => a.at - b.at || a.n - b.n);
+      // Each gap goes in as a divider at its end, before the entries of the
+      // line there, so that it ends a run of calls, and its marker shows
+      // where the page lacks entries (gapNode).
+      const gapAt = new Map<Entry, Gap>(
+        gaps.map((gap) => [
+          {
+            kind: "divider",
+            label: "",
+            text: "",
+            time: null,
+            at: gap.end,
+            n: -2,
+          },
+          gap,
+        ]),
+      );
+      const sorted = [
+        ...loaded().filter(
+          (e) => !(e.kind === "large" && imageLines.has(e.at)),
+        ),
+        ...gapAt.keys(),
+      ].sort((a, b) => a.at - b.at || a.n - b.n);
       // The new order of the nodes. A Set keeps the order in which they are added.
       const order = new Set<HTMLElement>();
       const nextNodes: typeof nodes = new Map();
@@ -3184,6 +3445,13 @@ export function openConversation(
         run: HTMLElement | null,
         open = true,
       ) => {
+        const gap = block.kind === "entry" ? gapAt.get(block.entry) : undefined;
+        if (gap) {
+          const node = gapNode(gap);
+          node.hidden = !open;
+          order.add(node);
+          return;
+        }
         const shows = entriesOf(block);
         // A call's link comes when the list of subagents loads.
         const link =
@@ -3318,6 +3586,7 @@ export function openConversation(
       renderStreamed();
       renderSent();
       renderTop();
+      renderLoadAll();
       updateSelection();
       point.restore();
     }
@@ -3405,6 +3674,11 @@ export function openConversation(
       node.dataset.what = blockWhat(block);
       const part = blockAddress(block);
       if (part) node.dataset.block = part;
+      // Until it first lays out (content-visibility in conversation.css), a
+      // prompt or a reply takes the height that its text likely takes, so
+      // the scrollbar tells the conversation's length.
+      const height = likelyHeight(block);
+      if (height !== null) node.style.containIntrinsicSize = `auto ${height}px`;
       return node;
     }
 
@@ -3489,6 +3763,16 @@ export function openConversation(
       const summary = el("summary", "", `branch of ${start.parentName}`);
       summary.title = "What ama told the agent here: that it is a branch";
       node.append(summary, el("pre", "", start.note));
+      return [node];
+    }
+
+    function policyNoticeDetails(notice: string | null): HTMLElement[] {
+      if (!notice) return [];
+      const node = el("details", "view policy-update");
+      const summary = el("summary", "", "policy updated");
+      summary.title =
+        "Communication policy update delivered to the agent with this prompt";
+      node.append(summary, el("pre", "", notice));
       return [node];
     }
 
@@ -3581,25 +3865,22 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          // A batch holds Robert's text, then agents' messages, then fired
-          // waits' prompts (src/runner/queue.ts), each part maybe empty.
-          const { mine: rest, fired } = splitFiredPrompts(entry.text);
-          const read = readAgentMessages(rest);
-          const mine = read ? read.mine : rest;
+          const { who, mine, messages, fired, notice, policyNotice } =
+            readPrompt(entry.text);
           const wake = wakeDetails(fired);
-          const onlyWake = wake.length > 0 && !mine && !read;
-          const notice = !fired && isNotice(entry.text);
+          const onlyWake = wake.length > 0 && !mine && !messages;
           const node = el(
             "article",
             onlyWake
               ? "prompt wake"
               : notice
                 ? "prompt notice"
-                : read
+                : messages
                   ? "prompt agents"
                   : "prompt",
           );
-          node.dataset.prompt = "";
+          // M-p and M-n step only through Robert's own prompts.
+          if (who === "you") node.dataset.prompt = "";
           const absorbed = entry.absorbed
             ? [
                 tag(
@@ -3610,27 +3891,20 @@ export function openConversation(
             : [];
           node.append(
             head(
-              wake.length && !mine
-                ? "wait"
-                : notice
-                  ? "ama"
-                  : read && !mine
-                    ? read.messages.length === 1
-                      ? "agent"
-                      : "agents"
-                    : "you",
+              who,
               entry.time,
               ...absorbed,
               // A rewind goes back only to a prompt since the newest switch.
               ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
             ),
             ...branchStartDetails(entry.branchStart),
+            ...policyNoticeDetails(policyNotice),
             ...viewDetails(entry.view),
             ...(onlyWake
               ? []
               : [
-                  read
-                    ? messagesNode(mine, read.messages)
+                  messages
+                    ? messagesNode(mine, messages)
                     : html("markdown", markdown.prompt(mine, machine)),
                 ]),
             ...wake,
@@ -3922,12 +4196,6 @@ export function openConversation(
       return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
     }
 
-    function size(bytes: number): string {
-      if (bytes < 1000) return `${bytes} B`;
-      if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
-      return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-    }
-
     /** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
     function showFull(part: HTMLElement, text: string): void {
       part.textContent = text;
@@ -4055,19 +4323,14 @@ export function openConversation(
     byId("fold-all").addEventListener("click", () => toggleAll(), { signal });
 
     // ---------------------------------------------------------------------------
-    // Older pages load when the top comes near the view.
+    // The top says how the conversation starts, and a marker in the blocks
+    // shows each gap, which loads as it comes near the view.
 
-    /** What the top showed last: it builds again only after a change, so its button keeps the focus. */
+    /** What the top showed last: it builds again only after a change. */
     let renderedTop: unknown[] = [];
 
     function renderTop(): void {
-      const shows = [
-        transcript,
-        before === null,
-        gone,
-        loadingOlder,
-        olderError,
-      ];
+      const shows = [transcript, topGap() === undefined, gone];
       if (!differs(shows, renderedTop)) return;
       renderedTop = shows;
       const top = byId("top");
@@ -4076,43 +4339,165 @@ export function openConversation(
       if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
       else if (!transcript) {
         top.replaceChildren("No transcript to show.");
-      } else if (before === null) {
+      } else if (!topGap()) {
         top.replaceChildren("The start of the conversation.");
-      } else if (gone) {
-        // The server reads only the transcripts of agents it lists.
-        top.replaceChildren("The agent is gone, so older entries do not load.");
-      } else {
-        const button = el(
-          "button",
-          "button",
-          loadingOlder
-            ? "Loading…"
-            : olderError
-              ? "Try again"
-              : "Load older entries",
-        );
-        button.type = "button";
-        button.disabled = loadingOlder;
-        button.addEventListener("click", loadOlder);
-        top.replaceChildren(
-          olderError ? `Could not load older entries: ${olderError} ` : "",
-          button,
-        );
-      }
+      } else top.replaceChildren();
     }
 
-    // The top loads the next older page while it is within a screen of the view.
-    const topObserver = new IntersectionObserver(
+    /** The mode line's progress of the load of the whole conversation (loadAll), with its Cancel. */
+    function renderLoadAll(): void {
+      const segment = byId("load-all");
+      segment.hidden = byId("load-all-cancel").hidden = !loadingAll;
+      if (!loadingAll) return;
+      const { total } = loadingAll;
+      const done = total - gapBytes();
+      (segment.querySelector(".gauge > span") as HTMLElement).style.width =
+        `${Math.round((100 * done) / total)}%`;
+      byId("load-all-size").textContent = `${size(done)} of ${size(total)}`;
+    }
+
+    /** Each gap's marker, with what it showed, so a gap that stays keeps its node and its button's focus. */
+    const gapNodes = new WeakMap<Gap, { node: HTMLElement; shows: string }>();
+    /** The gap of each marker, for the observer. */
+    const gapOfNode = new WeakMap<Element, Gap>();
+
+    /**
+     * The marker of a gap: what the page lacks there, buttons that load a
+     * page into it from either end, and one that loads all gaps (loadAll).
+     * The gap before the oldest entries loads back only: forward it starts
+     * at the conversation's start, as M-<.
+     */
+    function gapNode(gap: Gap): HTMLElement {
+      const shows = JSON.stringify([
+        loading === gap,
+        loading !== null || loadingAll !== null,
+        gapError,
+        gone,
+      ]);
+      const known = gapNodes.get(gap);
+      if (known?.shows === shows) return known.node;
+      const node = known?.node ?? el("div", "gap");
+      gapNodes.set(gap, { node, shows });
+      gapOfNode.set(node, gap);
+      const button = (label: string, title: string, load: () => unknown) => {
+        const it = el("button", "button", label);
+        it.type = "button";
+        it.title = title;
+        it.disabled = loading !== null || loadingAll !== null;
+        it.addEventListener("click", () => void load());
+        return it;
+      };
+      const all = button(
+        "Load all",
+        "Load the whole conversation, a page at a time",
+        loadAll,
+      );
+      if (gone)
+        // The server reads only the transcripts of agents it lists.
+        node.replaceChildren(
+          "The agent is gone, so these entries do not load.",
+        );
+      else if (loading === gap) node.replaceChildren("Loading…");
+      else if (gap.start === null)
+        node.replaceChildren(
+          gapError ? `Could not load older entries: ${gapError} ` : "",
+          button(
+            gapError ? "Try again" : "Load older entries",
+            "Load the entries before the oldest ones here",
+            () => loadGap(gap, "back"),
+          ),
+          " ",
+          all,
+        );
+      else {
+        const start = gap.start;
+        node.replaceChildren(
+          gapError
+            ? `Could not load these entries: ${gapError} `
+            : `${size(gap.end - start)} of the conversation not loaded `,
+          button(
+            "Load forward",
+            "Load the entries right after the part above",
+            () => loadGap(gap, start),
+          ),
+          " ",
+          button(
+            "Load back",
+            "Load the entries right before the part below",
+            () => loadGap(gap, "back"),
+          ),
+          " ",
+          all,
+        );
+      }
+      return node;
+    }
+
+    // A gap loads from the end that comes within a screen of the view: back
+    // from its end while its marker lies above the view's middle, as when
+    // Robert scrolls up to it, and forward while it lies below. After a
+    // load, it loads again while its marker stays near. After an error, it
+    // loads only on a click.
+    const gapObserver = new IntersectionObserver(
       (records) => {
-        if (records.some((r) => r.isIntersecting) && !olderError) loadOlder();
+        if (gapError || loading) return;
+        const box = view.getBoundingClientRect();
+        const middle = (box.top + box.bottom) / 2;
+        for (const record of records) {
+          const gap = gapOfNode.get(record.target);
+          if (!record.isIntersecting || !gap || !gaps.includes(gap)) continue;
+          const at = record.boundingClientRect;
+          const back = gap.start === null || at.top + at.height / 2 < middle;
+          void loadGap(gap, back ? "back" : (gap.start ?? 0));
+          return;
+        }
       },
-      { root: view, rootMargin: "100% 0px 0px 0px" },
+      { root: view, rootMargin: "100% 0px 100% 0px" },
     );
-    signal.addEventListener("abort", () => topObserver.disconnect());
-    /** Observes the top again. The observer then reports it once, even if it stayed in view after a load. */
-    function watchTop(): void {
-      topObserver.unobserve(byId("top"));
-      topObserver.observe(byId("top"));
+    signal.addEventListener("abort", () => gapObserver.disconnect());
+    /**
+     * The gaps on one side of a place in the blocks, or of their end for
+     * null, for a search that goes on beyond the loaded part (isearch in
+     * keyboard.ts): the marker of the nearest one, the bytes that they
+     * hold, and a load of a page into the nearest one, from its end that
+     * faces the place.
+     */
+    function gapsBeyond(at: Node | null, backward: boolean) {
+      const side = [
+        ...container.querySelectorAll<HTMLElement>(":scope > .gap"),
+      ].flatMap((marker) => {
+        const gap = gapOfNode.get(marker);
+        if (!gap || !gaps.includes(gap)) return [];
+        const before =
+          at === null ||
+          (marker.compareDocumentPosition(at) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0;
+        return before === backward ? [{ gap, marker }] : [];
+      });
+      const nearest = backward ? side.at(-1) : side[0];
+      if (gone || !nearest) return undefined;
+      const { gap, marker } = nearest;
+      return {
+        marker,
+        bytes: side.reduce(
+          (sum, { gap: g }) => sum + g.end - (g.start ?? 0),
+          0,
+        ),
+        load: async () => {
+          await untilLoaded();
+          // A scroll may have loaded it meanwhile.
+          if (!gaps.includes(gap)) return true;
+          return loadGap(gap, backward ? "back" : (gap.start ?? 0));
+        },
+      };
+    }
+
+    /** Observes the gaps' markers again. The observer then reports each once, also one that stayed near the view after a load. */
+    function watchGaps(): void {
+      gapObserver.disconnect();
+      for (const node of container.querySelectorAll(":scope > .gap"))
+        gapObserver.observe(node);
     }
 
     // ---------------------------------------------------------------------------
@@ -5005,19 +5390,60 @@ export function openConversation(
     async function goToPinned(address: string): Promise<boolean> {
       const linked = blockOfHash(`#block=${address}`);
       if (!linked) return false;
+      return jump(linked, (there) => there.dataset.block === address);
+    }
+
+    /**
+     * The radar's click: goes to the row's prompt, also in a gap, as M-.
+     * goes to a pin. The outline's `n` can be one less than the block's
+     * after a rewind (radarRows), so the prompt is the one at either.
+     */
+    async function goToPrompt(row: RadarRow): Promise<void> {
+      await untilLoaded();
+      const gap = gaps.find((g) => (g.start ?? 0) <= row.at && row.at < g.end);
+      if (gap && !gone && !entries.has(row.key)) await loadGap(gap, row.at);
+      const n = Number(row.key.split(" ")[1]);
+      const prompt = [n, n + 1]
+        .map((k) => entries.get(`${row.at} ${k}`))
+        .find((e) => e?.kind === "prompt");
+      const key = prompt ? keyOf(prompt) : row.key;
+      await jump(
+        // The key names the prompt's block itself, which no link stamps.
+        { key, same: () => true, match: null },
+        (there) => there.dataset.key === key,
+      );
+    }
+
+    /**
+     * Goes to the linked block, and keeps the place before for M-,. Returns
+     * whether it went there: the selected block is then the one that
+     * `arrived` names.
+     */
+    async function jump(
+      linked: NonNullable<ReturnType<typeof blockOfHash>>,
+      arrived: (there: HTMLElement) => boolean,
+    ): Promise<boolean> {
       const from = {
         top: view.scrollTop,
         key: selectedItem()?.key,
+        // A page that the jump loads into a gap above moves the place down,
+        // so the way back finds it by its first block in view.
+        anchor: blockInView(),
         prompt: agentPanel.node.contains(document.activeElement),
       };
       await goToBlock(linked);
       const there = selectedBlock();
-      if (there?.dataset.block !== address || there.closest("#dock"))
-        return false;
+      if (!there || !arrived(there) || there.closest("#dock")) return false;
       jumpBack = () => {
         if (from.key) select(from.key);
         const before = view.scrollTop;
-        view.scrollTop = from.top;
+        const node = from.anchor && blockOf(from.anchor.key);
+        if (from.anchor && node)
+          view.scrollTop +=
+            node.getBoundingClientRect().top -
+            view.getBoundingClientRect().top -
+            from.anchor.y;
+        else view.scrollTop = from.top;
         pinned = false;
         keyScrolled = view.scrollTop !== before;
         if (from.prompt) agentPanel.focus();
@@ -5100,6 +5526,7 @@ export function openConversation(
         byId("mcp"),
         byId("context"),
         byId("cache"),
+        byId("policy"),
         byId("quota"),
         byId("cost"),
         byId("waits"),
@@ -5234,6 +5661,9 @@ export function openConversation(
     let pinned = true;
     /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
     let keyScrolled = false;
+    /** Until when the view's scroll is Robert's own, from his wheel or finger, and whether he drags the scrollbar (stopAtGap). */
+    let ownUntil = 0;
+    let dragsBar = false;
     /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
@@ -5245,10 +5675,12 @@ export function openConversation(
     view.addEventListener(
       "scroll",
       () => {
+        if (dragsBar || performance.now() < ownUntil) stopAtGap(lastScroll.top);
         const now = scrollPlace(view);
         const down = scrolledDown(lastScroll, now);
         lastScroll = now;
         view.classList.toggle("scrolled", now.top > 0);
+        followRadar();
         const bottom = isAtBottom(now);
         // Also a key move that reaches the bottom shows what came.
         if (bottom) newBelow.hidden = true;
@@ -5276,6 +5708,7 @@ export function openConversation(
       "wheel",
       (e) => {
         if (inPanel(e)) return;
+        ownUntil = performance.now() + 300;
         if (e.deltaY < 0) pinned = false;
         // Wheeling down when already at the bottom emits no scroll event.
         else if (e.deltaY > 0 && atBottom()) {
@@ -5300,6 +5733,8 @@ export function openConversation(
         // A finger that moves down scrolls the page up.
         if (y > touchY && !inPanel(e)) pinned = false;
         touchY = y;
+        // A fling goes on after the finger left.
+        if (!inPanel(e)) ownUntil = performance.now() + 1500;
       },
       { passive: true },
     );
@@ -5311,8 +5746,57 @@ export function openConversation(
     // and the trackpad still do. Revisit when Robert drags such a thumb and the
     // page jumps back down.
     view.addEventListener("pointerdown", (e) => {
-      if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
+      if (e.target !== view || e.offsetX < view.clientWidth) return;
+      pinned = false;
+      dragsBar = true;
     });
+    for (const type of ["pointerup", "pointercancel"])
+      document.addEventListener(type, () => (dragsBar = false), { signal });
+    // A key or a click can jump past a gap, also right after a wheel's scroll.
+    document.addEventListener("keydown", () => (ownUntil = 0), {
+      capture: true,
+      signal,
+    });
+    view.addEventListener("click", () => (ownUntil = 0), { signal });
+
+    /**
+     * Robert's own scroll, by the wheel, a finger, the scrollbar, or a key
+     * that scrolls a screen, stops at the marker of a gap that did not load,
+     * at the edge of the reading area: it never passes the part of the
+     * conversation that the gap stands for, which loads as the marker comes
+     * near (gapObserver). The page's jumps, as M-<, a link, or the radar's,
+     * go past it. After a failed load, the scroll passes again. `from` is
+     * the view's scrollTop before the scroll.
+     */
+    function stopAtGap(from: number): void {
+      const to = view.scrollTop;
+      if (to === from || gapError || gone) return;
+      const area = readingArea();
+      // How far the scroll moved the page's content down on the screen.
+      const moved = from - to;
+      // A marker that the scroll stopped at stands at the edge, and a load
+      // can move it from there by a few pixels: within EDGE, it still
+      // stands at the edge.
+      const EDGE = 24;
+      for (const marker of container.querySelectorAll<HTMLElement>(
+        ":scope > .gap",
+      )) {
+        if (marker.hidden) continue;
+        const { top, bottom } = marker.getBoundingClientRect();
+        if (moved > 0 && top - moved <= area.top + EDGE && top > area.top) {
+          view.scrollTop += top - area.top;
+          return;
+        }
+        if (
+          moved < 0 &&
+          bottom - moved >= area.bottom - EDGE &&
+          bottom < area.bottom
+        ) {
+          view.scrollTop -= area.bottom - bottom;
+          return;
+        }
+      }
+    }
 
     /**
      * Selects the last block and follows new entries again, with the cursor
@@ -5323,6 +5807,27 @@ export function openConversation(
     function toBottom(): boolean {
       followBottom(false);
       return point.toPartEdge("conversation", "forward");
+    }
+
+    /**
+     * M-< in the conversation while the page lacks its start: loads the
+     * conversation's first page into the gap before the oldest entries, and
+     * goes to its first block. The rest of the gap loads as it comes near.
+     */
+    async function toStart(): Promise<void> {
+      const started = epoch;
+      const going = () => started === epoch && !signal.aborted;
+      echo("Loading the conversation's start…");
+      await untilLoaded();
+      const top = topGap();
+      if (top && going()) await loadGap(top, 0);
+      if (!going()) return;
+      if (topGap())
+        return echo(
+          `Could not load the conversation's start${gapError ? `: ${gapError}` : ""}`,
+        );
+      echo("");
+      hold(() => point.toPartEdge("conversation", "backward"), false);
     }
 
     /** The prompt box while it has the focus. */
@@ -5478,6 +5983,7 @@ export function openConversation(
       // The echo area sits above the panel, so it covers no part of the prompt box.
       setEchoBottom(root, dock.offsetHeight + 16);
       scheduleFitDock();
+      radar.follow();
     });
     measure.observe(view);
     measure.observe(bar);
@@ -6494,6 +7000,7 @@ export function openConversation(
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       part: partOf,
       below: () => followBottom(false),
+      beyond: gapsBeyond,
       area: partArea,
       hold,
       saved: start.place?.text,
@@ -6572,7 +7079,9 @@ export function openConversation(
       const signed = direction * n;
       const { top, bottom } = readingArea();
       if (signed < 0) pinned = false;
+      const before = view.scrollTop;
       view.scrollTop += signed * (bottom - top);
+      stopAtGap(before);
     }
 
     /** C-v and M-v in the list. In a box, the cursor follows the scroll, and the conversation keeps its following of the bottom. */
@@ -6616,6 +7125,7 @@ export function openConversation(
       const { top, bottom, scroller } = partArea(shown[0] ?? null);
       const before = scroller.scrollTop;
       scroller.scrollTop += direction * (bottom - top);
+      if (scroller === view) stopAtGap(before);
       if (part !== "conversation" && scroller.scrollTop === before) {
         point.toPartEdge(part, direction > 0 ? "forward" : "backward");
         return;
@@ -7323,15 +7833,26 @@ export function openConversation(
       // M-<, as the start of the buffer, part by part (partOf): the start of
       // the part that holds the point, and from there the start of the part
       // above. The prompt box's M-< goes on into the part above it
-      // (fromPanel).
+      // (fromPanel). The conversation's start loads first when the page
+      // lacks it.
       "first-block": () =>
-        hold(() => {
-          const here = point.part() ?? "conversation";
-          if (point.toPartEdge(here, "backward")) return;
-          const parts = point.parts();
-          const above = parts[parts.indexOf(here) - 1];
-          if (above) point.toPartEdge(above, "backward");
-        }, false),
+        (point.part() ?? "conversation") === "conversation" && topGap()
+          ? void toStart()
+          : hold(() => {
+              const here = point.part() ?? "conversation";
+              if (point.toPartEdge(here, "backward")) return;
+              const parts = point.parts();
+              const above = parts[parts.indexOf(here) - 1];
+              if (above) point.toPartEdge(above, "backward");
+            }, false),
+      // Loads the whole conversation, or stops its load (loadAll), as the
+      // mode line's Cancel does.
+      "load-all": () => {
+        if (loadingAll) stopLoadAll();
+        else if (gaps.length === 0)
+          echo("The page holds the whole conversation");
+        else void loadAll();
+      },
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
@@ -7481,6 +8002,7 @@ export function openConversation(
           );
       },
       "show-context": toggleContext,
+      "show-tools-and-thinking": toggleToolsAndThinking,
       "show-tools": toggleTools,
       "show-thinking": toggleThinking,
       "collapse-agent-messages": toggleMessages,
@@ -7671,6 +8193,10 @@ export function openConversation(
                   restartAgent(lastingNotice, signal, machine, a),
                 signal,
               }),
+        ),
+      policy: () =>
+        withLiveAgent("sets the communication policy of", (a) =>
+          openPolicyDialog(lastingNotice, signal, machine, a),
         ),
       "new-conversation": () =>
         withLiveAgent("clears", (a) =>
@@ -7944,13 +8470,12 @@ export function openConversation(
     /**
      * Goes to the block that the address's #block= named (agent-links.ts),
      * as a click on a quote's link does, once the view restored its place.
-     * Older pages load until one holds the block. A search's match also
+     * A block in a gap loads with the page that starts at its line. A
+     * search's match also
      * shows the block where it hides, opens its fold, and puts the point on
      * the match's first place in the block's text, in the middle of the
      * reading area (or at the block's start where the page shows the text
      * otherwise than the transcript holds it).
-     * lessismore: a block far back in a long transcript loads every page
-     * after it, one by one. Revisit when such a link takes long in use.
      */
     async function goToBlock({
       key,
@@ -7960,17 +8485,9 @@ export function openConversation(
       const at = Number(key.split(" ")[0]);
       const started = epoch;
       const going = () => started === epoch && !signal.aborted;
-      while (
-        !entries.has(key) &&
-        before !== null &&
-        at < before &&
-        !olderError &&
-        !gone &&
-        going()
-      ) {
-        if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
-        else await loadOlder();
-      }
+      await untilLoaded();
+      const gap = gaps.find((g) => (g.start ?? 0) <= at && at < g.end);
+      if (gap && !entries.has(key) && !gone && going()) await loadGap(gap, at);
       // A line over 1 MB shows as one entry, which holds neither its later
       // items nor its time, until it loads in full.
       // A failed load says why in the notice.
@@ -7985,8 +8502,8 @@ export function openConversation(
       // A new page, as at a reconnect, dropped the older pages.
       if (!going())
         return echo("The conversation started over. Follow the link again");
-      if (olderError && !entries.has(key))
-        return echo(`Could not load the older pages: ${olderError}`);
+      if (gapError && !entries.has(key))
+        return echo(`Could not load the block's page: ${gapError}`);
       if (closedEntry?.transcriptDeleted)
         return echo("The transcript is deleted");
       // Another line at the same offset, as after Claude's /clear, is not the

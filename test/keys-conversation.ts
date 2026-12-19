@@ -225,6 +225,20 @@ const nextFrames = () =>
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
   );
 
+/**
+ * Scrolls up a little as Robert does, and waits until the wheel's smooth
+ * scroll ends. A scroll of the page's own (scrollIntoView) leaves it
+ * following the bottom, which it goes back to once the blocks around lay
+ * out and the page's height changes.
+ */
+async function wheelUp() {
+  const ended = js(
+    `new Promise((done) => ${SCROLLER}.addEventListener("scrollend", done, { once: true }))`,
+  );
+  await wheel(-120);
+  await ended;
+}
+
 /** Moves the selection up from the selected block to an earlier one. */
 async function selectBlock(index: number) {
   const keys = await blocks();
@@ -366,11 +380,12 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the folderw d",
     "Copy the namew n",
     "View runner log",
-    "WorkersC-x w",
     "Refresh the summaryg",
     "✓Show summaryt s",
+    "Progress timelineC-x p",
     "Show contextt c",
-    "✓Show tool callst t",
+    "✓Show tool calls and thinkingt t",
+    "✓Show tool calls",
     "✓Show thinkingt T",
     "✓Collapse agent messagest m",
     "Expand allS-TAB",
@@ -691,13 +706,79 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await blocks()).toHaveLength(6);
 });
 
-test("t t hides the tool calls and their runs, and shows them again", async () => {
-  const all = await blocks();
-  await press("t t");
-  // The prompts and the replies stay: the call t1 and the run of t2 and t3 go.
-  expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
-  await press("t t");
-  expect(await blocks()).toEqual(all);
+test("t t hides tool calls and thinking together, and shows them again", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      line({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "A thought.", signature: "s" },
+          ],
+        },
+      }) + reply("After the thought."),
+    );
+    await waitFor(async () => (await blocks()).length === 8, "the thinking");
+    const all = await blocks();
+    // Prompts and replies stay: call t1, run of t2 and t3, and thinking go.
+    const withoutBoth = [all[0], all[2], all[3], all[5], all[7]];
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    // When only one is shown, t t hides both first, then shows both.
+    await press("t T");
+    expect(await blocks()).toEqual(all.filter((_, i) => i !== 6));
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t T");
+    expect(await blocks()).toEqual([
+      all[0],
+      all[2],
+      all[3],
+      all[5],
+      all[6],
+      all[7],
+    ]);
+    await press("t t");
+    expect(await blocks()).toEqual(withoutBoth);
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+
+    // Show tool calls in the name's menu still toggles tool calls alone.
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu-item")].find((b) => b.textContent === "✓Show tool calls")?.click()`,
+    );
+    expect(await blocks()).toEqual([
+      all[0],
+      all[2],
+      all[3],
+      all[5],
+      all[6],
+      all[7],
+    ]);
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+    await js(
+      `[...document.querySelectorAll(".menu-item")].find((b) => b.textContent === "Show tool calls")?.click()`,
+    );
+    expect(await blocks()).toEqual(all);
+    await js(`document.activeElement.blur()`);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+  await waitFor(async () => (await blocks()).length === 6, "blocks restored");
 });
 
 test("t T hides the thinking, and shows it again", async () => {
@@ -724,20 +805,27 @@ test("t T hides the thinking, and shows it again", async () => {
   } finally {
     await Bun.write(transcript, saved);
   }
+  await waitFor(async () => (await blocks()).length === 6, "blocks restored");
 });
 
-test("with config.yaml's conversation.show-tools false, a conversation opens without its tool calls, and t t shows them", async () => {
+test("with config.yaml's conversation.show-tools and show-thinking false, a conversation opens without them, and t t shows them", async () => {
   const all = await blocks();
   const file = join(session.dir, "config.yaml");
   const saved = await Bun.file(file).text();
-  const showTools = () =>
-    js<unknown>(
-      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.showTools`,
+  const savedConv = () =>
+    js<{ showTools?: unknown; showThinking?: unknown }>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation ?? {}`,
     );
-  await Bun.write(file, `${saved}conversation:\n  show-tools: false\n`);
+  await Bun.write(
+    file,
+    `${saved}conversation:\n  show-tools: false\n  show-thinking: false\n`,
+  );
   try {
-    await waitFor(async () => (await showTools()) === false, "the setting");
-    // load clears the saved view, so the page opens without it.
+    await waitFor(async () => {
+      const c = await savedConv();
+      return c.showTools === false && c.showThinking === false;
+    }, "the settings");
+    // load clears the saved view, so the page opens without them.
     const detour = new URL("/not-a-page", page).href;
     await cdp("Page.navigate", { url: detour });
     await until(`location.href === ${JSON.stringify(detour)}`);
@@ -750,7 +838,10 @@ test("with config.yaml's conversation.show-tools false, a conversation opens wit
   } finally {
     await Bun.write(file, saved);
   }
-  await waitFor(async () => (await showTools()) === true, "the setting back");
+  await waitFor(async () => {
+    const c = await savedConv();
+    return c.showTools === true && c.showThinking === true;
+  }, "the settings back");
 });
 
 test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {
@@ -3951,6 +4042,7 @@ test("a rewind to a prompt after a cut one keeps the page's own fold until the t
 });
 
 test("a double click on inline code selects all of the code", async () => {
+  await wheelUp();
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
     const code = [...document.querySelectorAll("#entries :not(pre) > code")].at(-1);
     code.scrollIntoView({ block: "center" });
@@ -4001,6 +4093,7 @@ test("a click on a link leaves the keys with the page, so RET goes to the prompt
 });
 
 test("a code block's button shows on hover and copies the code", async () => {
+  await wheelUp();
   const { x, y } = await js<{ x: number; y: number }>(`(() => {
     const button = document.querySelector("#entries [data-copy-code]");
     button.scrollIntoView({ block: "center" });
@@ -4431,14 +4524,20 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   // A subagent has no pane of its own, so k does not ask the server.
   await press("k");
   expect(await text("#echo")).toBe("Only a live agent's page closes its agent");
-  // Only the list, the subagent's newest page, and the stream that names
-  // new code: no live stream, no pane read, and no action. The page also
-  // reads its own script and stylesheet, to hash them (reload.ts).
+  // Only the list, the subagent's newest page, its outline for the radar,
+  // and the stream that names new code: no live stream, no pane read, and
+  // no action. The page also reads its own script and stylesheet, to hash
+  // them (reload.ts).
   const api = `/api${new URL(page).pathname}/subagents`;
   const requested = await js<string[]>("window.requested");
   expect(
     [...new Set(requested)].filter((r) => r.includes(" /api/")).sort(),
-  ).toEqual([`GET ${api}`, `GET ${api}/a1/conversation`, "SSE /api/events"]);
+  ).toEqual([
+    `GET ${api}`,
+    `GET ${api}/a1/conversation`,
+    `GET ${api}/a1/outline`,
+    "SSE /api/events",
+  ]);
 
   await press("q");
   await until(
@@ -5264,6 +5363,174 @@ test("a call that starts a subagent loads the list again, and the call links to 
   await until(
     `document.querySelector(".open-subagent")?.pathname === ${JSON.stringify(`${new URL(page).pathname}/subagents/a2`)}`,
   );
+});
+
+/**
+ * Starts an agent on a conversation of `turns` turns, each with a tool
+ * output of 12 kB, so about 4 MB in pages of about 1 MB each (read.ts),
+ * whose prompt i says `prompt(i)`, and opens its page.
+ */
+async function openLong(
+  name: string,
+  prompt: (i: number) => string,
+): Promise<string> {
+  const turns = 300;
+  const output = "x".repeat(12_000);
+  const id = crypto.randomUUID();
+  await Bun.write(
+    join(TRANSCRIPT_DIR, `${id}.jsonl`),
+    Array.from(
+      { length: turns },
+      (_, i) =>
+        user(prompt(i)) + call(`c${i}`, "Bash", output) + reply(`Reply ${i}.`),
+    ).join(""),
+  );
+  const long = await session.agent(name, workspace, {
+    folder: "/tmp",
+    continue: id,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) =>
+      g.agents.some((a) => a.agentId === long && a.session?.agent === "claude"),
+    );
+  }, "the long conversation's session");
+  await load(new URL(`agents/local/${encodeURIComponent(long)}`, base).href);
+  await until(`!!document.querySelector("#entries > .gap")`);
+  return long;
+}
+
+test("Load all loads the whole conversation a page at a time, the mode line shows how much came, and its Cancel stops the load and keeps what came", async () => {
+  const turns = 300;
+  const long = await openLong("long", (i) => `Prompt ${i}.`);
+  const marker = `document.querySelector("#entries > .gap")`;
+  const loadAll = `[...${marker}.querySelectorAll("button")].find((b) => b.textContent === "Load all")`;
+  await until(`!!${marker} && !!${loadAll}`);
+  const prompts = () => count("#entries > .prompt");
+  const first = await prompts();
+  const shows = () =>
+    js<boolean>(`!document.getElementById("load-all").hidden`);
+
+  // Slow pages, so that the Cancel comes while they load.
+  await cdp("Network.enable");
+  await cdp("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: 800,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  try {
+    await js(`${loadAll}.click()`);
+    await waitFor(async () => (await prompts()) > first, "the first page");
+    expect(await shows()).toBe(true);
+    expect(await text("#load-all-size")).toMatch(/^[\d.]+ MB of [\d.]+ MB$/);
+    await js(`document.getElementById("load-all-cancel").click()`);
+    expect(await shows()).toBe(false);
+    // The page that loaded at the Cancel still comes, and no other.
+    await until(`!${marker}.textContent.includes("Loading")`);
+    await Bun.sleep(1_000);
+    const kept = await prompts();
+    expect(kept).toBeGreaterThan(first);
+    expect(kept).toBeLessThan(turns);
+    expect(await count("#entries > .gap")).toBe(1);
+  } finally {
+    await cdp("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await cdp("Network.disable");
+  }
+
+  // The command loads the rest, and says when nothing is left.
+  await press("M-x");
+  await type("conversation-load-all");
+  await press("RET");
+  await until(
+    `document.getElementById("top").textContent === "The start of the conversation."`,
+  );
+  await waitFor(async () => !(await shows()), "the end of the load");
+  expect(await prompts()).toBe(turns);
+  expect(await count("#entries > .gap")).toBe(0);
+  await press("M-x");
+  await type("conversation-load-all");
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await text("#echo")) === "The page holds the whole conversation",
+    "the echo",
+  );
+
+  // The other checks expect the one agent.
+  await session.ama(["agent", "close", long]);
+});
+
+test("C-r after a search failed in the loaded part offers the whole conversation, and the next C-r loads the older parts until the first match", async () => {
+  // The newest page starts after prompt 200, and the oldest ends before 100.
+  const long = await openLong("needles", (i) =>
+    [3, 150, 290].includes(i)
+      ? `Prompt ${i} about the needle.`
+      : `Prompt ${i}.`,
+  );
+  await leavePromptBox();
+  const entries = () => text("#entries");
+  /** The text of the block that holds the search's match. */
+  const matched = () =>
+    js<string>(
+      `document.getSelection().anchorNode?.parentElement?.closest("[data-key]")?.textContent ?? ""`,
+    );
+  await press("C-r");
+  await type("needle");
+  expect(await text("#echo")).toBe("I-search backward: needle");
+  expect(await matched()).toContain("Prompt 290 about");
+  expect(await entries()).not.toContain("Prompt 150 about");
+
+  await press("C-r");
+  expect(await text("#echo")).toStartWith("Failing I-search backward: needle");
+  expect(await text("#echo")).toContain(
+    "[No match in the loaded part. C-r searches the whole conversation]",
+  );
+  await press("C-r");
+  await waitFor(
+    async () => (await text("#echo")) === "I-search backward: needle",
+    "the match in an older part",
+  );
+  expect(await matched()).toContain("Prompt 150 about");
+  // The load stopped at the first match.
+  expect(await entries()).not.toContain("Prompt 3 about");
+  expect(await count("#entries > .gap")).toBeGreaterThan(0);
+  // Backspace goes back to the match in the newest page.
+  await press("Backspace");
+  expect(await matched()).toContain("Prompt 290 about");
+  await press("RET");
+
+  // After M-<, a gap parts the start from the rest. C-s does not pass it
+  // to the match after it, but loads it first.
+  await press("M-<");
+  await until(
+    `document.getElementById("top").textContent === "The start of the conversation."`,
+  );
+  await press("C-s");
+  await type("needle");
+  expect(await matched()).toContain("Prompt 3 about");
+  await press("C-s");
+  expect(await text("#echo")).toContain(
+    "[No match in the loaded part. C-s searches the whole conversation]",
+  );
+  await press("C-s");
+  await waitFor(
+    async () => (await text("#echo")) === "I-search: needle",
+    "the match after the gap",
+  );
+  expect(await matched()).toContain("Prompt 150 about");
+  expect(await count("#entries > .gap")).toBe(0);
+  await press("RET");
+
+  // The other checks expect the one agent.
+  await session.ama(["agent", "close", long]);
 });
 
 test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the page stays", async () => {

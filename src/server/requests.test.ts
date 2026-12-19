@@ -2141,3 +2141,33 @@ test("POST merge sends the way's body to the target, and closes the source when 
   );
   expect(calls).toHaveLength(2);
 });
+
+test("POST policy validates and forwards policy updates and clears to the runner", async () => {
+  const { calls, route } = setup({});
+  const res = await route("policy", {
+    policy: {
+      allowPrompt: ["lead-1"],
+      promptCooldown: "30m",
+      allowSteer: false,
+      maxWaits: 1,
+    },
+  });
+  expect(res?.status).toBe(200);
+  expect(calls[0]?.request).toMatchObject({
+    type: "policy",
+    policy: {
+      allowPrompt: ["lead-1"],
+      promptCooldown: 1_800_000,
+      allowSteer: false,
+      maxWaits: 1,
+    },
+  });
+
+  const cleared = await route("policy", { clear: true });
+  expect(cleared?.status).toBe(200);
+  expect(calls[1]?.request).toMatchObject({ type: "policy", clear: true });
+
+  const bad = await route("policy", { policy: { promptCooldown: "bogus" } });
+  expect(bad?.status).toBe(400);
+  expect(calls).toHaveLength(2);
+});

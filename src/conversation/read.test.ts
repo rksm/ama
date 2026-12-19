@@ -38,6 +38,7 @@ import {
   readTasks,
   runScript,
   shellQuote,
+  spanPage,
   transcriptPaths,
 } from "./read.ts";
 import { emptyFold, foldTurns, readTurnItems } from "./stats.ts";
@@ -133,6 +134,61 @@ test("older pages reach the file's start", async () => {
   }
   expect(page?.before).toBeNull();
   expect([...all.keys()].sort((a, b) => a - b)).toEqual(offsets);
+});
+
+test("pages of spans fill a gap from its start and from its end", async () => {
+  const { path, offsets } = await longSession();
+  // A gap from the conversation's start to about 1.3 MB.
+  const gapEnd = offsets[2900] ?? -1;
+  // From the conversation's start, a page reads forward and stops full,
+  // after its first window of 1 MB.
+  const first = await spanPage(pi(path), machine, { after: 0, until: gapEnd });
+  expect(first?.before).toBeNull();
+  expect(first?.entries[0]?.at).toBe(0);
+  const start = first?.end ?? -1;
+  expect(start).toBeLessThan(gapEnd);
+  expect(offsets).toContain(start);
+  // A page back from the gap's end stops at its start, which it names, and
+  // ends with the line at the gap's end again.
+  const back = await spanPage(pi(path), machine, {
+    before: gapEnd,
+    from: start,
+  });
+  expect(back?.before).toBe(start);
+  expect(back?.entries.at(-1)?.at).toBe(gapEnd);
+  expect(back?.entries.map((e) => e.at)).toEqual(
+    offsets.filter((o) => o >= start && o <= gapEnd),
+  );
+  // A page forward from the gap's start meets the part below, and ends with
+  // its first line again.
+  const on = await spanPage(pi(path), machine, { after: start, until: gapEnd });
+  expect(on?.before).toBe(start);
+  expect(on?.end).toBe(gapEnd);
+  expect(on?.entries.map((e) => e.at)).toEqual(
+    offsets.filter((o) => o >= start && o <= gapEnd),
+  );
+  expect(
+    [...(first?.entries ?? []), ...(on?.entries ?? [])].map((e) => e.at),
+  ).toEqual(offsets.filter((o) => o <= gapEnd));
+  // Offsets inside a line get nothing.
+  const inside = (offsets[1] ?? 0) + 1;
+  expect(
+    await spanPage(pi(path), machine, { after: inside, until: null }),
+  ).toBeNull();
+  expect(
+    await spanPage(pi(path), machine, { after: 0, until: inside }),
+  ).toBeNull();
+  expect(
+    await spanPage(pi(path), machine, { before: gapEnd, from: inside }),
+  ).toBeNull();
+});
+
+test("a page forward ends before a line that is still being written", async () => {
+  const { path, offsets, end } = await longSession();
+  const last = offsets.at(-2) ?? -1;
+  const page = await spanPage(pi(path), machine, { after: last, until: null });
+  expect(page?.entries.map((e) => e.at)).toEqual(offsets.slice(-2));
+  expect(page?.end).toBe(end);
 });
 
 test("a line above 1 MB comes as a large entry and loads in full", async () => {

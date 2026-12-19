@@ -232,6 +232,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },
   "keep-warm": { mx: "agent-keep-warm", section: "Agents" },
   "compact-window": { mx: "agent-compact-window", section: "Agents" },
+  policy: { mx: "agent-policy", section: "Agents" },
   stop: { mx: "agent-stop", section: "Agents" },
   resume: { mx: "agent-resume", section: "Agents" },
   restart: { mx: "agent-restart", section: "Agents" },
@@ -285,6 +286,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   rewind: { mx: "conversation-rewind", section: "Conversation" },
   "view-block": { mx: "conversation-view-block", section: "Conversation" },
+  "load-all": { mx: "conversation-load-all", section: "Conversation" },
   "show-progress": {
     mx: "conversation-toggle-progress",
     section: "Conversation",
@@ -295,6 +297,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "show-context": {
     mx: "conversation-toggle-context",
+    section: "Conversation",
+  },
+  "show-tools-and-thinking": {
+    mx: "conversation-toggle-tools-and-thinking",
     section: "Conversation",
   },
   "show-tools": { mx: "conversation-toggle-tools", section: "Conversation" },

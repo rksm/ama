@@ -758,8 +758,9 @@ export async function listClosed(
  * - GET: the entry
  * - POST forget: removes it, and a runner's agent's folder on its machine,
  *   so that no dashboard lists it again
- * - GET conversation?before=<offset> and GET entry?at=<offset>: its
- *   transcript, as for a listed agent. Without `before`, the newest page.
+ * - GET conversation?before=<offset>, GET entry?at=<offset>, and GET
+ *   outline: its transcript, as for a listed agent. Without `before`, the
+ *   newest page.
  * - GET log: the end of a runner's log, as {log}
  * - POST cancel-wait: cancels one of the agent's waits (cancelWait)
  */
@@ -813,7 +814,8 @@ export async function handleClosedRequest(
     action !== undefined &&
     action !== "progress" &&
     action !== "conversation" &&
-    action !== "entry"
+    action !== "entry" &&
+    action !== "outline"
   )
     return errorResponse(404, "no such action");
   if (req.method !== "GET") return errorResponse(405, "use GET");

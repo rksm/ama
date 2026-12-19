@@ -82,6 +82,7 @@ import {
   type MergePlan,
   mergeBodyError,
 } from "../view/merge.ts";
+import { parsePolicy } from "../view/policy.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
@@ -148,6 +149,7 @@ const ACTIONS = new Set([
   "fork",
   "side",
   "keep-warm",
+  "policy",
   "model",
   "mode",
   "harness",
@@ -1003,6 +1005,12 @@ export async function runnerRoute(
         return errorResponse(400, keepWarmLimitError(harness));
       }
       return call({ type: "keep-warm", until: clamped });
+    }
+    case "policy": {
+      if (body?.clear === true) return call({ type: "policy", clear: true });
+      const parsed = parsePolicy(body?.policy ?? null);
+      if ("error" in parsed) return errorResponse(400, parsed.error);
+      return call({ type: "policy", policy: parsed.policy });
     }
     case "cleanup": {
       if (!summaryModel(store)) return errorResponse(409, SUMMARIES_OFF);

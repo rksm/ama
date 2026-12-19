@@ -11,6 +11,7 @@
 import { popAvy } from "./avy-ui.ts";
 import type { TextEnd, TextSelection } from "./buffers.ts";
 import {
+  type Beyond,
   type CursorText,
   checkedCount,
   EDGE,
@@ -160,6 +161,16 @@ export function createPoint(options: {
   has?: () => boolean;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
+  /**
+   * The parts that the page did not load beyond a place in the blocks, or
+   * beyond their end for null, in a direction, for a search that goes on
+   * there (CursorText.beyond): the marker of the nearest one, which the
+   * text that loaded ends at, their bytes, and a load of a page of them.
+   */
+  beyond?: (
+    at: Node | null,
+    backward: boolean,
+  ) => (Omit<Beyond, "edge"> & { marker: Element }) | undefined;
   /**
    * The part of the window that shows the block, as getBoundingClientRect
    * measures, and the element that scrolls it: the view's reading area, or
@@ -1380,6 +1391,47 @@ export function createPoint(options: {
         settle();
       },
       recenter,
+      // A search goes on into the parts beyond, and a page that loads
+      // there keeps the text nodes of the blocks that stay.
+      beyond: (index, backward) => {
+        const node = index < value.length ? placeOf(index)?.[0] : undefined;
+        const found = options.beyond?.(
+          node?.isConnected ? node : null,
+          backward,
+        );
+        if (!found) return undefined;
+        // The texts after the marker, in the order of the page, come from
+        // the first one on. A search backward ends at that one's start,
+        // and forward at the end of the one before it.
+        const { marker, bytes, load } = found;
+        let after = 0;
+        let to = nodes.length;
+        while (after < to) {
+          const middle = (after + to) >> 1;
+          const node = nodes[middle]?.node;
+          const follows =
+            !!node &&
+            (marker.compareDocumentPosition(node) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+              0;
+          if (follows) to = middle;
+          else after = middle + 1;
+        }
+        const first = nodes[after];
+        const last = nodes[after - 1];
+        const edge = backward
+          ? (first?.start ?? value.length)
+          : last
+            ? last.start + last.node.length
+            : 0;
+        return { edge, bytes, load };
+      },
+      anchor: (index) => placeOf(index),
+      fromAnchor: (anchor) => {
+        const place = anchor as Place | null;
+        const found = place && nodes.find(({ node }) => node === place[0]);
+        return found ? found.start + (place?.[1] ?? 0) : undefined;
+      },
     };
   }
 

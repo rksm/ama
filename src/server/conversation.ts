@@ -4,16 +4,22 @@
 //   entry, the agent's view, session changes, and the reply that the harness
 //   writes now. See LiveMessage.
 // - GET conversation?before=<offset>: the page of entries that ends before
-//   the offset, or the newest page without it.
+//   the offset, or the newest page without it. With &from=<offset>, it
+//   reads back no further than that. GET conversation?after=<offset>&until=
+//   <offset>: the page that starts at `after` (0 for the conversation's
+//   start) and ends at `until` at most. See Span in read.ts.
 // - GET entry?at=<offset>&previous=<offset>: the entries of one transcript
 //   line in full, parsed with the line before it when `previous` names that.
+// - GET outline: every prompt of the conversation, for the page's radar. See
+//   Outline.
 // - GET subagents: the agent's subagents. See SubagentList.
 // - GET prompts, and prompts?all: the prompts sent in the agent's folder,
 //   or in all folders, on its machine. See PromptHistory.
 // - GET background?id=<task ID>: the end of the output of one of the
 //   agent's background tasks. See TaskOutput.
-// - GET subagents/<id>/conversation?before=<offset> and
-//   subagents/<id>/entry?at=<offset>: as above, for one subagent.
+// - GET subagents/<id>/conversation?before=<offset>,
+//   subagents/<id>/entry?at=<offset>, and subagents/<id>/outline: as above,
+//   for one subagent.
 //
 // They only read, so they take no checkAction. The client never names a file:
 // the reader finds it from the agent that the page lists, and a subagent's
@@ -39,6 +45,7 @@ import {
   splitRunnerCache,
 } from "../conversation/history.ts";
 import type { readModel } from "../conversation/model.ts";
+import type { readOutline } from "../conversation/outline.ts";
 import { askMachine, onMachine } from "../conversation/query.ts";
 import {
   type Agent,
@@ -49,9 +56,11 @@ import {
   type promptsWith,
   type readsTranscript,
   type readTaskOutput,
+  type Span,
   type Ssh,
   type StintStart,
   SUBAGENT_ID,
+  type spanPage,
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
 import type { ReplyPart } from "../runner/runner.ts";
@@ -120,12 +129,17 @@ export interface OlderPage {
   entries: Entry[];
   /** Where the next older page ends, or null at the file's start. */
   before: number | null;
+  /** The page of a span's: where it ends, and where a page after it starts. */
+  end?: number;
   /**
    * After a harness switch, the conversation's stints, oldest first: a
    * reply names the program of the last stint that starts at or before it.
    */
   stints?: StintStart[];
 }
+
+/** The answer of GET outline: every prompt of the conversation, in the page's offsets, and where it ends. */
+export type { Outline } from "../conversation/outline.ts";
 
 /** The answer of GET entry. */
 export interface LineEntries {
@@ -157,7 +171,9 @@ export interface ConversationReader {
   readModel: typeof readModel;
   newestPage: typeof newestPage;
   olderPage: typeof olderPage;
+  spanPage: typeof spanPage;
   lineEntries: typeof lineEntries;
+  readOutline: typeof readOutline;
   promptsWith: typeof promptsWith;
   follow: FollowFn;
   readsTranscript: typeof readsTranscript;
@@ -170,6 +186,7 @@ export const CONVERSATION_ACTIONS = new Set([
   "live",
   "conversation",
   "entry",
+  "outline",
   "subagents",
   "prompts",
   "background",
@@ -473,8 +490,8 @@ export async function handleConversationRequest(
 }
 
 /**
- * GET subagents/<id>/conversation and subagents/<id>/entry: the subagent's
- * transcript, read as the agent's. A subagent's file that does not belong to
+ * GET subagents/<id>/conversation, subagents/<id>/entry, and
+ * subagents/<id>/outline: the subagent's transcript, read as the agent's. A subagent's file that does not belong to
  * the agent counts as missing.
  */
 export function handleSubagentRequest(
@@ -484,7 +501,7 @@ export function handleSubagentRequest(
   targets: Target[],
   reader: ConversationReader,
 ): Promise<Response> | Response {
-  if (path.action !== "conversation" && path.action !== "entry") {
+  if (!["conversation", "entry", "outline"].includes(path.action)) {
     return errorResponse(404, "no such action");
   }
   if (req.method !== "GET") return errorResponse(405, "use GET");
@@ -501,10 +518,12 @@ export function handleSubagentRequest(
 }
 
 /**
- * GET conversation?before=<offset> and GET entry?at=<offset> of an agent
- * that the server lists or a closed one: the page of entries that ends
- * before the offset, or the newest page without `before`, and the entries
- * of one line in full. `action` is "conversation" or "entry".
+ * GET conversation?before=<offset>, GET entry?at=<offset>, and GET outline
+ * of an agent that the server lists or a closed one: the page of entries
+ * that ends before the offset, or the newest page without `before`, or the
+ * page of a span (&from, or after and until), the entries of one line in
+ * full, and the conversation's prompts. `action` is "conversation",
+ * "entry", or "outline".
  */
 export async function serveTranscript(
   req: Request,
@@ -517,17 +536,41 @@ export async function serveTranscript(
   const badOffset = (name: string) =>
     errorResponse(400, `${name} must be a byte offset: a whole number`);
   try {
+    if (action === "outline") {
+      const outline = await reader.readOutline(agent, ssh, req.signal);
+      if (!outline) return errorResponse(404, "no transcript");
+      return Response.json(outline, { headers: NO_STORE });
+    }
     if (action === "conversation") {
-      const before = params.has("before")
-        ? byteOffset(params.get("before"))
-        : undefined;
-      if (before === null) return badOffset("before");
-      const page =
-        before === undefined
+      /** The offset of the parameter, undefined without it, or null when it is no offset. */
+      const offset = (name: string) =>
+        params.has(name) ? byteOffset(params.get(name)) : undefined;
+      const before = offset("before");
+      const from = offset("from");
+      const after = offset("after");
+      const until = offset("until");
+      for (const [name, value] of Object.entries({
+        before,
+        from,
+        after,
+        until,
+      }))
+        if (value === null) return badOffset(name);
+      const span: Span | null =
+        after !== undefined && after !== null
+          ? { after, until: until ?? null }
+          : before !== undefined && before !== null && from != null
+            ? { before, from }
+            : null;
+      const page = span
+        ? await reader.spanPage(agent, ssh, span, req.signal)
+        : before === undefined || before === null
           ? await reader.newestPage(agent, ssh, req.signal)
           : await reader.olderPage(agent, ssh, before, req.signal);
       if (!page) return errorResponse(404, "no transcript");
-      const older = pageAnswer(page);
+      const older = span
+        ? { ...pageAnswer(page), end: page.end }
+        : pageAnswer(page);
       return Response.json(older, { headers: NO_STORE });
     }
     const at = byteOffset(params.get("at"));

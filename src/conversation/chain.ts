@@ -19,6 +19,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { countTraffic } from "../shared/traffic.ts";
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
 import { branchStartPrefix, sideName } from "./marker.ts";
+import { type Outline, readOutline } from "./outline.ts";
 import { onMachine } from "./query.ts";
 import {
   type Agent,
@@ -30,16 +31,17 @@ import {
   lineEntries,
   loadAntigravityImages,
   newestPage,
-  olderPage,
   type Page,
   readsTranscript,
   runScript,
+  type Span,
   type Ssh,
   type Stint,
   type StintStart,
   shellQuote,
   source,
   sourceScript,
+  spanPage,
 } from "./read.ts";
 
 /** A stint's own part: where it lies in its transcript and in the page's. */
@@ -235,39 +237,89 @@ function stintsOf(agent: ChainAgent, parts: readonly OwnPart[]): StintStart[] {
  * Null as newestPage and olderPage give it, and when the newest stint's
  * transcript is gone.
  */
-export async function chainPage(
+export const chainPage = (
   agent: ChainAgent,
   ssh: Ssh,
   before: number | null,
   signal?: AbortSignal,
+): Promise<Page | null> =>
+  chainSpan(
+    agent,
+    ssh,
+    before === null ? null : { before, from: null },
+    signal,
+  );
+
+/**
+ * The page of the chain of a span (spanPage), or the newest page with null,
+ * as chainPage. A page forward ends at the end of its stint's own part, and
+ * the next one comes from the stint after.
+ */
+export async function chainSpan(
+  agent: ChainAgent,
+  ssh: Ssh,
+  span: Span | null,
+  signal?: AbortSignal,
 ): Promise<Page | null> {
   const { conversation } = agent;
   if (!conversation || agent.subagent !== undefined || !isChain(conversation))
-    return before === null
+    return span === null
       ? newestPage(agent, ssh, signal)
-      : olderPage(agent, ssh, before, signal);
+      : spanPage(agent, ssh, span, signal);
   const parts = await readChain(conversation, ssh, signal);
-  // An older page ends inside its stint's own part, or at its end.
+  const endOf = (p: OwnPart) => p.at + p.end - p.start;
+  // An older page ends inside its stint's own part, or at its end. A newer
+  // one starts inside it.
   const i =
-    before === null
+    span === null
       ? parts.length - 1
-      : parts.findIndex(
-          (p) => p.at < before && before <= p.at + p.end - p.start,
-        );
+      : "before" in span
+        ? parts.findIndex((p) => p.at < span.before && span.before <= endOf(p))
+        : parts.findIndex((p) => span.after < endOf(p));
   const part = parts[i];
   if (!part) return null;
   const last = i === parts.length - 1;
-  const end = part.at + part.end - part.start;
+  const end = endOf(part);
   // The stints before can all be empty: then this one starts the page's transcript.
   const older = part.at > 0 ? part.at : null;
   const stints = stintsOf(agent, parts);
   const own = ownAgent(parts, i);
+  /** An offset of the page's transcript in the stint's own transcript. */
+  const inPart = (at: number) => at - part.at + part.start;
   // An earlier stint's transcript can go on after its own part, as a Codex
   // rollout does after a later resume, so its page from the end is its newest.
-  const fromEnd = before === null || (!last && before === end);
-  const page = fromEnd
-    ? await newestPage(own, ssh, signal)
-    : await olderPage(own, ssh, before - part.at + part.start, signal);
+  // lessismore: that page reads back a whole page, also past a span's `from`,
+  // and the conversation page then builds the blocks there again. Revisit
+  // when a harness switch's gap shows such a jump.
+  const page =
+    span === null || ("before" in span && !last && span.before === end)
+      ? await newestPage(own, ssh, signal)
+      : "before" in span
+        ? await spanPage(
+            own,
+            ssh,
+            {
+              before: inPart(span.before),
+              from:
+                span.from !== null && span.from > part.at
+                  ? inPart(span.from)
+                  : null,
+            },
+            signal,
+          )
+        : await spanPage(
+            own,
+            ssh,
+            {
+              after: inPart(Math.max(span.after, part.at)),
+              // At the part's end, the page ends with the stint's own part.
+              until:
+                span.until !== null && span.until < end
+                  ? inPart(span.until)
+                  : null,
+            },
+            signal,
+          );
   if (page)
     return {
       ...page,
@@ -316,6 +368,23 @@ export const machinePage = (
         "page",
         { agent: chainAgent(agent), before },
         () => chainPage(agent, null, before, signal),
+        signal,
+      )
+    : Promise.resolve(null);
+
+/** chainSpan on the agent's machine, as machinePage. */
+export const machineSpan = (
+  agent: ChainAgent,
+  ssh: Ssh,
+  span: Span,
+  signal?: AbortSignal,
+): Promise<Page | null> =>
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "span",
+        { agent: chainAgent(agent), span },
+        () => chainSpan(agent, null, span, signal),
         signal,
       )
     : Promise.resolve(null);
@@ -667,6 +736,60 @@ export async function newestOffset(
     ? { at: found.at }
     : { ranIn: sideName(stintsOf(agent, parts)[found.stint] as StintStart) };
 }
+
+/**
+ * The outline of the chain (outline.ts): each stint's prompts at the page's
+ * offsets, as chainPage places entries, and the end of the page's
+ * transcript. An earlier stint whose transcript is gone, or cannot be read,
+ * lists none. Null as readOutline gives it, and when the newest stint's
+ * transcript is gone.
+ */
+export async function chainOutline(
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Outline | null> {
+  const { conversation } = agent;
+  if (!conversation || agent.subagent !== undefined || !isChain(conversation))
+    return readOutline(agent, ssh, signal);
+  const parts = await readChain(conversation, ssh, signal);
+  const last = parts.length - 1;
+  const read = await Promise.all(
+    parts.map((_, i) => {
+      const outline = readOutline(ownAgent(parts, i), ssh, signal);
+      // An earlier stint that cannot be read fails only its own pages.
+      return i === last ? outline : outline.catch(() => null);
+    }),
+  );
+  const newest = read[last];
+  if (!newest) return null;
+  const page = (i: number, offset: number) => {
+    const { start, at } = parts[i] as OwnPart;
+    return at + offset - start;
+  };
+  return {
+    prompts: read.flatMap((outline, i) =>
+      (outline?.prompts ?? []).map((p) => ({ ...p, at: page(i, p.at) })),
+    ),
+    end: page(last, newest.end),
+  };
+}
+
+/** chainOutline on the agent's machine, as machinePage. */
+export const machineOutline = (
+  agent: Agent,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Outline | null> =>
+  readsTranscript(agent)
+    ? onMachine(
+        ssh,
+        "outline",
+        { agent: chainAgent(agent) },
+        () => chainOutline(agent, null, signal),
+        signal,
+      )
+    : Promise.resolve(null);
 
 /** What one stint hands to the next model: its harness, its model, and the entries of its own part. */
 export type StintEntries = {

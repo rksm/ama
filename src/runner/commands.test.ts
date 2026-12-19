@@ -17,7 +17,7 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readTranscript } from "../ai/transcript.ts";
-import { chainLine, chainPage } from "../conversation/chain.ts";
+import { chainLine, chainOutline, chainPage } from "../conversation/chain.ts";
 import {
   mergePromptHistory,
   type PastPrompt,
@@ -2218,10 +2218,11 @@ test("ama agent query answers what the family and the conversation page read her
   expect(res.json()).toEqual({
     answer: [JSON.parse(JSON.stringify(here)), null],
   });
-  // The conversation page's newest page and a line, as the machine sends them.
+  // The conversation page's newest page, a line, and the outline, as the machine sends them.
   for (const [kind, input, read] of [
     ["page", { agent, before: null }, chainPage(agent, null, null)],
     ["line", { agent, at: 0 }, chainLine(agent, null, 0)],
+    ["outline", { agent }, chainOutline(agent, null)],
   ] as const) {
     const answer = await ama(["agent", "query", kind], JSON.stringify(input), {
       PATH: process.env.PATH,

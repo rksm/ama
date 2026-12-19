@@ -12,11 +12,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetTraffic, trafficCounts } from "../shared/traffic.ts";
+import { promptLine } from "../view/prompt.ts";
 import {
   activeEntries,
   chainFollow,
   chainLine,
+  chainOutline,
   chainPage,
+  chainSpan,
   machineFollow,
   newestOffset,
   type OwnPart,
@@ -924,6 +927,24 @@ test("a stint of many pages pages back into the stint before, through each one's
       ...Array.from({ length: 250 }, (_, i) => `prompt: b ${i}`),
     ],
   );
+  // Pages forward from the start, as M-< loads them into the gap above the
+  // newest page, give the same entries: each stint's own part, without the
+  // first stint's later resume or the second's imported part.
+  const newest = pages.at(-1);
+  const until = newest?.before ?? -1;
+  const forward = new Map<string, Entry>();
+  for (let after = 0; after < until; ) {
+    const page = await chainSpan(agent, null, { after, until });
+    expect(page?.before ?? 0).toBe(after);
+    for (const e of page?.entries ?? []) forward.set(`${e.at} ${e.n}`, e);
+    after = page?.end ?? until;
+  }
+  for (const e of newest?.entries ?? []) forward.set(`${e.at} ${e.n}`, e);
+  expect(
+    [...forward.values()]
+      .sort((a, b) => a.at - b.at || a.n - b.n)
+      .map((e) => brief(e).split(" ").slice(0, 3).join(" ")),
+  ).toEqual(entries.map((e) => brief(e).split(" ").slice(0, 3).join(" ")));
 });
 
 test("an earlier stint whose transcript is gone reads as one divider, and the stints around it as usual", async () => {
@@ -959,6 +980,41 @@ test("an earlier stint whose transcript is gone reads as one divider, and the st
   // Without the newest stint's transcript, the chain reads as no transcript.
   await rm(ref.value);
   expect(await chainPage(agent, null, null)).toBeNull();
+});
+
+test("the outline of a chain lists each stint's own prompts at the page's offsets", async () => {
+  const { ref, path } = await chainFixture("outline");
+  const agent = { conversation: ref };
+  const { entries } = await allPages(agent);
+  const parts = await readChain(ref, null);
+  // The outline knows no rewinds: on the page, a rewind's entry comes before
+  // the prompt of its line.
+  const rewinds = new Set(
+    entries.flatMap((e) => (e.kind === "rewind" ? [e.at] : [])),
+  );
+  const expected = entries.flatMap((e) => {
+    if (e.kind !== "prompt") return [];
+    const n = e.n - (rewinds.has(e.at) ? 1 : 0);
+    return [{ at: e.at, n, ...promptLine(e.text), time: e.time }];
+  });
+  // Each stint has a prompt of its own.
+  expect(new Set(expected.map((p) => toStint(parts, p.at)?.stint))).toEqual(
+    new Set([0, 1, 2]),
+  );
+  const end = (await chainPage(agent, null, null))?.end ?? -1;
+  for (const ssh of [null, ["env", `HOME=${home}`]]) {
+    expect(await chainOutline(agent, ssh)).toEqual({ prompts: expected, end });
+  }
+  // An earlier stint that is gone, or cannot be read, lists none, and the
+  // offsets after it hold.
+  const others = expected.filter((p) => toStint(parts, p.at)?.stint !== 1);
+  await writeFile(path("codex.jsonl"), '{"timestamp":\n');
+  expect(await chainOutline(agent, null)).toEqual({ prompts: others, end });
+  await rm(path("codex.jsonl"));
+  expect(await chainOutline(agent, null)).toEqual({ prompts: others, end });
+  // Without the newest stint's transcript, the chain reads as no transcript.
+  await rm(ref.value);
+  expect(await chainOutline(agent, null)).toBeNull();
 });
 
 test("after an empty first stint, the next stint's page is the first", async () => {

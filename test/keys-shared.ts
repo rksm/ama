@@ -295,12 +295,18 @@ test("older pages that one window loads show in the other, and each window's vie
       return blocks[blocks.length - 1].getBoundingClientRect().top - root.getBoundingClientRect().top;
     })()`);
   const otherLast = await lastTop(other);
-  const anchor = await js<{ key: string; top: number }>(`(() => {
+  // The scroll comes right after the wheel, so it counts as Robert's own and
+  // the page's scroll listener may stop it at the gap's marker (stopAtGap).
+  // The block's place counts once that listener ran, before the load.
+  const anchor = await js<{ key: string; top: number }>(`new Promise((done) => {
     const root = ${rootIn("1")};
     const block = root.querySelector("#entries > [data-key]");
+    root.addEventListener("scroll", () => done({
+      key: block.dataset.key,
+      top: block.getBoundingClientRect().top - root.getBoundingClientRect().top,
+    }), { once: true });
     root.scrollTop += block.getBoundingClientRect().top - root.getBoundingClientRect().top - 300;
-    return { key: block.dataset.key, top: block.getBoundingClientRect().top - root.getBoundingClientRect().top };
-  })()`);
+  })`);
   await waitFor(
     async () => (await blockCount("1")) > before,
     "the older page in window 1",
@@ -308,13 +314,15 @@ test("older pages that one window loads show in the other, and each window's vie
   await nextFrames();
   await nextFrames();
   expect(await blockCount(other)).toBe(await blockCount("1"));
-  expect(
-    await js<number>(`(() => {
-      const root = ${rootIn("1")};
-      const block = root.querySelector('#entries > [data-key="${anchor.key}"]');
-      return Math.round(block.getBoundingClientRect().top - root.getBoundingClientRect().top);
-    })()`),
-  ).toBe(Math.round(anchor.top));
+  // The gap's marker above the block changes by a few pixels while its load
+  // starts, as with stopAtGap's EDGE. A view that did not stay still would
+  // move by the older page's height, thousands of pixels.
+  const moved = await js<number>(`(() => {
+    const root = ${rootIn("1")};
+    const block = root.querySelector('#entries > [data-key="${anchor.key}"]');
+    return block.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  })()`);
+  expect(Math.abs(moved - anchor.top)).toBeLessThanOrEqual(6);
   expect(await atBottom(other)).toBe(true);
   expect(await lastTop(other)).toBe(otherLast);
 });

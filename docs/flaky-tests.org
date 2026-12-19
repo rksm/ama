@@ -6,6 +6,18 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "claude: a merge of turns with a tool call from a fork, which the next prompt and a resume read"
+
+- File :: =test/live-harnesses.ts=, in ~just live-harnesses~.
+- Seen :: [2026-12-19 Sat], once, in the second ~just update-harnesses~ run of the day at f1a2688e plus test fixes: after the resume, the model answered "i don't know. the merged branch's transcript isn't visible to me" instead of the merge's word (line 805). The same check had passed in the day's first run, and passed 3 of 3 runs alone right after.
+
+** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
+
+- File :: =test/keys-machines.ts=, in ~just keys~.
+- Seen :: [2026-12-19 Sat], once, in the full ~just checks~ run of ~just update-harnesses~ on =live= at f1a2688e (764 of 770 in ~just keys~, with the other checks alongside): it timed out waiting for the meta agent's conversation page (line 414). The file passed alone right after, 5 of 5.
+- Seen again :: [2026-12-19 Sat], in the third ~just checks~ run of the day, at a load of about 3 to 4, and then in 1 of 3 runs of the file alone, and in 2 of 4 runs of the file at =main= (0017a125). So it does not come from the work on =live=. With a dump of the page's place, echo, and palette added at the wait, the file passed 4 of 4. Not fixed yet.
+- Same run :: =test/keys-compact-window.ts= (the context button still disabled at line 88, as on December 14 and 17) and "a click on a link leaves the keys with the page, so RET goes to the prompt box" in =test/keys-conversation.ts= (timed out waiting for the link's tab, line 4081) failed once each. Both files passed alone right after, 2 of 2 and 106 of 106.
+
 ** Dashboard summary accounting checks
 
 - Seen :: [2026-12-17 Thu] at 4df60c4b on storm with three groups of browser checks alongside ~just test~. The one-minute load ranged from 4 to 8. All three checks passed without the other groups.

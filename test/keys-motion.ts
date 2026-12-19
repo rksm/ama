@@ -210,7 +210,7 @@ test("a content change during a slide continues the same animations", async () =
     runMs: stored.runMs + 1000,
   });
   await until(
-    `document.querySelector('${rowSelector(id)} .ran').textContent.includes("2.0 s")`,
+    `document.querySelector('${rowSelector(id)} .note-ran').title.includes("2.0 s")`,
   );
 
   // The content changed, so the rows are new elements. Their slides go on at

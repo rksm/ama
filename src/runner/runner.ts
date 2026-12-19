@@ -13,6 +13,7 @@
 import { appendFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
+import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { miss } from "../conversation/cache.ts";
@@ -69,6 +70,18 @@ import {
   keepWarmUnsupportedReason,
   nextKeepWarmPingAt,
 } from "../view/keep-warm.ts";
+import {
+  type AgentPolicy,
+  checkInboundPrompt,
+  checkOutboundPrompt,
+  checkPolicyModifyCaller,
+  mergePolicy,
+  type PolicyMatchContext,
+  parsePolicy,
+  parsePolicyPatch,
+  policyLooserErrors,
+  policyUpdateTag,
+} from "../view/policy.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -152,6 +165,7 @@ import {
   shuttingDown,
   terminatedBy,
 } from "./units.ts";
+import { pruneViolatingWaits } from "./waits.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
   antigravity: startAntigravity,
@@ -245,6 +259,8 @@ export interface StartParams {
   branch?: BranchLink;
   /** For a routine's run on Claude Code, its walls and limits. */
   guard?: Guard;
+  /** Communication and wait policy (BRIEF.org, "Communication policies"). */
+  policy?: AgentPolicy;
   /** For a routine's run, its routine and its number. */
   routine?: RoutineLink;
 }
@@ -499,6 +515,59 @@ export async function startRunner(
   let warming = false;
   /** Stopping invalidates a refresh in flight. Extending the deadline keeps it. */
   let keepWarmEpoch = 0;
+
+  /**
+   * In-flight outbound prompt/steer reservations for atomic cooldown
+   * serialization across parallel `ama agent prompt` tool calls.
+   */
+  const RESERVATION_TTL_MS = 60_000;
+  let pendingPromptRes: { token: string; at: number } | null = null;
+  let pendingSteerRes: { token: string; at: number } | null = null;
+
+  function activeReservation(
+    steer: boolean,
+    now: number,
+  ): { token: string; at: number } | null {
+    const res = steer ? pendingSteerRes : pendingPromptRes;
+    if (!res) return null;
+    if (now - res.at > RESERVATION_TTL_MS) {
+      if (steer) pendingSteerRes = null;
+      else pendingPromptRes = null;
+      return null;
+    }
+    return res;
+  }
+
+  /** Scans local session records for agents whose parent is this agent (only called when a policy list mentions "children"). */
+  async function localChildren(): Promise<Set<string>> {
+    const children = new Set<string>();
+    const names = await readdir(paths.agents).catch(() => []);
+    for (const name of names) {
+      if (name === record.id) continue;
+      const other = await readRecord(join(paths.agents, name)).catch(
+        () => null,
+      );
+      if (other?.parent === record.id) children.add(other.id);
+    }
+    return children;
+  }
+
+  async function policyCtx(
+    list: readonly string[] | null | undefined,
+  ): Promise<PolicyMatchContext> {
+    const needChildren = list?.includes("children") ?? false;
+    return {
+      localMachine: hostname(),
+      parent: record.parent,
+      ...(needChildren && { children: await localChildren() }),
+    };
+  }
+
+  function clearPendingPolicyNotice(): void {
+    if (!record.policyState?.pendingNotice) return;
+    const { pendingNotice: _, ...rest } = record.policyState;
+    record.policyState = Object.keys(rest).length > 0 ? rest : undefined;
+  }
   let closing: Promise<Closed> | null = null;
   let terminated = false;
   let harnessExited = false;
@@ -1127,9 +1196,14 @@ export async function startRunner(
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
     const start = how === "prompt" ? await branchStart(text) : null;
+    const policyNotice =
+      how === "prompt" && record.policyState?.pendingNotice && !isCommand(text)
+        ? policyUpdateTag(record.policy)
+        : null;
+    const prefix = [start, policyNotice].filter(Boolean).join("\n\n");
     try {
       await harness[how]({
-        text: start ? `${start}\n\n${text}` : text,
+        text: prefix ? `${prefix}\n\n${text}` : text,
         images: prompts.flatMap((p) => p.images),
       });
     } catch (err) {
@@ -1142,6 +1216,7 @@ export async function startRunner(
     if (prompts.length > 1) log(`sent the prompts ${ids} as one`);
     record.queue = record.queue.filter((p) => !prompts.includes(p));
     if (start && record.branch) record.branch.told = true;
+    if (policyNotice) clearPendingPolicyNotice();
     // A merge as a prompt went in.
     for (const prompt of prompts) {
       const merged = readMergeMarker(prompt.text);
@@ -1429,12 +1504,13 @@ export async function startRunner(
       };
       return harnessProcess;
     };
-    // The list of the project's notes is as of a start: an attach keeps the
-    // harness that started with its own.
+    // The list of the project's notes and active policy are as of a start: an
+    // attach keeps the harness that started with its own.
     const run = record.routine !== undefined;
     const instructions = attach
       ? instructionsOf(run)
-      : await startInstructions(record.cwd, run, env);
+      : await startInstructions(record.cwd, run, env, record.policy);
+    if (!attach) clearPendingPolicyNotice();
     const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${as.harness}`);
@@ -1980,11 +2056,180 @@ export async function startRunner(
         const bad = await badImage(images);
         if (bad) return refuse("bad_request", bad);
         const sender = typeof r.from === "string" && readSender(r.from);
+        if (sender && record.policy?.allowFrom != null) {
+          const decision = checkInboundPrompt({
+            receiverId: record.id,
+            policy: record.policy,
+            sender,
+            ctx: await policyCtx(record.policy.allowFrom),
+          });
+          if (!decision.allowed) {
+            return refuse("policy_denied", decision.reason);
+          }
+        }
         const from = sender ? { ...sender, at: Date.now() } : null;
         return enqueue(
           r,
           { text: r.text, images, ...(from && { from }) },
           mode,
+        );
+      },
+    },
+    "policy-reserve": {
+      fields: ["target", "machine", "steer"],
+      run: async (r) => {
+        if (
+          typeof r.target !== "string" ||
+          !r.target ||
+          (r.machine !== undefined && typeof r.machine !== "string") ||
+          typeof r.steer !== "boolean"
+        ) {
+          return refuse(
+            "bad_request",
+            "policy-reserve needs target, optional machine, and steer",
+          );
+        }
+        const now = Date.now();
+        const steer = r.steer;
+        const target =
+          typeof r.machine === "string" && r.machine
+            ? { agent: r.target, machine: r.machine }
+            : { agent: r.target };
+        const decision = checkOutboundPrompt({
+          senderId: record.id,
+          policy: record.policy,
+          state: record.policyState,
+          target,
+          steer,
+          now,
+          ctx: await policyCtx(record.policy?.allowPrompt),
+          inFlight: activeReservation(steer, now) !== null,
+        });
+        if (!decision.allowed) {
+          return refuse("policy_denied", decision.reason);
+        }
+        const needsLock = steer
+          ? typeof record.policy?.allowSteer === "number"
+          : typeof record.policy?.promptCooldown === "number";
+        if (!needsLock) return ok({ token: null });
+        const token = crypto.randomUUID();
+        if (steer) pendingSteerRes = { token, at: now };
+        else pendingPromptRes = { token, at: now };
+        return ok({ token });
+      },
+    },
+    "policy-commit": {
+      fields: ["token", "steer", "ok"],
+      run: async (r) => {
+        if (
+          typeof r.token !== "string" ||
+          typeof r.steer !== "boolean" ||
+          typeof r.ok !== "boolean"
+        ) {
+          return refuse(
+            "bad_request",
+            "policy-commit needs token, steer, and ok",
+          );
+        }
+        const steer = r.steer;
+        if (steer) {
+          if (pendingSteerRes?.token === r.token) pendingSteerRes = null;
+        } else {
+          if (pendingPromptRes?.token === r.token) pendingPromptRes = null;
+        }
+        if (r.ok) {
+          const now = Date.now();
+          record.policyState = {
+            ...record.policyState,
+            ...(steer ? { lastSteerAt: now } : { lastPromptAt: now }),
+          };
+          await saveAndLog();
+        }
+        return ok({});
+      },
+    },
+    policy: {
+      fields: ["policy", "patch", "clear", "caller", "callerPolicy"],
+      run: async (r) => {
+        if (r.caller !== undefined) {
+          if (typeof r.caller !== "string" || !readSender(r.caller)) {
+            return refuse("bad_request", "policy caller must be an agent ID");
+          }
+          const caller = readSender(r.caller);
+          if (!caller) {
+            return refuse("bad_request", "policy caller must be an agent ID");
+          }
+          const auth = checkPolicyModifyCaller({
+            caller,
+            targetId: record.id,
+            targetParent: record.parent,
+            localMachine: hostname(),
+          });
+          if (!auth.allowed) {
+            return refuse("policy_denied", auth.reason);
+          }
+        }
+        let nextPolicy: AgentPolicy | null;
+        if (r.clear === true) {
+          nextPolicy = null;
+        } else if (r.patch === true) {
+          const parsed = parsePolicyPatch(r.policy);
+          if ("error" in parsed) return refuse("bad_request", parsed.error);
+          nextPolicy = mergePolicy(record.policy, parsed.patch);
+        } else {
+          const parsed = parsePolicy(r.policy);
+          if ("error" in parsed) return refuse("bad_request", parsed.error);
+          nextPolicy = parsed.policy;
+        }
+        if (
+          r.caller !== undefined &&
+          r.callerPolicy !== undefined &&
+          r.callerPolicy !== null
+        ) {
+          const parentParsed = parsePolicy(r.callerPolicy);
+          if ("error" in parentParsed) {
+            return refuse("bad_request", parentParsed.error);
+          }
+          const looser = policyLooserErrors(
+            parentParsed.policy,
+            nextPolicy,
+            hostname(),
+          );
+          if (looser.length > 0) {
+            return refuse(
+              "policy_denied",
+              `refused by policy: cannot grant ${record.id} a looser policy than parent (${looser.join("; ")}).`,
+            );
+          }
+        }
+        const prev = JSON.stringify(record.policy ?? null);
+        const next = JSON.stringify(nextPolicy);
+        const changed = prev !== next;
+        record.policy = nextPolicy ?? undefined;
+        if (changed) {
+          record.policyState = {
+            ...record.policyState,
+            pendingNotice: true,
+          };
+          log(
+            nextPolicy
+              ? `policy updated: ${JSON.stringify(nextPolicy)}`
+              : "policy cleared",
+          );
+        }
+        const cancelledWaits = await pruneViolatingWaits(
+          record.session,
+          record.id,
+          nextPolicy,
+          env,
+        );
+        return accept(
+          r,
+          ok({
+            policy: nextPolicy,
+            policyState: record.policyState ?? null,
+            cancelledWaits,
+          }),
         );
       },
     },
@@ -2735,6 +2980,8 @@ export async function startRunner(
     if (
       type === "side" ||
       type === "sessions" ||
+      type === "policy-reserve" ||
+      type === "policy-commit" ||
       ((type === "harness" || type === "merge") && request.preview === true)
     ) {
       return handler
@@ -2841,6 +3088,7 @@ function newRecord(
     permissionMode: params.permissionMode,
     ...(params.branch && { branch: { ...params.branch, told: false } }),
     ...(params.guard && { guard: params.guard }),
+    ...(params.policy && { policy: params.policy }),
     ...(params.routine && { routine: params.routine }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,

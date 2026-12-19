@@ -16,6 +16,12 @@ import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import type { KeepWarm } from "../view/keep-warm.ts";
 import { isLabels, isStoredLine, type StoredLine } from "../view/meta.ts";
+import {
+  type AgentPolicy,
+  isPolicy,
+  isPolicyState,
+  type PolicyState,
+} from "../view/policy.ts";
 import type { Wait } from "../view/waits.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
@@ -150,6 +156,16 @@ export interface AgentRecord {
    * each start of the harness. Absent for any other agent.
    */
   guard?: Guard;
+  /**
+   * Inter-agent communication and wait policy (BRIEF.org, "Communication policies").
+   * Absent when unrestricted and in older records.
+   */
+  policy?: AgentPolicy;
+  /**
+   * Persisted cooldown timestamps and live-update notice flag for `policy`.
+   * Absent before any restricted send or live policy update, and in older records.
+   */
+  policyState?: PolicyState;
   /**
    * The agent's waits (src/runner/waits.ts), oldest first, which the watch,
    * `ama agent list`, and `ama agent closed` add from the session's folder
@@ -745,6 +761,8 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       }),
     )(v),
   guard: (v) => v === undefined || isGuard(v),
+  policy: (v) => v === undefined || isPolicy(v),
+  policyState: (v) => v === undefined || isPolicyState(v),
   // The watch adds them; a record's file holds none.
   waits: (v) => isAbsent(v) || isList(isObject)(v),
   closed: orNull(

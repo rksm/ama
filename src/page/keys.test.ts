@@ -1066,10 +1066,31 @@ describe("keepSelection", () => {
     expect(keepSelection(ROWS, without("agent 2"), "agent 2")).toBe("agent 1");
   });
 
-  test("without the group, the row now at the old position takes it", () => {
+  test("without the group, the nearest row that still shows takes it", () => {
     // The group went with its last agent.
     const lone = ROWS.slice(0, 5);
     expect(keepSelection(lone, ROWS.slice(0, 3), "agent 3")).toBe("agent 2");
+  });
+
+  test("rows that came above do not move it away", () => {
+    // An older page of a conversation: a result block at the top went into
+    // its call's block, which came with the page, as did a run above it.
+    const block = (key: string, group = ""): ShownRow => ({
+      key,
+      header: key.startsWith("run"),
+      waiting: false,
+      prompt: false,
+      group,
+    });
+    const before = [block("result"), block("reply 1"), block("reply 2")];
+    const after = [
+      block("run 9", "run 9"),
+      block("call 1", "run 9"),
+      block("call 2"),
+      block("reply 1"),
+      block("reply 2"),
+    ];
+    expect(keepSelection(before, after, "result")).toBe("reply 1");
   });
 
   test("while no rows show, the selection waits for them", () => {
