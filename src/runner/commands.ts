@@ -70,6 +70,21 @@ import {
   isStoredSummary,
 } from "../view/meta.ts";
 import { readPinChange } from "../view/pins.ts";
+import {
+  type AgentPolicy,
+  checkOutboundPrompt,
+  formatCooldownLeft,
+  mergePolicy,
+  normalizePolicy,
+  parseAllowSteer,
+  parseMaxWaits,
+  parsePolicy,
+  parsePolicyDuration,
+  parsePolicyList,
+  policyCooldownRemaining,
+  policyLooserErrors,
+  policySummaryLines,
+} from "../view/policy.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import {
   differingGroups,
@@ -141,6 +156,7 @@ import {
 } from "./paths.ts";
 import { withRoutineProfile } from "./profiles.ts";
 import { QUERIES } from "./queries.ts";
+import { readSender } from "./queue.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -160,6 +176,7 @@ import {
   readWorkspaces,
   shareable,
   type Workspace,
+  writeRecord,
   writeWhole,
   writeWorkspace,
 } from "./record.ts";
@@ -186,13 +203,16 @@ import {
   unitRuns,
   unitState,
 } from "./units.ts";
-import { cancelAgentWaits } from "./waits.ts";
+import { cancelAgentWaits, pruneViolatingWaits } from "./waits.ts";
 import { closedAgents, watch } from "./watch.ts";
 
 export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
                   [--effort E] [--permission-mode MODE] [--guard JSON]
+                  [--policy JSON] [--allow-prompt ID,...] [--allow-from ID,...]
+                  [--prompt-cooldown DUR] [--allow-steer BOOL|DUR | --no-steer]
+                  [--max-waits N] [--min-wait-interval DUR]
                   [--continue CONVERSATION | --fork CONVERSATION |
                    --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
@@ -269,6 +289,18 @@ export const USAGE = `Usage:
       Keeps the prompt cache warm for DURATION (such as 4h or 90m) or until
       TIME (such as 18:00). Claude Code accepts up to 24h and Codex
       (GPT-6 Astra) up to 4h. --off stops refreshes.
+  ama agent policy ID [--json]
+                      [--policy JSON | --clear |
+                       --allow-prompt ID,... | --add-allow-prompt ID | --remove-allow-prompt ID |
+                       --allow-from ID,... | --add-allow-from ID | --remove-allow-from ID |
+                       --prompt-cooldown DUR|none | --allow-steer BOOL|DUR | --no-steer |
+                       --max-waits N|none | --min-wait-interval DUR|none]
+      Reads or updates an agent's communication and wait policy (open or closed).
+      Without update flags, prints the active policy and any remaining cooldown.
+      With update flags, patches only the named fields (use "any"/"none" to
+      clear a field, or --clear to remove all restrictions) and cancels any
+      active waits that violate the updated policy. Only a human or the target
+      agent's parent may modify its policy; an agent can never modify its own.
   ama agent compact-window ID (TOKENS|auto)
       Sets the auto-compact window of a Claude Code, Codex, or Pi agent: the
       harness compacts the conversation as its context nears TOKENS (at
@@ -509,7 +541,25 @@ export async function machineCommand(
       // Over SSH, the other machine's ama has no AMA_AGENT, so an agent's
       // message names its sender and this machine (prompt's --from), and a
       // worker it starts names it as its parent (start's --parent).
-      const extra = remoteCallerFlags(group, name, given, env);
+      if (group === "agent" && name === "prompt" && env.AMA_AGENT) {
+        const { targetId, steer } = parsePromptTargetForPolicy(given);
+        const reservation = targetId
+          ? await reserveOutbound(env, targetId, machine, steer)
+          : null;
+        let exitCode = 1;
+        try {
+          const extra = remoteCallerFlags(group, name, given, env);
+          exitCode = await onMachine(
+            machine,
+            [`${group}`, `${name}`, ...extra, ...given],
+            env,
+          );
+          return exitCode;
+        } finally {
+          await commitOutbound(reservation, steer, exitCode === 0);
+        }
+      }
+      const extra = await remoteCallerFlagsWithPolicy(group, name, given, env);
       return await onMachine(
         machine,
         [`${group}`, `${name}`, ...extra, ...given],
@@ -551,6 +601,15 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "branch-of": { type: "string" },
       at: { type: "string" },
       guard: { type: "string" },
+      policy: { type: "string" },
+      "caller-policy": { type: "string" },
+      "allow-prompt": { type: "string", multiple: true },
+      "allow-from": { type: "string", multiple: true },
+      "prompt-cooldown": { type: "string" },
+      "allow-steer": { type: "string" },
+      "no-steer": { type: "boolean" },
+      "max-waits": { type: "string" },
+      "min-wait-interval": { type: "string" },
       label: { type: "string", multiple: true },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
@@ -575,6 +634,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
           values,
           standalone,
           objects,
+          {
+            allowPrompt: flags.values["allow-prompt"],
+            allowFrom: flags.values["allow-from"],
+            noSteer: flags.values["no-steer"] === true,
+          },
           paths,
           env,
         );
@@ -771,13 +835,26 @@ const AGENT_COMMANDS: Record<string, Command> = {
     // An agent signs its message, so the receiver sees who sent it (queue.ts).
     const from = values.from ?? env.AMA_AGENT;
     if (!from) return printAnswer(await send(paths, id, request));
-    const answer = await send(paths, id, { ...request, from });
-    // A runner's logic from before senders takes no "from".
-    const older =
-      !answer.ok &&
-      answer.error === "unknown_request" &&
-      / from$/.test(String(answer.message));
-    return printAnswer(older ? await send(paths, id, request) : answer);
+    // Local agent sending locally: check & reserve sender's outbound policy.
+    // (Cross-machine sends already reserved on the sender's machine before SSH.)
+    const steer = values.steer === true;
+    const reservation =
+      !values.from && env.AMA_AGENT
+        ? await reserveOutbound(env, id, undefined, steer)
+        : null;
+    let answer: RunnerAnswer | null = null;
+    try {
+      answer = await send(paths, id, { ...request, from });
+      // A runner's logic from before senders takes no "from".
+      const older =
+        !answer.ok &&
+        answer.error === "unknown_request" &&
+        / from$/.test(String(answer.message));
+      if (older) answer = await send(paths, id, request);
+      return printAnswer(answer);
+    } finally {
+      await commitOutbound(reservation, steer, answer?.ok === true);
+    }
   },
 
   async side(args, env) {
@@ -817,6 +894,212 @@ const AGENT_COMMANDS: Record<string, Command> = {
     return printAnswer(
       await send(paths, id, { type: "keep-warm", until: parsed.until }),
     );
+  },
+
+  async policy(args, env) {
+    const { values, positionals } = parse(args, {
+      json: { type: "boolean" },
+      clear: { type: "boolean" },
+      policy: { type: "string" },
+      "allow-prompt": { type: "string", multiple: true },
+      "add-allow-prompt": { type: "string", multiple: true },
+      "remove-allow-prompt": { type: "string", multiple: true },
+      "allow-from": { type: "string", multiple: true },
+      "add-allow-from": { type: "string", multiple: true },
+      "remove-allow-from": { type: "string", multiple: true },
+      "prompt-cooldown": { type: "string" },
+      "allow-steer": { type: "string" },
+      "no-steer": { type: "boolean" },
+      "max-waits": { type: "string" },
+      "min-wait-interval": { type: "string" },
+      caller: { type: "string" },
+      "caller-policy": { type: "string" },
+    });
+    const { session, paths } = sessionOf(values, env);
+    const [id, ...extra] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    noPositionals(extra);
+
+    const hasMutation =
+      values.clear === true ||
+      values.policy !== undefined ||
+      (values["allow-prompt"]?.length ?? 0) > 0 ||
+      (values["add-allow-prompt"]?.length ?? 0) > 0 ||
+      (values["remove-allow-prompt"]?.length ?? 0) > 0 ||
+      (values["allow-from"]?.length ?? 0) > 0 ||
+      (values["add-allow-from"]?.length ?? 0) > 0 ||
+      (values["remove-allow-from"]?.length ?? 0) > 0 ||
+      values["prompt-cooldown"] !== undefined ||
+      values["allow-steer"] !== undefined ||
+      values["no-steer"] === true ||
+      values["max-waits"] !== undefined ||
+      values["min-wait-interval"] !== undefined;
+
+    if (!hasMutation) {
+      const record = await readCurrentRecord(paths, id);
+      if (!record) throw new Error(`no agent ${id} in session ${session}`);
+      const policy = normalizePolicy(record.policy);
+      const policyState = record.policyState ?? null;
+      const now = Date.now();
+      const cooldownRemaining = policyCooldownRemaining(
+        policy,
+        policyState,
+        now,
+      );
+      if (values.json) {
+        console.log(JSON.stringify({ policy, policyState, cooldownRemaining }));
+        return 0;
+      }
+      printPolicySummary(id, policy, cooldownRemaining);
+      return 0;
+    }
+
+    if (
+      values.clear &&
+      (values.policy !== undefined ||
+        (values["allow-prompt"]?.length ?? 0) > 0 ||
+        (values["add-allow-prompt"]?.length ?? 0) > 0 ||
+        (values["remove-allow-prompt"]?.length ?? 0) > 0 ||
+        (values["allow-from"]?.length ?? 0) > 0 ||
+        (values["add-allow-from"]?.length ?? 0) > 0 ||
+        (values["remove-allow-from"]?.length ?? 0) > 0 ||
+        values["prompt-cooldown"] !== undefined ||
+        values["allow-steer"] !== undefined ||
+        values["no-steer"] === true ||
+        values["max-waits"] !== undefined ||
+        values["min-wait-interval"] !== undefined)
+    ) {
+      throw new UsageError(
+        "--clear cannot be combined with other policy flags",
+      );
+    }
+
+    const caller = values.caller ?? env.AMA_AGENT;
+    const callerPolicy = await resolveCallerPolicy(
+      values["caller-policy"],
+      caller,
+      paths,
+    );
+
+    const record = await readCurrentRecord(paths, id);
+    if (!record) throw new Error(`no agent ${id} in session ${session}`);
+
+    let requestPayload: Record<string, unknown>;
+    let nextPolicy: AgentPolicy | null;
+    if (values.clear) {
+      nextPolicy = null;
+      requestPayload = { type: "policy", clear: true };
+    } else if (values.policy !== undefined) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(values.policy);
+      } catch {
+        throw new UsageError("--policy is no JSON");
+      }
+      const parsed = parsePolicy(raw);
+      if ("error" in parsed) throw new UsageError(parsed.error);
+      nextPolicy = parsed.policy;
+      requestPayload = { type: "policy", policy: nextPolicy };
+    } else {
+      const patch = buildPolicyPatchFromFlags(
+        {
+          allowPrompt: values["allow-prompt"],
+          addAllowPrompt: values["add-allow-prompt"],
+          removeAllowPrompt: values["remove-allow-prompt"],
+          allowFrom: values["allow-from"],
+          addAllowFrom: values["add-allow-from"],
+          removeAllowFrom: values["remove-allow-from"],
+          promptCooldown: values["prompt-cooldown"],
+          allowSteer: values["allow-steer"],
+          noSteer: values["no-steer"] === true,
+          maxWaits: values["max-waits"],
+          minWaitInterval: values["min-wait-interval"],
+        },
+        record.policy,
+      );
+      nextPolicy = mergePolicy(record.policy, patch);
+      requestPayload = { type: "policy", patch: true, policy: patch };
+    }
+
+    if (caller !== undefined) {
+      requestPayload.caller = caller;
+      if (callerPolicy) requestPayload.callerPolicy = callerPolicy;
+    }
+
+    let result: {
+      policy: AgentPolicy | null;
+      policyState: AgentRecord["policyState"] | null;
+      cancelledWaits: string[];
+    };
+
+    if (!record.closed) {
+      const answer = await send(paths, id, requestPayload);
+      if (!answer.ok) return printAnswer(answer);
+      result = {
+        policy: (answer.policy as AgentPolicy | null) ?? null,
+        policyState:
+          (answer.policyState as AgentRecord["policyState"] | null) ?? null,
+        cancelledWaits: (answer.cancelledWaits as string[]) ?? [],
+      };
+    } else {
+      // Closed agent: enforce the same authorization and update agent.json directly.
+      if (caller !== undefined) {
+        const parsedCaller = readSender(caller);
+        if (!parsedCaller) throw new UsageError("bad --caller");
+        if (parsedCaller.agent === record.id) {
+          throw new Error(
+            `refused by policy: ${record.id} cannot modify its own policy.`,
+          );
+        }
+        if (!record.parent || parsedCaller.agent !== record.parent) {
+          throw new Error(
+            `refused by policy: only a human or ${record.id}'s parent may modify its policy.`,
+          );
+        }
+        if (callerPolicy) {
+          const looser = policyLooserErrors(
+            callerPolicy,
+            nextPolicy,
+            hostname(),
+          );
+          if (looser.length > 0) {
+            throw new Error(
+              `refused by policy: cannot grant ${record.id} a looser policy than parent (${looser.join("; ")}).`,
+            );
+          }
+        }
+      }
+      record.policy = nextPolicy ?? undefined;
+      await writeRecord(agentDir(paths, id), record);
+      const cancelledWaits = await pruneViolatingWaits(
+        session,
+        id,
+        nextPolicy,
+        env,
+      );
+      result = {
+        policy: nextPolicy,
+        policyState: record.policyState ?? null,
+        cancelledWaits,
+      };
+    }
+
+    if (values.json) {
+      console.log(JSON.stringify(result));
+      return 0;
+    }
+    const cooldownRemaining = policyCooldownRemaining(
+      result.policy,
+      result.policyState,
+      Date.now(),
+    );
+    printPolicySummary(id, result.policy, cooldownRemaining);
+    if (result.cancelledWaits.length > 0) {
+      console.log(
+        `Cancelled violating waits: ${result.cancelledWaits.join(", ")}`,
+      );
+    }
+    return 0;
   },
 
   async "compact-window"(args, env) {
@@ -2125,7 +2408,15 @@ async function readStdinJson(what: string): Promise<Record<string, unknown>> {
  * profile, as --profile - takes it, and the whole conversation to continue
  * or to fork, as a record names it, so that its chain goes with it.
  */
-const OBJECTS = ["profile", "continue", "fork", "guard", "routine"];
+const OBJECTS = [
+  "profile",
+  "continue",
+  "fork",
+  "guard",
+  "policy",
+  "caller-policy",
+  "routine",
+];
 
 /**
  * The command's options: its flags, or with --json the object on stdin,
@@ -2185,6 +2476,11 @@ async function startParams(
   values: Record<string, string | undefined>,
   standalone: boolean,
   objects: Record<string, unknown>,
+  policyFlags: {
+    allowPrompt?: string[];
+    allowFrom?: string[];
+    noSteer?: boolean;
+  },
   paths: SessionPaths,
   env: Env,
 ): Promise<StartParams> {
@@ -2238,6 +2534,52 @@ async function startParams(
     throw new UsageError("a branch keeps its parent's guard");
   }
   const guard = given ?? branched?.record.guard ?? null;
+  const callerPolicy =
+    parsePolicyValue(objects["caller-policy"] ?? values["caller-policy"]) ??
+    normalizePolicy(caller?.policy);
+  const inheritedPolicy =
+    normalizePolicy(branched?.record.policy) ?? callerPolicy;
+  const explicitPolicyObj =
+    objects.policy !== undefined
+      ? parsePolicyValue(objects.policy)
+      : values.policy !== undefined
+        ? parsePolicyValue(values.policy)
+        : undefined;
+  const hasIndividualFlags =
+    (policyFlags.allowPrompt?.length ?? 0) > 0 ||
+    (policyFlags.allowFrom?.length ?? 0) > 0 ||
+    values["prompt-cooldown"] !== undefined ||
+    values["allow-steer"] !== undefined ||
+    policyFlags.noSteer === true ||
+    values["max-waits"] !== undefined ||
+    values["min-wait-interval"] !== undefined;
+  let policy: AgentPolicy | null = inheritedPolicy;
+  if (explicitPolicyObj !== undefined) {
+    policy = explicitPolicyObj;
+  }
+  if (hasIndividualFlags) {
+    const patch = buildPolicyPatchFromFlags(
+      {
+        allowPrompt: policyFlags.allowPrompt,
+        allowFrom: policyFlags.allowFrom,
+        promptCooldown: values["prompt-cooldown"],
+        allowSteer: values["allow-steer"],
+        noSteer: policyFlags.noSteer === true,
+        maxWaits: values["max-waits"],
+        minWaitInterval: values["min-wait-interval"],
+      },
+      policy,
+    );
+    policy = mergePolicy(policy, patch);
+  }
+  if (callerPolicy) {
+    const looser = policyLooserErrors(callerPolicy, policy, hostname());
+    if (looser.length > 0) {
+      throw new Error(
+        `refused by policy: cannot start an agent with a looser policy than parent (${looser.join("; ")}).`,
+      );
+    }
+  }
   const cwd = resolve(folderOf);
   if (branched) checkStays(branched.record, cwd);
   await checkFolder(cwd);
@@ -2269,6 +2611,7 @@ async function startParams(
           },
     ...(branched && { branch: branched.branch }),
     ...(guard && { guard }),
+    ...(policy && { policy }),
     ...routineOf(objects),
   };
 }
@@ -3191,4 +3534,352 @@ const exists = (path: string) =>
 async function checkFolder(folder: string): Promise<void> {
   const found = await stat(folder).catch(() => null);
   if (!found?.isDirectory()) throw new Error(`no folder ${folder}`);
+}
+
+// ---------------------------------------------------------------------------
+// Communication policy CLI helpers
+
+interface OutboundReservation {
+  paths: SessionPaths;
+  senderId: string;
+  token: string | null;
+}
+
+/** Extracts target agent ID and --steer from raw `ama agent prompt` args for remote pre-check. */
+function parsePromptTargetForPolicy(given: readonly string[]): {
+  targetId: string | null;
+  steer: boolean;
+} {
+  let steer = false;
+  let targetId: string | null = null;
+  for (let i = 0; i < given.length; i++) {
+    const arg = given[i];
+    if (arg === "--") {
+      targetId = given[i + 1] ?? null;
+      break;
+    }
+    if (arg === "--steer") {
+      steer = true;
+      continue;
+    }
+    if (
+      arg === "--image" ||
+      arg === "--from" ||
+      arg === "--session" ||
+      arg === "--machine"
+    ) {
+      i++;
+      continue;
+    }
+    if (arg?.startsWith("-")) continue;
+    targetId = arg ?? null;
+    break;
+  }
+  return { targetId, steer };
+}
+
+/**
+ * Checks and atomically reserves an outbound prompt slot on the local sender's
+ * runner before sending `ama agent prompt` (locally or over SSH).
+ */
+async function reserveOutbound(
+  env: Env,
+  targetId: string,
+  machine: string | undefined,
+  steer: boolean,
+): Promise<OutboundReservation | null> {
+  const senderId = env.AMA_AGENT;
+  if (!senderId || !isName(senderId)) return null;
+  const { paths } = sessionOf({}, env);
+  try {
+    const answer = await send(paths, senderId, {
+      type: "policy-reserve",
+      target: targetId,
+      ...(machine && { machine }),
+      steer,
+    });
+    if (answer.ok) {
+      return {
+        paths,
+        senderId,
+        token: typeof answer.token === "string" ? answer.token : null,
+      };
+    }
+    if (answer.error === "policy_denied") {
+      throw new Error(String(answer.message));
+    }
+    // Older runner logic without policy-reserve: fall through to disk check.
+    if (answer.error !== "unknown_request") {
+      return null;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("refused by policy:")) {
+      throw err;
+    }
+    // Runner socket unreachable (e.g. closed sender in tests): check disk record.
+  }
+  const record = await readRecord(agentDir(paths, senderId)).catch(() => null);
+  if (!record?.policy) return null;
+  const needChildren = record.policy.allowPrompt?.includes("children") ?? false;
+  const children = needChildren
+    ? await scanChildren(paths, senderId)
+    : undefined;
+  const decision = checkOutboundPrompt({
+    senderId,
+    policy: record.policy,
+    state: record.policyState,
+    target: machine ? { agent: targetId, machine } : { agent: targetId },
+    steer,
+    now: Date.now(),
+    ctx: {
+      localMachine: hostname(),
+      parent: record.parent,
+      children,
+    },
+  });
+  if (!decision.allowed) throw new Error(decision.reason);
+  return null;
+}
+
+async function commitOutbound(
+  reservation: OutboundReservation | null,
+  steer: boolean,
+  ok: boolean,
+): Promise<void> {
+  if (!reservation?.token) return;
+  await send(reservation.paths, reservation.senderId, {
+    type: "policy-commit",
+    token: reservation.token,
+    steer,
+    ok,
+  }).catch(() => {});
+}
+
+async function scanChildren(
+  paths: SessionPaths,
+  ownerId: string,
+): Promise<Set<string>> {
+  const children = new Set<string>();
+  const names = await readdir(paths.agents).catch(() => []);
+  for (const name of names) {
+    if (name === ownerId) continue;
+    const other = await readRecord(join(paths.agents, name)).catch(() => null);
+    if (other?.parent === ownerId) children.add(other.id);
+  }
+  return children;
+}
+
+/**
+ * Extends `remoteCallerFlags` with caller policy forwarding when an agent runs
+ * `ama agent start --machine …` or `ama agent policy --machine …`.
+ */
+async function remoteCallerFlagsWithPolicy(
+  group: string | undefined,
+  name: string | undefined,
+  given: readonly string[],
+  env: Env,
+): Promise<string[]> {
+  const base = remoteCallerFlags(group, name, given, env);
+  if (group !== "agent" || !env.AMA_AGENT || !isName(env.AMA_AGENT)) {
+    return base;
+  }
+  const { paths } = sessionOf({}, env);
+  const caller = await readRecord(agentDir(paths, env.AMA_AGENT)).catch(
+    () => null,
+  );
+  const callerPolicy = normalizePolicy(caller?.policy);
+  if (name === "start") {
+    if (callerPolicy && !hasFlag(given, "--caller-policy")) {
+      return [...base, "--caller-policy", JSON.stringify(callerPolicy)];
+    }
+    return base;
+  }
+  if (name === "policy") {
+    const out = [...base];
+    if (!hasFlag(given, "--caller")) {
+      out.push("--caller", `${hostname()}:${env.AMA_AGENT}`);
+    }
+    if (callerPolicy && !hasFlag(given, "--caller-policy")) {
+      out.push("--caller-policy", JSON.stringify(callerPolicy));
+    }
+    return out;
+  }
+  return base;
+}
+
+async function readCurrentRecord(
+  paths: SessionPaths,
+  id: string,
+): Promise<AgentRecord | null> {
+  const live = await send(paths, id, { type: "get" }).catch(() => null);
+  if (live?.ok && isObject(live.record)) {
+    return live.record as unknown as AgentRecord;
+  }
+  return await readRecord(agentDir(paths, id));
+}
+
+function parsePolicyValue(given: unknown): AgentPolicy | null {
+  if (given === undefined || given === null) return null;
+  let raw: unknown = given;
+  if (typeof given === "string") {
+    try {
+      raw = JSON.parse(given);
+    } catch {
+      throw new UsageError("--policy is no JSON");
+    }
+  }
+  const parsed = parsePolicy(raw);
+  if ("error" in parsed) throw new UsageError(parsed.error);
+  return parsed.policy;
+}
+
+async function resolveCallerPolicy(
+  flagValue: string | undefined,
+  caller: string | undefined,
+  paths: SessionPaths,
+): Promise<AgentPolicy | null> {
+  if (flagValue !== undefined) return parsePolicyValue(flagValue);
+  if (!caller) return null;
+  const sender = readSender(caller);
+  if (!sender || sender.machine) return null;
+  const rec = await readRecord(agentDir(paths, sender.agent)).catch(() => null);
+  return normalizePolicy(rec?.policy);
+}
+
+function buildPolicyPatchFromFlags(
+  flags: {
+    allowPrompt?: string[];
+    addAllowPrompt?: string[];
+    removeAllowPrompt?: string[];
+    allowFrom?: string[];
+    addAllowFrom?: string[];
+    removeAllowFrom?: string[];
+    promptCooldown?: string;
+    allowSteer?: string;
+    noSteer?: boolean;
+    maxWaits?: string;
+    minWaitInterval?: string;
+  },
+  current: AgentPolicy | null | undefined,
+): AgentPolicy {
+  const patch: AgentPolicy = {};
+
+  if (flags.allowPrompt && flags.allowPrompt.length > 0) {
+    if (
+      (flags.addAllowPrompt?.length ?? 0) > 0 ||
+      (flags.removeAllowPrompt?.length ?? 0) > 0
+    ) {
+      throw new UsageError(
+        "do not mix --allow-prompt with --add-allow-prompt / --remove-allow-prompt",
+      );
+    }
+    const r = parsePolicyList(flags.allowPrompt.join(","), "allowPrompt");
+    if ("error" in r) throw new UsageError(r.error);
+    patch.allowPrompt = r.list;
+  } else if (
+    (flags.addAllowPrompt?.length ?? 0) > 0 ||
+    (flags.removeAllowPrompt?.length ?? 0) > 0
+  ) {
+    const add = parsePolicyList(
+      (flags.addAllowPrompt ?? []).join(","),
+      "allowPrompt",
+    );
+    if ("error" in add) throw new UsageError(add.error);
+    const rem = parsePolicyList(
+      (flags.removeAllowPrompt ?? []).join(","),
+      "allowPrompt",
+    );
+    if ("error" in rem) throw new UsageError(rem.error);
+    const base = new Set(current?.allowPrompt ?? []);
+    for (const id of add.list ?? []) base.add(id);
+    for (const id of rem.list ?? []) base.delete(id);
+    patch.allowPrompt = [...base];
+  }
+
+  if (flags.allowFrom && flags.allowFrom.length > 0) {
+    if (
+      (flags.addAllowFrom?.length ?? 0) > 0 ||
+      (flags.removeAllowFrom?.length ?? 0) > 0
+    ) {
+      throw new UsageError(
+        "do not mix --allow-from with --add-allow-from / --remove-allow-from",
+      );
+    }
+    const r = parsePolicyList(flags.allowFrom.join(","), "allowFrom");
+    if ("error" in r) throw new UsageError(r.error);
+    patch.allowFrom = r.list;
+  } else if (
+    (flags.addAllowFrom?.length ?? 0) > 0 ||
+    (flags.removeAllowFrom?.length ?? 0) > 0
+  ) {
+    const add = parsePolicyList(
+      (flags.addAllowFrom ?? []).join(","),
+      "allowFrom",
+    );
+    if ("error" in add) throw new UsageError(add.error);
+    const rem = parsePolicyList(
+      (flags.removeAllowFrom ?? []).join(","),
+      "allowFrom",
+    );
+    if ("error" in rem) throw new UsageError(rem.error);
+    const base = new Set(current?.allowFrom ?? []);
+    for (const id of add.list ?? []) base.add(id);
+    for (const id of rem.list ?? []) base.delete(id);
+    patch.allowFrom = [...base];
+  }
+
+  if (flags.promptCooldown !== undefined) {
+    const r = parsePolicyDuration(flags.promptCooldown, "promptCooldown");
+    if ("error" in r) throw new UsageError(r.error);
+    patch.promptCooldown = r.ms;
+  }
+
+  if (flags.noSteer && flags.allowSteer !== undefined) {
+    throw new UsageError("give either --no-steer or --allow-steer, not both");
+  }
+  if (flags.noSteer) {
+    patch.allowSteer = false;
+  } else if (flags.allowSteer !== undefined) {
+    const r = parseAllowSteer(flags.allowSteer);
+    if ("error" in r) throw new UsageError(r.error);
+    patch.allowSteer = r.value;
+  }
+
+  if (flags.maxWaits !== undefined) {
+    const r = parseMaxWaits(flags.maxWaits);
+    if ("error" in r) throw new UsageError(r.error);
+    patch.maxWaits = r.max;
+  }
+
+  if (flags.minWaitInterval !== undefined) {
+    const r = parsePolicyDuration(flags.minWaitInterval, "minWaitInterval");
+    if ("error" in r) throw new UsageError(r.error);
+    patch.minWaitInterval = r.ms;
+  }
+
+  return patch;
+}
+
+function printPolicySummary(
+  id: string,
+  policy: AgentPolicy | null,
+  cooldown: { promptMs: number; steerMs: number },
+): void {
+  const lines = policySummaryLines(policy);
+  if (lines.length === 0) {
+    console.log(`${id}: unrestricted (no policy set).`);
+    return;
+  }
+  console.log(`${id} policy:`);
+  for (const line of lines) console.log(`  - ${line}`);
+  if (cooldown.promptMs > 0) {
+    console.log(
+      `  - Prompt cooldown remaining: ${formatCooldownLeft(cooldown.promptMs)}`,
+    );
+  }
+  if (cooldown.steerMs > 0) {
+    console.log(
+      `  - Steer cooldown remaining: ${formatCooldownLeft(cooldown.steerMs)}`,
+    );
+  }
 }

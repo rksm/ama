@@ -89,6 +89,13 @@ import {
 } from "../view/keep-warm.ts";
 import type { ProgressEntry } from "../view/meta.ts";
 import type { Pin } from "../view/pins.ts";
+import {
+  formatCooldownLeft,
+  hasPolicy,
+  policyBadgeText,
+  policyCooldownRemaining,
+  policySummaryLines,
+} from "../view/policy.ts";
 import { readPrompt } from "../view/prompt.ts";
 import {
   modelQuota,
@@ -291,6 +298,7 @@ import {
   type PinItem,
 } from "./pins.ts";
 import { createPoint } from "./point.ts";
+import { openPolicyDialog } from "./policy-dialog.ts";
 import {
   createProgressDrawer,
   type ProgressDrawer,
@@ -383,6 +391,7 @@ const MARKUP = `
       <!-- A click sets a Claude agent's auto-compact window (compact-window-dialog.ts). -->
       <button type="button" class="segment" id="context" data-command="compact-window" hidden></button>
       <button type="button" class="segment" id="cache" data-command="keep-warm" hidden></button>
+      <button type="button" class="segment policy-segment" id="policy" data-command="policy" hidden></button>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
@@ -2258,6 +2267,33 @@ export function openConversation(
     }
 
     /**
+     * Compact clickable mode-line segment shown when an agent has an active
+     * communication or wait policy (BRIEF.org, "Communication policies").
+     */
+    function renderPolicy(now: number): void {
+      const segment = byId("policy");
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const policy = agent?.record.runner.policy;
+      segment.hidden = !agent || !hasPolicy(policy);
+      if (!agent || !hasPolicy(policy)) return;
+      segment.textContent = policyBadgeText(policy);
+      const lines = policySummaryLines(policy);
+      const rem = policyCooldownRemaining(
+        policy,
+        agent.record.runner.policyState,
+        now,
+      );
+      if (rem.promptMs > 0) {
+        lines.push(`Prompt cooldown: ${formatCooldownLeft(rem.promptMs)} left`);
+      }
+      if (rem.steerMs > 0) {
+        lines.push(`Steer cooldown: ${formatCooldownLeft(rem.steerMs)} left`);
+      }
+      lines.push("Click to view or edit policy.");
+      segment.title = lines.join("\n");
+    }
+
+    /**
      * The quota of the agent's pool: the mode line's segment shows the
      * pool's week, or the window that Robert picked, and "out until" first
      * while no account serves the model. A window with less than 10% left
@@ -2274,6 +2310,7 @@ export function openConversation(
       warning.hidden = true;
       renderCost(now);
       renderCache(now);
+      renderPolicy(now);
       if (!found || segment.hidden) return;
       const { model, quota } = found;
       const name = poolName(quota.provider);
@@ -3726,6 +3763,16 @@ export function openConversation(
       return [node];
     }
 
+    function policyNoticeDetails(notice: string | null): HTMLElement[] {
+      if (!notice) return [];
+      const node = el("details", "view policy-update");
+      const summary = el("summary", "", "policy updated");
+      summary.title =
+        "Communication policy update delivered to the agent with this prompt";
+      node.append(summary, el("pre", "", notice));
+      return [node];
+    }
+
     /**
      * The prompt of a wait that fired (ama wait), folded into a chip: why
      * it fired and the first line of the agent's text. Agents fire many
@@ -3815,7 +3862,8 @@ export function openConversation(
       const key = keyOf(entry);
       switch (entry.kind) {
         case "prompt": {
-          const { who, mine, messages, fired, notice } = readPrompt(entry.text);
+          const { who, mine, messages, fired, notice, policyNotice } =
+            readPrompt(entry.text);
           const wake = wakeDetails(fired);
           const onlyWake = wake.length > 0 && !mine && !messages;
           const node = el(
@@ -3847,6 +3895,7 @@ export function openConversation(
               ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
             ),
             ...branchStartDetails(entry.branchStart),
+            ...policyNoticeDetails(policyNotice),
             ...viewDetails(entry.view),
             ...(onlyWake
               ? []
@@ -5474,6 +5523,7 @@ export function openConversation(
         byId("mcp"),
         byId("context"),
         byId("cache"),
+        byId("policy"),
         byId("quota"),
         byId("cost"),
         byId("waits"),
@@ -8140,6 +8190,10 @@ export function openConversation(
                   restartAgent(lastingNotice, signal, machine, a),
                 signal,
               }),
+        ),
+      policy: () =>
+        withLiveAgent("sets the communication policy of", (a) =>
+          openPolicyDialog(lastingNotice, signal, machine, a),
         ),
       "new-conversation": () =>
         withLiveAgent("clears", (a) =>

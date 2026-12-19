@@ -147,6 +147,10 @@
     color: var(--done);
     font-weight: 600;
   }
+  .mode-line .policy-segment {
+    color: var(--needs);
+    font-weight: 600;
+  }
   .mode-line .connection {
     color: var(--needs);
   }

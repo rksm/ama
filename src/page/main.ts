@@ -40,6 +40,13 @@ import {
   turnOwner,
 } from "../view/outline.ts";
 import {
+  formatCooldownLeft,
+  hasPolicy,
+  policyBadgeText,
+  policyCooldownRemaining,
+  policySummaryLines,
+} from "../view/policy.ts";
+import {
   ALL_STATUSES,
   age,
   agentAge,
@@ -194,6 +201,11 @@ import {
   type PaletteEntry,
   pickOption,
 } from "./palette.ts";
+import {
+  bindPolicyFields,
+  openPolicyDialog,
+  policyFieldsHtml,
+} from "./policy-dialog.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import { counts as routineCounts, runNeedsYou } from "./routines-text.ts";
 import {
@@ -310,6 +322,10 @@ const MARKUP = `
       Labels <span id="start-labels-of"></span>
       <input type="text" id="start-labels" placeholder="optional, such as: herdr urgent" spellcheck="false" autocomplete="off" autocapitalize="off" />
     </label>
+    <details id="start-policy-details" class="start-policy">
+      <summary>Communication policy <span id="start-policy-summary" class="muted"></span></summary>
+      <div class="start-policy-body">${policyFieldsHtml("start-policy")}</div>
+    </details>
     <div class="panel-row">
       <span id="start-profiles"></span>
       <button type="submit" value="cancel" formnovalidate>Cancel</button>
@@ -1140,7 +1156,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(key)}" data-group="${esc(group)}"${depth}${markedAttr}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(sourceUrl, `<span class="who">${rowMark}${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${policyPill(row, now)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -1209,7 +1225,7 @@ export function openOverview(
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${noteCell}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when" title="${esc(details)}">${action ? `<span class="action">${esc(action)}</span>` : ""}${date}${policyPill(row, now)}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
     }
@@ -1262,6 +1278,26 @@ export function openOverview(
         ? ". Click or press W to keep warm"
         : "";
       return `<button type="button" class="cache-pill${state.soon ? " soon" : ""}" data-act="keep-warm" ${ids} title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}${hint}">cache ${tilde}${cacheLeftText(state.until - now)}</button>`;
+    }
+
+    /**
+     * Compact clickable badge shown when an agent has an active communication
+     * or wait policy (BRIEF.org, "Communication policies").
+     */
+    function policyPill(row: Row, now: number): string {
+      const { policy, policyState, closed } = row.agent.record.runner;
+      if (closed || !hasPolicy(policy)) return "";
+      const ids = `data-machine="${esc(row.target.id)}" data-pane="${esc(row.agent.record.id)}"`;
+      const lines = policySummaryLines(policy);
+      const rem = policyCooldownRemaining(policy, policyState, now);
+      if (rem.promptMs > 0) {
+        lines.push(`Prompt cooldown: ${formatCooldownLeft(rem.promptMs)} left`);
+      }
+      if (rem.steerMs > 0) {
+        lines.push(`Steer cooldown: ${formatCooldownLeft(rem.steerMs)} left`);
+      }
+      lines.push("Click to view or edit policy.");
+      return `<button type="button" class="policy-pill" data-act="policy" ${ids} title="${esc(lines.join("\n"))}">${esc(policyBadgeText(policy))}</button>`;
     }
 
     /**
@@ -2988,6 +3024,10 @@ export function openOverview(
           const agent = agentOf(machine, pane);
           return agent && keepWarmAgent(notice, signal, machine, agent);
         }
+        if (action === "policy") {
+          const agent = agentOf(machine, pane);
+          return agent && openPolicyDialog(notice, signal, machine, agent);
+        }
         if (action === "mcp") return openMcp(machine, pane);
       },
       { signal },
@@ -3105,6 +3145,14 @@ export function openOverview(
               : "Keep cache warm…",
           key: keyOf("keep-warm"),
           run: () => agent && keepWarmAgent(notice, signal, machine, agent),
+        },
+        {
+          label:
+            agent && hasPolicy(agent.record.runner.policy)
+              ? `Communication policy (${policySummaryLines(agent.record.runner.policy).length})…`
+              : "Communication policy…",
+          key: keyOf("policy"),
+          run: () => agent && openPolicyDialog(notice, signal, machine, agent),
         },
         {
           label: "MCP servers…",
@@ -3228,6 +3276,24 @@ export function openOverview(
     const folderField = byId<HTMLInputElement>("start-folder");
     const folderList = completeFolders(folderField);
     const labelsField = byId<HTMLInputElement>("start-labels");
+    const startPolicyDetails = byId<HTMLDetailsElement>("start-policy-details");
+    const startPolicySummary = byId("start-policy-summary");
+    const syncStartPolicySummary = (): void => {
+      const parsed = startPolicyFields.read();
+      if ("error" in parsed) {
+        startPolicySummary.textContent = "(invalid)";
+        return;
+      }
+      const lines = policySummaryLines(parsed.policy);
+      startPolicySummary.textContent =
+        lines.length > 0
+          ? `(${lines.length} ${lines.length === 1 ? "rule" : "rules"})`
+          : "";
+    };
+    const startPolicyFields = bindPolicyFields(startDialog, "start-policy", {
+      signal,
+      onChange: syncStartPolicySummary,
+    });
 
     /** The label names typed in the Start dialog, with spaces or commas between them. */
     function typedLabels(): string[] {
@@ -3495,6 +3561,9 @@ export function openOverview(
       folderList.load(start.machine);
       labelsField.value = "";
       labelsField.setCustomValidity("");
+      startPolicyFields.reset();
+      startPolicyDetails.open = false;
+      syncStartPolicySummary();
       startDialog.showModal();
       (start.workspace === null ? workspaceField : tabField).focus();
     }
@@ -3570,10 +3639,20 @@ export function openOverview(
         const agent = (e.submitter as HTMLButtonElement | null)?.value;
         const start = starting;
         if (!start || !agent || agent === "cancel") return;
+        const parsedPolicy = startPolicyFields.read();
+        if ("error" in parsedPolicy) {
+          e.preventDefault();
+          startPolicyDetails.open = true;
+          startPolicyFields.setError(parsedPolicy.error);
+          return;
+        }
         start.id ??= agentId(tabField.value);
         const machine = encodeURIComponent(start.machine);
         const folder = folderField.value.trim();
         const labels = typedLabels();
+        const policyField = parsedPolicy.policy
+          ? { policy: parsedPolicy.policy }
+          : {};
         const [url, body] =
           start.workspace !== null
             ? [
@@ -3584,6 +3663,7 @@ export function openOverview(
                   folder,
                   name: tabField.value,
                   labels,
+                  ...policyField,
                 },
               ]
             : [
@@ -3597,6 +3677,7 @@ export function openOverview(
                   workspaceLabel: workspaceField.value,
                   name: tabField.value,
                   labels,
+                  ...policyField,
                 },
               ];
         const send = async (allowEnvrc = false): Promise<void> => {
@@ -5262,6 +5343,12 @@ export function openOverview(
       "manage-mcp": () => {
         if (refuseMarked("MCP management")) return;
         withAgent((r) => openMcp(r.target.id, r.agent.record.id));
+      },
+      policy: () => {
+        if (refuseMarked("Communication policy")) return;
+        withAgent((r) =>
+          openPolicyDialog(notice, signal, r.target.id, r.agent),
+        );
       },
       "new-conversation": () => {
         if (refuseMarked("Starting a fresh conversation")) return;

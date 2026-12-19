@@ -929,6 +929,17 @@ export const MANAGE_MCP = {
 } as const;
 
 /**
+ * Opens the inter-agent communication policy dialog (policy-dialog.ts). The
+ * overview and the conversation page bind it without default keys; clicking
+ * the policy badge opens it too.
+ */
+export const POLICY = {
+  name: "policy",
+  label: "Communication policy",
+  keys: [],
+} as const;
+
+/**
  * Starts a new conversation for a runner's agent, with its harness's own
  * command (runner-actions.ts). The overview and the conversation page bind
  * it in the list and in the agent panel, as stop.
@@ -1652,6 +1663,7 @@ export const OVERVIEW = [
       KEEP_WARM,
       RESTART,
       MANAGE_MCP,
+      POLICY,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -2637,6 +2649,7 @@ export const CONVERSATION = [
       COMPACT_WINDOW,
       RESTART,
       MANAGE_MCP,
+      POLICY,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,

@@ -310,6 +310,24 @@
     border-color: var(--done);
     color: var(--done);
   }
+  .policy-pill {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 7px;
+    border: 1px solid var(--needs);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--needs);
+    font: 11.5px / 17px var(--mono);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .policy-pill:hover {
+    background: var(--sel);
+  }
+  tr.compact .line .policy-pill {
+    margin-right: 1ch;
+  }
   tr.compact .line .dot {
     width: 10px;
     height: 10px;

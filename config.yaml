@@ -661,6 +661,7 @@ keys:
     keep-warm: [W, C-c W]
     restart: []
     manage-mcp: []
+    policy: []
     new-conversation: [s-k]
     change-folder: []
     rename-agent: []

@@ -232,6 +232,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "cancel-wait": { mx: "agent-cancel-wait", section: "Agents" },
   "keep-warm": { mx: "agent-keep-warm", section: "Agents" },
   "compact-window": { mx: "agent-compact-window", section: "Agents" },
+  policy: { mx: "agent-policy", section: "Agents" },
   stop: { mx: "agent-stop", section: "Agents" },
   resume: { mx: "agent-resume", section: "Agents" },
   restart: { mx: "agent-restart", section: "Agents" },

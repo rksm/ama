@@ -215,6 +215,10 @@ Robert made the decisions on agent waits on 2026-12-08, in six rounds of questio
 | Agent waits, the pace | 2026-12-08 (S25): a wait checks every 2 minutes by default, and once a minute at most. |
 | Agent waits, each second | 2026-12-11 (S29): a wait's check may run each second, and a deadline fires on its second. The tick stays for the rest of its minute while the session has waits, with a pass each second, instead of a timer each second (60 times a tick's cost) or a waits service of its own. This replaced S25's minute. |
 | Agent waits, a passed time | 2026-12-08 (S26): ~--by~ with a bare time that has passed today is refused, with a hint to give a date or a duration. |
+| Communication policies, scope | 2026-12-19: per-agent policies govern ~ama agent prompt~ (outbound ~allowPrompt~, ~promptCooldown~, ~allowSteer~; inbound ~allowFrom~) and ~ama wait~ (~maxWaits~, ~minWaitInterval~). ~ama agent side~ (=/btw=) stays unrestricted since it is read-only and never wakes or interrupts the target. |
+| Communication policies, inheritance | 2026-12-19: workers spawned via ~ama agent start~ (including ~--standalone~) and branches via ~--branch-of~ inherit their parent's policy; a parent may only tighten a child's policy, never loosen it. An agent can never modify its own policy. |
+| Communication policies, steer | 2026-12-19: ~--steer~ bypasses ~promptCooldown~ and is gated only by ~allowSteer~ (~false~ blocks it, ~true~ allows it, a duration sets its own steer cooldown). Both normal prompts and steers still respect ~allowPrompt~ and ~allowFrom~. |
+| Communication policies, UI | 2026-12-19: overview rows and the conversation mode line show a clickable policy badge only while a policy is active; clicking it, the agent menu, or =M-x agent-policy= opens the live edit modal (with presets, active cooldown countdown, wait-pruning preview, and Clear all); the Start Agent dialog includes a collapsible Policy section. |
 
 Robert confirmed these defaults, which follow from the decisions on the runners:
 
@@ -2907,6 +2911,35 @@ Protect the actions. A page on another site can send requests to ~localhost~, an
 - Accept actions only as POST with a JSON body.
 - Check that ~Host~ is ~127.0.0.1:<port>~ or ~localhost:<port>~, or the tailnet name with Robert's login (see [[*Tailscale]]), and that ~Origin~ matches it.
 - Send no CORS headers.
+
+** Communication policies
+
+Each agent can carry an optional communication and wait policy in its record (=agent.json='s ~policy~, with persisted cooldown timestamps and live-update notice state in ~policyState~). Unset fields are unrestricted.
+
+- Fields ::
+  - ~allowPrompt~: outbound allowlist for ~ama agent prompt~ (~null~ = any, ~[]~ = none, or list of ~ID~, ~MACHINE:ID~, ~parent~, ~children~).
+  - ~allowFrom~: inbound allowlist for agent-to-agent prompts (~null~ = any, ~[]~ = human only, or list of ~ID~, ~MACHINE:ID~, ~parent~, ~children~). Human prompts (without a sender) are always allowed.
+  - ~promptCooldown~: minimum interval (ms; CLI/API also accept durations such as ~30m~) between successful outbound non-steer ~ama agent prompt~ calls.
+  - ~allowSteer~: ~true~/unset (allowed), ~false~ (blocked), or duration cooldown for outbound ~--steer~. ~--steer~ bypasses ~promptCooldown~ and is gated only by ~allowSteer~.
+  - ~maxWaits~: maximum concurrent active ~ama wait~ entries (~0~ disables waits).
+  - ~minWaitInterval~: minimum ~--every~ for ~--check~ waits and minimum ~--by~ lead time for reminder-only waits.
+- Enforcement ::
+  - Hard refusal (exit 1 with an actionable ~refused by policy: …~ message); outbound messages are never silently queued.
+  - Outbound checks run through the sender's runner (~policy-reserve~ / ~policy-commit~) so parallel tool calls serialize atomically, and failed sends (such as a receiver refusal) do not burn the cooldown. Cross-machine ~ama agent prompt --machine~ reserves locally before SSH.
+  - Inbound ~allowFrom~ checks run in the receiver's runner on every agent-signed prompt.
+  - ~ama wait~ checks ~maxWaits~ and ~minWaitInterval~ under the waits folder lock. Tightening policy live automatically cancels active waits that violate the new policy and reports their IDs.
+  - ~ama agent side~ stays unrestricted.
+- Inheritance and authorization ::
+  - Set at creation (~ama agent start --policy JSON~ or individual flags ~--allow-prompt~, ~--allow-from~, ~--prompt-cooldown~, ~--allow-steer~, ~--no-steer~, ~--max-waits~, ~--min-wait-interval~) or live on an open or closed agent (~ama agent policy ID …~, with ~--add-allow-*~, ~--remove-allow-*~, and ~--clear~).
+  - Only a human (no ~$AMA_AGENT~) or the target agent's parent may modify an agent's policy; an agent can never modify its own.
+  - Spawned workers (~ama agent start~, including ~--standalone~ and cross-machine starts) and branches (~--branch-of~) inherit their parent's policy; a parent may only tighten, never loosen, a child's policy.
+- Agent visibility ::
+  - On start/resume/restart, active rules are appended to the harness's system prompt (~src/runner/skills.ts~).
+  - On live update, ~policyState.pendingNotice~ is set and a brief ~<ama-policy>…</ama-policy>~ note is prepended to the agent's next prompt without waking an idle agent; the conversation page folds it cleanly.
+- Dashboard UI ::
+  - Overview rows show a clickable ~policy-pill~ badge and the conversation mode line shows a clickable ~#policy~ segment whenever a policy is active (with full rules and active cooldown remaining in the tooltip).
+  - Clicking the badge, the agent menu's \"Communication policy…\", or =M-x agent-policy= opens =src/page/policy-dialog.ts= (~POST /api/agents/<machine>/<pane>/policy~) with quick presets, active cooldown countdown, live wait-pruning preview, Save, and Clear all.
+  - The Start Agent dialog includes a collapsible \"Communication policy\" section whose fields are forwarded to ~ama agent start~.
 
 ** Snippets
 

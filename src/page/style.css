@@ -1148,7 +1148,9 @@ a.work:focus-visible {
 .agent-panel textarea.other-text,
 #start-dialog input,
 #start-dialog select,
-#fork-dialog input {
+#fork-dialog input,
+#policy-dialog input,
+#policy-dialog select {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--edge);
@@ -1880,18 +1882,56 @@ a.work:focus-visible {
 #fork-dialog input,
 #stale-dialog input,
 #keep-warm-dialog input,
-#compact-window-dialog input {
+#compact-window-dialog input,
+#policy-dialog input,
+#policy-dialog select {
   display: block;
   width: 100%;
   margin: 4px 0 8px;
 }
+#policy-dialog {
+  width: min(560px, 94vw);
+}
 .keep-warm-presets,
-.compact-window-presets {
+.compact-window-presets,
+.policy-presets {
   margin: 4px 0 10px;
 }
 .keep-warm-preset,
-.compact-window-preset {
+.compact-window-preset,
+.policy-preset {
   min-width: 44px;
+}
+.policy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.policy-steer-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.policy-steer-row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.policy-wait-preview {
+  color: var(--needs);
+  margin: 4px 0 8px;
+}
+.start-policy {
+  margin: 6px 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.start-policy > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.start-policy-body {
+  margin-top: 8px;
 }
 .confirm ul {
   padding-left: 20px;

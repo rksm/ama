@@ -126,6 +126,10 @@ export interface RunnerFields {
   cache?: AgentRecord["cache"];
   /** Prompt cache keep-warm schedule while active. */
   keepWarm?: AgentRecord["keepWarm"];
+  /** Inter-agent communication and wait policy while restricted. */
+  policy?: AgentRecord["policy"];
+  /** Persisted cooldown timestamps and live-update notice flag for `policy`. */
+  policyState?: AgentRecord["policyState"];
   /** The session's accumulated cost and tokens, when reported by the harness (Pi). */
   cost?: AgentRecord["cost"];
   /** The newest runner, which a restart replaces. */
@@ -559,6 +563,8 @@ export function agentOf(record: OpenRow): RecordView {
       context: contextWithin(record.context, record.compactWindow),
       ...(record.cache && { cache: record.cache }),
       ...(record.keepWarm && { keepWarm: record.keepWarm }),
+      ...(record.policy && { policy: record.policy }),
+      ...(record.policyState && { policyState: record.policyState }),
       ...(record.cost && { cost: record.cost }),
       run: record.run,
       rewind: record.conversation?.rewind?.prompt ?? null,

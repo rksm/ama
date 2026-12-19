@@ -35,6 +35,7 @@ import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import type { Conversation } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { type AgentPolicy, parsePolicy } from "../view/policy.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
@@ -100,6 +101,12 @@ export async function startRoute(
   }
   const labelProblem = labels.map(labelError).find((e) => e !== null);
   if (labelProblem) return errorResponse(400, labelProblem);
+  let policy: AgentPolicy | null = null;
+  if (body?.policy !== undefined) {
+    const parsedPolicy = parsePolicy(body.policy);
+    if ("error" in parsedPolicy) return errorResponse(400, parsedPolicy.error);
+    policy = parsedPolicy.policy;
+  }
   if (!resume && !isFolder(folder)) {
     return errorResponse(
       400,
@@ -145,6 +152,7 @@ export async function startRoute(
     cwd,
     workspace,
     agentName,
+    ...(policy && { policy }),
     ...(!newWorkspace && labels.length > 0 && { labels }),
     ...(found &&
       (found.fork
@@ -181,6 +189,8 @@ export async function startAgent(
     agentName?: string;
     /** Hand-set labels to attach to the new agent. */
     labels?: string[];
+    /** Communication and wait policy for the new agent. */
+    policy?: AgentPolicy;
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
     create?: {
       name: string;
@@ -223,6 +233,7 @@ export async function startAgent(
         ...(start.fork && { fork: start.fork }),
         ...(agentName?.trim() && { name: agentName.trim() }),
         ...(start.labels?.length && { labels: start.labels }),
+        ...(start.policy && { policy: start.policy }),
         ...(models?.model && { model: models.model }),
         ...(models?.effort && { effort: models.effort }),
         ...(profile.permissionMode && {

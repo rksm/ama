@@ -8,6 +8,7 @@ import {
   type ReadMessage,
   readAgentMessages,
 } from "./agent-messages.ts";
+import { stripPolicyUpdate } from "./policy.ts";
 import { readFiredPrompt, splitFiredPrompts } from "./waits.ts";
 
 /**
@@ -33,15 +34,18 @@ export type PromptParts = {
   wake: ReturnType<typeof readFiredPrompt>;
   /** The prompt is a notice of messages that wait (noticeText). */
   notice: boolean;
+  /** Live policy update prepended to this prompt, or null. */
+  policyNotice: string | null;
 };
 
 /** The parts of the prompt `text`, as the page gets it: trimmed. */
 export function readPrompt(text: string): PromptParts {
-  const { mine: rest, fired } = splitFiredPrompts(text);
+  const { notice: policyNotice, rest: body } = stripPolicyUpdate(text);
+  const { mine: rest, fired } = splitFiredPrompts(body);
   const read = readAgentMessages(rest);
   const mine = read ? read.mine : rest;
   const wake = readFiredPrompt(fired);
-  const notice = !fired && isNotice(text);
+  const notice = !fired && isNotice(body);
   const who =
     wake && !mine
       ? "wait"
@@ -52,7 +56,15 @@ export function readPrompt(text: string): PromptParts {
             ? "agent"
             : "agents"
           : "you";
-  return { who, mine, messages: read?.messages ?? null, fired, wake, notice };
+  return {
+    who,
+    mine,
+    messages: read?.messages ?? null,
+    fired,
+    wake,
+    notice,
+    policyNotice,
+  };
 }
 
 /** How long a prompt's line in the outline gets. */

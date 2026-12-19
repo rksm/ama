@@ -28,6 +28,7 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { startNotes } from "../notes/project.ts";
+import { type AgentPolicy, policyPromptSection } from "../view/policy.ts";
 import type { Env } from "./paths.ts";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
@@ -87,15 +88,17 @@ export function instructionsOf(run: boolean): string {
   return run ? COMMON_INSTRUCTIONS : INSTRUCTIONS;
 }
 
-/** The agent's instructions with the list of the notes of the project in `cwd` as of the agent's start (D15). */
+/** The agent's instructions with the list of the notes of the project in `cwd` as of the agent's start (D15), and its active communication policy. */
 export async function startInstructions(
   cwd: string,
   run: boolean,
   env: Env,
+  policy?: AgentPolicy | null,
 ): Promise<string> {
   const notes = await startNotes(cwd, env);
   const instructions = instructionsOf(run);
-  return notes ? `${instructions}\n\n${notes}` : instructions;
+  const policyText = policyPromptSection(policy);
+  return [instructions, notes, policyText].filter(Boolean).join("\n\n");
 }
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
