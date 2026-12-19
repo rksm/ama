@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
+
+- File :: =test/keys-machines.ts=, in ~just keys~.
+- Seen :: [2026-12-19 Sat], once, in the full ~just checks~ run of ~just update-harnesses~ on =live= at f1a2688e (764 of 770 in ~just keys~, with the other checks alongside): it timed out waiting for the meta agent's conversation page (line 414). The file passed alone right after, 5 of 5.
+
 ** Dashboard summary accounting checks
 
 - Seen :: [2026-12-17 Thu] at 4df60c4b on storm with three groups of browser checks alongside ~just test~. The one-minute load ranged from 4 to 8. All three checks passed without the other groups.
