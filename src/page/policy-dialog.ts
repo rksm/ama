@@ -13,7 +13,6 @@ import {
   hasPolicy,
   normalizePolicy,
   POLICY_PRESETS,
-  parseAllowSteer,
   parseMaxWaits,
   parsePolicyDuration,
   parsePolicyList,
@@ -159,12 +158,12 @@ export function bindPolicyFields(
       next.allowSteer = false;
     } else if (steerModeEl.value === "cooldown") {
       const rawDur = steerDurEl.value.trim();
-      if (!rawDur) {
-        return { error: "Steer cooldown needs a duration (e.g. 2h)" };
-      }
-      const st = parseAllowSteer(rawDur);
+      const st = parsePolicyDuration(rawDur, "Steer cooldown");
       if ("error" in st) return st;
-      if (st.value !== null && st.value !== true) next.allowSteer = st.value;
+      if (st.ms === null) {
+        return { error: "Steer cooldown needs a positive duration (e.g. 2h)" };
+      }
+      next.allowSteer = st.ms;
     }
 
     const mw = parseMaxWaits(maxWaitsEl.value);

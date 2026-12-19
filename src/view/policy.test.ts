@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   checkInboundPrompt,
   checkOutboundPrompt,
+  checkPolicyModifyCaller,
   checkWaitPolicy,
   formatCooldownLeft,
   formatPolicyDuration,
@@ -303,6 +304,66 @@ describe("checkInboundPrompt", () => {
         policy: { allowFrom: [] },
         sender: { agent: "neat-quail-debqf" },
         ctx,
+      }).allowed,
+    ).toBe(false);
+  });
+});
+
+describe("checkPolicyModifyCaller", () => {
+  test("normalizes caller and parent MACHINE:ID against localMachine", () => {
+    // Local self-modification refused
+    const selfRes = checkPolicyModifyCaller({
+      caller: { agent: "child-1" },
+      targetId: "child-1",
+      targetParent: "lead-1",
+      localMachine: "agent-3",
+    });
+    expect(selfRes.allowed).toBe(false);
+    if (!selfRes.allowed)
+      expect(selfRes.reason).toContain("cannot modify its own policy");
+
+    // Local parent (bare or explicit localMachine) allowed
+    expect(
+      checkPolicyModifyCaller({
+        caller: { agent: "lead-1" },
+        targetId: "child-1",
+        targetParent: "lead-1",
+        localMachine: "agent-3",
+      }),
+    ).toEqual({ allowed: true });
+    expect(
+      checkPolicyModifyCaller({
+        caller: { machine: "agent-3", agent: "lead-1" },
+        targetId: "child-1",
+        targetParent: "lead-1",
+        localMachine: "agent-3",
+      }),
+    ).toEqual({ allowed: true });
+
+    // Remote caller with same bare name as local parent MUST be denied
+    const remoteSpoof = checkPolicyModifyCaller({
+      caller: { machine: "storm", agent: "lead-1" },
+      targetId: "child-1",
+      targetParent: "lead-1",
+      localMachine: "agent-3",
+    });
+    expect(remoteSpoof.allowed).toBe(false);
+
+    // Explicit cross-machine parent MACHINE:ID matches only that machine
+    expect(
+      checkPolicyModifyCaller({
+        caller: { machine: "storm", agent: "lead-1" },
+        targetId: "child-1",
+        targetParent: "storm:lead-1",
+        localMachine: "agent-3",
+      }),
+    ).toEqual({ allowed: true });
+    expect(
+      checkPolicyModifyCaller({
+        caller: { agent: "lead-1" },
+        targetId: "child-1",
+        targetParent: "storm:lead-1",
+        localMachine: "agent-3",
       }).allowed,
     ).toBe(false);
   });

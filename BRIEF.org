@@ -2932,7 +2932,7 @@ Each agent can carry an optional communication and wait policy in its record (=a
 - Inheritance and authorization ::
   - Set at creation (~ama agent start --policy JSON~ or individual flags ~--allow-prompt~, ~--allow-from~, ~--prompt-cooldown~, ~--allow-steer~, ~--no-steer~, ~--max-waits~, ~--min-wait-interval~) or live on an open or closed agent (~ama agent policy ID …~, with ~--add-allow-*~, ~--remove-allow-*~, and ~--clear~).
   - Only a human (no ~$AMA_AGENT~) or the target agent's parent may modify an agent's policy; an agent can never modify its own.
-  - Spawned workers (~ama agent start~, including ~--standalone~ and cross-machine starts) and branches (~--branch-of~) inherit their parent's policy; a parent may only tighten, never loosen, a child's policy.
+  - Spawned workers (~ama agent start~, including ~--standalone~ and cross-machine starts) and branches (~--branch-of~) inherit their parent's policy; an agent-initiated start may only tighten, never loosen, its own policy, whereas a human starting an agent with ~--parent~ may set any policy.
 - Agent visibility ::
   - On start/resume/restart, active rules are appended to the harness's system prompt (~src/runner/skills.ts~).
   - On live update, ~policyState.pendingNotice~ is set and a brief ~<ama-policy>…</ama-policy>~ note is prepended to the agent's next prompt without waking an idle agent; the conversation page folds it cleanly.

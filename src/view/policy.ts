@@ -749,6 +749,51 @@ export function checkInboundPrompt(opts: {
   };
 }
 
+/**
+ * Checks whether an agent caller is authorized to modify `targetId`'s policy.
+ * Compares normalized `MACHINE:ID` against `localMachine`: an agent can never
+ * modify its own policy, and only the target's parent may modify it.
+ */
+export function checkPolicyModifyCaller(opts: {
+  caller: PolicyActor;
+  targetId: string;
+  targetParent: string | null;
+  localMachine: string;
+}): PolicyDecision {
+  const callerMachine = opts.caller.machine ?? opts.localMachine;
+  const callerLocal = callerMachine === opts.localMachine;
+  if (callerLocal && opts.caller.agent === opts.targetId) {
+    return {
+      allowed: false,
+      reason: `refused by policy: ${opts.targetId} cannot modify its own policy.`,
+    };
+  }
+  if (!opts.targetParent) {
+    return {
+      allowed: false,
+      reason: `refused by policy: only a human or ${opts.targetId}'s parent may modify its policy.`,
+    };
+  }
+  const parentParsed = parsePolicyEntry(opts.targetParent);
+  if (!parentParsed) {
+    return {
+      allowed: false,
+      reason: `refused by policy: only a human or ${opts.targetId}'s parent may modify its policy.`,
+    };
+  }
+  const parentMachine = parentParsed.machine ?? opts.localMachine;
+  if (
+    parentParsed.agent !== opts.caller.agent ||
+    parentMachine !== callerMachine
+  ) {
+    return {
+      allowed: false,
+      reason: `refused by policy: only a human or ${opts.targetId}'s parent may modify its policy.`,
+    };
+  }
+  return { allowed: true };
+}
+
 /** Checks whether an agent may create a new `ama wait`. */
 export function checkWaitPolicy(opts: {
   policy: AgentPolicy | null | undefined;

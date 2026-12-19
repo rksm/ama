@@ -156,12 +156,47 @@ test("conversation page shows clickable #policy segment and Clear all removes po
     ),
   ).toBe(false);
 
-  // Click Clear all -> removes policy and hides #policy segment
+  // Regression: Steer Cooldown mode rejects non-duration values like "false", "true", "off"
+  for (const bad of ["false", "true", "off"]) {
+    await js(`(() => {
+      const mode = document.querySelector('#policy-edit-allow-steer-mode');
+      mode.value = 'cooldown';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+      const dur = document.querySelector('#policy-edit-allow-steer-dur');
+      dur.value = ${JSON.stringify(bad)};
+      dur.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#policy-dialog button[value="save"]')?.click();
+    })()`);
+    await until("!document.querySelector('#policy-edit-error')?.hidden");
+    expect(
+      await js<boolean>(
+        "Boolean(document.querySelector('#policy-dialog')?.open)",
+      ),
+    ).toBe(true);
+  }
+
+  // Valid steer cooldown saves cleanly
+  await js(`(() => {
+    const dur = document.querySelector('#policy-edit-allow-steer-dur');
+    dur.value = '2h';
+    dur.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#policy-dialog button[value="save"]')?.click();
+  })()`);
+  await until("!document.querySelector('#policy-dialog')?.open");
+
+  const paths = sessionPaths(session.name, process.env);
+  await waitFor(async () => {
+    const rec = await readRecord(agentDir(paths, "auditor"));
+    return rec?.policy?.allowSteer === 2 * 3_600_000;
+  }, "auditor allowSteer 2h saved");
+
+  // Re-open and click Clear all -> removes policy and hides #policy segment
+  await js(`document.querySelector('#policy')?.click()`);
+  await until("Boolean(document.querySelector('#policy-dialog')?.open)");
   await js(`document.querySelector('#policy-clear')?.click()`);
   await until("!document.querySelector('#policy-dialog')?.open");
   await until("Boolean(document.querySelector('#policy')?.hidden)");
 
-  const paths = sessionPaths(session.name, process.env);
   const rec = await readRecord(agentDir(paths, "auditor"));
   expect(rec?.policy).toBeUndefined();
 });

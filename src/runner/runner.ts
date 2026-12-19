@@ -74,6 +74,7 @@ import {
   type AgentPolicy,
   checkInboundPrompt,
   checkOutboundPrompt,
+  checkPolicyModifyCaller,
   mergePolicy,
   type PolicyMatchContext,
   parsePolicy,
@@ -2158,17 +2159,14 @@ export async function startRunner(
           if (!caller) {
             return refuse("bad_request", "policy caller must be an agent ID");
           }
-          if (caller.agent === record.id) {
-            return refuse(
-              "policy_denied",
-              `refused by policy: ${record.id} cannot modify its own policy.`,
-            );
-          }
-          if (!record.parent || caller.agent !== record.parent) {
-            return refuse(
-              "policy_denied",
-              `refused by policy: only a human or ${record.id}'s parent may modify its policy.`,
-            );
+          const auth = checkPolicyModifyCaller({
+            caller,
+            targetId: record.id,
+            targetParent: record.parent,
+            localMachine: hostname(),
+          });
+          if (!auth.allowed) {
+            return refuse("policy_denied", auth.reason);
           }
         }
         let nextPolicy: AgentPolicy | null;

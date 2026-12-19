@@ -73,6 +73,7 @@ import { readPinChange } from "../view/pins.ts";
 import {
   type AgentPolicy,
   checkOutboundPrompt,
+  checkPolicyModifyCaller,
   formatCooldownLeft,
   mergePolicy,
   normalizePolicy,
@@ -1046,16 +1047,13 @@ const AGENT_COMMANDS: Record<string, Command> = {
       if (caller !== undefined) {
         const parsedCaller = readSender(caller);
         if (!parsedCaller) throw new UsageError("bad --caller");
-        if (parsedCaller.agent === record.id) {
-          throw new Error(
-            `refused by policy: ${record.id} cannot modify its own policy.`,
-          );
-        }
-        if (!record.parent || parsedCaller.agent !== record.parent) {
-          throw new Error(
-            `refused by policy: only a human or ${record.id}'s parent may modify its policy.`,
-          );
-        }
+        const auth = checkPolicyModifyCaller({
+          caller: parsedCaller,
+          targetId: record.id,
+          targetParent: record.parent,
+          localMachine: hostname(),
+        });
+        if (!auth.allowed) throw new Error(auth.reason);
         if (callerPolicy) {
           const looser = policyLooserErrors(
             callerPolicy,
@@ -2534,9 +2532,16 @@ async function startParams(
     throw new UsageError("a branch keeps its parent's guard");
   }
   const guard = given ?? branched?.record.guard ?? null;
+  // Only enforce caller-policy inheritance / no-loosening when an agent
+  // initiated the start ($AMA_AGENT locally or --caller-policy over SSH).
+  // Humans passing --parent explicitly may freely choose a looser policy.
+  const initiator =
+    env.AMA_AGENT && isName(env.AMA_AGENT)
+      ? await readRecord(agentDir(paths, env.AMA_AGENT)).catch(() => null)
+      : null;
   const callerPolicy =
     parsePolicyValue(objects["caller-policy"] ?? values["caller-policy"]) ??
-    normalizePolicy(caller?.policy);
+    normalizePolicy(initiator?.policy);
   const inheritedPolicy =
     normalizePolicy(branched?.record.policy) ?? callerPolicy;
   const explicitPolicyObj =
@@ -3546,7 +3551,7 @@ interface OutboundReservation {
 }
 
 /** Extracts target agent ID and --steer from raw `ama agent prompt` args for remote pre-check. */
-function parsePromptTargetForPolicy(given: readonly string[]): {
+export function parsePromptTargetForPolicy(given: readonly string[]): {
   targetId: string | null;
   steer: boolean;
 } {
@@ -3555,7 +3560,7 @@ function parsePromptTargetForPolicy(given: readonly string[]): {
   for (let i = 0; i < given.length; i++) {
     const arg = given[i];
     if (arg === "--") {
-      targetId = given[i + 1] ?? null;
+      if (targetId === null) targetId = given[i + 1] ?? null;
       break;
     }
     if (arg === "--steer") {
@@ -3572,8 +3577,7 @@ function parsePromptTargetForPolicy(given: readonly string[]): {
       continue;
     }
     if (arg?.startsWith("-")) continue;
-    targetId = arg ?? null;
-    break;
+    if (targetId === null) targetId = arg ?? null;
   }
   return { targetId, steer };
 }
@@ -3780,6 +3784,14 @@ function buildPolicyPatchFromFlags(
     (flags.addAllowPrompt?.length ?? 0) > 0 ||
     (flags.removeAllowPrompt?.length ?? 0) > 0
   ) {
+    if (
+      (flags.removeAllowPrompt?.length ?? 0) > 0 &&
+      current?.allowPrompt == null
+    ) {
+      throw new UsageError(
+        "cannot use --remove-allow-prompt when allowPrompt is unrestricted (set --allow-prompt first)",
+      );
+    }
     const add = parsePolicyList(
       (flags.addAllowPrompt ?? []).join(","),
       "allowPrompt",
@@ -3790,6 +3802,18 @@ function buildPolicyPatchFromFlags(
       "allowPrompt",
     );
     if ("error" in rem) throw new UsageError(rem.error);
+    if (
+      (flags.addAllowPrompt?.length ?? 0) > 0 &&
+      (!add.list || add.list.length === 0)
+    ) {
+      throw new UsageError("--add-allow-prompt needs an agent ID");
+    }
+    if (
+      (flags.removeAllowPrompt?.length ?? 0) > 0 &&
+      (!rem.list || rem.list.length === 0)
+    ) {
+      throw new UsageError("--remove-allow-prompt needs an agent ID");
+    }
     const base = new Set(current?.allowPrompt ?? []);
     for (const id of add.list ?? []) base.add(id);
     for (const id of rem.list ?? []) base.delete(id);
@@ -3812,6 +3836,14 @@ function buildPolicyPatchFromFlags(
     (flags.addAllowFrom?.length ?? 0) > 0 ||
     (flags.removeAllowFrom?.length ?? 0) > 0
   ) {
+    if (
+      (flags.removeAllowFrom?.length ?? 0) > 0 &&
+      current?.allowFrom == null
+    ) {
+      throw new UsageError(
+        "cannot use --remove-allow-from when allowFrom is unrestricted (set --allow-from first)",
+      );
+    }
     const add = parsePolicyList(
       (flags.addAllowFrom ?? []).join(","),
       "allowFrom",
@@ -3822,6 +3854,18 @@ function buildPolicyPatchFromFlags(
       "allowFrom",
     );
     if ("error" in rem) throw new UsageError(rem.error);
+    if (
+      (flags.addAllowFrom?.length ?? 0) > 0 &&
+      (!add.list || add.list.length === 0)
+    ) {
+      throw new UsageError("--add-allow-from needs an agent ID");
+    }
+    if (
+      (flags.removeAllowFrom?.length ?? 0) > 0 &&
+      (!rem.list || rem.list.length === 0)
+    ) {
+      throw new UsageError("--remove-allow-from needs an agent ID");
+    }
     const base = new Set(current?.allowFrom ?? []);
     for (const id of add.list ?? []) base.add(id);
     for (const id of rem.list ?? []) base.delete(id);

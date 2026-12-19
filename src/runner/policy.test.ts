@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readPrompt } from "../view/prompt.ts";
+import { parsePromptTargetForPolicy } from "./commands.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -721,4 +722,229 @@ test("add/remove allowlist flags, --clear, and cooldown persistence across reloa
     { AMA_AGENT: "auditor-1" },
   );
   expect(afterClear.code).toBe(0);
+});
+
+test("regression: parsePromptTargetForPolicy detects --steer after ID and respects --", () => {
+  expect(
+    parsePromptTargetForPolicy(["neat-quail-debqf", "--steer", "urgent msg"]),
+  ).toEqual({ targetId: "neat-quail-debqf", steer: true });
+  expect(
+    parsePromptTargetForPolicy(["--steer", "neat-quail-debqf", "urgent msg"]),
+  ).toEqual({ targetId: "neat-quail-debqf", steer: true });
+  expect(
+    parsePromptTargetForPolicy([
+      "--image",
+      "/tmp/pic.png",
+      "neat-quail-debqf",
+      "--steer",
+      "with image",
+    ]),
+  ).toEqual({ targetId: "neat-quail-debqf", steer: true });
+  expect(
+    parsePromptTargetForPolicy(["neat-quail-debqf", "--", "--steer"]),
+  ).toEqual({ targetId: "neat-quail-debqf", steer: false });
+  expect(
+    parsePromptTargetForPolicy(["--", "neat-quail-debqf", "--steer"]),
+  ).toEqual({ targetId: "neat-quail-debqf", steer: false });
+});
+
+test("regression: cross-machine `ama agent prompt --machine remote ID --steer` enforces --no-steer before SSH", async () => {
+  const ws = await createWorkspace();
+  await writeStartAndRun("auditor-1", ws, {
+    policy: {
+      allowPrompt: ["remote-box:target-1"],
+      allowSteer: false,
+    },
+  });
+
+  // Even without a configured SSH target, local outbound policy must block --steer BEFORE SSH runs
+  const res = await runCli(
+    [
+      "agent",
+      "prompt",
+      "--machine",
+      "remote-box",
+      "target-1",
+      "--steer",
+      "urgent",
+    ],
+    { AMA_AGENT: "auditor-1", AMA_WORKSPACE: ws },
+  );
+  expect(res.code).toBe(1);
+  expect(res.stderr).toContain("not allowed to use --steer");
+});
+
+test("regression: --remove-allow-* refuses when field is unrestricted instead of locking it to []", async () => {
+  const ws = await createWorkspace();
+  await writeStartAndRun("open-1", ws);
+
+  const remOut = await runCli([
+    "agent",
+    "policy",
+    "open-1",
+    "--remove-allow-prompt",
+    "lead-1",
+  ]);
+  expect(remOut.code).toBe(2);
+  expect(remOut.stderr).toContain("unrestricted");
+
+  const remIn = await runCli([
+    "agent",
+    "policy",
+    "open-1",
+    "--remove-allow-from",
+    "lead-1",
+  ]);
+  expect(remIn.code).toBe(2);
+  expect(remIn.stderr).toContain("unrestricted");
+
+  // Agent must remain completely unrestricted
+  const view = await runCli(["agent", "policy", "open-1", "--json"]);
+  expect(view.code).toBe(0);
+  expect(JSON.parse(view.stdout).policy).toBeNull();
+});
+
+test("regression: human start --parent <restricted> is not constrained by parent policy, while agent start --parent <unrestricted> still enforces AMA_AGENT policy", async () => {
+  const ws = await createWorkspace();
+  await writeStartAndRun("restricted-parent", ws, {
+    policy: {
+      allowPrompt: ["lead-1"],
+      promptCooldown: 30 * 60_000,
+      allowSteer: false,
+      maxWaits: 1,
+    },
+  });
+  await writeStartAndRun("unrestricted-other", ws);
+
+  const paths = sessionPaths(env.AMA_SESSION ?? "default", env);
+
+  // Human (no AMA_AGENT) starts child with --parent restricted-parent -> unrestricted!
+  await startFakeAgent("human-child", ws, ["--parent", "restricted-parent"]);
+  const humanChild = await readRecord(agentDir(paths, "human-child"));
+  expect(humanChild?.parent).toBe("restricted-parent");
+  expect(humanChild?.policy).toBeUndefined();
+
+  // Human can also give explicit looser policy than restricted-parent
+  await startFakeAgent("human-looser", ws, [
+    "--parent",
+    "restricted-parent",
+    "--prompt-cooldown",
+    "5m",
+  ]);
+  const humanLooser = await readRecord(agentDir(paths, "human-looser"));
+  expect(humanLooser?.policy).toEqual({ promptCooldown: 5 * 60_000 });
+
+  // Restricted agent attempting --parent unrestricted-other STILL inherits/enforces its own AMA_AGENT policy
+  const bypassAttempt = await runCli(
+    [
+      "agent",
+      "start",
+      "--id",
+      "bypass-worker",
+      "--workspace",
+      ws,
+      "--folder",
+      folder,
+      "--profile",
+      "-",
+      "--parent",
+      "unrestricted-other",
+      "--prompt-cooldown",
+      "1m",
+    ],
+    { AMA_AGENT: "restricted-parent", AMA_WORKSPACE: ws },
+    JSON.stringify(fakeProfile()),
+  );
+  expect(bypassAttempt.code).toBe(1);
+  expect(bypassAttempt.stderr).toContain("looser policy than parent");
+});
+
+test("regression: cross-machine --caller checks machine identity on both live and closed agents", async () => {
+  const ws = await createWorkspace();
+  const childRunner = await writeStartAndRun("child-1", ws, {
+    parent: "lead-1",
+  });
+
+  // Unrelated remote agent with same bare ID as local parent must be refused on live runner
+  const remoteSpoofLive = await runCli([
+    "agent",
+    "policy",
+    "child-1",
+    "--caller",
+    "other-host:lead-1",
+    "--max-waits",
+    "0",
+  ]);
+  expect(remoteSpoofLive.code).toBe(1);
+  expect(remoteSpoofLive.stdout).toContain("only a human or child-1's parent");
+
+  // Same-machine host:parent IS allowed
+  const localQualifiedLive = await runCli([
+    "agent",
+    "policy",
+    "child-1",
+    "--caller",
+    `${hostname()}:lead-1`,
+    "--max-waits",
+    "2",
+  ]);
+  expect(localQualifiedLive.code).toBe(0);
+
+  // Close child-1 and verify identical machine check on the closed-agent disk branch
+  childRunner.terminate();
+  await childRunner.done;
+  runners.pop();
+  const paths = sessionPaths(env.AMA_SESSION ?? "default", env);
+  const dir = agentDir(paths, "child-1");
+  const rec = await readRecord(dir);
+  if (rec && !rec.closed) {
+    rec.closed = {
+      at: Date.now(),
+      by: "request",
+      reason: "test",
+      turn: false,
+      call: null,
+    };
+    await writeRecord(dir, rec);
+  }
+
+  const remoteSpoofClosed = await runCli([
+    "agent",
+    "policy",
+    "child-1",
+    "--caller",
+    "other-host:lead-1",
+    "--max-waits",
+    "0",
+  ]);
+  expect(remoteSpoofClosed.code).toBe(1);
+  expect(remoteSpoofClosed.stderr).toContain(
+    "only a human or child-1's parent",
+  );
+
+  // Explicit MACHINE:ID parent on closed agent accepts that remote machine and rejects local
+  if (rec) {
+    rec.parent = "remote-box:lead-1";
+    await writeRecord(dir, rec);
+  }
+  const localDenied = await runCli([
+    "agent",
+    "policy",
+    "child-1",
+    "--caller",
+    "lead-1",
+    "--max-waits",
+    "1",
+  ]);
+  expect(localDenied.code).toBe(1);
+  const remoteParentOk = await runCli([
+    "agent",
+    "policy",
+    "child-1",
+    "--caller",
+    "remote-box:lead-1",
+    "--max-waits",
+    "1",
+  ]);
+  expect(remoteParentOk.code).toBe(0);
 });
