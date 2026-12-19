@@ -4403,6 +4403,44 @@ export function openConversation(
       { root: view, rootMargin: "100% 0px 100% 0px" },
     );
     signal.addEventListener("abort", () => gapObserver.disconnect());
+    /**
+     * The gaps on one side of a place in the blocks, or of their end for
+     * null, for a search that goes on beyond the loaded part (isearch in
+     * keyboard.ts): the marker of the nearest one, the bytes that they
+     * hold, and a load of a page into the nearest one, from its end that
+     * faces the place.
+     */
+    function gapsBeyond(at: Node | null, backward: boolean) {
+      const side = [
+        ...container.querySelectorAll<HTMLElement>(":scope > .gap"),
+      ].flatMap((marker) => {
+        const gap = gapOfNode.get(marker);
+        if (!gap || !gaps.includes(gap)) return [];
+        const before =
+          at === null ||
+          (marker.compareDocumentPosition(at) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0;
+        return before === backward ? [{ gap, marker }] : [];
+      });
+      const nearest = backward ? side.at(-1) : side[0];
+      if (gone || !nearest) return undefined;
+      const { gap, marker } = nearest;
+      return {
+        marker,
+        bytes: side.reduce(
+          (sum, { gap: g }) => sum + g.end - (g.start ?? 0),
+          0,
+        ),
+        load: async () => {
+          await untilLoaded();
+          // A scroll may have loaded it meanwhile.
+          if (!gaps.includes(gap)) return true;
+          return loadGap(gap, backward ? "back" : (gap.start ?? 0));
+        },
+      };
+    }
+
     /** Observes the gaps' markers again. The observer then reports each once, also one that stayed near the view after a load. */
     function watchGaps(): void {
       gapObserver.disconnect();
@@ -6909,6 +6947,7 @@ export function openConversation(
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       part: partOf,
       below: () => followBottom(false),
+      beyond: gapsBeyond,
       area: partArea,
       hold,
       saved: start.place?.text,

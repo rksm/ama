@@ -5365,8 +5365,15 @@ test("a call that starts a subagent loads the list again, and the call links to 
   );
 });
 
-test("Load all loads the whole conversation a page at a time, the mode line shows how much came, and its Cancel stops the load and keeps what came", async () => {
-  // A conversation of about 4 MB, in pages of about 1 MB each (read.ts).
+/**
+ * Starts an agent on a conversation of `turns` turns, each with a tool
+ * output of 12 kB, so about 4 MB in pages of about 1 MB each (read.ts),
+ * whose prompt i says `prompt(i)`, and opens its page.
+ */
+async function openLong(
+  name: string,
+  prompt: (i: number) => string,
+): Promise<string> {
   const turns = 300;
   const output = "x".repeat(12_000);
   const id = crypto.randomUUID();
@@ -5375,12 +5382,10 @@ test("Load all loads the whole conversation a page at a time, the mode line show
     Array.from(
       { length: turns },
       (_, i) =>
-        user(`Prompt ${i}.`) +
-        call(`c${i}`, "Bash", output) +
-        reply(`Reply ${i}.`),
+        user(prompt(i)) + call(`c${i}`, "Bash", output) + reply(`Reply ${i}.`),
     ).join(""),
   );
-  const long = await session.agent("long", workspace, {
+  const long = await session.agent(name, workspace, {
     folder: "/tmp",
     continue: id,
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
@@ -5393,6 +5398,13 @@ test("Load all loads the whole conversation a page at a time, the mode line show
     );
   }, "the long conversation's session");
   await load(new URL(`agents/local/${encodeURIComponent(long)}`, base).href);
+  await until(`!!document.querySelector("#entries > .gap")`);
+  return long;
+}
+
+test("Load all loads the whole conversation a page at a time, the mode line shows how much came, and its Cancel stops the load and keeps what came", async () => {
+  const turns = 300;
+  const long = await openLong("long", (i) => `Prompt ${i}.`);
   const marker = `document.querySelector("#entries > .gap")`;
   const loadAll = `[...${marker}.querySelectorAll("button")].find((b) => b.textContent === "Load all")`;
   await until(`!!${marker} && !!${loadAll}`);
@@ -5451,6 +5463,71 @@ test("Load all loads the whole conversation a page at a time, the mode line show
       (await text("#echo")) === "The page holds the whole conversation",
     "the echo",
   );
+
+  // The other checks expect the one agent.
+  await session.ama(["agent", "close", long]);
+});
+
+test("C-r after a search failed in the loaded part offers the whole conversation, and the next C-r loads the older parts until the first match", async () => {
+  // The newest page starts after prompt 200, and the oldest ends before 100.
+  const long = await openLong("needles", (i) =>
+    [3, 150, 290].includes(i)
+      ? `Prompt ${i} about the needle.`
+      : `Prompt ${i}.`,
+  );
+  await leavePromptBox();
+  const entries = () => text("#entries");
+  /** The text of the block that holds the search's match. */
+  const matched = () =>
+    js<string>(
+      `document.getSelection().anchorNode?.parentElement?.closest("[data-key]")?.textContent ?? ""`,
+    );
+  await press("C-r");
+  await type("needle");
+  expect(await text("#echo")).toBe("I-search backward: needle");
+  expect(await matched()).toContain("Prompt 290 about");
+  expect(await entries()).not.toContain("Prompt 150 about");
+
+  await press("C-r");
+  expect(await text("#echo")).toStartWith("Failing I-search backward: needle");
+  expect(await text("#echo")).toContain(
+    "[No match in the loaded part. C-r searches the whole conversation]",
+  );
+  await press("C-r");
+  await waitFor(
+    async () => (await text("#echo")) === "I-search backward: needle",
+    "the match in an older part",
+  );
+  expect(await matched()).toContain("Prompt 150 about");
+  // The load stopped at the first match.
+  expect(await entries()).not.toContain("Prompt 3 about");
+  expect(await count("#entries > .gap")).toBeGreaterThan(0);
+  // Backspace goes back to the match in the newest page.
+  await press("Backspace");
+  expect(await matched()).toContain("Prompt 290 about");
+  await press("RET");
+
+  // After M-<, a gap parts the start from the rest. C-s does not pass it
+  // to the match after it, but loads it first.
+  await press("M-<");
+  await until(
+    `document.getElementById("top").textContent === "The start of the conversation."`,
+  );
+  await press("C-s");
+  await type("needle");
+  expect(await matched()).toContain("Prompt 3 about");
+  await press("C-s");
+  expect(await text("#echo")).toContain(
+    "[No match in the loaded part. C-s searches the whole conversation]",
+  );
+  await press("C-s");
+  await waitFor(
+    async () => (await text("#echo")) === "I-search: needle",
+    "the match after the gap",
+  );
+  expect(await matched()).toContain("Prompt 150 about");
+  expect(await count("#entries > .gap")).toBe(0);
+  await press("RET");
 
   // The other checks expect the one agent.
   await session.ama(["agent", "close", long]);

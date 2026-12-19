@@ -34,6 +34,7 @@ import {
   type VisibleFieldLine,
   visibleFieldLines,
 } from "./avy-ui.ts";
+import { size } from "./blocks.ts";
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
 import { buildMxEntries, pageTableName } from "./commands.ts";
@@ -2516,7 +2517,10 @@ function goToKey(
 // match. In the other direction, they first only move the cursor to the
 // match's other end, as Emacs does, and after a failed search they search
 // that way. After a failed search in the same direction, they wrap around
-// the text. On an empty string, they search for the last string again.
+// the text. In a text that the page holds in parts, as a long conversation,
+// they first go on into the parts that it did not load that way: the page
+// loads them a page at a time, and the search stops at the first match
+// (searchBeyond). On an empty string, they search for the last string again.
 // Backspace takes back the last step. C-l scrolls the match's line to the
 // center, top, or bottom in turn without ending the search. C-g first takes
 // back the steps that failed, then goes back to where the search started. RET
@@ -2571,6 +2575,18 @@ export interface CursorText {
   recenter?(): void;
   /** The texts that this one joins (joinTexts), which avy labels each on its own. */
   parts?: CursorText[];
+  /**
+   * For a text that the page holds in parts, as a long conversation's
+   * blocks: the parts that it did not load beyond a place in a direction.
+   * `edge` is where the text that loaded ends that way, which a search does
+   * not pass, `bytes` what the parts hold, and `load` loads the nearest page
+   * of them and resolves whether it came. Undefined where none is left.
+   */
+  beyond?(index: number, backward: boolean): Beyond | undefined;
+  /** A place that outlasts a change of the page, as a load (beyond), for `fromAnchor` of the text built after it. */
+  anchor?(index: number): unknown;
+  /** The index of a place that `anchor` gave, or undefined where it went. */
+  fromAnchor?(anchor: unknown): number | undefined;
   /** Changes the text, where it can change: in a text field that is not read-only. */
   edit?: {
     /**
@@ -2581,6 +2597,13 @@ export interface CursorText {
     /** Puts text in at the cursor, as C-y does. */
     insert(text: string): void;
   };
+}
+
+/** The parts of a text that the page did not load beyond a place (CursorText.beyond). */
+export interface Beyond {
+  edge: number;
+  bytes: number;
+  load(): Promise<boolean>;
 }
 
 /** A text field as a text with a cursor. With emacs-selection, a search or a jump sets the mark where it started. */
@@ -2672,6 +2695,8 @@ interface Isearch {
   prefix?: string;
   /** Active only right after C-y or M-y in this search, for M-y cycling. */
   yank?: IsearchYank;
+  /** The load of the parts beyond a failed search while it runs (searchBeyond). A key stops it. */
+  loading?: object;
 }
 
 /**
@@ -2747,6 +2772,36 @@ function joinTexts(texts: CursorText[]): CursorText {
       text.mark([from - start, to - start]);
     },
     recenter: () => own()?.text.recenter?.(),
+    // The parts beyond a place: in its own text, and then in the texts
+    // past it that way.
+    beyond: (index, backward) => {
+      const here = at(index);
+      const own = parts.findIndex(({ start }) => start === here.start);
+      const order = backward
+        ? parts.slice(0, own + 1).reverse()
+        : parts.slice(own);
+      for (const { text, start } of order) {
+        const local =
+          start === here.start ? here.local : backward ? text.value.length : 0;
+        const found = text.beyond?.(local, backward);
+        if (found) return { ...found, edge: start + found.edge };
+      }
+      return undefined;
+    },
+    anchor: (index) => {
+      const { text, start, local } = at(index);
+      const part = parts.findIndex((p) => p.start === start);
+      return { part, place: text.anchor ? text.anchor(local) : local };
+    },
+    fromAnchor: (anchor) => {
+      const { part, place } = anchor as { part: number; place: unknown };
+      const found = parts[part];
+      if (!found) return undefined;
+      const local = found.text.fromAnchor
+        ? found.text.fromAnchor(place)
+        : (place as number);
+      return local === undefined ? undefined : found.start + local;
+    },
   };
 }
 
@@ -2828,7 +2883,98 @@ function showSearch(state: Isearch, note?: string): void {
     backward ? "I-search backward:" : "I-search:",
   ];
   const prompt = `${words.filter(Boolean).join(" ")} ${text}`;
-  echo(note ? `${prompt}  [${note}]` : prompt, true);
+  const more =
+    !note && failing && searched.beyond?.(failedAt(state), backward)
+      ? `No match in the loaded part. ${searchKey(backward)} searches the whole conversation`
+      : note;
+  echo(more ? `${prompt}  [${more}]` : prompt, true);
+}
+
+/** Where a failed search stopped: at its last match, or where it started. */
+function failedAt({ start, step }: Isearch): number {
+  const { match, backward } = step;
+  if (!match) return start;
+  return backward ? match[0] : match[1];
+}
+
+/** The key of C-s or C-r as the page binds it, for the echo area. */
+function searchKey(backward: boolean): string {
+  const name = backward ? "isearch-backward" : "isearch-forward";
+  const keys = active()
+    ?.table.flatMap((section) => section.commands)
+    .find((command) => command.name === name)?.keys;
+  return keys?.[0] ?? (backward ? "C-r" : "C-s");
+}
+
+/**
+ * C-s or C-r again after a search failed in what the page loaded: the page
+ * loads the parts beyond it that way a page at a time, nearest first, and
+ * after each page the search moves onto the text with it (moveSearch) and
+ * looks for a match from where it failed. It stops at the first match,
+ * when no part is left that way, when a load fails, and at any key.
+ */
+async function searchBeyond(state: Isearch): Promise<void> {
+  const { backward } = state.step;
+  /** The step that searches on from the failed one, without wrapping. */
+  const onward = () =>
+    nextStep(
+      state.text,
+      state.start,
+      { ...state.step, failing: false },
+      undefined,
+      backward,
+    );
+  const run = {};
+  state.loading = run;
+  let came = true;
+  for (;;) {
+    const more = state.text.beyond?.(failedAt(state), backward);
+    if (!more) break;
+    showSearch(
+      state,
+      `Searching the whole conversation: ${size(more.bytes)} left`,
+    );
+    came = await more.load();
+    // A key stopped the search, or ended it.
+    if (isearch !== state || state.loading !== run) return;
+    const next = ownText();
+    if (!next) break;
+    moveSearch(state, next);
+    if (!came || !onward().failing) break;
+  }
+  state.loading = undefined;
+  state.before.push(state.step);
+  state.step = onward();
+  const note = !state.step.failing
+    ? undefined
+    : !came
+      ? "Could not load the rest of the conversation"
+      : !state.text.beyond?.(failedAt(state), backward)
+        ? "No match in the whole conversation"
+        : undefined;
+  showSearch(state, note);
+}
+
+/**
+ * Moves a search onto `next`, the text that the page shows after a part
+ * of it loaded: each place that it holds goes to the same place there.
+ */
+function moveSearch(state: Isearch, next: CursorText): void {
+  const old = state.text;
+  const at = (index: number) => {
+    const anchor = old.anchor?.(index);
+    const moved = anchor === undefined ? undefined : next.fromAnchor?.(anchor);
+    return moved ?? Math.min(index, next.value.length);
+  };
+  const region = (part: Region | undefined): Region | undefined =>
+    part && [at(part[0]), at(part[1])];
+  state.text = next;
+  state.start = at(state.start);
+  state.step = { ...state.step, match: region(state.step.match) };
+  state.before = state.before.map((step) => ({
+    ...step,
+    match: region(step.match),
+  }));
 }
 
 /**
@@ -2869,36 +3015,41 @@ const searchPattern = (text: string, flag: "g" | "y") =>
 
 /**
  * The match of `text` in `value` that starts nearest to `from`: at or after
- * it, or with `backward` at or before it.
+ * it, or with `backward` at or before it, and that does not pass `edge`.
  */
 function findText(
   value: string,
   text: string,
   from: number,
   backward: boolean,
+  edge = backward ? 0 : value.length,
 ): Region | undefined {
   const pattern = searchPattern(text, "y");
-  for (let i = from; i >= 0 && i <= value.length; i += backward ? -1 : 1) {
+  for (let i = from; backward ? i >= edge : i <= edge; i += backward ? -1 : 1) {
     pattern.lastIndex = i;
     const found = pattern.exec(value);
+    if (!found) continue;
     // From the middle of a surrogate pair, the match starts at the pair.
-    if (found) return [found.index, found.index + found[0].length];
+    const match: Region = [found.index, found.index + found[0].length];
+    return backward || match[1] <= edge ? match : undefined;
   }
   return undefined;
 }
 
 /**
- * The step after `step`: a typed `char` extends the string and searches
- * from the match's start, and without one C-s or C-r goes on in the
- * direction of `backward`.
+ * The step after `step` in `searched`: a typed `char` extends the string
+ * and searches from the match's start, and without one C-s or C-r goes on
+ * in the direction of `backward`. It does not pass the parts that the page
+ * did not load (CursorText.beyond).
  */
 function nextStep(
-  value: string,
+  searched: CursorText,
   start: number,
   step: SearchStep,
   char: string | undefined,
   backward: boolean,
 ): SearchStep {
+  const { value } = searched;
   const { match } = step;
   const again = char === undefined && step.text !== "";
   const turns = again && backward !== step.backward;
@@ -2913,7 +3064,8 @@ function nextStep(
   // A failed search turns from the far end of its last match.
   else if (turns) from = backward ? match[1] - text.length : match[0];
   else from = backward ? match[0] - 1 : match[1];
-  const found = text ? findText(value, text, from, backward) : undefined;
+  const edge = searched.beyond?.(from, backward)?.edge;
+  const found = text ? findText(value, text, from, backward, edge) : undefined;
   return {
     text,
     backward,
@@ -2962,13 +3114,7 @@ async function isearchYankKill(state: Isearch): Promise<void> {
   const base = state.step;
   const add = isearchFold(base.text, kill.text);
   state.before.push(base);
-  state.step = nextStep(
-    state.text.value,
-    state.start,
-    base,
-    add,
-    base.backward,
-  );
+  state.step = nextStep(state.text, state.start, base, add, base.backward);
   state.yank = { base, kill };
   showSearch(state);
 }
@@ -2998,7 +3144,7 @@ function isearchYankPop(state: Isearch): void {
   const { base } = state.yank;
   const add = isearchFold(base.text, kill.text);
   state.step = nextStep(
-    state.text.value,
+    state.text,
     state.start,
     base,
     add,
@@ -3019,6 +3165,7 @@ function isearchKey(
 ): boolean {
   const state = isearch;
   if (!state) return false;
+  state.loading = undefined;
   const { text, start, step, before } = state;
   const here = text.here();
   if (here && state.prefix === "M-s") {
@@ -3078,7 +3225,7 @@ function isearchKey(
     if (!raw) return true;
     const add = isearchFold(step.text, raw);
     before.push(step);
-    state.step = nextStep(text.value, start, step, add, step.backward);
+    state.step = nextStep(text, start, step, add, step.backward);
     showSearch(state);
     return true;
   }
@@ -3086,8 +3233,17 @@ function isearchKey(
   const turn = command === "isearch-forward" || command === "isearch-backward";
   if (here && (char !== undefined || turn)) {
     const backward = turn ? command === "isearch-backward" : step.backward;
+    if (
+      turn &&
+      step.failing &&
+      backward === step.backward &&
+      text.beyond?.(failedAt(state), backward)
+    ) {
+      void searchBeyond(state);
+      return true;
+    }
     before.push(step);
-    state.step = nextStep(text.value, start, step, char, backward);
+    state.step = nextStep(text, start, step, char, backward);
     showSearch(state);
     return true;
   }
