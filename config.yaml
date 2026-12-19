@@ -976,6 +976,7 @@ keys:
     previous-prompt: [M-p]
     first-block: [M-<]
     last-block: [M->]
+    load-all: []
     copy-block: [w w]
     copy-block-part: [w b]
     quote-into-prompt: [w >]
