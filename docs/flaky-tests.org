@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "claude: a merge of turns with a tool call from a fork, which the next prompt and a resume read"
+
+- File :: =test/live-harnesses.ts=, in ~just live-harnesses~.
+- Seen :: [2026-12-19 Sat], once, in the second ~just update-harnesses~ run of the day at f1a2688e plus test fixes: after the resume, the model answered "i don't know. the merged branch's transcript isn't visible to me" instead of the merge's word (line 805). The same check had passed in the day's first run, and passed 3 of 3 runs alone right after.
+
 ** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
 
 - File :: =test/keys-machines.ts=, in ~just keys~.
