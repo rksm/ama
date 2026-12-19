@@ -1802,12 +1802,15 @@ export function openConversation(
 
   /**
    * A listed agent's live stream, which resumes after the last event ID. A
-   * read-only page has none. The frame's stream names new code.
+   * read-only page has none. The frame's stream names new code. Only the
+   * page's own address opens a hidden worker (?worker=1), not agentUrl's
+   * flag for every worker that the store holds: any other page of a hidden
+   * sub-agent says that the dashboard hides it.
    */
   const live = readOnly
     ? null
     : openStream(
-        api("live") +
+        `/api${agentPage("live")}` +
           (address.searchParams.get("worker") === "1" ? "?worker=1" : ""),
         {
           message: (e) => receive(JSON.parse(e.data) as LiveMessage),
