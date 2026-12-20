@@ -530,23 +530,36 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /**
  * About how tall a prompt's or a reply's block is before it lays out: a
- * line of the column takes LINE_PX for each LINE_CHARS characters, and an
+ * line of the column takes LINE_PX for each `lineChars` characters, and an
  * empty line, a paragraph's gap, half of that. Other blocks keep the
  * stylesheet's 32 px, as most are a folded line. With 32 px for all, the
  * scrollbar of a long transcript told a third of its height.
  */
-function likelyHeight(block: ItemBlock): number | null {
+function likelyHeight(block: ItemBlock, lineChars = LINE_CHARS): number | null {
   if (block.kind !== "entry") return null;
   const { entry } = block;
   if (entry.kind !== "prompt" && entry.kind !== "reply") return null;
   let lines = 0;
   for (const line of entry.text.split("\n"))
-    lines += line.trim() ? Math.ceil(line.length / LINE_CHARS) : 0.5;
+    lines += line.trim() ? Math.ceil(line.length / lineChars) : 0.5;
   return Math.round(BLOCK_PX + lines * LINE_PX);
 }
 const LINE_CHARS = 84;
+const CHAR_PX = 680 / LINE_CHARS;
+const MIN_LINE_CHARS = 24;
 const LINE_PX = 25;
 const BLOCK_PX = 30;
+/**
+ * Whether the browser supports CSS scroll anchoring. Browsers without it
+ * (Safari / iOS WebKit) shift the scroll whenever an off-screen block above
+ * the view switches from its `content-visibility: auto` estimate to its real
+ * height, so conversation.css enables `content-visibility: auto` only where
+ * scroll anchoring is supported.
+ */
+const supportsScrollAnchor =
+  typeof CSS !== "undefined" &&
+  typeof CSS.supports === "function" &&
+  CSS.supports("overflow-anchor", "auto");
 
 /** A div with HTML from markdown.ts. */
 function html(className: string, content: string): HTMLElement {
@@ -1388,8 +1401,12 @@ export function openConversation(
       // the next frame went in.
       update();
       // A page back repeats the first line of the part below it, as a page
-      // forward does at its end: the keys keep each line once.
-      for (const entry of page.entries) add(entry);
+      // forward does at its end. Keep the existing entry object for any line
+      // already loaded so sameEntries() preserves its laid-out DOM node (and
+      // any full-line expansion) instead of rebuilding it on the boundary.
+      for (const entry of page.entries) {
+        if (!entries.has(keyOf(entry))) add(entry);
+      }
       // A page starts where its `before` says, or at the conversation's
       // start, and a page back ends at the gap's end.
       const pageStart = page.before;
@@ -3295,12 +3312,15 @@ export function openConversation(
         // send short.
         const node = anchor && blockOf(anchor.key);
         if (pinned) view.scrollTop = view.scrollHeight;
-        else if (anchor && node)
-          view.scrollTop +=
+        else if (anchor && node) {
+          const delta =
             node.getBoundingClientRect().top -
             view.getBoundingClientRect().top -
             anchor.y;
-        else view.scrollTop = view.scrollHeight - fromBottom;
+          // Skip no-op writes when native scroll anchoring already held the
+          // block still, so an active touch fling or smooth scroll continues.
+          if (Math.abs(delta) >= 0.5) view.scrollTop += delta;
+        } else view.scrollTop = view.scrollHeight - fromBottom;
         lastScroll = scrollPlace(view);
         watchGaps();
       }
@@ -3383,13 +3403,23 @@ export function openConversation(
 
     /** The first block in the reading area, and its distance from the view's top, which a load keeps. */
     function blockInView(): { key: string; y: number } | null {
-      const top = view.getBoundingClientRect().top;
+      const viewTop = view.getBoundingClientRect().top;
+      const areaTop = readingArea().top;
       for (const node of container.querySelectorAll<HTMLElement>(BLOCKS)) {
         const box = node.getBoundingClientRect();
-        if (box.bottom > top && node.dataset.key !== undefined)
-          return { key: node.dataset.key, y: box.top - top };
+        if (box.bottom > areaTop && node.dataset.key !== undefined)
+          return { key: node.dataset.key, y: box.top - viewTop };
       }
       return null;
+    }
+
+    /** Approximate characters per line in the reading column, for intrinsic block heights. */
+    function columnChars(): number {
+      const mainW = (root.querySelector("main") as HTMLElement | null)
+        ?.clientWidth;
+      if (!mainW) return LINE_CHARS;
+      const chrome = view.classList.contains("narrow") ? 51 : 248;
+      return Math.max(MIN_LINE_CHARS, Math.round((mainW - chrome) / CHAR_PX));
     }
 
     /** The node of each call or entry on the page, by block key, with its block, the entries it shows, and the subagent it links to. */
@@ -3686,8 +3716,11 @@ export function openConversation(
       // Until it first lays out (content-visibility in conversation.css), a
       // prompt or a reply takes the height that its text likely takes, so
       // the scrollbar tells the conversation's length.
-      const height = likelyHeight(block);
-      if (height !== null) node.style.containIntrinsicSize = `auto ${height}px`;
+      if (supportsScrollAnchor) {
+        const height = likelyHeight(block, columnChars());
+        if (height !== null)
+          node.style.containIntrinsicSize = `auto ${height}px`;
+      }
       return node;
     }
 
@@ -4386,6 +4419,15 @@ export function openConversation(
       const known = gapNodes.get(gap);
       if (known?.shows === shows) return known.node;
       const node = known?.node ?? el("div", "gap");
+      // Keep the marker's height steady while it shows "Loading…" so starting
+      // a load never shifts the blocks below it (especially on narrow screens
+      // where the buttons wrap onto multiple lines).
+      if (loading === gap && known?.node) {
+        const height = known.node.getBoundingClientRect().height;
+        if (height > 0) node.style.minHeight = `${height}px`;
+      } else {
+        node.style.minHeight = "";
+      }
       gapNodes.set(gap, { node, shows });
       gapOfNode.set(node, gap);
       const button = (label: string, title: string, load: () => unknown) => {
@@ -4859,10 +4901,14 @@ export function openConversation(
     const naturalHeight = (node: HTMLElement): number =>
       node.scrollHeight + (node.offsetHeight - node.clientHeight);
 
+    /** Sticky top header element (on phones, header.page-head has display: contents). */
+    const stickyHead = (): HTMLElement =>
+      bar.offsetHeight
+        ? bar
+        : (bar.querySelector<HTMLElement>(".mode-line") ?? bar);
+
     /** Sticky top header height (on phones, header.page-head has display: contents). */
-    const stickyHeadHeight = (): number =>
-      bar.offsetHeight ||
-      (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+    const stickyHeadHeight = (): number => stickyHead().offsetHeight;
 
     /** Currently visible scrollable elements inside #dock. */
     function visibleDockNodes() {
@@ -5684,7 +5730,17 @@ export function openConversation(
     view.addEventListener(
       "scroll",
       () => {
-        if (dragsBar || performance.now() < ownUntil) stopAtGap(lastScroll.top);
+        const beforeStop = scrollPlace(view);
+        // Browser scroll anchoring shifts `top` and `max` together by the same
+        // delta without user movement; do not let stopAtGap treat that as a
+        // user scroll.
+        const anchored =
+          beforeStop.max !== lastScroll.max &&
+          Math.abs(
+            beforeStop.max - beforeStop.top - (lastScroll.max - lastScroll.top),
+          ) <= 1;
+        if (!anchored && (dragsBar || performance.now() < ownUntil))
+          stopAtGap(lastScroll.top);
         const now = scrollPlace(view);
         const down = scrolledDown(lastScroll, now);
         lastScroll = now;
@@ -5987,7 +6043,7 @@ export function openConversation(
     // so the conversation stays readable above it.
     const measure = new ResizeObserver(() => {
       if (!pinned) lastScroll = scrollPlace(view);
-      view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+      view.style.setProperty("--bar-height", `${stickyHeadHeight()}px`);
       view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
       // The echo area sits above the panel, so it covers no part of the prompt box.
       setEchoBottom(root, dock.offsetHeight + 16);
@@ -5996,6 +6052,8 @@ export function openConversation(
     });
     measure.observe(view);
     measure.observe(bar);
+    const barModeLine = bar.querySelector<HTMLElement>(".mode-line");
+    if (barModeLine) measure.observe(barModeLine);
     measure.observe(dock);
     // An expanded <details> or late-loading image inside an already-clamped pin
     // or side box changes its scrollHeight without changing its offsetHeight.
@@ -7073,7 +7131,7 @@ export function openConversation(
     function readingArea(): { top: number; bottom: number } {
       const { top } = view.getBoundingClientRect();
       return {
-        top: Math.max(top, bar.getBoundingClientRect().bottom),
+        top: Math.max(top, stickyHead().getBoundingClientRect().bottom),
         bottom: top + view.clientHeight - dock.offsetHeight,
       };
     }
