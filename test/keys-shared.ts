@@ -607,3 +607,148 @@ test("t s hides the summary of one conversation, and C-u t s of every open one a
   );
   expect(await stored()).toBe(null);
 });
+
+test("on a phone-width screen, loading an older page keeps the visible block still, preserves the boundary node, and holds the gap height while loading", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
+  try {
+    await load(new URL(conversation, base).href);
+    await until('document.querySelectorAll("#entries > .entry").length > 10');
+    await nextFrames();
+    await nextFrames();
+
+    // On <= 480px, header.page-head has display: contents, so --bar-height
+    // must measure the sticky .mode-line instead of 0px.
+    const barHeight = await js<number>(
+      `parseFloat(getComputedStyle(document.querySelector(".conversation")).getPropertyValue("--bar-height"))`,
+    );
+    expect(barHeight).toBeGreaterThan(20);
+
+    // Delay the gap fetch slightly so we can observe the "Loading…" state.
+    await js(`(() => {
+      window.__origFetch = window.fetch;
+      window.fetch = async (url, init) => {
+        const res = await window.__origFetch(url, init);
+        if (String(url).includes("/conversation?"))
+          await new Promise((r) => setTimeout(r, 150));
+        return res;
+      };
+    })()`);
+
+    // Unpin via wheel up, then move ~1.4 screens below the gap marker.
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: 195,
+      y: 422,
+      deltaX: 0,
+      deltaY: -120,
+    });
+    await waitFor(
+      () =>
+        js<boolean>(`(() => {
+          const v = document.querySelector(".conversation");
+          return v.scrollHeight - v.clientHeight - v.scrollTop > 40;
+        })()`),
+      "unpinned off the bottom",
+    );
+    const before = await js<{
+      count: number;
+      gapHeight: number;
+      boundaryKey: string;
+    }>(`(async () => {
+      const view = document.querySelector(".conversation");
+      const entries = document.getElementById("entries");
+      const gap = entries.querySelector(":scope > .gap");
+      view.scrollTop = gap.offsetTop + gap.offsetHeight + Math.round(view.clientHeight * 1.4);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const first = entries.querySelector(":scope > .entry:not([hidden])");
+      window.__boundaryNode = first;
+      return {
+        count: entries.querySelectorAll(":scope > .entry").length,
+        gapHeight: gap.getBoundingClientRect().height,
+        boundaryKey: first.dataset.key,
+      };
+    })()`);
+
+    // Wheel up into the gap observer's 100% rootMargin to trigger loadGap.
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: 195,
+      y: 422,
+      deltaX: 0,
+      deltaY: -500,
+    });
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelector("#entries > .gap")?.textContent === "Loading…"`,
+        ),
+      "gap enters loading state",
+    );
+    const during = await js<{
+      gapHeight: number;
+      anchorKey: string;
+      anchorY: number;
+    }>(`(() => {
+      const view = document.querySelector(".conversation");
+      const entries = document.getElementById("entries");
+      const head = view.querySelector(".page-head > .mode-line");
+      const areaTop = Math.max(view.getBoundingClientRect().top, head.getBoundingClientRect().bottom);
+      let anchor = null;
+      for (const el of entries.querySelectorAll(":scope > .entry:not([hidden])")) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > areaTop + 10) {
+          anchor = el;
+          break;
+        }
+      }
+      window.__anchorEl = anchor;
+      return {
+        gapHeight: entries.querySelector(":scope > .gap").getBoundingClientRect().height,
+        anchorKey: anchor.dataset.key,
+        anchorY: anchor.getBoundingClientRect().top,
+      };
+    })()`);
+    // Gap height must not collapse while "Loading…" is shown.
+    expect(Math.abs(during.gapHeight - before.gapHeight)).toBeLessThanOrEqual(
+      1,
+    );
+
+    // Wait for the older page to finish loading and settle across frames.
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelectorAll("#entries > .entry").length > ${before.count}`,
+        ),
+      "older page loaded on phone viewport",
+    );
+    await nextFrames();
+    await nextFrames();
+
+    const after = await js<{
+      sameBoundaryNode: boolean;
+      anchorY: number;
+    }>(`(() => {
+      const entries = document.getElementById("entries");
+      const boundary = entries.querySelector(\`:scope > [data-key="${before.boundaryKey}"]\`);
+      return {
+        sameBoundaryNode: boundary === window.__boundaryNode,
+        anchorY: window.__anchorEl.getBoundingClientRect().top,
+      };
+    })()`);
+    expect(after.sameBoundaryNode).toBe(true);
+    expect(Math.abs(after.anchorY - during.anchorY)).toBeLessThanOrEqual(1);
+  } finally {
+    await js(`if (window.__origFetch) window.fetch = window.__origFetch`);
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: WIDTH,
+      height: HEIGHT,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  }
+});

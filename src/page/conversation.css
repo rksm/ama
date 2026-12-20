@@ -908,6 +908,12 @@
   #entries > .gap {
     content-visibility: visible;
     overflow-anchor: none;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 8px;
     color: var(--dim);
     font-size: 13px;
     text-align: center;
@@ -916,11 +922,19 @@
     border-block: 1px dashed var(--rule);
   }
 
-  /* Each block lays out only near the view. "auto" keeps the size it had when it last rendered. */
+  /* Each block lays out only near the view when the browser supports scroll
+     anchoring. Browsers without overflow-anchor (Safari / iOS WebKit) jump
+     the scroll whenever an off-screen block above the view switches from its
+     intrinsic estimate to its real height. "auto" keeps the size it had when
+     it last rendered. */
   #entries > * {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 32px;
     margin-bottom: 6px;
+  }
+  @supports (overflow-anchor: auto) {
+    #entries > * {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 32px;
+    }
   }
   /* The reply that the agent writes now, as its entry will show (streamed.ts). */
   #streamed > * {
