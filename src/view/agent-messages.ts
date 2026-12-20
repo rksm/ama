@@ -71,8 +71,33 @@ export function isNotice(text: string): boolean {
 // quote's "From [title](ama:…)" line does not.
 const FROM =
   /^From \[([A-Za-z0-9][A-Za-z0-9:.-]*)\]\(ama:\1\), sent (\d\d:\d\d)(?: \((\d+) min ago\))?:$/gm;
+const FROM_START =
+  /^From \[([A-Za-z0-9][A-Za-z0-9:.-]*)\]\(ama:\1\), sent (\d\d:\d\d)(?: \((\d+) min ago\))?:(?:\r?\n|$)/;
 const INTRO =
   /^(?:1 message from another agent|\d+ messages from other agents) waited in your queue:$|^(?:A message from another agent|\d+ messages from other agents) came while you worked\. /;
+
+/**
+ * The part of a prompt before the runner's `waitedLine`/`cameLine` intro and
+ * the agent messages that follow it, or `""` when the prompt begins with an
+ * agent's message (and no intro). Unlike `readAgentMessages`, a quoted `From`
+ * line inside Robert's own text without a runner intro does not cut off what
+ * follows it.
+ */
+export function beforeAgentMessages(text: string): string {
+  const parts = text.trimEnd().split(/\r?\n(?:[ \t]*\r?\n)+/);
+  let cut = -1;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (
+      INTRO.test((parts[i] ?? "").trim()) &&
+      FROM_START.test((parts[i + 1] ?? "").trimStart())
+    ) {
+      cut = i;
+    }
+  }
+  if (cut !== -1) return parts.slice(0, cut).join("\n\n").trimEnd();
+  if (FROM_START.test(text.trimStart())) return "";
+  return text;
+}
 
 /** An agent's message in a prompt, as readAgentMessages reads it. */
 export type ReadMessage = {

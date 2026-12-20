@@ -1357,6 +1357,112 @@ test("a prompt queued during a turn shows its sent mark only once the queue hand
   expect(await queued()).toEqual([]);
 });
 
+test("two queued prompts batched into one transcript entry leave no stuck sent mark even when the transcript arrives before the queue clears", async () => {
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  const marks = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#sent .prompt.sent .markdown")].map((m) => m.textContent.trim())`,
+    );
+  const saved = await Bun.file(transcript).text();
+  try {
+    await press("RET");
+    await type("work 1500");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await marks()).includes("work 1500"),
+      "the mark of work 1500",
+      5_000,
+    );
+    await type("first batched prompt ");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: first batched prompt "),
+      "first batched prompt in the queue",
+      5_000,
+    );
+    await type("second batched prompt");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: second batched prompt"),
+      "second batched prompt in the queue",
+      5_000,
+    );
+    // Transcript records the batched entry before the queue-empty record arrives.
+    appendFileSync(
+      transcript,
+      user("first batched prompt \n\nsecond batched prompt", {
+        uuid: "batched-early",
+      }),
+    );
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelector("#entries")?.textContent?.includes("second batched prompt") ?? false`,
+        ),
+      "the batched prompt entry in the conversation",
+      5_000,
+    );
+    await waitFor(
+      async () => (await queued()).length === 0,
+      "the queue to drain",
+      5_000,
+    );
+    // Let followQueue's microtasks settle and render.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await marks()).not.toContain("first batched prompt");
+    expect(await marks()).not.toContain("second batched prompt");
+
+    // Reverse ordering: queue drains first so both marks show, then the batched
+    // transcript entry arrives and clears both marks.
+    await type("work 1500");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await marks()).filter((m) => m === "work 1500").length >= 2,
+      "the second work 1500 mark",
+      5_000,
+    );
+    await type("third batched prompt");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: third batched prompt"),
+      "third batched prompt in the queue",
+      5_000,
+    );
+    await type("fourth batched prompt");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: fourth batched prompt"),
+      "fourth batched prompt in the queue",
+      5_000,
+    );
+    await waitFor(
+      async () =>
+        (await marks()).includes("third batched prompt") &&
+        (await marks()).includes("fourth batched prompt"),
+      "both batched marks to show after the queue drains",
+      5_000,
+    );
+    appendFileSync(
+      transcript,
+      user("third batched prompt\n\nfourth batched prompt", {
+        uuid: "batched-late",
+      }),
+    );
+    await waitFor(
+      async () =>
+        !(await marks()).includes("third batched prompt") &&
+        !(await marks()).includes("fourth batched prompt"),
+      "both batched marks to clear once the transcript entry arrives",
+      5_000,
+    );
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
 test("a rewind of a working agent puts its queued prompts into the box, and marks none of them sent", async () => {
   const box = "#dock textarea";
   const queued = () =>

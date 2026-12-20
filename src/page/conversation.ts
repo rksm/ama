@@ -1478,15 +1478,21 @@ export function openConversation(
    */
   let sent: Prompt[] = [];
 
-  /** Where the transcript stood when the page sent each prompt: the offset of the last loaded entry. */
+  /** Where the transcript stood when each prompt was sent: the highest loaded offset. */
   const sentFrom = new WeakMap<Prompt, number>();
 
-  const lastAt = () => Math.max(-1, ...[...entries.values()].map((e) => e.at));
+  /** The highest offset among loaded entries, or -1. */
+  function lastAt(): number {
+    let max = -1;
+    for (const e of entries.values()) if (e.at > max) max = e.at;
+    return max;
+  }
 
-  /** The loaded entries after the page sent the prompt: only these can record it. */
-  function entriesAfter(prompt: Prompt | undefined): Entry[] {
-    const from = prompt ? (sentFrom.get(prompt) ?? -1) : -1;
-    return [...entries.values()].filter((e) => e.at > from);
+  /** The loaded entries after `from`, in transcript order: only these can record a prompt sent there. */
+  function entriesAfter(from: number): Entry[] {
+    const out: Entry[] = [];
+    for (const e of entries.values()) if (e.at > from) out.push(e);
+    return out.sort((a, b) => a.at - b.at || a.n - b.n);
   }
 
   /**
@@ -1494,16 +1500,16 @@ export function openConversation(
    * The render shows the marks again only when one goes (renderSent), so
    * their images do not load again with each entry.
    * lessismore: marks match by text alone, and a mark with images by its
-   * text without image marks (sent.ts). A page sent again after a reconnect
-   * holds older prompts too, and one with the same text takes a mark away
-   * early. So does a prompt that differs from a mark with images only in its
-   * image marks, or in the paths of images. A built-in command that leaves
-   * no transcript line keeps its mark until the page reloads.
+   * text without image marks (sent.ts). A prompt that differs from a mark
+   * with images only in its image marks, or in the paths of images, takes it
+   * away early. A built-in command that leaves no transcript line keeps its
+   * mark until the page reloads.
    * The marks only show; what reaches the agent is never affected. Revisit
    * when one of these shows up in use.
    */
   function settle(arrived: Entry[]): void {
-    const left = unrecorded(sent, arrived);
+    if (sent.length === 0 || arrived.length === 0) return;
+    const left = unrecorded(sent, arrived, sentFrom);
     if (left.length === sent.length) return;
     sent = left;
   }
@@ -1516,10 +1522,13 @@ export function openConversation(
    * still shows the buffer.
    */
   async function markSent(mark: Prompt, reached: Promise<boolean>) {
-    sentFrom.set(mark, lastAt());
+    const startSession = session;
+    const from = lastAt();
+    sentFrom.set(mark, from);
     const shows = await reached;
     if (signal.aborted || !shows) return;
-    if (!unrecorded([mark], entriesAfter(mark)).length) return;
+    if (typeof startSession === "string" && session !== startSession) return;
+    if (!unrecorded([mark], entriesAfter(from)).length) return;
     sent = [...sent, mark];
     update();
   }
