@@ -3,6 +3,7 @@ import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
 import { clip, type Entry, isShown } from "../conversation/entries.ts";
 import type { SentFile } from "../view/attachments.ts";
+import { policyUpdateTag } from "../view/policy.ts";
 import { addText, unrecorded, withoutSent } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
@@ -243,4 +244,156 @@ test("withoutSent drops only the newest matching sent prompt", () => {
     first,
   ]);
   expect(withoutSent([first], prompt("else"))).toEqual([first]);
+});
+
+test("a later prompt in a batch clears even when checked alone (transcript arrived before queue update)", () => {
+  // Trailing space on the first prompt as Robert typed it; the runner joins
+  // untrimmed prompts with blank lines.
+  const batch = prompt(
+    "Why do you think we should let it rest? \n\nOr reading from the email. Are they sending the same data?",
+  );
+  const first = sent("Why do you think we should let it rest?");
+  const second = sent(
+    "Or reading from the email. Are they sending the same data?",
+  );
+  expect(unrecorded([first], [batch])).toEqual([]);
+  expect(unrecorded([second], [batch])).toEqual([]);
+  expect(unrecorded([first, second], [batch])).toEqual([]);
+});
+
+test("a multi-paragraph prompt in a batch clears, and partial paragraphs do not", () => {
+  const first = sent("Line one.\n\nLine two.");
+  const second = sent("Third part.");
+  const batch = prompt("Line one.\n\nLine two.\n\nThird part.");
+  expect(unrecorded([second], [batch])).toEqual([]);
+  expect(unrecorded([first, second], [batch])).toEqual([]);
+  expect(unrecorded([sent("one.")], [batch])).toEqual([sent("one.")]);
+  expect(unrecorded([sent("Third")], [batch])).toEqual([sent("Third")]);
+});
+
+test("a duplicate sent prompt in a batch consumes one paragraph per mark", () => {
+  const a = sent("go");
+  const b = sent("go");
+  expect(unrecorded([a, b], [prompt("other\n\ngo")])).toEqual([b]);
+  expect(unrecorded([a, b], [prompt("go\n\ngo")])).toEqual([]);
+});
+
+test("a live policy update prefix does not keep a single or batched sent prompt stuck", () => {
+  const tag = policyUpdateTag({ maxWaits: 2 });
+  const single = prompt(`${tag}\n\nfix it`);
+  expect(unrecorded([sent("fix it")], [single])).toEqual([]);
+  const batched = prompt(
+    `${tag}\n\nfix it\n\nand test\n\n1 message from another agent waited in your queue:\n\nFrom [cc-flow](ama:cc-flow), sent 08:14:\ndone`,
+  );
+  expect(unrecorded([sent("and test")], [batched])).toEqual([]);
+  expect(unrecorded([sent("fix it"), sent("and test")], [batched])).toEqual([]);
+});
+
+test("a file-only prompt in a batch clears without matching plain text paragraphs", () => {
+  const pdf = { name: "report.pdf", url: "data:application/pdf;base64,JVBE" };
+  const fileOnly = sent("[File #1]", [], [pdf]);
+  const follow = sent("summarize it");
+  const batch = prompt(
+    "/home/sample/.local/state/all-my-agents/sessions/storm/agents/abc/files/dcd39b67-a868-4c8f-aa2e-e37a9caa137f/report.pdf\n\nsummarize it",
+  );
+  expect(unrecorded([fileOnly, follow], [batch])).toEqual([]);
+  expect(unrecorded([fileOnly], [prompt("just text\n\nmore text")])).toEqual([
+    fileOnly,
+  ]);
+});
+
+test("an agent-only message never clears Robert's sent prompts, image-only included", () => {
+  const img = sent("[Image #1]", [PNG]);
+  const text = sent("done");
+  const fromAgent = prompt(
+    "From [cc-flow](ama:cc-flow), sent 08:14:\nfirst\n\ndone",
+  );
+  const fromAgents = prompt(
+    "2 messages from other agents waited in your queue:\n\nFrom [a](ama:a), sent 08:14:\ndone\n\nFrom [b](ama:b), sent 08:15:\nfirst\n\ndone",
+  );
+  expect(unrecorded([img, text], [fromAgent, fromAgents])).toEqual([img, text]);
+});
+
+test("a quoted From line in a queued prompt does not keep later batched prompts stuck", () => {
+  const quoted = sent(
+    "Look at what the worker said:\n\nFrom [cc-flow](ama:cc-flow), sent 08:14:\ndone",
+  );
+  const follow = sent("Please check it.");
+  const batch = prompt(`${quoted.text}\n\n${follow.text}`);
+  expect(unrecorded([quoted], [batch])).toEqual([]);
+  expect(unrecorded([follow], [batch])).toEqual([]);
+  expect(unrecorded([quoted, follow], [batch])).toEqual([]);
+  // With a real trailing agent message under waitedLine, Robert's quoted prompt
+  // and follow-up still clear while the agent message's paragraphs do not.
+  const withAgent = prompt(
+    `${quoted.text}\n\n${follow.text}\n\n1 message from another agent waited in your queue:\n\nFrom [worker-2](ama:worker-2), sent 08:15:\nintro\n\nunrelated`,
+  );
+  const unrelated = sent("unrelated");
+  expect(unrecorded([quoted, follow, unrelated], [withAgent])).toEqual([
+    unrelated,
+  ]);
+  // Even when the first queued prompt begins directly with a quoted From line.
+  const direct = sent("From [cc-flow](ama:cc-flow), sent 08:14:\ndone");
+  expect(
+    unrecorded([direct, follow], [prompt(`${direct.text}\n\n${follow.text}`)]),
+  ).toEqual([]);
+  // Even when a queued prompt quotes a full wait-intro + From block.
+  const fullBlock = sent(
+    "1 message from another agent waited in your queue:\n\nFrom [cc-flow](ama:cc-flow), sent 08:14:\ndone",
+  );
+  expect(
+    unrecorded(
+      [fullBlock, follow],
+      [prompt(`${fullBlock.text}\n\n${follow.text}`)],
+    ),
+  ).toEqual([]);
+  const fullBlockWithRealAgent = prompt(
+    `${fullBlock.text}\n\n${follow.text}\n\n1 message from another agent waited in your queue:\n\nFrom [worker-2](ama:worker-2), sent 08:15:\nintro\n\nunrelated`,
+  );
+  expect(
+    unrecorded([fullBlock, follow, unrelated], [fullBlockWithRealAgent]),
+  ).toEqual([unrelated]);
+  // And a single prompt quoting a full block under a live policy update.
+  const tag = policyUpdateTag({ maxWaits: 1 });
+  expect(
+    unrecorded([fullBlock], [prompt(`${tag}\n\n${fullBlock.text}`)]),
+  ).toEqual([]);
+});
+
+test("unrecorded enforces each prompt's own sentFrom offset", () => {
+  const a = sent("alpha");
+  const b = sent("beta");
+  const sentFrom = new WeakMap([
+    [a, 100],
+    [b, 200],
+  ]);
+  const at = (offset: number, text: string): Entry => ({
+    ...prompt(text),
+    at: offset,
+  });
+  // Entry at 150 predates b (sent at 200), so it cannot clear b, even on a
+  // reconnect page that carries older entries after a (sent at 100).
+  expect(unrecorded([a, b], [at(150, "beta")], sentFrom)).toEqual([a, b]);
+  // Entry at 150 does clear a, while b waits for an entry after 200.
+  expect(
+    unrecorded([a, b], [at(150, "alpha"), at(150, "beta")], sentFrom),
+  ).toEqual([b]);
+  expect(unrecorded([a, b], [at(250, "beta")], sentFrom)).toEqual([a]);
+});
+
+test("an exact whole-prompt match wins before batch paragraph matching", () => {
+  const pending = sent("status");
+  const whole = sent("Inspect logs\n\nstatus");
+  expect(
+    unrecorded([pending, whole], [prompt("Inspect logs\n\nstatus")]),
+  ).toEqual([pending]);
+});
+
+test("withoutSent drops the newest batched prompts when stopping an unanswered batched turn", () => {
+  const old = sent("go");
+  const first = sent("fix it\n\nnow");
+  const second = sent("go");
+  expect(
+    withoutSent([old, first, second], prompt("fix it\n\nnow\n\ngo")),
+  ).toEqual([old]);
 });
