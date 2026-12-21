@@ -1,0 +1,103 @@
+#+title: Kiln log
+#+FILETAGS: :pottery:studio:
+#+TODO: TODO NEXT(n) WAIT(w@/!) | DONE(d!) CANCELED(c@)
+#+ama_project: github.com/acme/kiln-log
+#+AMA_PROJECT: /home/potter/kiln
+
+Notes on the glaze tests of this winter. The kiln is an /electric/ one,
+and it reaches *cone 6* in about nine hours.
+
+  #+caption: indented, and still a keyword
+
+* Glazes                                                              :glaze:
+The base glaze is a ~4:3:2:1~ mix. See [[https://example.org/glazes][the recipe page]] and
+[[id:firing-log-d5f7g]] for the firings.
+
+** TODO Test the cobalt wash                                    :test:cobalt:
+SCHEDULED: <2026-12-07 Mon> DEADLINE: <2026-12-10 Thu>
+:PROPERTIES:
+:ID:       test-the-cobalt-wash-u7i3o
+:AMA_SOURCE: ama:storm:glaze-tests-k3p9x#52040.0.mx7l3b2c
+:AMA_RANGE: 114-188
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+#+begin_quote
+A wash of 2 percent cobalt is enough on a white slip.
+
+- more turns it black
+- less leaves it =pale=
+#+end_quote
+Does it run at cone 6?
+
+- [ ] Mix 100 g of the wash
+- [X] Dip three tiles
+  and let them dry over night
+- [-] Fire them
+  1. bisque at cone 06
+  2) glaze at cone 6
++ a plus item
+ * a star item
+-
+
+*** DONE Order the cobalt carbonate
+CLOSED: [2026-12-01 Tue 09:15]
+:PROPERTIES:
+:ID:       order-the-cobalt-q2w8e
+:AMA_SOURCE: ama:storm:glaze-tests-k3p9x
+:END:
+:LOGBOOK:
+- State "DONE"       from "WAIT"       [2026-12-01 Tue 09:15]
+:END:
+It came from the supplier in +two+ three days.
+
+** WAIT Results
+| Tile | Glaze        | Result           |
+|------+--------------+------------------|
+| A1   | base         | glossy, no flaws |
+| A2   | base + wash  | *blue*, pinholes |
+|      | [[id:tile-a3][A3]] |                  |
+#+TBLFM: $3=$2
+
+-----
+
+#+begin_src sh :results output
+kiln-ctl fire --cone 6 --hold 15
+,* this line starts with a star
+  ,#+and this one with a keyword mark
+
+echo done
+#+end_src
+
+#+BEGIN_EXAMPLE
+peak: 1222 °C
+#+END_EXAMPLE
+
+#+begin_center
+Any other block shows its lines.
+#+end_center
+
+* Firing log
+:PROPERTIES:
+:ID: firing-log-d5f7g
+:category: kiln
+:EMPTY:
+:END:
+:NOTES:
+A drawer that is no property drawer.
+:END:
+#+begin_src org
+* A heading inside a block ends the block
+It is a heading to org, so it is one here.
+
+* An open block
+#+begin_src sh
+echo "no end line follows"
+#+ATTR_HTML: :width 300
+:PROPERTIES:
+:ID: not-a-property-drawer
+:END:
+*** No title follows the TODO word of the next heading                 
+*** NEXT
+**** CANCELED A deep one :a::b:
+*bold* /italic/ =verbatim= ~code~ +struck+ and a*b*c, a/b/c, =x == y=, "quoted *bold*", (/italic/).
+A [[file:~/notes/kiln.org]] link, a mark that never *closes, and [[broken link].

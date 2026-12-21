@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
+    <title>All My Agents</title>
+    <link rel="stylesheet" href="./frame.css" />
+    <link rel="manifest" href="./app.webmanifest" />
+    <script type="module" src="./frame.ts"></script>
+  </head>
+  <body>
+    <!-- The frame's windows, which frame.ts puts in here, each in its box of the layout. Each window holds
+         the root of its buffer, .buffer, which scrolls, and the buffer's overlays (style.css). -->
+    <div class="windows"></div>
+  </body>
+</html>

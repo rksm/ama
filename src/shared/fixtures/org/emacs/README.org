@@ -1,0 +1,41 @@
+#+TITLE: What Emacs writes for each edit of an org text
+
+These files check that the edits of =src/shared/org-edit.ts= write what Emacs writes. All their notes are made up.
+
+For each edit, =NAME.org= is the text before, and =NAME.emacs.org= the text after Emacs ran the edit on each heading whose title holds "Target". =src/shared/org-edit.test.ts= runs ama's edit on the same headings and expects the same text.
+
+| File | Emacs ran |
+|------+-----------|
+| =done.org= | ~(org-todo "DONE")~, with ~org-log-done~ as Robert sets it |
+| =reopen.org= | ~(org-todo "TODO")~, the file's first open word |
+| =tags.org= | ~(org-set-tags '("replay" "flaky"))~ |
+| =untag.org= | ~(org-set-tags nil)~ |
+| =property.org= | ~org-entry-put~ of ~ID~ and then of ~AMA_FROM~ |
+| =demote.org= | ~org-demote-subtree~ |
+| =promote.emacs.org= | ~org-promote-subtree~ on =demote.emacs.org= |
+| =schedule.org= | ~(org-schedule nil "2026-12-12")~ |
+| =deadline.emacs.org= | ~(org-deadline nil "2026-12-12 10:30")~ on =schedule.org= |
+| =unschedule.emacs.org= | ~(org-schedule '(4))~ on =schedule.emacs.org= |
+| =right.emacs.org=, =left.emacs.org= | ~org-shiftright~ and ~org-shiftleft~ on =done.org= |
+| =priority-up.emacs.org= | ~org-priority-up~ on =done.org=, after another key |
+| =priority-down.emacs.org= | ~org-priority-down~ twice on =priority-up.emacs.org= |
+
+* How to make them again
+
+=make.el= holds the edits. Emacs runs it with org's defaults (~-Q~) in a scratch folder, so that =just test= needs no Emacs:
+
+#+begin_src sh
+dir="$XDG_RUNTIME_DIR/org-fixtures" && mkdir -p "$dir"
+cp src/shared/fixtures/org/emacs/*.org src/shared/fixtures/org/emacs/make.el "$dir"/
+(cd "$dir" && rm -f ./*.emacs.org && HOME="$dir" LC_ALL=C emacs -Q --batch -l make.el)
+cp "$dir"/*.emacs.org src/shared/fixtures/org/emacs/
+rm -r "$dir"
+#+end_src
+
+They were made on 2026-12-05 with GNU Emacs 30.2 and org 9.8.10.
+
+* What the script sets
+
+- ~org-log-done~ is ~time~, as in Robert's config. All else is org's default: ~org-tags-column~ (-77), ~org-property-format~ (="%-10s %s"=), and ~org-adapt-indentation~ (~nil~).
+- The time of each ~CLOSED~ date is 2026-12-05 17:40, through an advice on ~org-current-effective-time~.
+- ~LC_ALL=C~ gives the day's name in English. Emacs writes it in the locale of its ~LC_TIME~: =Sa= instead of =Sat= in a German one.

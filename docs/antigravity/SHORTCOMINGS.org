@@ -1,0 +1,166 @@
+#+TITLE: Antigravity (agy) shortcomings for ama
+#+DATE: [2026-11-26 Thu]
+
+Things that Antigravity CLI 1.5.17 (~agy acp~ and top-level ~agy~) does not offer a client such as ama, what each gap means for ama, where it was seen, and how to check whether a newer ~agy~ release fixes it.
+
+*Recheck against 1.5.18 (2026-11-26):* All 11 items remain unchanged. ~agy changelog~ for 1.5.18 lists only image-corruption validation on file view, Windows cross-drive plugins, ~file:///~ permission checks, and four Remote Control browser UI fixes. Verified directly in a scratch run on 1.5.18: ~initialize~ capabilities (~sessionCapabilities~: ~resume~, ~close~, ~load~, ~list~, ~additionalDirectories~; ~_meta.antigravity~: ~tier~, ~systemPrompt.append~), ~session/fork~ and ~session/rewind~ (~-32601 Method not found~), ~available_commands_update~ (no ~btw~, ~rewind~, or ~fork~), ~agent_message_chunk~ (still no message/step ID), absent ~presence/~ dir during ACP, ~agy --help~ (no ~--app-data-dir~, ~--gemini-dir~, ~commands~, or ~skills~), and ~AGY_LLM_GATEWAY_*~ binary strings (no timeout env var). SQLite-backed rewind, fork, and edit passed in ~just live-harnesses~ on 1.5.18.
+
+Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~ and its own ~--app-data-dir~ so it never touches Robert's =~/.gemini= or running agents. The original 2026-11-26 E1–E14 probe logs and wire captures live in git history.
+
+* 1. Choice questions (~ask_question~): chat mode without ~elicitation.form~, and no steer while waiting
+
+- *What agy 1.5.17 does:*
+  - Without ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~ (for example an ~agy~ that an older runner logic started), agy sends no ACP request for ~ask_question~: it emits a ~tool_call_update~ with ~status: "pending"~, writes numbered options as plain text, ends the turn with ~stopReason: "end_turn"~, and takes the next ~session/prompt~ as the answer — duplicating that entire prompt string into ~A1~, ~A2~, … when there are several questions.
+  - When ~initialize~ advertises ~clientCapabilities.elicitation: { form: {} }~, agy 1.5.17 sends a structured ~elicitation/create~ request (~q1~, ~q1_other~, …) and keeps the turn open. However, sending another ~session/prompt~ (steer) while ~elicitation/create~ waits fails with JSON-RPC ~-32603~ ("the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again"), and there is no "Chat about this" outcome that drops the question and lets the user talk without sending ~User Skipped~.
+- *What it means for ama:*
+  - ~src/runner/antigravity.ts~ advertises ~clientCapabilities.elicitation: { form: {} }~ and uses only ~elicitation/create~. An ~agy~ started without that capability asks in plain text, and the next prompt answers it.
+  - Answering in the question form works for single-select, multi-select, and write-in ("Other"), and ~interrupt~ cancels cleanly. Steering while a question waits is rejected by agy until the question is answered or cancelled.
+- *Evidence:* 2026-11-26 ACP probes E6 and E7 (git history).
+- *How to check again:*
+  - Watch ~agy changelog~ for ~ask_question~ or ACP elicitation changes (e.g., steering while a question waits, or native chat-about-this).
+  - Re-run the =form-steer= scratch probe: send ~session/prompt~ while an ~elicitation/create~ is open and check whether agy still answers ~-32603~.
+
+* 2. No plan approval request over ACP
+
+- *What agy 1.5.17 does:* Setting ~mode: "plan"~ via ~session/set_config_option~ works and prefixes prompts with ~/plan ~, but writing a plan artifact (~write_file~ with ~ArtifactMetadata: {RequestFeedback: true, UserFacing: true}~) runs directly without sending any ACP request — even without ~--dangerously-skip-permissions~ and even with ~clientCapabilities.elicitation: { form: {} }~. The turn ends with ~stopReason: "end_turn"~ and plain text asking the user to approve the plan.
+- *What it means for ama:* Plan approval cannot show in ama's question form (F42 is ~no~ for Antigravity). Robert reads the plan in the conversation and replies in the prompt box.
+- *Evidence:* 2026-11-26 ACP probes E6 and E7 (git history).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP plan approval or ~ArtifactMetadata~ / ~RequestFeedback~ over ACP.
+  - Scratch run: open ~agy acp~ (without ~--dangerously-skip-permissions~, with ~clientCapabilities.elicitation: { form: {} }~), set ~mode: "plan"~, ask for a 2-line plan artifact, and check whether agy sends a JSON-RPC request (~session/request_permission~, ~elicitation/create~, or a new method) before ending the turn.
+
+* 3. MCP elicitation forms cancelled by agy itself
+
+- *What agy 1.5.17 does:* agy's MCP client advertises ~capabilities.elicitation: { form: {}, url: {} }~ to MCP servers. When an MCP tool sends ~elicitation/create~ back to agy, agy forwards nothing to the ACP client and replies ~{"action":"cancel"}~ to the MCP server within 1 ms — even when the ACP client advertises ~clientCapabilities.elicitation: { form: {} }~.
+- *What it means for ama:* MCP forms cannot show in ama's question form for Antigravity, and any MCP tool that relies on elicitation gets cancelled immediately.
+- *Evidence:* 2026-11-26 ACP probes E6 and E7 (git history).
+- *How to check again:*
+  - Watch ~agy changelog~ for MCP elicitation forwarding in ~agy acp~.
+  - Scratch run: start ~agy acp~ with ~clientCapabilities.elicitation: { form: {} }~ and a tiny stdio MCP server (as in E6/E7) whose tool sends ~elicitation/create~. Check whether the ACP client receives ~elicitation/create~ instead of the MCP server receiving ~{"action":"cancel"}~.
+
+* 4. ~/btw~ runs as a normal prompt that steers (side questions run in an agy of their own)
+
+- *What agy 1.5.17 does:* ~available_commands_update~ lists no ~btw~ command, and ~initialize~ advertises no side-question capability. Sending ~/btw <question>~ over ~session/prompt~ runs as an ordinary prompt: it appends ~USER_INPUT~ and ~PLANNER_RESPONSE~ steps to =transcript_full.jsonl=, and during a running turn it acts as a normal steer (immediately answering the earlier ~session/prompt~ with ~end_turn~).
+- *What it means for ama:* ~/btw~ cannot carry a side question, since it writes into the transcript and steers a running turn. So ~askSide~ in =src/runner/antigravity.ts= copies the conversation under the same ID, asks the question in an agy of its own without ~--dangerously-skip-permissions~, denies each of its permissions and questions, and removes the copy. On Linux, that agy runs in a mount namespace in which the copy lies at the agent's data folder, because agy writes the data folder and the conversation's ID into its system prompt: only then does the request start with the agent's own, which the provider holds in its cache. On macOS, the copy is that agy's data folder, and the cache misses. Each side question starts an agy (about 250 ms with the copy) and gets agy's notice of a server restart before its prompt.
+- *Evidence:* 2026-11-26 ACP probes E6 and E14 (git history).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP side questions or ~/btw~ support in ~agy acp~.
+  - Check ~initialize~'s ~agentCapabilities~ / ~_meta.antigravity~ and ~available_commands_update~ in a scratch run, or check binary strings (~strings $(readlink -f $(which agy)) | grep -E 'acp.*btw|side_question'~).
+  - If a side-question RPC or ~/btw~ channel appears, verify in a scratch run that it neither writes to =transcript_full.jsonl= nor answers a running ~session/prompt~ early, and switch ~askSide~ to it.
+  - Until then, recheck E14's facts: that the system prompt still names the data folder and the conversation ID (so a copy elsewhere misses the cache), that ~usage.cachedReadTokens~ of the side's ~session/prompt~ answer is above 0 in the mount namespace, and that a write and a command still fail without the flag in a data folder that trusts no folder. ~just live-harnesses~ runs a side question on every ~agy~ update.
+
+* 5. No message IDs in reply chunks (byte-offset workaround)
+
+- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID. However, agy writes every prior step (~USER_INPUT~, tool results, ~SYSTEM_MESSAGE~) to =transcript_full.jsonl= before starting the next model call, holds concurrent steers and background-task notices until the running ~PLANNER_RESPONSE~ completes, ends every completed ~PLANNER_RESPONSE~ with ~usage_update~, and prepends ~\n\n~ to the first chunk of any second or later reply in one ACP turn.
+- *What it means for ama:* Streamed replies work via a byte-offset workaround (=BRIEF.org=, "The streamed reply" and "The Antigravity adapter"): ~src/runner/antigravity.ts~ reads the current byte size of =transcript_full.jsonl= when the first ~agent_message_chunk~ of a reply arrives (stripping a single leading ~\n\n~ and resetting on ~usage_update~, ~tool_call~, or turn end), and ~src/conversation/antigravity.ts~ sets the line's raw byte offset as ~reply.id~ (which stays unique even across rewinds where ~step_index~ repeats). If a newer agy ever writes another step to =transcript_full.jsonl= mid-reply or changes ~usage_update~ placement, the offset could stop matching; native wire IDs matching a transcript field would remove the filesystem dependency.
+- *Evidence:* 2026-11-26 ACP probes E1 and E12 (git history).
+- *How to check again:*
+  - Inspect ~agent_message_chunk~ lines in any scratch ~agy acp~ wire log (or check ~AgentMessageChunkSessionUpdate~ fields in the binary) for a message/step ID that matches a field written into =transcript_full.jsonl=.
+  - Re-verify in a scratch run that =transcript_full.jsonl= still receives prior steps before the first ~agent_message_chunk~, holds concurrent steers and background notices until ~PLANNER_RESPONSE~ lands, and emits ~usage_update~ at the end of every ~PLANNER_RESPONSE~ (in 1.5.25, ~usage_update~ fires right before ~PLANNER_RESPONSE~ flushes to disk, and the line is on disk by ~tool_call~ and the prompt answer; see item 14).
+
+* 6. Commands and skills announced only inside an ACP session
+
+- *What agy 1.5.17 does:* ~agy models~ lists available models without opening a session, but there is no standalone CLI subcommand or ACP handshake field that lists slash commands and skills without opening a session. Commands arrive only in ~available_commands_update~ after ~session/new~ (or ~session/resume~).
+- *What it means for ama:* =src/server/programs.ts= returns an empty command list from ~askAntigravity~; the dashboard instead asks the running agent's runner for the last ~available_commands_update~ kept in memory (which is empty after a runner logic reload until agy sends another update).
+- *Evidence:* 2026-11-26 ACP probe E1 (git history), =src/server/programs.ts=, =src/runner/antigravity.ts=.
+- *How to check again:*
+  - Run ~agy --help~ and ~agy acp --help~ to check for a ~commands~ / ~skills~ subcommand or flag, or inspect ~initialize~'s result in a scratch run to see whether commands are listed before ~session/new~.
+
+* 7. No presence lock for ACP sessions
+
+- *What agy 1.5.17 does:* Terminal ~agy~ holds per-conversation lock files in =<data folder>/presence/=, but ~agy acp~ holds none. When a second ~agy~ process starts on the same data folder while an ACP turn is running, it logs ="Resuming 1 conversation(s) interrupted by server restart"=, cancels the running step, posts a server-restart notice, and runs the first conversation concurrently alongside the first process (duplicating step indexes and commands). Even ~agy models~ logs that resume at startup.
+- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8). ~ama agent forget~ now deletes that per-agent folder (and its conversation) when a closed agent is forgotten, while leaving legacy =~/.gemini= records untouched.
+- *Evidence:* 2026-11-26 ACP probe E4 (git history).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP presence locks or concurrent ~agy acp~ sessions on one data folder.
+  - Scratch run (as in E4): run a ~sleep 20~ turn in process A on a scratch data folder, check whether =<data folder>/presence/= gets a lock file, and start process B on the same data folder 6 s later. Verify B does not log ="Resuming ... interrupted by server restart"= and A's transcript has no restart notice or duplicate step indexes.
+
+* 8. Top-level ~agy~ takes no data folder or Gemini folder
+
+- *What agy 1.5.17 does:* ~--app-data-dir~ and ~--gemini-dir~ exist only on ~agy acp~, not on top-level ~agy~. Top-level ~agy~ also ignores ~ANTIGRAVITY_APP_DATA_DIR~: running ~ANTIGRAVITY_APP_DATA_DIR=ama/x agy --conversation <ID>~ looks only in the default =antigravity-cli= folder and fails with ='conversation "<ID>" not found'=.
+- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off out of ama (and ~agy models~ reading a non-default Gemini folder) is unavailable. Moving *into* ama works via the palette's "Resume a session by its ID", which reads =conversations/<ID>.db= read-only in =antigravity-cli= or =ama/<agent ID>= and continues a copy in the new agent's own data folder.
+- *Evidence:* 2026-11-26 ACP probes E4 and E13 (git history), ~agy --help~ vs ~agy acp --help~.
+- *How to check again:*
+  - Run ~agy --help~ and look for ~--app-data-dir~ and ~--gemini-dir~ (or an environment variable in ~agy changelog~).
+  - Scratch run: create a conversation with ~agy acp --gemini-dir /tmp/... --app-data-dir ama/test~, then try to resume it with top-level ~agy --conversation <ID>~ using the new flag or env var.
+
+* 9. 60 s HTTP response-header timeout through a model gateway
+
+- *What agy 1.5.17 does:* agy's HTTP transport sets a 60 s ~ResponseHeaderTimeout~ on requests through ~AGY_LLM_GATEWAY_URL~. A model call whose first token takes longer than 60 s fails with ~net/http: timeout awaiting response headers~ — and because failed model calls appear only as ~⚠ request failed ...~ in ~agent_message_chunk~ (E2), the turn fails without writing an error step to =transcript_full.jsonl=.
+- *What it means for ama:* ama cannot raise the timeout, but the gateway can send its headers early. Since 2026-11-26, Robert's CLIProxyAPI on agent-1 runs with ~streaming: {keepalive-seconds: 15, send-keepalive-before-ft: true}~ in =~/configs/ai/cli-proxy-api/config.yaml=: while it waits for the first token, it sends the headers and an SSE comment every 15 s, and agy reads past the comments. Without ~send-keepalive-before-ft~, the proxy holds the headers until the first token.
+- *What the workaround showed:* before it, agy's calls ended with 499 after exactly 1m0s in the proxy's log, 21 times in the 90 minutes before the change. After it, one agy turn on ~gemini-4-neon-xhigh~ waited 147 s for its first token, as it thought about a 467-character prompt, and ended with ~end_turn~ and its answer. Long thinking makes the first token late more than a large context does: a 1 MB prompt got its first token after 25 s.
+- *Evidence:* Observed on long gateway sessions (~200k+ tokens) in the E2/E4 gateway probes (git history); binary strings ~ResponseHeaderTimeout~ and ~net/http: timeout awaiting response headers~.
+- *How to check again:*
+  - Watch ~agy changelog~ for gateway timeout / ~ResponseHeaderTimeout~ changes or an env var to configure it (check ~strings $(readlink -f $(which agy)) | grep AGY_LLM_GATEWAY~ for new timeout env vars).
+  - Scratch run: point ~AGY_LLM_GATEWAY_URL~ at a tiny local HTTP server that sleeps 65 s before writing HTTP 200 headers, send one prompt to ~agy acp~, and check whether agy still aborts at 60 s with ~timeout awaiting response headers~.
+
+* 10. No ACP rewind, fork, or file restore (SQLite store workaround)
+
+- *What agy 1.5.17 does:*
+  - ~initialize~ advertises ~resume~, ~close~, ~load~, ~list~, and ~additionalDirectories~ — no fork, rewind, or ~_meta~ field for either. Calling ~session/fork~, ~session/rewind~, ~session/revert~, ~session/truncate~, or ~session/delete~ returns ~-32601 Method not found~, and sending ~/rewind~ or ~/fork~ as prompts forwards them to the model as plain text (~available_commands_update~ lists neither).
+  - The binary implements internal ~RevertToCascadeStep~ (which also restores edited project files, used by terminal ~/rewind~) and ~ForkConversation~, but no ACP request reaches them.
+  - ~agy acp~ caches the active trajectory in memory across ~session/close~ and ~session/resume~ inside the same process (and leaves =-wal= / =-shm= on disk until the process exits), so editing the SQLite file in place while keeping the same ~agy acp~ process alive has no effect.
+  - The model reads its history from =\u003cdata folder\u003e/conversations/\u003cID\u003e.db= (SQLite with undocumented protobuf payloads), while =transcript_full.jsonl= is append-only and reuses ~step_index~ values after a rewind.
+- *What it means for ama:*
+  - Rewind, fork, and edit work by reading and writing agy's SQLite store directly (=src/conversation/antigravity-store.ts=):
+    - *Rewind (~r~):* stops ~agy acp~ so SQLite flushes its WAL and drops in-memory state, deletes ~steps~ at ~idx >= N~ and matching ~gen_metadata~ / ~executor_metadata~ rows in one transaction (also behind a ~CHECKPOINT~ compaction), and restarts ~agy acp~ on ~session/resume~. Because agy restarts, the next turn includes agy's server-restart notice. It keeps the prompt cache: a new agy on the same data folder and ID sends the same system prompt. Project files are *not* restored (the Files choice stays hidden, as for Codex and Pi).
+    - *Fork (~F~):* copies =transcript_full.jsonl= up to its last newline (plus brain media) and snapshots the SQLite file with ~VACUUM INTO~ (safe while the source runs a turn with WAL active) into the new agent's own data folder under a new UUID, rewrites ~trajectory_meta~ and ~trajectory_metadata_blob~, and calls ~session/resume~.
+    - *Edit (~e~):* runs ~ama agent edit-copy~ on the agent's machine to copy the conversation under a new UUID in the same data folder, rewrites the prompt or reply text in both the copied transcript line and the step's protobuf payload (~CortexStepUserInput~ f19.f2 / f19.f3[].f1 or ~CortexStepPlannerResponse~ f20.f1 / f20.f8), and switches the agent onto the copy. Replies carrying ~signature~ (f4), ~thinking_signature~ (f14), structured ~steps~ (f21), or signed tool calls (~ChatToolCall~ f6/f7) were not seen on the gateway and are refused rather than risking a rejected signature.
+  - Because ama writes agy's private SQLite and protobuf format, schema checks refuse cleanly if a newer agy changes tables, columns, step types, or payload fields.
+- *Evidence:* 2026-11-26 ACP probe E10 (git history).
+- *How to check again:*
+  - Check ~initialize~'s session capabilities, ACP methods, ~_meta~, and ~available_commands_update~ in a scratch run: if agy adds native ACP rewind, fork, or file restore, switch to it instead of editing the SQLite store.
+  - Re-verify the SQLite schema and protobuf layout against a scratch conversation: tables ~trajectory_meta~, ~trajectory_metadata_blob~, ~steps~, ~gen_metadata~, and ~executor_metadata~; ~step_type~ 14 (~USER_INPUT~), 15 (~PLANNER_RESPONSE~), and 23 (~CHECKPOINT~); ~gen_metadata~ field 2; ~executor_metadata~ fields 2 and 3; ~CortexStepUserInput~ f19.f2/f3[].f1; ~CortexStepPlannerResponse~ f20.f1/f8/f4/f14/f21 and ~ChatToolCall~ f6/f7.
+  - Re-verify that =transcript_full.jsonl= remains append-only with ~{"step_index":N,~ at the start of every line and repeating indices after a rewind, and that cut and copied SQLite databases still resume via ~session/resume~.
+  - Check whether terminal ~/rewind~ adds a conversation-only option or exposes ~RevertToCascadeStep~ over ACP.
+  - ~just live-harnesses~ now runs Antigravity rewind, fork, and edit on every ~agy~ update, verifying these points automatically.
+
+* 11. ~session/list~ ignores its ~cwd~ parameter (and per-agent folders isolate lists)
+
+- *What agy 1.5.17 does:* ACP ~session/list~ returns every non-empty top-level conversation in the process's data folder (with ~sessionId~, ~cwd~, ~title~, and ~updatedAt~, omitting empty and subagent sessions and picking up edit copies immediately), but ignores the ~cwd~ field in ~params~: passing ~{cwd: "/path/A"}~ or a nonexistent path returns conversations from every folder in the data dir.
+- *What it means for ama:*
+  - The runner's ~sessions~ request calls ~session/list~ on the agent's running ~agy acp~ process, and =src/server/sessions.ts= filters by each entry's ~cwd~ field client-side (mainly relevant for older agents sharing agy's default =antigravity-cli= folder).
+  - Because each new agent runs in its own data folder (~ama/<agent ID>~, shortcoming 7), ~R~ lists only the conversations in that agent's data folder (such as its edit copies), not conversations from terminal ~agy~ in =~/.gemini/antigravity-cli=.
+- *Evidence:* 2026-11-26 ACP probe E11 (git history).
+- *How to check again:*
+  - Scratch run: create two conversations in different project folders inside one scratch data dir, call ~session/list~ with ~{cwd: projA}~, and check whether ~projB~ is omitted.
+
+* 12. MCP servers: global config only, no sign-in command, no live calls
+
+- *What agy 1.5.20 does:*
+  - It reads its MCP servers from one file, =<Gemini folder>/config/mcp_config.json= (~mcpServers~, with ~"disabled": true~ for a server that is off). It has no project file, and ~agy mcp add~ takes no scope flag.
+  - ~agy mcp~ has only ~add~, ~remove~, ~list~, ~enable~, and ~disable~. There is no ~agy mcp login~ or ~logout~: an OAuth sign-in runs only in the interactive terminal's ~/mcp~.
+  - ~agy acp~ offers no request for the servers' status, a reconnect, a toggle, or a reload, and the runner starts its sessions with ~mcpServers: []~, so agy reads only its own file, and only at its start.
+- *What it means for ama:*
+  - Antigravity has only the ~user~ scope (~scopesOf~ in =src/shared/mcp.ts=). A sync of a ~project~ or ~local~ server skips it with the reason.
+  - Its servers show from the config file only, with status ~unknown~, and a change of the file asks for a Restart (~applyModeForHarness~).
+  - Its HTTP servers show the note "Antigravity OAuth sign-in is only available in interactive terminal agy (/mcp)." (~ANTIGRAVITY_AUTH_NOTE~ in =src/runner/mcp-config.ts=), and its sign-in and sign-out routes refuse with it. Its config has no bearer token variable and no OAuth settings, so ~validateServerSpec~ refuses them.
+- *Evidence:* ~agy mcp --help~ and ~agy mcp add --help~ of 1.5.20 in a scratch ~HOME~ (2026-11-30), and the MCP work of 2026-11-30 (=BRIEF.org=, "MCP servers").
+- *How to check again:*
+  - Watch ~agy changelog~ for MCP scopes, ~mcp login~, or MCP requests over ACP.
+  - Run ~agy mcp --help~ and ~agy mcp add --help~ in a scratch ~HOME~: a ~login~ subcommand or a scope flag would let ~src/runner/mcp-config.ts~ add a project scope and a bridge sign-in for Antigravity.
+  - In a scratch run of ~agy acp~, check ~initialize~'s capabilities and try a status or reload method: a live call would let ~src/runner/antigravity.ts~ implement ~mcpStatus~ and ~mcpReload~, and the matrix rows turn from ~no~.
+
+* 13. A fork misses the provider's prompt cache
+
+- *What agy 1.5.24 does:* agy writes its data folder and the conversation's ID into its system prompt (E14, item 4). A fork is a copy of the conversation under a new ID, in the data folder of a new agent, so its requests differ from its parent's from the system prompt on, and the provider's cache of the parent's conversation matches none of them.
+- *What it means for ama:* The first model call of a branch (=F=, ~ama agent start --branch-of~) sends the whole history as new input, at the full input price, where the parent's next call would read it from the cache. A gateway cannot mend it: CLIProxyAPI binds agy's requests to an account by the conversation's prefix, and logged "LCP cache miss, new binding" for the branch, also when the branch ran on its parent's account. The trick of the side question, a copy under the same ID in a mount namespace (item 4), does not fit a branch, which lasts and has an ID of its own. So ama does nothing here.
+- *Evidence:* a live check on 2026-12-05 with ~gemini-3.8-flash~ through CLIProxyAPI, as fake-session agents through ~ama agent~: the parent's first call sent 42,691 tokens, its second read 40,629 of them from the cache, and its branch's first call read 0 and sent 42,977 as input, on the same account.
+- *How to check again:*
+  - In a scratch run, start an agy agent, give it a first prompt of about 25,000 tokens of made-up text and a second short one, start a branch of it (~ama agent start --branch-of~), and give the branch a short prompt. Read ~cache_read_tokens~ of each ~PLANNER_RESPONSE~ step in both agents' =transcript_full.jsonl=.
+  - When the branch's first call reads about as much from the cache as its parent's last call held, agy no longer names the folder or the ID in its system prompt, or the provider matches the cache otherwise: remove this item, and recheck whether the side question still needs its mount namespace (item 4).
+
+* 14. ~usage_update~ carries no cache tokens or TTL (transcript workaround)
+
+- *What agy 1.5.25 does:*
+  - Per-step ACP ~usage_update~ notifications carry only ~{ sessionUpdate: "usage_update", used, size }~ with no cache-read, cache-write, input-token breakdown, or cache TTL fields.
+  - ~session/prompt~ responses include ~result.usage~ (~inputTokens~, ~cachedReadTokens~, ~cachedWriteTokens~, ~outputTokens~, ~totalTokens~), but it arrives only at turn end, sums all calls in a multi-call turn, and is partial or omitted on steers and mid-reply cancels.
+  - Each completed ~PLANNER_RESPONSE~ line in =transcript_full.jsonl= carries per-call ~input_tokens~ (uncached), ~cache_read_tokens~, and ~output_tokens~ (no cache-write or TTL field), and a mid-reply cancel writes ~status: "CANCELED"~ without token fields. ~agy~ emits ~usage_update~ right *before* flushing the ~PLANNER_RESPONSE~ line to disk; the line is on disk by the step's ~tool_call~ and by the ~session/prompt~ answer.
+- *What it means for ama:*
+  - =src/runner/antigravity.ts= cannot read per-call cache hit rates or cache TTLs from ACP alone. Instead, ~syncCache~ calls ~readAntigravityCacheCall~ (=src/conversation/antigravity-store.ts=), which incrementally reads appended complete lines from a tracked byte offset in =transcript_full.jsonl= and extracts ~usage.spent~ via ~antigravityItems~ (=src/conversation/antigravity.ts=), triggered on ~tool_call~, ~usage_update~, and prompt answers.
+  - Because no native TTL is reported, ~antigravityLife~ (=src/conversation/cache.ts=, ~ANTIGRAVITY_CACHE_LIFE~) supplies empirical per-model ceilings (e.g. 60m for ~gemini-4-neon~, 10m for ~gemini-4-hydrogen~), marked with ~estimated: true~ on ~CacheCall~ so the UI prefixes ~~~ on countdowns. Re-measure from local transcripts anytime with ~just agy-cache-life~ (=scripts/agy-cache-life.ts=).
+  - ~antigravity.ts~ logs once per process if a newer ~agy~ adds native cache token fields (~usage_update carries cache fields (...)~) or native TTL/life fields (~usage_update~ or ~prompt result.usage carries cache life fields (...)~).
+- *Evidence:* isolated 1.5.25 ACP scratch probe on 2026-12-07 across single-reply, multi-call, mid-turn steer, and mid-reply cancel turns (5/5 completed steps had ~used === input_tokens + cache_read_tokens + output_tokens~ once flushed, with flush landing after ~usage_update~ and before ~tool_call~ / prompt answer), plus 2,046 same-model pauses measured across 245 transcripts on storm via ~just agy-cache-life~.
+- *How to check again:*
+  - ~just live-harnesses~ automatically checks ~runner.log~ (for both native ~usage_update~ cache fields and native cache ~life~/TTL fields on ~usage_update~ or ~result.usage~) and ~PLANNER_RESPONSE~ lines in =transcript_full.jsonl= (for any cache ~life~/TTL fields or new token/cache keys beyond ~input_tokens~, ~cache_read_tokens~, ~output_tokens~) on every ~just update-harnesses~ run, failing with an explicit list of what to update if any appear.
+  - If a newer ~agy~ adds per-call cache tokens to ~usage_update~, switch ~antigravity.ts~ to read them directly from ACP and drop the transcript-offset workaround; if it adds a real TTL, replace ~ANTIGRAVITY_CACHE_LIFE~ + ~estimated: true~ with the provider's TTL and remove this item.

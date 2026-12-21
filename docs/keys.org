@@ -1,0 +1,222 @@
+#+TITLE: Keyboard shortcuts: research and decisions
+#+DATE: [2026-11-02 Mon]
+
+* About this note
+
+BRIEF.org's "Keyboard" section lists the keys and their rules. This note keeps what led there: which keys Firefox and Chrome pass to a page, the decisions Robert took on 2026-11-02, the conflicts with the browser, and the alternatives.
+
+The idea: keys work like a list buffer in Emacs (dired, ibuffer, magit, org-agenda). Plain letters act on the selected row, and Emacs chords are extra names for the same commands. The page takes a key only where it binds one.
+
+* What the browsers let a page capture
+
+** How I tested
+
+A throwaway script ran each browser on its own Xvfb display and presses each combination with =xdotool= (XTEST). The browser gets real X key events, so it applies its own shortcuts first, as with a real keyboard. The test page logs every =keydown= and calls =preventDefault()= on it. After each key, the script checks whether the page got the event and whether the browser did something anyway: blur, a new tab or window, a closed tab, a dialog. Each run uses a throwaway profile.
+
+- Chrome 155.0.8059.84 :: a normal window, an app window (~google-chrome --app URL~), browser fullscreen (=--start-fullscreen=), and page fullscreen with the Keyboard Lock API (=navigator.keyboard.lock()=, which succeeded).
+- Firefox 158.0.1 :: a normal window, page fullscreen, and the pref ~permissions.default.shortcuts~ set to 2. The Firefox profiles have the extensions that Robert's NixOS policy installs.
+- Keys :: =C-a= to =C-z=, =C-S-a= to =C-S-z=, =M-a= to =M-z=, F-keys, and about 50 others: =TAB=, =S-TAB=, =Esc=, =?=, =/=, =C-SPC=, =C-RET=, =C-TAB=, =C-PgUp=, =M-<=, =M->=, =M-arrows=, =C-↑=, =C-↓=, =C-Home=, =C-End=, =C-M-x=, and more.
+
+To test this again, for example after a browser update, use real key events like these. Key events sent through the DevTools protocol skip the browser's shortcuts, so they cannot show what a browser keeps. Under Xvfb, =xdotool= sends F-keys with Alt held; send them by keycode instead, such as =xdotool key 67= for F1.
+
+** Results
+
+Verified by the test:
+
+| Window                             | Keys the page never gets                                                                     |
+|------------------------------------+----------------------------------------------------------------------------------------------|
+| Chrome, normal window              | =C-n=, =C-t=, =C-w=, =C-S-n=, =C-S-w=, =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-F4=        |
+| Chrome, app window                 | none                                                                                         |
+| Chrome, browser fullscreen         | none                                                                                         |
+| Chrome, fullscreen + Keyboard Lock | none                                                                                         |
+| Firefox, normal window             | =C-n=, =C-t=, =C-w=, =C-q=, =C-S-w=, =C-S-p=, =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-F4= |
+| Firefox, page fullscreen           | the same, and =Esc= leaves fullscreen                                                        |
+| Firefox, shortcuts permission 2    | almost every =C-= and =M-= combination                                                       |
+
+- In both browsers, the page gets every other tested key first. When it calls =preventDefault()=, the browser does nothing. That covers =C-l=, =C-k=, =C-f=, =C-g=, =C-h=, =C-p=, =C-s=, =C-u=, =C-v=, =C-x=, all =M-= letters (Firefox's menu keys =M-f=, =M-e=, =M-v= too), =/= and ='= (Firefox's quick find), F1 to F12, =C-S-i= (DevTools), =M-<=, =M->=.
+- On storm's desktop, GNOME on Wayland with IBus, Firefox 158 gives the =keydown= of =C-SPC= the key ~Unidentified~ and the code ~Space~. The page names that key =C-SPC= by its code (~keyName~ in =src/page/keys.ts=). Under Xvfb the key arrives as usual, so these tests miss it. Robert found it on 2026-11-14 with a =keydown= logger in the console.
+- =M-RET= in a text field, the palette's ~exclude-entry~, reached the page in normal windows of Chrome 155 and Firefox 158, and the focus stayed in the field. Tested on 2026-11-13 with =xdotool= under Xvfb and openbox, as in [[*How I tested]].
+- Firefox did something on =C-m= in both runs. I did not find out what. Avoid it.
+- =C-S-t= and =C-S-q= (Chrome) and =C-S-n= and =C-S-t= (Firefox) reached the page, but only because there was no closed tab or window to reopen. Do not use them, except in a Chrome app window, which passes every key (see [[*Decisions]] for =C-S-t=).
+- The pref ~permissions.default.shortcuts~ set to 2 is Firefox's "Block" for "Override keyboard shortcuts". It does the opposite of what we need: the browser then handles every shortcut, and the page sees none. So no setting lets a page take =C-n= in Firefox.
+- In Chrome, the app window frees every key. That holds for ~google-chrome --app=http://127.0.0.1:4780~ (tested). An installed web app (Chrome menu, "Install page as app") opens the same kind of window. I know that from Chrome's source code and did not test it.
+
+From documentation, not tested:
+
+- Firefox has no Keyboard Lock API and no app windows on Linux.
+- Keyboard Lock only adds keys that the desktop would take, such as =M-TAB=. My Xvfb setup has no desktop to test that with, and the dashboard does not need those keys.
+
+** macOS Option keys
+
+Checked on 2026-11-07 in Chrome on airy with real key events. Option-Shift-period reaches the page as ~key: "˘", code: "Period"~, and Option-Shift-comma as ~key: "¯", code: "Comma"~. The browser delivers both. The character differs from the shortcut's name.
+
+Outside text fields, =keyName= maps these to =M->= and =M-<=, like its mapping of Option letters. In a text field, the same keys still type =˘= and =¯=. The palette's search field counts as outside, so its =M-n=, =M-p=, =M-<=, and =M->= work on macOS. An Option key that the palette does not bind still types there, since the page leaves it to the browser.
+
+** Robert's desktop and extensions
+
+Read from his settings, not tested:
+
+- GNOME takes Super with anything, =M-SPC=, =M-TAB=, =M-`=, =M-Esc=, =M-F2=, =M-F4= to =M-F8=, =M-F10=, =C-M-TAB= and =C-M-Esc=. Plain Ctrl and Alt letters, and Ctrl with an arrow key, reach the browser.
+- Firefox extensions: =M-S-d= and =M-S-a= (Dark Reader), =C-.= (1Password, Containers), =C-S-l= (1Password, Toggle dark mode), =C-y= (Open Tabs Next to Current), =C-S-1= to =C-S-0= (Containers).
+- Chrome extensions: =M-a=, =M-l=, =M-r=, =M-s=, =M-S-c=, =M-S-r=, =M-S-x=, =C-S-x= (1Password), =C-S-e=, =C-S-k=, =C-S-l= (org-capture), =C-S-.=.
+- In my Firefox test profile, the page got =C-.=, =M-S-d=, =C-S-l= and =C-S-1= before the extensions. I did not check that the extensions' shortcuts were active there. Chrome runs extension shortcuts before the page. The proposal avoids all of these keys.
+- The keyboard layout is US. The page reads characters from =event.key=, so =?= and =<= also work on other layouts.
+
+** Extensions, app windows, and installed apps
+
+Tested on 2026-11-05 and 2026-11-06 with Chrome 155 and Chromium 155, with real key events and clicks from =xdotool= under Xvfb and openbox, in throwaway profiles. Without a window manager, a new window covers the old one, and later clicks and keys go to the wrong window.
+
+- An extension cannot take =C-w= or =C-n= in a normal window. An extension command with the suggested key =Ctrl+W= or =Ctrl+N= never fired, and the tab closed or a window opened. A content script that listened first saw only =Ctrl=. A control command on =Ctrl+Shift+Y= fired. Google Chrome 155 no longer loads an extension from the command line, so this test used Chromium.
+- An app window from ~--app=URL~ passes every key to the page first. A key that the page leaves alone keeps Chrome's meaning: =C-t= opens a tab in a normal window, and =C-w= closes the app window. A plain link stays in the app window. A =_blank= link, a middle-click, and a =C=-click open a tab in a normal Chrome window.
+- An installed web app passes every key to the page first too. Its manifest can ask for tabs with ~display_override: ["tabbed"]~. With Chrome's defaults, the app has no tabs, and a page of the app's scope that opens in a new tab gets an app window of its own. A page of another site opens in a normal Chrome window.
+- With the flag =enable-desktop-pwas-tab-strip= (~--enable-features=DesktopPWAsTabStrip~), the app window has a tab strip and no address bar. A page of the app's scope from a =_blank= link, a middle-click, or a =C=-click opens as a tab of the app, and a page of another site in a normal Chrome window. =C-t= that the page leaves alone opens the start page in a new tab of the app, and =C-w= closes the tab. The flags =enable-desktop-pwas-tab-strip-settings= and =-customizations= are not needed.
+- Chrome ignored an SVG icon in a ~data:~ URL in the manifest and made a gray letter icon. An SVG or PNG file and a PNG ~data:~ URL worked.
+- The policy ~WebAppInstallForceList~ installs the app, tested in a sandbox: =bwrap --dev-bind / / --tmpfs /etc/opt/chrome= with the policy file bound into =/etc/opt/chrome/policies/managed=. But it installs the app into every profile that Chrome starts on the machine, a headless one too. Each writes the launcher =chrome-<app ID>-Default.desktop= into =$HOME/.local/share/applications=, with ~--user-data-dir~ of its own profile. On storm, =just keys=, the chrome-devtools MCP, and agent-browser start Chrome with Robert's home, so they would replace his launcher with one that opens a deleted test profile.
+
+- ~window.close()~ closes an app tab only while its history holds one page, such as a =C-t= tab or the launch tab, and with its last tab the window. After a navigation in the tab, Chrome refuses it: "Scripts may close only the windows that were opened by them". An app's tab gets no exception. Chrome's code allows it otherwise only for a window that a script opened, and for an Isolated Web App with the Window Management permission ([[https://github.com/chromium/chromium/blob/5869fe313571d75152b77813cf0a4ee26a4e6df0/third_party/blink/renderer/core/frame/dom_window.cc#L630][dom_window.cc]]).
+- A Codex agent tested the ways around that on 2026-11-06. These failed: ~launch_handler~, ~tab_strip~, the Window Management permission for a normal installed app, ~history.pushState()~ in one document, and ~window.open('', '_self')~. ~location.replace()~ keeps the history at one page, but costs Back. ~window.open()~ from the app, without ~noopener~, opens an app window, not a tab. A small extension, loaded by hand into one profile, closed a navigated tab with ~chrome.tabs.remove()~. The switch ~--blink-settings=allowScriptsToCloseWindows=true~ lets every page close its own tab, the app's and every other site's.
+How to test this again:
+- Set =HOME= to a temp folder. Chrome writes an installed app's launcher and icons into =$HOME= even for a throwaway profile.
+- On macOS, keep =HOME= and pass ~--use-mock-keychain~. With a temp =HOME=, macOS asked on Robert's screen for a keychain to store "Chrome". The checks of 2026-11-07 removed their test app with ~PWA.uninstall~ at the end, and left nothing in =~/Applications/Chrome Apps.localized=.
+- Chrome's DevTools protocol answers its =PWA= domain only over ~--remote-debugging-pipe~, not over a debugging port. ~PWA.install~ installs an app that opens in a browser tab. ~PWA.changeAppUserSettings~ with ~displayMode: "standalone"~ gives it its window, then ~PWA.launch~ opens it.
+
+** Cmd-T in the installed app on macOS
+
+On macOS, Chrome builds the menu bar of an installed app without New Tab and Close Tab: ~BuildFileMenu~ in [[https://github.com/chromium/chromium/blob/main/chrome/browser/ui/cocoa/main_menu_builder.mm][main_menu_builder.mm]] drops them with ~remove_if(is_pwa)~. Cmd-T reaches the page, as every key does in an app window. When the page leaves it alone, Chrome finds no menu item for it, and nothing happens. On Linux, Chrome's own key table runs =C-t= in the app. So the pages bind =s-t= to =new-tab=, which calls ~window.open("/", "_blank", "noopener")~. Since 2026-11-23, =s-T= and =C-T= bind it, and =s-t= opens the buffer menu (=BRIEF.org=, "Frame and buffers"). =C-T= reaches the page only in the app window: a normal Chrome or Firefox window keeps it to reopen a closed tab, as the note on =C-S-t= above says. =s-T= works in both.
+
+Checked on 2026-11-07 on airy with headless Chrome 157, a throwaway profile, ~--enable-features=DesktopPWAsTabStrip~, and an installed test app with ~display_override: ["tabbed"]~. A keydown from the DevTools protocol ran each call, with and without Cmd held, and both gave the same result:
+
+| Call from the app's page                                            | Opens                      |
+|---------------------------------------------------------------------+----------------------------|
+| ~window.open(url)~                                                  | a window of its own        |
+| ~window.open(url, "_blank", "noopener")~                            | a tab of the app, in front |
+| ~click()~ on a ~target=_blank~ link, with or without ~rel=noopener~ | a tab of the app, in front |
+
+** Text fields
+
+- The GTK key theme "Emacs" gives Emacs editing in Firefox text fields: =C-a=, =C-e=, =C-f=, =C-b=, =C-k=, =M-b=, =C-p= and =C-n= worked in a textarea (tested). With it, =C-n= in a text field moves the cursor and reaches the page, so Firefox does not open a window. On GNOME, =gsettings set org.gnome.desktop.interface gtk-key-theme Emacs= turns it on. It changes text fields in every GTK 3 app, and =C-a= no longer selects all. I tested it through =settings.ini= under X11, not in Robert's Wayland session.
+- Chrome 155 ignores the key theme (tested). In Chrome, text fields keep the default keys.
+
+* Conflicts with the browser
+
+- The dashboard calls =preventDefault()= only for the keys it binds, and only where they apply. All other keys keep their browser meaning: =C-f= find, =C-r= reload, =C-+= zoom, =C-c= copy, =C-a= select all, =M-←= back.
+- Most bindings are plain keys. No browser binds plain letters, and the page can stop Firefox's quick find on =/= (tested).
+- The bindings override these browser keys in the list: =C-p= (print), =C-v= (paste, which does nothing outside a text field), =C-s= (save page), =C-u= (view source), =C-x= (cut, nothing outside a text field), =C-l= (address bar), =C-g= (Firefox: find next), =M-v= (Firefox: View menu). In text fields, they keep their browser meaning. In the agent panel, =C-j= starts a new line and overrides Chrome's Downloads, and the Emacs editing keys override Chrome's select all (=C-a=), its search in the address bar (=C-e=, =C-k=), its bookmark (=C-d=), its address bar (=M-d=), its menu (=M-f=, Firefox's File menu), its save page (=C-s=), and its reload (=C-r=). In Firefox, the extension Open Tabs Next to Current also binds =C-y=; which of the two gets it is untested.
+- =C-n= is the only binding that a normal window holds back. Nothing frees it in Firefox. A Chrome app window frees it. So =C-n= is an extra name, and =n= and =↓= always work.
+- No binding uses a key that GNOME or one of Robert's extensions takes.
+
+* Alternatives
+
+- Chords first :: Emacs global keys only: =C-n=, =C-p=, =C-f=, =C-b= to move, =C-c= prefixes for actions (=C-c C-r= refresh, =C-c C-k= close, =C-c C-o= open link). It is closer to Emacs editing, but =C-n= fails in Firefox and in normal Chrome windows, =C-c= clashes with copying, every action takes more keys, and =C-f= and =C-b= lose find and Firefox's bookmarks sidebar.
+- Keep =TAB= for focus :: =TAB= keeps moving the focus everywhere, and folding moves to =←=, =→= and =RET= on a header. The page then behaves like any web page for keyboard users, but it drops org-mode's =TAB= and =S-TAB=.
+- Real focus on rows :: the selected row takes the DOM focus (ARIA treegrid, roving =tabindex=). Screen readers support it better, but each live update rebuilds the table, so the page must restore the focus each time without jumping the scroll. That means more code.
+- =g= and =G= :: =g= refreshes the selected row and =G= refreshes all, as in magit, where =G= refreshes all buffers. Then =r= is free.
+- No palette :: fewer concepts and less code. The rare settings stay mouse-only.
+- Single-key answers :: in the Answer panel, =y=, =n=, =1= to =4=, =RET= and =Esc= go straight to the agent. That is faster, but one stray key answers an approval dialog. Today it takes the key name and =RET= in the field, which is two keys and safe.
+- Emacs editing in text fields by the dashboard :: a lot of code for little gain. The GTK key theme gives it in Firefox for free.
+
+* Decisions
+
+Robert took the recommendation on each question on 2026-11-02:
+
+1. Plain keys first. Chords are extra names for the same commands.
+2. =C-n= stays as an extra name, although only a Chrome app window passes it.
+3. =TAB= and =S-TAB= fold as in org-mode. =TAB= moves the focus only from a focused control.
+4. =g= refreshes all, and =r= refreshes the selected row.
+5. The Close dialog takes =y= and =n=.
+6. The palette is part of the first version. Group and Sort have no keys of their own.
+7. =C-c C-c= sends a prompt, next to =C-RET=. In the prompt box, =C-c= copies while text is selected, and starts =C-c C-c= otherwise.
+8. =M-n= and =M-p= step through the agents in the panel.
+9. Help opens on =?= only.
+10. The echo area shows the pending prefix and the keys that can follow it.
+11. Narrowing uses =C-x n s= and =C-x n w=.
+12. =N= and =P= jump between the agents that wait for Robert.
+13. The Chrome app window launcher is not part of this feature.
+
+=v= came later: the conversation page added a link to each row, and =v= follows it.
+
+On 2026-11-03 Robert chose =S= then =y=, =i=, or =d= to set the selected agent's status by hand: Needs you, In progress, or Done, the letters of the =t= chips. Plain =s= stays free. The Recently closed page got a palette entry only, without a key. The same day, Robert added =C-↓= and =C-↑= for the next and previous group header, next to =M-n= and =M-p=.
+
+Also on 2026-11-03, Robert settled the keys of the conversation page and the Recently closed page, as BRIEF.org's "Keyboard" section lists them. The conversation page selects blocks, as the overview selects rows, so =TAB= folds the selected block. On the Recently closed page, =k= asks before it forgets an entry, since Forget cannot be undone, and a move down past the last entry loads the next 100 entries.
+
+On 2026-11-04 Robert added =C-l= on the overview. As in Emacs, it scrolls the selected row to the center of the window, then to the top, then to the bottom. A move or a scroll in between starts the cycle again at the center. In the list, =C-l= no longer goes to the address bar. In a text field it still does. On 2026-11-06 the conversation page got =C-l= too. There it scrolls the selected block within the part of the window between the bar and the panel.
+
+On 2026-11-05 Robert turned off OverType's own keys in the prompt box, such as =C-b= for bold, and added Emacs keys to the agent panel's text fields, since Chrome ignores the GTK key theme: =C-a= and =C-e= move to the start and the end of the line, =M-f= and =M-b= move by words, =C-d= deletes the next character, =C-k= and =M-d= kill to the end of the line and of the word, =C-y= inserts the killed text, and =C-x h= selects all. The killed text stays in the page: reading the clipboard for =C-y= would need Chrome's clipboard permission, and Firefox asks on each read. As =C-c= copies, =C-x= still cuts while a text field has selected text.
+
+The same day Robert chose =C-c C-k= to stop an agent's turn, as Emacs's ~kill-compilation~, and =e= to rewind to the selected prompt. Both browsers pass =C-c= and =C-k= to the page (see [[*Results]]), and =e= was free. =C-c= still copies while text is selected.
+
+The same day Robert added =C-n= and =C-p= there, although only a Chrome app window passes =C-n=. In Chrome, ~getSelection().modify("move", "forward", "line")~ moves a focused textarea's cursor by lines on screen and keeps the column, as the arrow keys do (tested in headless Chrome). In Firefox, the call does nothing in a textarea and throws no error (tested in headless Firefox), so the page then moves by lines of the text. =C-p= overrides Print in the panel.
+
+Later that day Robert added =C-w= to kill the selected text and =M-w= to copy it. He also asked that =C-w= not close the browser window. Both browsers pass =M-w= to the page. A normal window of either browser closes the tab on =C-w= and never shows the page the key (see [[*Results]]). No setting changes that in Firefox. Only a Chrome app window, or Chrome in fullscreen, passes the key. So in a normal window the page cannot kill on =C-w=, but it can keep the tab open. The page still gets the =keydown= of =Ctrl= alone. While =Ctrl= is down in the panel, the page's =beforeunload= handler makes the browser ask before the page goes away. A check of the focus alone would also ask on a click on the tab's close button, on Back, and on a reload with =F5=. And the conversation page puts the focus in the prompt box when it loads. The browser shows the question only after the user typed or clicked on the page, and the =keydown= of =Ctrl= alone does not count. The conversation page selects a saved draft when it loads, so a =C-w= on that draft before any typing or click still closes the tab. While Chrome's question shows, the page gets =blur= and never gets the =keyup= of =Ctrl=, so =blur= clears the flag. Firefox passes the =keyup= on. A review on 2026-11-05 tested a copy of the guard's code on a test page with real key events, with =xdotool= under Xvfb as in [[*How I tested]]. In normal windows of Chrome 155 and Firefox 158, =C-w= after typing in a text field made the browser ask, and the tab stayed open. =C-w= and =M-w= also put the text on the clipboard, as =C-x= and =C-c= do: writing the clipboard needs no permission. The other kills keep their text in the page.
+
+On 2026-11-06 Robert chose to install the dashboard as an app with tabs: storm's NixOS config turns on =enable-desktop-pwas-tab-strip=, and he installs the app by hand with Chrome's Install button, since the policy would reach every Chrome profile on storm (see [[*Extensions, app windows, and installed apps]]).
+
+The same day Robert added =C-x k= to close the tab, as Emacs kills a buffer (since 2026-11-23 =C-x t 0=, and =C-x k= kills a buffer of the frame), since =C-w= kills text in the prompt box. He chose the switch ~--blink-settings=allowScriptsToCloseWindows=true~ in storm's NixOS config over the extension, which needs a manual install and code of its own, and over a separate Chrome profile for the app, which would open links without his logins. The switch lets every site in his Chrome close its own tab, and it reaches the test Chromes too. A site's "Close" button that Chrome ignored before now closes the tab.
+
+On 2026-12-02 the Chrome app retired for Ama, the dashboard's desktop app (=BRIEF.org=, "Design of the desktop app"), which has tabs of its own. Storm's NixOS config dropped =enable-desktop-pwas-tab-strip= and ~--blink-settings=allowScriptsToCloseWindows=true~, and the manifest no longer asks for tabs. The notes above stay as the record of the Chrome app's time.
+
+On 2026-11-13 Robert added keys that select text in the panel: =M-@= to the end of the word, as Emacs's ~mark-word~, =M-l= the line, and =M-h= the paragraph, as Emacs's ~mark-paragraph~. Emacs has no command that marks a line, and =M-l= is its ~downcase-word~, which the panel did not have. =M-l= takes the line break too, as =C-l= in VS Code does, so that a press on an empty line selects something and the next press adds a line. =M-h= overrides Firefox's Help menu in the panel. Both browsers pass the =M-= letters to the page (see [[*Results]]). Whether they pass =M-@= (=Alt-Shift-2=) to the page was not tested with real key events.
+
+On 2026-11-15 Robert asked that =C-y= paste the clipboard, as =C-v= does, and accepted the cost noted above: Chrome asks once for the permission to read the clipboard, and Firefox shows a Paste button on each =C-y= of text that another program copied. Firefox skips the button for text that the page itself copied, so every kill now puts its text on the clipboard, as Emacs does, and =C-k= then =C-y= needs no click. =C-y= reads the clipboard's text and images and sends the field a =paste= event with them, so the prompt box takes an image as an attachment, as on =C-v=.
+
+On 2026-11-18 Robert asked for a kill ring as in Emacs. A kill no longer replaces the one before it but goes to the front of the ring, =C-y= inserts the ring's current kill, and =M-y= after =C-y= cycles through the ring and moves its current kill, while =M-y= elsewhere lists the kills. The clipboard stays in the loop as Emacs's =interprogram-paste-function= keeps it: =C-y= still reads the clipboard first, and text that the page did not put there goes to the front of the ring. So =C-y= after a copy in another program inserts that text, as before. The ring lives in =localStorage=, shared by all tabs, as one Emacs shares its ring among buffers, and it lasts through a reload. A limit of 500,000 characters keeps room there for the prompt drafts.
+
+On 2026-11-23 Robert bound =C-t= in the panel's text fields to ~transpose-chars~, as in Emacs, and =C-S-t= (=C-T= in the key names) to ~new-tab~, besides =s-t=. A Chrome app window gives the page both keys first (see [[*Results]]). Outside a text field the page leaves =C-t= alone, so Chrome still opens a tab there. A normal window keeps =C-t= for a new tab, and =C-S-t= for the last closed tab while it has one.
+
+On 2026-12-01 Robert added the Ama desktop app's tab and history keys (=BRIEF.org=, "App keys"): =C-x t 2= for ~new-tab~, =C-x t r= for ~rename-tab~, and the app-only commands ~next-tab~ (=C-TAB=, =C-PgDn=, =C-x t o=), ~previous-tab~ (=C-S-TAB=, =C-PgUp=, =C-x t O=), ~move-tab-right~ (=C-S-PgDn=, =C-x t m=), ~move-tab-left~ (=C-S-PgUp=), ~reopen-tab~ (=C-x t u=), ~switch-to-tab~ (=C-x t RET=), ~close-other-tabs~ (=C-x t 1=), ~history-back~ (=M-←=), and ~history-forward~ (=M-→=). App-only commands take their keys only while =window.amaApp= is present, so Chrome's app window and normal browsers keep =C-PgDn=, =C-TAB=, =M-←=, and the rest. No other page command or text field handler binds =M-←= or =M-→=; on macOS, Option-Left and Option-Right move by word natively in text fields, which the hand check on the Mac covers (=docs/backlog.org=). The history commands are named ~history-back~ and ~history-forward~ because the conversation page already has ~back~ (=q=).
+
+On 2026-12-06 Robert asked for a toggle of the overview's prompt-cache pill, "e.g. via a =t ...= keybinding and command". It took =t C=, since =t c= is Compact, and the M-x command ~view-toggle-cache~ ("Show cache"), which shows a check mark while it is on.
+
+On 2026-12-13 Robert asked for a toggle that keeps a family's branches together on the overview, or lets each row stand at its own place in the sort. It took =t B=, since =t b= is the Blocked filter, and the M-x command ~view-toggle-keep-branches~ ("Keep branches together"), which shows a check mark while it is on. The sort's menu has it as its last item; =t o= lists only the sorts, as =t g= lists only the groupings.
+
+On 2026-12-06 Robert added =C-M-,= (~goto-window-top-center-up~) and =C-M-.= (~goto-window-top-center-down~), matching his Emacs ~rk/goto-window-top-center-up~ and ~rk/goto-window-top-center-down~: they step the cursor up or down between the top, center, and bottom visible lines without scrolling, in every text field, in the cursor of conversation blocks, side chats, pin boxes, note cards, and the notes document (=src/page/point.ts=), and in the log viewer (=src/page/status-log.ts=). Neither key was bound elsewhere.
+
+On 2026-12-07 the routines pages got =l= (~show-log-book~, M-x ~routine-log-book~), which showed the log book's window beside the Ledger. Later that day the log book became a part of the Routines page (=ROUTINES.org=, D39), and =l= went: =s-f=, =s-b=, =s-n=, and =s-p= step between the parts, as on the notes and status pages, and =l= is free again there.
+
+On 2026-12-07 Robert found it odd that =RET= showed an opened routine's event: "Everywhere else we use =TAB=." An event's row now folds as the stats page's rows do: =TAB= (~toggle-fold~) shows or folds its line, =S-TAB= (~toggle-fold-all~) shows all lines, or folds all when all show, and the row shows the fold's mark, ▸ or ▾. =RET= on an event that woke a run opens the run, and on another event it says that =TAB= shows the line. On the Ledger, which has no fold, both say so.
+
+On 2026-12-07 Robert asked for a filter of the log book, "a prompt that gets selected on =/=", and for a log of all routines together. The log book took =/= and =C-s= (~search~), as the Recently closed and status pages have them: the field in its head narrows the entries as he types, =RET= leaves it with its text, and =ESC= or =C-g= empties it, then leaves it. It took =t a= (~toggle-all-routines~, M-x ~routine-log-toggle-all~), which switches between the selected routine and all routines, as the scope's button in its head does. The Ledger and an opened routine bind =t a= too, for the log book's switch, while =/= stays the log book's. Neither key was bound there; on the overview, the conversation page, and Recently closed, =t a= stays ~sub-agents~.
+
+On 2026-12-07 Robert asked to open the diff of a change in the routines' log book with =RET=, and picked a diff that unfolds under its entry. An entry with a diff folds as an event does: =TAB= (~toggle-fold~) shows or folds it, =S-TAB= (~toggle-fold-all~) shows all, or folds all when all show, and a click on the fold's mark toggles it. =RET= (~open-run~) on such an entry does what =TAB= does, and on a run's entry still opens the run.
+
+On 2026-12-07 Robert asked: "On the routine details page, can we make =C-x C-j= go to the routine overview?" His config binds =C-x C-j= to the conversation's ~back~, as Emacs's ~dired-jump~ goes from a file to the list that holds it. The Routines page's ~quit~ took it beside =q=, in both of its parts: from an opened routine to the Ledger, and from the Ledger to the overview. The Ledger's cursor then stands on that routine, also when a link opened the routine, for =q= and the mode line's link too. So ~quit~ left ~keys.general~: the branch log's keeps =q= alone.
+
+On 2026-12-08 Robert asked that =M-w= generally copy, =C-w= kill, and =C-y= / =M-y= yank with kill-ring support across text displays (including interactive prompts) and inputs (including the palette's field). ~kill-ring-save~ (=M-w=) moved into ~EVERYWHERE~ so it copies any DOM selection on any page, in interactive prompts (even when a radio button or checkbox has focus), in modal dialogs, and inside sandboxed artifacts. In the palette, ~copy-entry~ (=M-w=) now yields to ~kill-ring-save~ whenever text is selected in the input or list or the list has no ~copy-entry~ action, ~mark-entry~ (=C-SPC=) and ~mark-all-entries~ (=C-x h=) yield to the field on non-acting lists, and =M-y= opens a nested kill-ring picker inside the palette (or stacked over another modal dialog using a tracked modal stack).
+
+The same day =M-w= did nothing for him in a text field of the "Start routine" form, where he had no region: his Emacs binds =M-w= to ~rk/kill-ring-save~, which without an active region copies the line from its first character that is no space (~rk/mark-line~) and leaves the cursor. ~kill-ring-save~ now does the same in a text field without a selection, and the echo says "Copied the line". =C-w= without a region still kills nothing.
+
+The same day Robert asked to change a routine's settings from its page. The Ledger and an opened routine got =e= (~change-routine~, M-x ~routine-change~), as in edit, which shows the settings in the form of "Start routine" (=ROUTINES.org=, D70). =e= was not bound on either. The form takes the keys of a modal form: =RET= saves, and =ESC= or =C-g= closes it.
+
+Since the redesign of the opened routine (=ROUTINES.org=, D73), =RET= on a row that has a button presses the row's first button: a row of the setup opens "Change routine" at its value's field or flips its switch, the keeper's row opens the keeper, and a run's row opens the run's agent. So each button has its key without a binding of its own.
+
+On 2026-12-09 the routines' forms became questions in a box that works as the palette (=ROUTINES.org=, D76). The box's keys are a section of their own, "In a routine's questions": the palette's moves and =RET=, =M-p= and =M-n= between the steps, =C-c C-c= to start or save from any step, =C-c C-k= to drop the answers, and =C-g= or =ESC= to leave with the answers kept. In the When step =TAB= opens the segment builder, whose arrows, digits, =1= to =7=, =+=, =-=, and =d= stay inside it, and in the review a digit goes back to a step, =t= switches the trial, and =m= picks the tidy. The Ledger took =c= for "Start routine", and an opened routine took =1= to =6=, =]=, and =[= for its views; none of them was bound on the Routines page. The rows of the setup lost their buttons of different shapes, so =RET= on a row opens "Change routine" at its step or runs the row's own action.
+
+The same day Robert asked for the opened routine as one page of folding sections, as org-mode's: Setup, Runs, Events, Checks, Access, and Files. =TAB= (~toggle-fold~) on a section's heading folds or unfolds it, and on an event still shows or folds its line. =S-TAB= (~toggle-fold-all~) folds every section, or unfolds them all when all are folded, from anywhere on the page. Showing all events' lines at once kept no key: M-x ~routine-toggle-event-lines~ (~toggle-event-lines~). =1= to =6=, =]=, and =[= kept their command names, ~view-overview~ to ~view-files~, ~next-view~, and ~previous-view~, so a config.yaml that binds them still works; they now go to a section's heading and unfold it, and their M-x names became ~routine-section-setup~ to ~routine-section-files~, ~routine-next-section~, and ~routine-previous-section~. The folds hold for every opened routine in the browser. The tiles at the page's top take clicks only.
+
+The same day Robert asked for Emacs isearch commands: =M-s M-<= (first match), =M-s M->= (last match), =C-w= (~isearch-yank-word-or-char~, yanking the next word or character at the cursor/match end into the search string), =C-y= (yank from kill ring/clipboard into the search string), and =M-y= (cycle the yanked text through older kills in the ring). They work everywhere isearch runs (text fields, conversation blocks, notes, and branch log).
+
+On 2026-12-08 the conversation page got =C-c w= (~cancel-wait~, M-x ~agent-cancel-wait~), which cancels one of the agent's waits (=BRIEF.org=, "Agent waits", S23): with one wait it asks first, and with several it shows a menu of them under the mode line's wait segment, whose click does the same. It works in the list and in the panel, also on a closed agent's page. =C-c= and a letter is the user's own prefix in Emacs, and =w= names the wait. Neither the page nor the panel bound =C-c w=, and Robert's Emacs config binds it only in some modes (helm, org, and tide), not globally.
+
+On 2026-12-09 Robert asked for a free text cursor in the question form, to select text there by keys, while an option stays quick to pick. Of three designs he picked "rows pick, text reads": on the conversation page, the current question is text of the page, as the side chat's blocks, and the rows keep =1= to =9=, the arrows, and =RET=. The others were one cursor with digits for the picks (=↑=, =↓=, =←=, and =→= would have left the options and the questions), and a read mode that a key turns on (one more mode, and a cursor kept inside the form). On a row, =C-n= and =C-p= move by lines into the text, as on the rest of the page, rather than step the options as in the palette. So did the other moves, the marks, the search, and avy. =M-w= on a row still copies the text that the mouse selected. =RET= in the text goes back to the row under the cursor and picks it, as =RET= in the list goes to the prompt box.
+
+The same day Robert asked for workspaces that group routines, as the overview groups agents (=ROUTINES.org=, D79). The Ledger took the overview's keys for the same things: =G= (~toggle-routine-grouping~, M-x ~routine-toggle-grouping~) switches between the workspaces' headings and flat rows, =t o= (~sort-routines~, M-x ~routine-sort~) picks the sort (needs you first, last activity, created, or name), and =u= (~group-header~) goes from a routine to its workspace's heading. None of them was bound on the Ledger. On a heading, the routine keys act on the workspace: =TAB= and =S-TAB= fold workspaces, =c= starts a routine in it, =P= pauses or resumes all its routines, and =e= renames it on each of its routines. The log book's part keeps =u= for undoing a routine's change.
+
+On 2026-12-10 Robert asked for a cursor in the search page's lines, as in a conversation's blocks, with the moves, =C-s= as the search in the lines' text, and the chords that go to a character. The lines took the cursor's keys of the conversation's list, so =C-n=, =C-p=, the arrows, =Home=, and =End= left ~next-row~, ~previous-row~, ~first-row~, and ~last-row~, which keep =n=, =p=, =M-<=, and =M->=. =C-s= left ~search~, which keeps =/=. =C-↓= and =C-↑= stay with the sessions, as the general keys of ~next-group~ and ~previous-group~ have them, so the search page binds no move by paragraphs: a line is one paragraph. He also asked for an export of the results into his =$EDITOR= as a grep buffer. It took =E=, as ~embark-export~ has it; nothing on the page bound =E=.
+
+On 2026-12-10 a routine's trigger became a part that any routine can have, turn off and on, add through its keeper, and remove (=ROUTINES.org=, D83). The Ledger and an opened routine took =t r= (~toggle-trigger~, M-x ~routine-toggle-trigger~), which turns the trigger off or on, as =t t= switches the trial: "tr" are the first letters of "trigger". On a routine without a trigger it says where one is added. The other acts have no key: =RET= on the Setup row "trigger", M-x ~routine-trigger~ (~change-trigger~), and "more ▾" add one through the keeper, remove one after a yes, or talk to the keeper. Nothing on the Routines page bound =t r=; on the overview it stays ~unread-only~, and on Recently closed ~show-runs~. The timeline's =w= (~cycle-watch~) kept its name and key, and its layer is now "Checks": a check is the schedule's look, with or without a trigger.
+
+On 2026-12-10 the routines' question box gave way to the routine editor, a buffer at =/routines/new= and =/routines/<machine>/<name>/edit= (=ROUTINES.org=, D85). Its keys are the keys' section ~routine-editor~ (~ROUTINE_EDITOR~). =C-c C-c= (~commit-routine~, M-x ~routine-editor-commit~) starts the routine or saves the changes, and =C-c C-k= (~drop-routine~, M-x ~routine-editor-discard~) discards the draft or the changes: the keys that the box had, that a note's edit has, and that Emacs's capture and commit buffers have. Both work anywhere in the editor's pane, also in its fields and in the task's text, but not in an existing routine's log book beside it, where =s-b= goes back to the editor. =C-c v= (~toggle-yaml~, M-x ~routine-editor-toggle-yaml~) switches the properties between the form and the YAML that the editor writes, =v= as in view. Nothing in ama bound =C-c v=, and Robert's Emacs config does not bind it. =q= and =C-x C-j= (~quit~, M-x ~routine-quit~) go back as on the Routines page (D50): to the opened routine or to the Ledger, and the edits stay. =q= types in a field, where =C-x C-j= still goes back. In the task's text the writing keys of a note's edit apply, and =RET= starts a line, since the editor sends nothing on =RET=. The box's own keys went with it: its moves, =M-p= and =M-n= between the steps, and the segment builder's keys.
+
+On 2026-12-11 Robert added "keep cache warm" (~keep-warm~, M-x ~agent-keep-warm~) on =W= and =C-c W=, on both the overview and the conversation page (list and panel, where only =C-c W= runs in a text field, matching =F= / =C-c f= for ~new-branch~). =W= ("warm") and =C-c W= were both unbound on both pages. On a harness other than Claude Code it warns that keep-warm is not supported.
+
+On 2026-12-15 the conversation page got ~compact-window~ (M-x ~agent-compact-window~), which sets a Claude agent's auto-compact window (=BRIEF.org=, "The compact window"), in the list and in the panel. It has no default key, as a new command of a page gets none; a click on the mode line's context segment runs it too.
+
+On 2026-12-15 Robert asked that the conversation page show other agents' messages under their senders, not as his prompts, and that he can collapse them with a command and a key, open by default. The toggle ~collapse-agent-messages~ (M-x ~conversation-toggle-agent-messages~, "Collapse agent messages" in the name's menu) took =t m=, free on the page, next to =t c=, =t t=, and =t T=, which show or hide other kinds of blocks. After he saw it live, he made collapsed the default.
+
+On 2026-12-15 text fields got =M-t= (~transpose-words~), matching Emacs's ~transpose-words~ (including positive, negative, and =0= prefix arguments). =M-t= was unbound everywhere, and both browsers pass it to the page.
+
+On the overview, =h= hides the selected or marked agents for 24 hours by default. =C-u h= asks how long and remembers the answer for =h=. =H= hides indefinitely. =S s= still silences until activity, and =t h= still toggles the Silenced filter.
+
+On 2026-12-16 Robert added multi-select for open agents on the overview, in Helm/dired style: =C-SPC=, =C-@=, and =m= (~mark-row~, M-x ~overview-mark-row~) toggle the mark on the selected agent (or on every visible open agent in a group header) and step down; =C-x h= outside text fields (via ~select-all~'s page hook, beside M-x ~overview-mark-all~) marks all visible open agents; =U= (~unmark-all~, M-x ~overview-unmark-all~) and =C-g= / =ESC= (after closing any panel or search field) clear marks; and =* t= (~invert-marks~, M-x ~overview-invert-marks~) inverts marks across visible open agents. None of =m=, =U=, =* t=, or =C-SPC= / =C-@= in the overview list were bound, and =C-x h= stays ~select-all~ inside text fields.
+
+On 2026-12-18 Robert asked for a conversation command that toggles both tool calls and thinking together, bound to =t t=. ~show-tools-and-thinking~ (M-x ~conversation-toggle-tools-and-thinking~, "Show tool calls and thinking" in the name's menu) took =t t=: when either tool calls or thinking is shown it hides both, and when both are hidden it shows both. ~show-tools~ (M-x ~conversation-toggle-tools~) stays available with no default key, and ~show-thinking~ keeps =t T=.

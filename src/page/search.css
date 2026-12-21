@@ -1,0 +1,383 @@
+/* The search of all sessions (search.ts), as a grep buffer: every line is
+   Iosevka on one grid of a fold mark, a column for the state or the kind,
+   and the text. style.css holds the colors, the themes, and the chrome. The
+   import puts it first. @scope keeps the rules here inside the page's root,
+   and makes them win over style.css's at the same specificity. */
+@import "./style.css";
+
+@scope (.search-page) {
+  :scope {
+    --c1: 2ch;
+    --c2: 12ch;
+  }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  /* The cursor in the lines' text (point.ts), as on the conversation page:
+     it measures from main and scrolls with the text. */
+  main {
+    position: relative;
+    padding: 0 0 48px;
+  }
+  .point {
+    position: absolute;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
+  }
+  :scope.keys-elsewhere .point,
+  .window:not(.active) :scope .point {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .point {
+      display: none;
+    }
+  }
+  :root[data-emacs-selection] :scope .point {
+    width: max(var(--char), 0.5em);
+    opacity: 0.4;
+  }
+  /* The fold's mark is no text of a line, and a region leaves it out. */
+  .fold {
+    user-select: none;
+  }
+
+  /* The controls, as the header of a deadgrep buffer: words to click, with their keys. */
+  .rg-head {
+    padding: 10px 2ch 8px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .rg-head .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 2ch;
+    min-height: 26px;
+  }
+  .rg-head .row:first-child {
+    margin-bottom: 6px;
+    gap: 1ch;
+  }
+  .rg-head .k {
+    flex: none;
+    width: 7ch;
+    color: var(--dim);
+  }
+  .rg-head .q {
+    flex: 1;
+    min-width: 12ch;
+    height: 28px;
+    padding: 0 1ch;
+    font: inherit;
+    font-size: 16px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--dim);
+    border-radius: 3px;
+  }
+  .rg-head .q:focus {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
+  .pick {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 1ch;
+  }
+  .pick button {
+    padding: 0;
+    font: inherit;
+    color: var(--dim);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 3px;
+  }
+  .pick button:hover {
+    color: var(--text);
+  }
+  .pick button[aria-pressed="true"] {
+    color: var(--text);
+    font-weight: 600;
+    text-decoration-color: var(--focus);
+  }
+  .pick .drop-down {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .pick .drop-down .value {
+    font-weight: 600;
+  }
+  .pick kbd {
+    font-size: 12px;
+  }
+
+  /* What the machines answered so far. */
+  .tally {
+    padding: 8px 2ch 6px;
+  }
+  .tally:empty {
+    display: none;
+  }
+  .tally p {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 2.5ch;
+  }
+  .tally b {
+    font-weight: 600;
+  }
+  .tally .hidden-subs {
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .tally .m {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.6ch;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .tally .m .square {
+    align-self: center;
+    color: var(--done);
+  }
+  .tally .m.failed,
+  .tally .m.failed .square,
+  .tally .problem {
+    color: var(--blocked);
+  }
+  .tally .note {
+    display: block;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .link {
+    padding: 0;
+    font: inherit;
+    color: var(--text);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  /* The mark of a machine that still searches. */
+  .spin {
+    display: inline-block;
+    align-self: center;
+    flex: none;
+    width: 0.8em;
+    height: 0.8em;
+    border: 1.5px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: search-spin 1s linear infinite;
+    color: var(--progress);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation: none;
+    }
+  }
+  .empty {
+    margin: 24px 2ch;
+    color: var(--dim);
+  }
+
+  /* A session: its heading line, then a line per match. */
+  .ses {
+    border-top: 1px solid var(--rule);
+    padding: 3px 0 5px;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: var(--c1) var(--c2) 6ch minmax(0, 1fr);
+    column-gap: 1ch;
+    padding: 0 2ch 0 1ch;
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .line:hover {
+    background-color: var(--hdr);
+  }
+  /* The heading takes the match lines' columns, and its state spans the kind
+     and the time, so the longest status, "■ not summarized", fits, and the
+     session's name starts where a match's text does. */
+  .heading {
+    grid-template-columns: var(--c1) var(--c2) 6ch minmax(0, 1fr) auto;
+    grid-template-areas:
+      "fold state state name count"
+      ". . . sub sub"
+      ". . . work work";
+    padding-top: 3px;
+    padding-bottom: 2px;
+  }
+  .heading .fold {
+    grid-area: fold;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  /* A wider state cuts off rather than runs into the name. */
+  .heading .state {
+    grid-area: state;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .heading .state .tag {
+    margin-left: 0;
+    vertical-align: 1px;
+  }
+  .heading .state .badge {
+    padding: 0;
+  }
+  .heading .name {
+    grid-area: name;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  /* An outside session has no name: its first prompt stands for it, in the prose face. */
+  .heading .name.title {
+    font: 600 15px / 21px var(--prose);
+  }
+  /* An agent's labels, as on the overview: ":ama:urgent:". */
+  .heading .name .labels {
+    margin-left: 1ch;
+    color: var(--dim);
+    font: 400 13px / 1.4 var(--mono);
+  }
+  .heading .count {
+    grid-area: count;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .heading .sub {
+    grid-area: sub;
+    margin: 0;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 19px;
+  }
+  .heading .work {
+    grid-area: work;
+    color: var(--dim);
+    font: 14px / 20px var(--prose);
+  }
+  .tag.outside {
+    border-style: dashed;
+    border-color: var(--edge);
+  }
+  .tag.closed {
+    border-color: var(--edge);
+  }
+  .kind {
+    grid-column: 2;
+    color: var(--dim);
+  }
+  .k-prompt {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .time {
+    color: var(--dim);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .match .text,
+  .cmd .text {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .cmd code {
+    background: none;
+    padding: 0;
+  }
+  .cmd .text {
+    color: var(--text);
+  }
+  /* The line under a session's matches that shows all of them, or fewer. */
+  .more {
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .more .text {
+    grid-column: 4;
+  }
+  /* The selected line shows all its text, where the cursor can go. */
+  .match.selected .text,
+  .cmd.selected .text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: none;
+  }
+  /* The query's matches, in the pins' cyan, apart from the orange of the
+     other matches of a C-s in the lines (style.css, ::highlight(isearch)). */
+  mark {
+    color: inherit;
+    background: color-mix(in srgb, var(--pin) 30%, transparent);
+    border-radius: 2px;
+  }
+
+  /* A narrow window: a match keeps its place on the grid and may take two lines. */
+  @container (max-width: 700px) {
+    .match .text {
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow-wrap: anywhere;
+    }
+    .rg-head .k {
+      width: 6ch;
+    }
+  }
+  /* A phone: the kind and the time stand above the text. */
+  @container (max-width: 480px) {
+    .line {
+      grid-template-columns: var(--c1) minmax(0, 1fr);
+    }
+    .heading {
+      grid-template-columns: var(--c1) minmax(0, 1fr) auto;
+      grid-template-areas:
+        "fold name count"
+        ". state state"
+        ". sub sub"
+        ". work work";
+    }
+    .match,
+    .cmd {
+      grid-template-columns: var(--c1) auto minmax(0, 1fr);
+      padding-block: 4px;
+    }
+    .match .text,
+    .cmd .text,
+    .more .text {
+      grid-column: 2 / -1;
+    }
+    .pick kbd,
+    .button kbd {
+      display: none;
+    }
+  }
+}
+
+@keyframes search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

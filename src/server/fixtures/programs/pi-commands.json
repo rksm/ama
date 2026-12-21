@@ -1,0 +1,39 @@
+[
+  {
+    "name": "ponytail",
+    "description": "Set mode: off|lite|full|ultra. Commands: status, default <mode>",
+    "source": "extension",
+    "sourceInfo": {
+      "path": "/home/sample/.pi/agent/git/github.com/DietrichGebert/ponytail/pi-extension/index.js",
+      "source": "git:github.com/DietrichGebert/ponytail",
+      "scope": "user",
+      "origin": "package",
+      "baseDir": "/home/sample/.pi/agent/git/github.com/DietrichGebert/ponytail"
+    }
+  },
+  {
+    "name": "mcp",
+    "description": "Show MCP server status",
+    "source": "extension",
+    "sourceInfo": {
+      "path": "/home/sample/.pi/agent/npm/node_modules/pi-mcp-adapter/index.ts",
+      "source": "npm:pi-mcp-adapter",
+      "scope": "user",
+      "origin": "package",
+      "baseDir": "/home/sample/.pi/agent/npm/node_modules/pi-mcp-adapter",
+      "changelogPath": "/home/sample/.pi/agent/npm/node_modules/pi-mcp-adapter/CHANGELOG.md"
+    }
+  },
+  {
+    "name": "skill:handoff",
+    "description": "Compact the current conversation into a handoff document for another agent to pick up.",
+    "source": "skill",
+    "sourceInfo": {
+      "path": "/home/sample/.agents/skills/handoff/SKILL.md",
+      "source": "auto",
+      "scope": "user",
+      "origin": "top-level",
+      "baseDir": "/home/sample/.agents"
+    }
+  }
+]

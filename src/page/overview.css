@@ -1,0 +1,1458 @@
+/* The overview (main.ts). style.css holds the colors, the themes, the
+   chrome, and what the overview shares with the Recently closed page. The
+   import puts it first. @scope keeps the rules here inside the overview's
+   root, and makes them win over style.css's at the same specificity. */
+@import "./style.css";
+
+@scope (.overview) {
+  .banner {
+    border: 1px solid var(--blocked);
+    background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
+    color: var(--text);
+    border-radius: 3px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .banner button.icon {
+    flex: none;
+  }
+  /* Swarm grouping: flat by activity with lead highlight and folded idle/closed rows. */
+  tr.swarm-fold > td {
+    padding: 0;
+    border-bottom: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 45%, var(--bg));
+  }
+  tr.swarm-closed-row > td {
+    padding: 0;
+    border-bottom: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--bg) 92%, var(--hdr));
+  }
+  tr.swarm-lead > td {
+    background: color-mix(in srgb, var(--working) 6%, var(--bg));
+  }
+  tr.swarm-fold.selected > td {
+    background: var(--sel);
+  }
+  tr.swarm-lead.selected > td {
+    background: color-mix(in srgb, var(--working) 10%, var(--sel));
+  }
+  /* The overview's selected group heading gets an outline instead of the
+     bar, on the heading itself, not on the space above it. */
+  tr.group.selected td {
+    background-image: none;
+    box-shadow: none;
+  }
+  tr.group.selected .heading {
+    outline: 2px solid var(--selected-bar);
+    outline-offset: -2px;
+  }
+  /* The AI line belongs to the heading above: indented under the name, and muted. */
+  .ws-line {
+    font: 400 15px / 22px var(--prose);
+    color: var(--dim);
+    margin: 4px 0 0 calc(2.4ch + 14px);
+  }
+  tr.group .error {
+    margin-left: calc(2.4ch + 14px);
+  }
+  /* The Start dialog's profile buttons sit in its row of buttons, before Cancel. */
+  #start-profiles {
+    display: contents;
+  }
+
+  .panel {
+    position: fixed;
+    inset: auto 16px 16px auto;
+    margin: 0;
+    width: min(640px, calc(100cqw - 32px));
+    max-height: calc(100cqh - 32px);
+    overflow: auto;
+    z-index: 10;
+    --dim: var(--dim-raised);
+    background: var(--menu);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    padding: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  }
+  /* The palette's button on a touch screen stays above the panel (style.css), so the panel keeps clear of it. */
+  @media (pointer: coarse) and (min-width: 481px) {
+    .panel {
+      max-height: calc(100cqh - 76px);
+    }
+  }
+
+  /* The compact view: one line per agent, in one cell over the whole row. A
+     dot shows the status. The name takes what it needs, up to half the line,
+     and the work the rest; each ends with an ellipsis. */
+  :scope.compact thead {
+    display: none;
+  }
+  tr.agent.compact > td {
+    padding: 4px 10px;
+  }
+  tr.compact .line {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 10px;
+    white-space: nowrap;
+  }
+  tr.compact .line a.work {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  tr.compact .line .who {
+    flex: 0 1 auto;
+    max-width: 50%;
+    font-weight: 600;
+  }
+  tr.compact .line .what {
+    flex: 1 1 0;
+  }
+  tr.compact .line .who,
+  tr.compact .line .what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  tr.compact .line .age {
+    color: var(--dim);
+    font-size: 13px;
+    text-align: right;
+  }
+  /* An agent's waits (rowHtml): a clock and the time in the waits' cyan.
+     The wide row lists them above its next step; a one-line row shows the
+     soonest in place of the work. */
+  svg.clock {
+    width: 1em;
+    height: 1em;
+    margin-right: 0.35ch;
+    vertical-align: -0.15em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* Option A overview note cell: actionable callout, clean prose, quiet meta strip. */
+  #agents td.note {
+    display: table-cell;
+  }
+  #agents td.note .note-advisory {
+    margin-bottom: 4px;
+  }
+  #agents td.note .note-callout {
+    padding: 5px 9px;
+    margin-bottom: 5px;
+    border-left: 2.5px solid var(--needs);
+    background: color-mix(in srgb, var(--needs) 10%, transparent);
+    border-radius: 0 3px 3px 0;
+  }
+  #agents td.note .note-callout.blocked {
+    border-left-color: var(--blocked);
+    background: color-mix(in srgb, var(--blocked) 10%, transparent);
+  }
+  #agents td.note .callout-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font: 500 12.5px / 18px var(--mono);
+  }
+  #agents td.note .callout-head .q-link {
+    margin-left: auto;
+    color: var(--needs);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .callout-head .q-link.blocked-link {
+    color: var(--blocked);
+  }
+  #agents td.note .callout-head .q-link:hover {
+    text-decoration: underline;
+  }
+  #agents td.note .callout-text {
+    margin-top: 2px;
+  }
+  #agents td.note .note-prose {
+    color: var(--text);
+  }
+  #agents td.note .note-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 7px;
+    margin-top: 6px;
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+  }
+  #agents td.note .note-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    font: 12px / 19px var(--mono);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .note-pill.wait,
+  #agents td.note .note-pill.wait-ref {
+    border-color: color-mix(in srgb, var(--wait) 40%, transparent);
+    color: var(--wait);
+  }
+  #agents td.note .note-pill.wait-ref:hover {
+    background: var(--sel);
+    border-color: var(--wait);
+  }
+  #agents td.note .wait-when {
+    font-weight: 600;
+  }
+  #agents td.note .wait-more {
+    opacity: 0.85;
+  }
+  #agents td.note button.note-pill {
+    cursor: pointer;
+  }
+  #agents td.note button.note-pill:hover {
+    background: var(--sel);
+    border-color: var(--edge);
+  }
+  #agents td.note .note-pill.mcp-issues.needs-auth {
+    border-color: color-mix(in srgb, var(--needs) 50%, transparent);
+    color: var(--needs);
+  }
+  #agents td.note .note-pill.mcp-issues.failed {
+    border-color: color-mix(in srgb, var(--blocked) 50%, transparent);
+    color: var(--blocked);
+  }
+  #agents td.note .note-pill.swarm-pill {
+    color: var(--text);
+  }
+  #agents td.note .note-pill.swarm-pill.has-blocked,
+  #agents td.note .note-pill.swarm-blocked-link {
+    border-color: color-mix(in srgb, var(--blocked) 55%, transparent);
+    color: var(--blocked);
+  }
+  #agents td.note .note-pill.swarm-blocked-link:hover {
+    background: color-mix(in srgb, var(--blocked) 12%, transparent);
+    border-color: var(--blocked);
+  }
+  #agents td.note .note-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #agents td.note .note-links a {
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  #agents td.note .note-links a:hover {
+    border-color: var(--edge);
+    color: var(--text);
+  }
+  #agents td.note .note-ran {
+    margin-left: auto;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .wait-lead {
+    margin-right: 0.8ch;
+    color: var(--wait);
+    font: 0.9em var(--mono);
+    white-space: nowrap;
+  }
+  /* The prompt cache's pill (cachePill, t C): amber under 10 minutes, red once cold, green while keeping warm. */
+  .cache-pill {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 7px;
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--dim);
+    font: 11.5px / 17px var(--mono);
+    white-space: nowrap;
+  }
+  button.cache-pill {
+    cursor: pointer;
+  }
+  button.cache-pill:hover {
+    background: var(--sel);
+  }
+  /* The compact line puts the age right after the pill. */
+  tr.compact .line .cache-pill {
+    margin-right: 1ch;
+  }
+  .cache-pill.soon {
+    border-color: var(--needs);
+    color: var(--needs);
+  }
+  .cache-pill.cold {
+    border-color: var(--blocked);
+    color: var(--blocked);
+  }
+  .cache-pill.keeping {
+    border-color: var(--done);
+    color: var(--done);
+  }
+  .policy-pill {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 7px;
+    border: 1px solid var(--needs);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--needs);
+    font: 11.5px / 17px var(--mono);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .policy-pill:hover {
+    background: var(--sel);
+  }
+  tr.compact .line .policy-pill {
+    margin-right: 1ch;
+  }
+  tr.compact .line .dot {
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: currentColor;
+    cursor: pointer;
+    align-self: center;
+  }
+  @container (max-width: 1050px) {
+    tr.agent.compact {
+      padding: 0;
+    }
+    tr.agent.compact > td {
+      padding: 8px 12px;
+    }
+    tr.agent.compact > td::before {
+      content: none;
+    }
+  }
+  #mode-line .zone {
+    flex-wrap: wrap;
+  }
+  /* The connection is down: the mode line says so in the color of Blocked. */
+  .mode-line .segment.down {
+    color: var(--bg);
+    background: var(--blocked);
+  }
+  /* Ambient health badge (STATUS.org): shown only while active issues exist. */
+  .mode-line .segment.health-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .mode-line .segment.health-badge.sev-warn {
+    color: var(--needs);
+  }
+  .mode-line .segment.health-badge.sev-error {
+    color: var(--blocked);
+  }
+  .mode-line .segment.health-badge .health-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+  }
+  /* Marked agents indicator in the mode line (multi-select). */
+  .mode-line .segment.marked-segment {
+    font-weight: 600;
+    background: color-mix(in srgb, var(--mark) 22%, var(--ml));
+    color: var(--ml-text);
+  }
+  .mode-line .segment.marked-segment .mark-check {
+    color: var(--mark);
+    margin-right: 4px;
+  }
+  /* The lines under a cell's first line: the harness's state, the agent's ID,
+     the model and folder, when the summary ran, and the age. */
+  #agents .meta {
+    display: block;
+    color: var(--dim);
+    font: 13px / 1.5 var(--mono);
+    overflow-wrap: anywhere;
+  }
+  #agents b.unread {
+    color: var(--unread);
+  }
+  #agents .advisory {
+    color: var(--needs);
+    font-weight: 500;
+  }
+  #agents .action {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+  #agents td.status {
+    white-space: nowrap;
+  }
+  #agents td.status .badge {
+    padding: 0;
+  }
+  #agents .flags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-top: 4px;
+  }
+  #agents .flags .tag {
+    margin-left: 0;
+  }
+  #agents td.pane .name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  /* The outline (src/view/outline.ts): the row of a branch or a worker
+     stands --depth steps to the right of its parent's, and guides join
+     them: a line for each level that goes on below the row, and a tee at
+     its own level, or an elbow for the last row under its parent. */
+  #agents {
+    --step: 18px;
+    --guide-pad: 10px;
+  }
+  #agents td.pane,
+  tr.agent.compact > td {
+    position: relative;
+  }
+  #agents td.pane {
+    padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+  }
+  .guides {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--guide-pad) - 2px);
+    pointer-events: none;
+    /* Where the tee and the elbow meet the row: its first line's middle. */
+    --at: 18px;
+  }
+  .guides i {
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: calc(var(--x) * var(--step) + 6px);
+    border-left: 1.5px solid var(--edge);
+  }
+  .guides i.elbow {
+    bottom: auto;
+    height: var(--at);
+    width: calc(var(--step) - 8px);
+    border-bottom: 1.5px solid var(--edge);
+    border-bottom-left-radius: 6px;
+  }
+  .guides i.tee::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: var(--at);
+    width: calc(var(--step) - 8px);
+    border-top: 1.5px solid var(--edge);
+  }
+  /* The line of the rows under a row starts in that row, under its name. */
+  #agents .stem {
+    position: absolute;
+    bottom: -1px;
+    left: calc(var(--guide-pad) + 4px + var(--depth, 0) * var(--step));
+    border-left: 1.5px solid var(--edge);
+  }
+  /* In the table, the stem starts under the name's first line. What
+     follows that line makes room for it: the name's later lines and the
+     lines under the name stand a step to the right, in line with the marks
+     of the rows below. */
+  @container (min-width: 1051px) {
+    #agents tr.agent:not(.compact) .stem {
+      top: 30px;
+    }
+    #agents tr.agent.slim:not(.compact) .stem {
+      top: 22px;
+    }
+    #agents tr.agent:not(.compact) > td.pane:has(> .stem) {
+      padding-left: calc(
+        var(--guide-pad) +
+        (var(--depth, 0) + 1) *
+        var(--step)
+      );
+      text-indent: calc(-1 * var(--step));
+    }
+    #agents tr.agent:not(.compact) > td.pane:has(> .stem) > * {
+      text-indent: 0;
+    }
+  }
+  /* Compact rows sit in a single cell over the whole row: the guides and
+     stem follow the cell's own --guide-pad and --step (set at the end of the
+     scope so its padding-left beats style.css without descending specificity)
+     and meet each row's status dot at its middle. */
+  #agents tr.agent.compact .guides {
+    left: calc(var(--guide-pad) - 1.75px);
+    --at: 50%;
+  }
+  #agents tr.agent.compact .guides i.elbow {
+    height: calc(var(--at) + 1.75px);
+  }
+  #agents tr.agent.compact .guides i.tee::after {
+    top: calc(var(--at) - 0.75px);
+    width: calc(var(--step) - 9.5px);
+  }
+  /* A compact row is one line: the stem leaves under its status dot. */
+  #agents tr.agent.compact .stem {
+    top: calc(50% + 7px);
+    left: calc(var(--guide-pad) + 4.25px + var(--depth, 0) * var(--step));
+  }
+  /* While the rows stand flat (Keep branches off, or the grouping by
+     status), the selected row's family shows a bar where the selection's
+     bar stands (markFamily in main.ts). */
+  #agents tr.agent.kin:not(.selected) > td:first-child {
+    box-shadow: inset 3px 0 var(--branch);
+  }
+  /* The mark of a branch (⑂) or a worker (↳) before its name, and the line
+     under its ID that names where it left its parent. */
+  .tree-mark {
+    margin-right: 5px;
+    color: var(--branch);
+    font-weight: 500;
+  }
+  .tree-mark:is(.worker, .orphan) {
+    color: var(--dim);
+  }
+  /* The line of a branch's or a worker's parents keeps the agent's column
+     narrow: it breaks before a "›", between its parts, and wraps a part
+     only when it is longer than a line (lineageHtml in main.ts). */
+  #agents .lineage {
+    max-width: 36ch;
+  }
+  #agents .lineage .part {
+    display: inline-block;
+  }
+  .lineage b {
+    color: var(--branch);
+    font-weight: 500;
+  }
+  /* A source whose turns went into another conversation by a merge. */
+  .merged-tag {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 5px;
+    border: 1px solid var(--branch);
+    border-radius: 3px;
+    color: var(--branch);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+    vertical-align: 1px;
+  }
+  td.text .merged-tag {
+    margin: 0 1ch 0 0;
+  }
+  /* How many closed branches an agent has that show no row of their own. */
+  .closed-count {
+    margin-left: 1ch;
+    color: var(--dim);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+  }
+  td.text .closed-count {
+    margin: 0 1ch 0 0;
+  }
+  /* A closed parent's row: its status reads "Closed". */
+  .s-closed {
+    color: var(--dim);
+  }
+  /* What a folded row shows of the rows under it: their number and a
+     square in each one's status. In the name's cell it is a button that
+     unfolds them. */
+  .fold-sum {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 1ch;
+    padding: 0 5px;
+    border: 1px dashed var(--branch);
+    border-radius: 3px;
+    background: none;
+    color: var(--branch);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+    vertical-align: 1px;
+  }
+  button.fold-sum {
+    cursor: pointer;
+  }
+  .fold-sum .square {
+    width: 7px;
+    height: 7px;
+  }
+  .fold-sum .unread-dot {
+    margin-right: 3px;
+  }
+  td.text .fold-sum,
+  tr.compact .fold-sum {
+    margin: 0 1ch 0 0;
+  }
+  /* An ancestor that the filters hide: one dim line, which keeps the
+     tree's shape. */
+  #agents tr.slim > td {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  #agents tr.slim:not(.compact) .guides {
+    --at: 12px;
+  }
+  #agents tr.slim td.status .badge {
+    font-weight: 400;
+    font-size: 13px;
+  }
+  #agents tr.slim td.pane .name,
+  tr.compact.slim .line .who {
+    color: var(--dim);
+    font-weight: 500;
+  }
+  #agents tr.slim:not(.compact) a.work {
+    display: block;
+    overflow: hidden;
+    color: var(--dim);
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* An agent's labels, as Org writes tags: ":ama:urgent:". */
+  #agents .labels {
+    color: var(--dim);
+    margin-left: 1ch;
+    white-space: nowrap;
+  }
+  /* A row's actions: one ⋯ button, at the selected row and under the
+     pointer, and always on a touch screen. */
+  #agents td.more {
+    width: 1%;
+    padding-left: 0;
+  }
+  button.more {
+    visibility: hidden;
+    width: 4ch;
+    height: 26px;
+    color: inherit;
+    background: none;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  button.more:hover {
+    background: var(--bg);
+  }
+  tr.agent:is(:hover, .selected, :focus-within) button.more,
+  button.more[aria-expanded="true"] {
+    visibility: visible;
+  }
+  @media (pointer: coarse) {
+    button.more {
+      visibility: visible;
+      width: 44px;
+      height: 44px;
+    }
+    .heading .workspace-more {
+      min-width: 44px;
+      height: 44px;
+      justify-content: center;
+    }
+    .folded-head {
+      grid-template-columns: minmax(0, 1fr) 18ch 44px;
+    }
+    .folded-more .workspace-more {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      align-items: center;
+    }
+  }
+  @container (max-width: 480px) {
+    button.more {
+      visibility: visible;
+      width: 44px;
+      height: 44px;
+    }
+  }
+  /* A group's heading: a small mode line, with space above it. A click on it
+     folds or unfolds the group. */
+  #agents tr.group td {
+    padding: 16px 0 0;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  #agents tr.group:first-child td {
+    padding-top: 8px;
+  }
+  /* Folded workspaces stack: one structured two-line heading right under
+     another, separated by a single hairline and a subtle alternating tint. */
+  #agents tr.group.folded td {
+    border-bottom: 0;
+  }
+  #agents tr.group.folded + tr.group.folded td {
+    padding-top: 0;
+  }
+  .heading .group-toggle {
+    gap: 1ch;
+    padding-left: 2ch;
+  }
+  .heading .fold-mark {
+    width: 14px;
+    font-size: 9px;
+    color: var(--dim);
+  }
+  .heading .machine,
+  .heading .when {
+    color: var(--dim);
+  }
+  .heading .counts {
+    gap: 2.5ch;
+  }
+  .heading .count {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6ch;
+  }
+  .heading .progress-mark {
+    margin: 0;
+  }
+  .folded-head {
+    --dim: var(--dim-raised);
+    --accent: var(--edge);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 18ch 4.2ch;
+    align-items: stretch;
+    background: var(--hdr);
+    color: var(--text);
+    border-top: 1px solid var(--hdr-sep);
+    border-bottom: 1px solid var(--hdr-sep);
+    box-shadow: inset 3px 0 0 var(--accent);
+    /* Its text must not widen the table's column: it fills only the table's width. */
+    contain: inline-size;
+  }
+  .folded-head[data-accent="blocked"] {
+    --accent: var(--blocked);
+  }
+  .folded-head[data-accent="needs_you"] {
+    --accent: var(--needs);
+  }
+  .folded-head[data-accent="working"] {
+    --accent: var(--working);
+  }
+  .folded-head[data-accent="in_progress"] {
+    --accent: var(--progress);
+  }
+  .folded-head[data-accent="done"] {
+    --accent: var(--done);
+  }
+  #agents tr.group.folded:nth-child(even) .folded-head {
+    background: color-mix(in srgb, var(--hdr) 70%, var(--bg));
+  }
+  #agents tr.group.folded:hover .folded-head {
+    background: color-mix(in srgb, var(--sel) 60%, var(--hdr));
+  }
+  #agents tr.group.folded.selected .folded-head {
+    background: var(--sel);
+    position: relative;
+    z-index: 2;
+  }
+  #agents tr.group.folded + tr.group.folded .folded-head {
+    border-top: 0;
+  }
+  .folded-head .clip {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .folded-main {
+    min-width: 0;
+    padding: 7px 1.6ch 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .folded-head.single .folded-main {
+    padding-block: 8px;
+  }
+  .folded-line1 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2ch;
+    min-width: 0;
+  }
+  .folded-line1 .group-toggle {
+    flex: 0 1 auto;
+    min-width: 0;
+    height: auto;
+    padding: 0 0 0 2ch;
+    gap: 0.9ch;
+    align-items: baseline;
+    text-align: left;
+  }
+  .folded-line1 .group-toggle .fold-mark {
+    align-self: center;
+  }
+  .folded-line1 .title {
+    font: 600 15.5px / 21px var(--prose);
+    flex: 0 1 auto;
+  }
+  .folded-line1 .machine {
+    font: 400 13px / 1 var(--mono);
+    flex: none;
+  }
+  .folded-line1 .counts {
+    display: flex;
+    align-items: center;
+    gap: 2.2ch;
+    flex: none;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .folded-line2 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2ch;
+    padding-left: calc(2ch + 14px + 0.9ch);
+    min-width: 0;
+  }
+  .folded-line2 .ws-line {
+    margin: 0;
+    padding: 0;
+    font: 400 14px / 20px var(--prose);
+    color: var(--dim);
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .folded-labels {
+    flex: 0 1 auto;
+    max-width: 40%;
+    font-size: 13px;
+  }
+  #agents .folded-labels .labels {
+    margin-left: 0;
+  }
+  .folded-when {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 8px 1.4ch 0;
+    border-left: 1px solid var(--hdr-sep);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .folded-more {
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    border-left: 1px solid var(--hdr-sep);
+  }
+  .folded-more.no-more {
+    border-left-color: transparent;
+  }
+  .folded-more .workspace-more {
+    width: 100%;
+    height: 100%;
+    padding: 7px 0 0;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .folded-more .workspace-more:hover {
+    background: var(--sel);
+  }
+  .folded-more .workspace-more[aria-expanded="true"] {
+    background: var(--sel);
+    box-shadow: inset 0 -2px 0 var(--text);
+  }
+  tr.group td > .ws-line,
+  tr.group .error {
+    padding-bottom: 6px;
+  }
+  /* In compact mode, every workspace heading (folded or expanded) stays one line. */
+  :scope.compact .folded-line2,
+  :scope.compact tr.group td > .ws-line {
+    display: none;
+  }
+  :scope.compact .folded-head .folded-main {
+    padding-block: 5px;
+  }
+  :scope.compact .folded-when {
+    align-items: center;
+    padding-block: 0;
+  }
+  :scope.compact .folded-more .workspace-more {
+    align-items: center;
+    padding-top: 0;
+  }
+  @container (max-width: 1050px) {
+    .heading .counts,
+    .heading .when {
+      display: none;
+    }
+    .folded-head {
+      grid-template-columns: minmax(0, 1fr) 4.2ch;
+    }
+    .folded-main {
+      padding-right: 1ch;
+    }
+    .folded-line1 .group-toggle {
+      padding-left: 1.5ch;
+    }
+    .folded-line2 {
+      padding-left: calc(1.5ch + 14px + 0.9ch);
+    }
+  }
+  @media (pointer: coarse) {
+    @container (max-width: 1050px) {
+      .folded-head {
+        grid-template-columns: minmax(0, 1fr) 44px;
+      }
+    }
+  }
+  /*
+   * A narrow window, from 481 to 1050 px (BRIEF.org, "Page"). The header
+   * keeps to two lines: the counts show their numbers, the counts of zero go
+   * (640 px), one segment holds the summaries and the machines, and of the
+   * tools only Commands stays; their keys still work. With the compact
+   * switch off, each agent takes one line: the status, the workspace in the
+   * groupings other than by workspace, the name and the labels, one text,
+   * the age, and ⋯. The text is the work, or what an agent that waits for
+   * Robert asks or needs, or else the soonest wait of an agent that does
+   * not work (td.text, in rowHtml), and its title holds all.
+   * The rows share their columns through a subgrid, so the columns line up
+   * and take only the room that their content needs. As the window
+   * narrows, the status word becomes a dot (800 px), the name's column
+   * narrows and the labels shorten to "…" (700 and 600 px), and the labels
+   * go (540 px).
+   */
+  #agents td.text,
+  #mode-line [data-ctl="summaries"] {
+    display: none;
+  }
+  @container (min-width: 481px) and (max-width: 1050px) {
+    .wide-only {
+      display: none;
+    }
+    #mode-line
+      :is(
+        [data-ctl="refresh-all"],
+        [data-ctl="refresh-options"],
+        [data-ctl="machines"]
+      ) {
+      display: none;
+    }
+    #mode-line [data-ctl="summaries"] {
+      display: flex;
+      min-width: 0;
+    }
+    #mode-line .segment {
+      height: 32px;
+      padding: 0 1ch;
+    }
+    #mode-line .segment.count {
+      gap: 0.6ch;
+      padding: 0 0.9ch;
+    }
+    .chip-line {
+      padding-block: 4px;
+      min-height: 0;
+    }
+    .chip-line .filter-text {
+      min-width: 10ch;
+    }
+    .chip-line .tool:is([data-ctl="new-workspace"], [data-ctl="keys"]) {
+      display: none;
+    }
+    /* A workspace's heading: its AI line under it takes one line, two in a
+       very narrow window, and ends in "…"; the title of its heading's name
+       holds the name, and a fold shows the whole line in the heading. */
+    #agents tr.group td {
+      padding-top: 10px;
+    }
+    .heading .segment {
+      height: 30px;
+    }
+    .folded-head .segment {
+      height: auto;
+    }
+    .folded-more .workspace-more {
+      height: 100%;
+    }
+    .heading .group-toggle {
+      padding-left: 1.5ch;
+    }
+    tr.group td > .ws-line {
+      font-size: 14px;
+      line-height: 20px;
+      margin: 3px 2ch 6px calc(2.5ch + 14px);
+      padding: 0;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+      overflow: hidden;
+    }
+
+    :scope:not(.compact) #rows {
+      display: grid;
+      grid-template-columns:
+        [status] auto [workspace] fit-content(20ch) [name] fit-content(40ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    :scope:not(.compact) #rows > tr {
+      grid-column: 1 / -1;
+      width: auto;
+    }
+    #rows > tr.agent:not(.compact) {
+      display: grid;
+      grid-template-columns: subgrid;
+      align-items: baseline;
+      padding: 0;
+    }
+    .top + main #agents tr.agent:not(.compact) > td {
+      padding: 5px 0.75ch;
+      width: auto;
+      min-width: 0;
+    }
+    .top + main #agents tr.agent:not(.compact) > td:first-child {
+      padding-left: 2ch;
+    }
+    .top + main #agents tr.agent:not(.compact) > td:last-child {
+      padding-right: 2ch;
+    }
+    #agents tr.agent td::before {
+      content: none;
+    }
+    #agents tr.agent :is(td.work, td.note, .meta, .flags, .date, .action) {
+      display: none;
+    }
+    #agents td.status {
+      grid-column: status;
+    }
+    #agents td.workspace {
+      grid-column: workspace;
+    }
+    #agents td.pane {
+      grid-column: name;
+      display: flex;
+      align-items: baseline;
+    }
+    #agents td.text {
+      grid-column: text;
+      display: block;
+      font: 15px / 22px var(--prose);
+    }
+    #agents td.when {
+      grid-column: when;
+    }
+    .top + main #agents tr.agent td.more {
+      grid-column: more;
+      position: static;
+      align-self: center;
+    }
+    #agents button.more {
+      width: 3ch;
+      height: 22px;
+    }
+    #agents td.when .meta.age {
+      display: inline;
+    }
+    /* Each cell is one line, and a long one ends in "…". The labels shrink
+       before the name, down to their "…". */
+    #agents
+      tr.agent
+      :is(td.workspace, td.pane .name, td.pane .labels, td.text a.work) {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #agents td.pane .name {
+      flex: 0 1 auto;
+    }
+    #agents td.pane .labels {
+      flex: 0 1000 auto;
+      min-width: 3ch;
+    }
+    /* The outline in one line per agent: smaller steps, and a folded
+       row's summary stands before the text, since the name's cell is short. */
+    #agents {
+      --step: 14px;
+      --guide-pad: 0.75ch;
+    }
+    .top + main #agents tr.agent:not(.compact) > td.pane {
+      padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+    }
+    #agents .guides {
+      --at: 50%;
+    }
+    /* One line per agent: the stem leaves under the name. */
+    #agents tr.agent:not(.compact) .stem {
+      top: calc(50% + 10px);
+    }
+    #agents td.pane :is(.fold-sum, .merged-tag, .closed-count) {
+      display: none;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 800px) {
+    /* The status word becomes a dot in its color, which still opens the status menu. */
+    #agents td.status {
+      align-self: center;
+    }
+    #agents td.status .badge,
+    #agents tr.slim td.status .badge {
+      display: block;
+      width: 10px;
+      height: 10px;
+      font-size: 0;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    #agents td.status .badge.s-silenced {
+      background: none;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 700px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(14ch) [name] fit-content(26ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    .mode-line .word,
+    .filter-chip .word {
+      display: none;
+    }
+    tr.group td > .ws-line {
+      -webkit-line-clamp: 2;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 640px) {
+    #mode-line .segment.count.zero {
+      display: none;
+    }
+    #mode-line .segment.count {
+      gap: 0.4ch;
+      padding: 0 0.6ch;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 600px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(12ch) [name] fit-content(20ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 540px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(12ch) [name] fit-content(16ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    #agents td.pane .labels {
+      display: none;
+    }
+  }
+  /* The phone's thumb bar (thumbBarHtml in main.ts) shows only on a phone. */
+  .thumb-bar {
+    display: none;
+  }
+  /*
+   * The overview on a phone (BRIEF.org, "Page"). The mode
+   * line's counts and summaries go under the thumb, into the thumb bar, the
+   * show chip, and the palette. A thin top line keeps ama, the machines, and
+   * the connection, and stays in view. The chips scroll sideways under it.
+   * Each agent stacks: its name and age, its status, its next step, then its
+   * work, dim.
+   */
+  @container (max-width: 480px) {
+    #mode-line {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+    }
+    #mode-line .segment {
+      height: 32px;
+    }
+    #mode-line
+      :is(
+        .count,
+        [data-ctl="unread"],
+        [data-ctl="refresh-all"],
+        [data-ctl="refresh-options"]
+      ) {
+      display: none;
+    }
+    /* The thumb bar has Commands. */
+    .chip-line .tool[data-ctl="commands"] {
+      display: none;
+    }
+    .thumb-bar {
+      display: flex;
+      flex-wrap: nowrap;
+      position: fixed;
+      inset: auto 0 0;
+      z-index: 8;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    #thumb-bar .segment {
+      flex: 1 1 auto;
+      justify-content: center;
+      height: 44px;
+      padding: 0 1ch;
+    }
+    /* A heading spans the width. */
+    #agents tr.group td {
+      padding-inline: 0;
+    }
+    #agents tr.agent:not(.compact) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas:
+        "name when more"
+        "status status more"
+        "workspace workspace workspace"
+        "note note note"
+        "work work work";
+      column-gap: 1ch;
+      padding: 10px 2ch 12px;
+    }
+    .top + main #agents tr.agent:not(.compact) td {
+      padding: 0;
+    }
+    #agents tr.agent td::before {
+      content: none;
+    }
+    /* The row carries the selection's bar, not its first cell, which is the status's line. */
+    #agents tr.agent.selected td:first-child,
+    #agents tr.agent.kin:not(.compact) td:first-child {
+      box-shadow: none;
+    }
+    #agents tr.agent.kin:not(.selected, .compact) {
+      box-shadow: inset 3px 0 var(--branch);
+    }
+    #agents td.pane {
+      grid-area: name;
+      width: auto;
+      min-width: 0;
+    }
+    /* The outline in cards: a card stands to the right of its parent's,
+       without guides. */
+    #agents tr.agent:not(.compact) {
+      padding-left: calc(2ch + var(--depth, 0) * 12px);
+    }
+    #agents tr.agent:not(.compact) :is(.guides, .stem) {
+      display: none;
+    }
+    /* Long labels wrap, as the name does. */
+    #agents td.pane .labels {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    #agents td.when {
+      grid-area: when;
+    }
+    .top + main #agents td.more {
+      grid-area: more;
+      position: static;
+    }
+    #agents td.status {
+      grid-area: status;
+      white-space: normal;
+    }
+    #agents td.workspace {
+      grid-area: workspace;
+    }
+    #agents td.note {
+      grid-area: note;
+    }
+    #agents td.work {
+      grid-area: work;
+      color: var(--dim);
+    }
+    /* The ID follows the name, and the harness's state the status, on their lines. */
+    #agents :is(td.pane, td.status) .meta {
+      display: inline;
+      margin-left: 1ch;
+    }
+    #agents td.when .date {
+      display: none;
+    }
+    #agents td.status .flags {
+      display: inline-flex;
+      margin: 0 0 0 1ch;
+      vertical-align: middle;
+    }
+    /* A finger hits the status, the heading's buttons, and Restart. The
+       status's target reaches into the lines above and below it, which keep
+       their places. */
+    #agents td.status .badge {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      margin: -11px 0;
+      vertical-align: middle;
+    }
+    #agents .mode-line.heading .segment {
+      height: 44px;
+    }
+    #agents .mode-line.heading .workspace-more {
+      min-width: 44px;
+      justify-content: center;
+    }
+    #agents .folded-head {
+      grid-template-columns: minmax(0, 1fr) 44px;
+    }
+    #agents .folded-more .workspace-more {
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      padding: 0;
+      align-items: center;
+      justify-content: center;
+    }
+    #agents .error .button {
+      min-height: 44px;
+    }
+    /* The compact row's dot keeps its size, and a finger hits 44 px around it. */
+    tr.compact .line .dot {
+      position: relative;
+    }
+    tr.compact .line .dot::after {
+      content: "";
+      position: absolute;
+      inset: -17px;
+    }
+  }
+  /* Compact row outline indentation: beats style.css's :first-child and
+     narrow-row cell padding, and lives after the other td rules. */
+  .top + main #agents tr.agent.compact > td:first-child {
+    --guide-pad: 2ch;
+    --step: 18px;
+    padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+  }
+  @container (max-width: 1050px) {
+    .top + main #agents tr.agent.compact > td:first-child {
+      --guide-pad: 12px;
+      --step: 16px;
+    }
+  }
+  #agents .row-mark {
+    color: var(--mark);
+    font-weight: 700;
+    margin-right: 5px;
+  }
+  .swarm-badge.lead {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--working) 20%, transparent);
+    color: var(--working);
+    font: 600 10.5px / 17px var(--mono);
+    letter-spacing: 0.04em;
+    vertical-align: 1px;
+  }
+  .swarm-arrow {
+    color: var(--dim);
+    margin-right: 5px;
+    font-family: var(--mono);
+  }
+  .swarm-machine {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--hdr) 70%, transparent);
+    color: var(--dim-raised);
+    font: 500 11px / 16px var(--mono);
+    vertical-align: 1px;
+  }
+  .mode-line.heading .swarm-focus {
+    font: 500 12px / 1 var(--mono);
+    color: var(--dim-raised);
+  }
+  .mode-line.heading .swarm-focus:hover {
+    color: var(--text);
+  }
+  .swarm-fold-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 12px 6px 26px;
+    border: 0;
+    background: transparent;
+    color: var(--dim-raised);
+    font: 500 12.5px / 18px var(--mono);
+    text-align: left;
+    cursor: pointer;
+  }
+  .swarm-fold-btn:hover {
+    color: var(--text);
+  }
+  .swarm-fold-squares {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 2px;
+  }
+  .swarm-closed-link {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 12px 5px 30px;
+    color: var(--dim);
+    text-decoration: none;
+    font: 13px / 19px var(--prose);
+  }
+  .swarm-closed-link:hover {
+    background: var(--sel);
+    color: var(--text);
+  }
+  .swarm-closed-name {
+    font-weight: 600;
+    color: var(--dim-raised);
+    white-space: nowrap;
+  }
+  .swarm-closed-work {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .swarm-closed-when {
+    margin-left: auto;
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+    white-space: nowrap;
+  }
+}

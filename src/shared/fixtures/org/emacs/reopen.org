@@ -1,0 +1,35 @@
+#+title: Kiln log
+#+TODO: TODO NEXT WAIT | DONE CANCELED
+
+* DONE Target with a date of its own
+CLOSED: [2026-12-01 Tue 09:15]
+Fire the test tiles at cone 6.
+
+* DONE Target with tags                                           :glaze:test:
+CLOSED: [2026-12-01 Tue 09:15] SCHEDULED: <2026-12-07 Mon>
+:PROPERTIES:
+:ID:       target-with-tags-k7m2x
+:END:
+The supplier shipped the cobalt.
+
+** CANCELED Target with the date last
+DEADLINE: <2026-12-10 Thu> CLOSED: [2026-12-02 Wed 10:00]
+Mix 2 kg of the base glaze.
+
+** DONE Target with an indented date
+   CLOSED: [2026-12-02 Wed 10:00]
+   :PROPERTIES:
+   :ID:       target-indented-p4q8r
+   :END:
+   Weigh the oxides.
+
+** DONE Target with the date in the middle
+SCHEDULED: <2026-12-07 Mon> CLOSED: [2026-12-02 Wed 10:00] DEADLINE: <2026-12-10 Thu>
+
+* DONE Other note
+CLOSED: [2026-12-03 Thu 11:30]
+It stays as it is.
+
+* DONE Target without a date
+* DONE Target, the last one
+CLOSED: [2026-12-04 Fri 18:20]

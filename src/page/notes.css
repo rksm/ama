@@ -1,0 +1,267 @@
+/* The notes page (notes.ts): the tree of the notes folder beside the
+   document of one file, as in docs/org-notes/mockups/notes.html. style.css
+   holds the colors, the themes, and the chrome. The import puts it first.
+   @scope keeps the rules here inside the page's root, and makes them win
+   over style.css's at the same specificity. */
+@import "./style.css";
+@import "./org.css";
+
+@scope (.notes-page) {
+  /* The page does not scroll: each part scrolls by itself. */
+  :scope {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  /* The file's path shortens with an ellipsis, as a .clip does. */
+  .mode-line .file {
+    display: block;
+    line-height: 36px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 400;
+  }
+  .mode-line .file:empty {
+    display: none;
+  }
+  /* A segment's display would show it even while it is hidden. */
+  .mode-line .editing[hidden] {
+    display: none;
+  }
+  .mode-line .editing {
+    color: var(--focus);
+    font-weight: 600;
+  }
+  .notice {
+    margin: 8px 2ch 0;
+  }
+  .panes {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .tree,
+  .doc {
+    overflow: auto;
+    min-height: 0;
+  }
+  .tree {
+    flex: 0 0 clamp(200px, 31%, 320px);
+    padding: 6px 0 30px;
+    border-right: 1px solid var(--hdr-sep);
+    user-select: none;
+  }
+  /* What the tree's filters found, or why they wait, over its rows. */
+  .tree .found {
+    margin: 0 2ch 6px;
+    color: var(--dim);
+    font-size: 0.9em;
+  }
+  /* The document's part: the rendered document, and over it the edit of
+     its source (notes-edit.ts). The document stays as it was underneath,
+     with its scroll, its folds, and its cursor. */
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .main > * {
+    grid-area: 1 / 1;
+  }
+  /* The editor is as high as its part, and scrolls its own text. Its frame
+     is the part's, so it has no border of its own. */
+  .edit {
+    position: relative;
+    overflow: hidden;
+  }
+  .edit .prompt-box {
+    border: 0;
+    border-radius: 0;
+  }
+  .edit .completion {
+    position: absolute;
+    z-index: 1;
+    left: 26px;
+    right: 26px;
+    bottom: 12px;
+  }
+  .empty {
+    margin: 4px 10px;
+    color: var(--dim);
+  }
+
+  /* A row of the tree: an arrow, its name, and on the right its counts. */
+  .row {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    padding: 0 8px 0 calc(8px + var(--depth) * 14px);
+    font: 13px / 23px var(--mono);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .row .arrow {
+    width: 10px;
+    flex: none;
+    color: var(--dim);
+  }
+  .row .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row.folder .label {
+    font-weight: 600;
+  }
+  .row.heading .label {
+    font: 14px / 23px var(--prose);
+  }
+  .row .count {
+    margin-left: auto;
+    padding-left: 6px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .row .tie {
+    color: var(--note);
+  }
+  .row .word {
+    flex: none;
+    font: 600 11px var(--mono);
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .row .word.open {
+    color: var(--needs);
+    background: color-mix(in srgb, var(--needs) 14%, transparent);
+  }
+  .row .word.done {
+    color: var(--done);
+    background: color-mix(in srgb, var(--done) 14%, transparent);
+  }
+  .row .tags {
+    margin-left: auto;
+    display: flex;
+    gap: 3px;
+  }
+  .row .tag {
+    font-size: 11px;
+    color: var(--dim);
+    background: var(--hdr);
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .row.problem .arrow,
+  .row .problem {
+    color: var(--blocked);
+  }
+  .row .problem {
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+
+  /* The document: the file rendered (org.css), which pads itself. The
+     cursor stands in it, so it scrolls with the text. */
+  .doc {
+    position: relative;
+    padding: 0;
+  }
+  /* Under the edit, the document keeps its layout and scroll, and costs
+     no style, layout, or paint at a key. */
+  .edit:not([hidden]) + .doc {
+    content-visibility: hidden;
+  }
+  .doc > .empty {
+    margin: 18px 26px;
+  }
+  /* The selected row's heading: the one at the cursor while the document
+     has the keys. Its ⋯ shows too. */
+  .org-section.current > .org-h::after {
+    content: "";
+    position: absolute;
+    left: -20px;
+    top: 2px;
+    bottom: 2px;
+    width: 3px;
+    background: var(--selected-bar);
+  }
+  .org-section.current > .org-h .org-actions {
+    opacity: 1;
+  }
+  /* The cursor of point.ts, which shows while the document has the keys.
+     With emacs-selection it is a block as wide as its character. */
+  .point {
+    position: absolute;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
+  }
+  :scope:not(.in-document) .point,
+  :scope.keys-elsewhere .point,
+  .window:not(.active) :scope .point {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .point {
+      display: none;
+    }
+  }
+  :root[data-emacs-selection] :scope .point {
+    width: max(var(--char), 0.5em);
+    opacity: 0.4;
+  }
+
+  /* While the document has the keys, the tree's bar turns gray, as in a
+     window without the keys. */
+  :scope.in-document .tree {
+    --selected-bar: var(--dim);
+  }
+  .to-tree {
+    display: none;
+  }
+
+  /* In a narrow window, such as a phone's, only the part with the keys
+     shows: the tree, or the document with a way back to the tree. */
+  @container (max-width: 700px) {
+    .tree {
+      flex: 1;
+      border-right: 0;
+    }
+    :scope.in-document .tree,
+    :scope:not(.in-document) .main {
+      display: none;
+    }
+    :scope.in-document .to-tree {
+      display: inline-flex;
+    }
+    :scope.in-document .mode-line .back,
+    :scope.in-document .mode-line h1 {
+      display: none;
+    }
+    .org-file {
+      padding: 12px 14px 48px;
+    }
+  }
+  /* On a phone the mode line keeps one row, as the conversation page's
+     does: Commands without its key, no Keys (? and the palette show them),
+     and the first zone takes all the room that is left, where the file's
+     path shortens. */
+  @container (max-width: 480px) {
+    .mode-line kbd,
+    .mode-line [data-command="help"] {
+      display: none;
+    }
+    .mode-line > .zone:first-child {
+      flex: 1 1 0;
+    }
+    .mode-line .spacer {
+      display: none;
+    }
+  }
+}

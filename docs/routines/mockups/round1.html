@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routines: mockups, draft 2</title>
+<style>
+@font-face { font-family: "Iosevka"; font-weight: 400; src: url("../../../src/page/fonts/iosevka-400.woff2") format("woff2"); }
+@font-face { font-family: "Iosevka"; font-weight: 500; src: url("../../../src/page/fonts/iosevka-500.woff2") format("woff2"); }
+@font-face { font-family: "Iosevka"; font-weight: 600; src: url("../../../src/page/fonts/iosevka-600.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 400; src: url("../../../src/page/fonts/ama-sans-400.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 500; src: url("../../../src/page/fonts/ama-sans-500.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 600; src: url("../../../src/page/fonts/ama-sans-600.woff2") format("woff2"); }
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --summary: light-dark(#d6e0ec, #24303f);
+  --rule: light-dark(#dce1e7, #2e343c);
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --progress: light-dark(#5f45b8, #b79cf7);
+  --done: light-dark(#276b43, #8ccb7e);
+  --unread: light-dark(#0a6cff, #4c9dff);
+  --mark: light-dark(#5d7187, #8195ab);
+  --mark-soft: light-dark(#c9d2dc, #39424d);
+  --s1: light-dark(#257de0, #338ced);
+  --s2: light-dark(#f47230, #e76624);
+  --s3: light-dark(#00b894, #00a888);
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Ama Sans", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 400 13px/20px var(--mono); padding: 10px; }
+b { font-weight: 600; }
+.dim { color: var(--dim); }
+.c-needs { color: var(--needs); } .c-done { color: var(--done); } .c-blocked { color: var(--blocked); }
+.c-working { color: var(--working); } .c-progress { color: var(--progress); } .c-unread { color: var(--unread); }
+.prose { font-family: var(--prose); font-size: 14px; }
+kbd { font: 400 11px/14px var(--mono); border: 1px solid var(--edge); border-radius: 3px; padding: 0 4px; color: var(--dim-raised); }
+
+/* The mockup's own switcher: not part of ama. */
+.mock-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.mock-nav .label { color: var(--dim); margin-right: 4px; }
+.mock-nav .gap { width: 10px; }
+.mock-nav button { font: 500 13px/22px var(--mono); color: var(--text); background: none; border: 1px dashed var(--edge); border-radius: 4px; padding: 1px 9px; cursor: pointer; }
+.mock-nav button.on { background: var(--focus); color: var(--bg); border-style: solid; border-color: var(--focus); }
+.idea { font: 400 14px/21px var(--prose); margin: 6px 2px 10px; max-width: 86ch; }
+.idea b { font-weight: 600; }
+.tab { display: none; } .tab.on { display: block; }
+
+/* ama's chrome */
+.page { border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.ml { display: flex; flex-wrap: wrap; align-items: stretch; background: var(--ml); color: var(--ml-text); min-height: 34px; }
+.ml .seg { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-right: 1px solid var(--ml-sep); white-space: nowrap; }
+.ml .seg.title { font: 600 15px/22px var(--prose); }
+.ml .fill { flex: 1; border-right: 1px solid var(--ml-sep); }
+.ml .seg.btn { cursor: pointer; } .ml .seg.btn:hover { background: var(--ml-hover); }
+.ml .seg:last-child { border-right: 0; }
+.ml kbd { border-color: var(--ml-sep); color: var(--ml-dim); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px; background: var(--hdr); border-bottom: 1px solid var(--hdr-sep); align-items: center; }
+.chip { border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; line-height: 22px; white-space: nowrap; cursor: pointer; }
+.chip.on { background: var(--sel); border-color: var(--focus); }
+.sec { display: flex; flex-wrap: wrap; gap: 2px 1.5ch; align-items: center; padding: 5px 12px; background: var(--hdr); border-block: 1px solid var(--hdr-sep); font: 600 15px/22px var(--prose); }
+.sec .what { font: 400 13px/20px var(--mono); color: var(--dim-raised); }
+.sec .right { margin-left: auto; font: 400 13px/20px var(--mono); color: var(--dim-raised); }
+.cols { color: var(--dim); padding: 7px 12px 5px; border-bottom: 1px solid var(--rule); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+.dot.paused { background: none; border: 1.5px solid var(--dim); }
+.dot.broken { background: var(--blocked); border-radius: 1px; }
+.dot.needs { background: var(--needs); }
+.udot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); }
+.segs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.sg { border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; line-height: 22px; white-space: nowrap; background: var(--menu); cursor: pointer; }
+.sg b { font-weight: 500; }
+.sg.go { border-color: var(--done); color: var(--done); }
+.sg.warn { border-color: var(--needs); color: var(--needs); }
+.sg.stop { border-color: var(--blocked); color: var(--blocked); }
+
+/* 1 Ledger */
+.lg { display: grid; grid-template-columns: 25ch 20ch minmax(150px, 1fr) 14ch minmax(24ch, 2.2fr) 8ch; gap: 0 2ch; align-items: center; }
+.lrow { border-bottom: 1px solid var(--rule); }
+.lrow > .lg { padding: 6px 12px; min-height: 38px; cursor: pointer; }
+.lrow.sel > .lg { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.lrow .name { font: 500 14px/20px var(--prose); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.lrow .name small { font: 400 12px/16px var(--mono); color: var(--dim); }
+.lrow .tw { font-size: 11px; color: var(--dim); width: 1ch; }
+.lrow .last { font-family: var(--prose); }
+.fun { display: grid; gap: 3px; }
+.fun .nums { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fbar { position: relative; height: 6px; background: var(--mark-soft); border-radius: 2px; overflow: hidden; }
+.fbar i { position: absolute; inset: 0 auto 0 0; background: var(--mark); opacity: .45; }
+.fbar i:last-child { opacity: 1; background: var(--s1); }
+.ldetail { display: none; padding: 10px 12px 14px 34px; background: color-mix(in srgb, var(--sel) 45%, var(--bg)); border-top: 1px solid var(--rule); }
+.lrow.open .ldetail { display: grid; grid-template-columns: minmax(300px, 1.1fr) minmax(260px, 1fr); gap: 14px 28px; }
+.lrow.open .tw { transform: rotate(90deg); }
+.h { color: var(--dim); margin: 0 0 4px; }
+.stage { display: grid; grid-template-columns: 12ch 6ch minmax(60px, 1fr); gap: 0 1.2ch; align-items: center; }
+.stage .n { text-align: right; }
+.stage .why { grid-column: 1 / -1; color: var(--dim); font-size: 12px; line-height: 16px; margin: 0 0 6px 0; }
+.sbar { height: 9px; border-radius: 2px; background: var(--mark); }
+.sbar.pay { background: var(--s1); } .sbar.out { background: var(--done); }
+.act { display: grid; grid-template-columns: 6.5ch 7ch 1fr; gap: 0 1.2ch; padding: 2px 0; }
+.act .t { color: var(--dim); }
+.act.run { background: color-mix(in srgb, var(--needs) 10%, transparent); margin: 0 -6px; padding: 2px 6px; border-radius: 3px; }
+@media (max-width: 900px) {
+  .lg { grid-template-columns: 1fr auto; grid-template-areas: "name next" "trig cost" "fun fun" "last last"; gap: 2px 2ch; }
+  .lg > :nth-child(1) { grid-area: name; } .lg > :nth-child(2) { grid-area: trig; color: var(--dim); } .lg > :nth-child(3) { grid-area: fun; }
+  .lg > :nth-child(4) { grid-area: cost; text-align: right; } .lg > :nth-child(5) { grid-area: last; } .lg > :nth-child(6) { grid-area: next; text-align: right; color: var(--dim); }
+  .cols.lg { display: none; }
+  .lrow.open .ldetail { grid-template-columns: 1fr; padding-left: 12px; }
+}
+
+/* 2 In the overview */
+.ov { display: grid; grid-template-columns: 11ch minmax(16ch, 24ch) 1fr 8ch; gap: 0 2ch; padding: 5px 12px; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.ov .nm { font: 500 14px/20px var(--prose); }
+.ov .wk { font-family: var(--prose); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov .age { text-align: right; color: var(--dim); }
+.ov.child { padding-left: 34px; grid-template-columns: 13ch minmax(14ch, 22ch) 1fr 8ch; }
+.ov > :first-child { white-space: nowrap; }
+.ov.child .nm { font-weight: 400; }
+.ov.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.guide { color: var(--dim); margin-right: 6px; }
+.panel { border-top: 1px solid var(--hdr-sep); background: var(--menu); padding: 10px 12px; }
+.panel .sumline { background: var(--summary); margin: -10px -12px 10px; padding: 7px 12px; font-family: var(--prose); }
+.turn { display: grid; grid-template-columns: 7ch 1fr; gap: 0 1.5ch; padding: 3px 0; }
+.turn .t { color: var(--dim); text-align: right; }
+.turn .b { font-family: var(--prose); }
+.box { border: 1px solid var(--edge); border-radius: 4px; padding: 6px 9px; background: var(--bg); color: var(--dim); font-family: var(--prose); margin-top: 8px; }
+@media (max-width: 760px) { .ov { grid-template-columns: 10ch 1fr 6ch; } .ov.child { grid-template-columns: 13ch 1fr 6ch; } .ov .wk { grid-column: 2 / -1; grid-row: 2; } .ov .age { grid-column: 3; grid-row: 1; } }
+
+/* 3 Log book */
+.lb-wrap { display: grid; grid-template-columns: 1fr; }
+.day { padding: 4px 12px; background: var(--hdr); border-block: 1px solid var(--hdr-sep); color: var(--dim-raised); }
+.ent { display: grid; grid-template-columns: 5ch 1.2ch 12ch 1fr auto; gap: 0 1.2ch; padding: 6px 12px; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.ent .t, .ent .cost { color: var(--dim); }
+.ent .txt { font-family: var(--prose); }
+.ent .txt .segs { margin-top: 5px; display: flex; }
+.ent.ask { background: color-mix(in srgb, var(--needs) 8%, transparent); }
+.ent.quiet { color: var(--dim); } .ent.quiet .txt { font-family: var(--mono); font-size: 12px; }
+.path { font-family: var(--mono); font-size: 12.5px; background: var(--inline); border-radius: 3px; padding: 0 4px; }
+.phone { margin: 14px auto 4px; width: min(100%, 360px); border: 1px solid var(--edge); border-radius: 14px; padding: 10px; background: var(--code); }
+.phone .cap { color: var(--dim); text-align: center; font-size: 11px; margin-bottom: 6px; }
+.bubble { background: var(--menu); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; font-family: var(--prose); }
+.bubble .who { font: 600 12px/16px var(--mono); color: var(--s1); }
+.tgb { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin-top: 6px; }
+.tgb span { text-align: center; border: 1px solid var(--edge); border-radius: 7px; padding: 3px; background: var(--menu); font-family: var(--prose); font-size: 13px; }
+@media (max-width: 760px) { .ent { grid-template-columns: 5ch 1.2ch 1fr auto; } .ent .who { grid-column: 3; } .ent .txt { grid-column: 1 / -1; } .ent .cost { grid-column: 4; grid-row: 1; } }
+
+/* 4 One routine */
+.one { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); }
+.one > div { padding: 10px 12px 14px; min-width: 0; }
+.one > div + div { border-left: 1px solid var(--rule); }
+.pipe { display: grid; gap: 0; }
+.pst { display: grid; grid-template-columns: 2.5ch 1fr auto; gap: 0 1ch; padding: 7px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--menu); cursor: pointer; }
+.pst .k { color: var(--dim); }
+.pst .ttl b { font: 600 14px/20px var(--prose); }
+.pst .cnt { text-align: right; white-space: nowrap; }
+.pst .sub { grid-column: 2 / -1; color: var(--dim); font-size: 12px; line-height: 17px; }
+.pst .drops { grid-column: 2 / -1; display: none; margin-top: 5px; border-top: 1px dashed var(--rule); padding-top: 5px; font-size: 12px; line-height: 17px; }
+.pst.open .drops { display: block; }
+.pst.pay { border-color: color-mix(in srgb, var(--s1) 60%, var(--rule)); }
+.arrow { text-align: center; color: var(--dim); line-height: 14px; font-size: 11px; }
+pre.file { margin: 0; font: 400 12.5px/18px var(--mono); background: var(--code); border: 1px solid var(--rule); border-radius: 4px; padding: 9px 11px; overflow-x: auto; white-space: pre; }
+pre.file .k { color: var(--working); } pre.file .c { color: var(--dim); } pre.file .hd { color: var(--progress); font-weight: 600; }
+.kv { display: grid; grid-template-columns: 11ch 1fr; gap: 3px 1.5ch; margin: 10px 0 0; }
+.kv dt { color: var(--dim); } .kv dd { margin: 0; font-family: var(--prose); }
+@media (max-width: 860px) { .one { grid-template-columns: 1fr; } .one > div + div { border-left: 0; border-top: 1px solid var(--rule); } }
+
+/* 5 Building */
+.conv { padding: 6px 0 12px; }
+.blk { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 0 1.5ch; padding: 7px 12px; }
+.blk .g { color: var(--dim); text-align: right; font-size: 12px; }
+.blk .c { font: 400 14px/21px var(--prose); min-width: 0; }
+.blk.me .c { background: var(--sel); border-radius: 4px; padding: 6px 10px; }
+.tool { font: 400 12.5px/18px var(--mono); color: var(--dim); }
+.form, .reh { border: 1px solid var(--edge); border-radius: 5px; background: var(--menu); padding: 9px 11px; }
+.form h4, .reh h4 { margin: 0 0 6px; font: 600 14px/20px var(--prose); }
+.q { margin: 8px 0 3px; font-weight: 500; }
+.opt { display: inline-block; border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; margin: 2px 4px 2px 0; font: 400 13px/22px var(--mono); }
+.opt.on { background: var(--sel); border-color: var(--focus); }
+.card { display: grid; grid-template-columns: 1fr auto; gap: 2px 1ch; border: 1px solid var(--rule); border-radius: 4px; padding: 6px 9px; margin-top: 6px; background: var(--bg); }
+.card .m { color: var(--dim); font: 400 12px/17px var(--mono); grid-column: 1 / -1; }
+.verdict { display: inline-flex; gap: 4px; }
+.verdict span { border: 1px solid var(--edge); border-radius: 4px; padding: 0 7px; font: 400 12px/20px var(--mono); cursor: pointer; }
+.verdict .y.on { background: color-mix(in srgb, var(--done) 22%, transparent); border-color: var(--done); }
+.verdict .n.on { background: color-mix(in srgb, var(--blocked) 18%, transparent); border-color: var(--blocked); }
+
+/* 6 Budget */
+.bud { padding: 10px 12px 14px; display: grid; gap: 16px; }
+.ladder { display: grid; grid-template-columns: 3ch minmax(15ch, 22ch) 1fr 11ch 11ch; gap: 0 1.5ch; }
+.ladder > div { padding: 5px 0; border-bottom: 1px solid var(--rule); }
+.ladder .hd { color: var(--dim); }
+.ladder .r { text-align: right; }
+.ladder .nm { font: 500 14px/20px var(--prose); }
+.ladder .ds { font-family: var(--prose); color: var(--dim); }
+.pool { display: grid; grid-template-columns: 15ch 1fr 20ch; gap: 0 1.5ch; align-items: center; padding: 5px 0; }
+.pbar { position: relative; height: 12px; background: var(--mark-soft); border-radius: 2px; overflow: hidden; display: flex; }
+.pbar i { height: 100%; } .pbar .me { background: var(--mark); } .pbar .r1 { background: var(--s1); } .pbar .r2 { background: var(--s2); } .pbar .r3 { background: var(--s3); }
+.pbar .cap { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--blocked); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 2ch; color: var(--dim); margin-top: 4px; }
+.key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.sw { display: grid; grid-template-columns: 5ch 1fr; gap: 0 1.5ch; padding: 4px 0; align-items: baseline; }
+.sw .st { border: 1px solid var(--edge); border-radius: 4px; text-align: center; line-height: 20px; cursor: pointer; }
+.sw .st.on { background: var(--done); color: var(--bg); border-color: var(--done); font-weight: 600; }
+.sw .tx { font-family: var(--prose); } .sw .tx small { display: block; color: var(--dim); font: 400 12px/17px var(--mono); }
+@media (max-width: 760px) { .ladder { grid-template-columns: 3ch 1fr 9ch 9ch; } .ladder .ds { display: none; } .pool { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+</head>
+<body>
+
+<nav class="mock-nav">
+  <span class="label">where they live:</span>
+  <button data-tab="ledger" class="on">1 Ledger</button>
+  <button data-tab="overview">2 In the overview</button>
+  <button data-tab="logbook">3 Log book</button>
+  <span class="gap"></span>
+  <span class="label">parts:</span>
+  <button data-tab="one">4 One routine</button>
+  <button data-tab="build">5 Building one</button>
+  <button data-tab="budget">6 Budget</button>
+</nav>
+
+<!-- ───────────────────────── 1 LEDGER ───────────────────────── -->
+<section class="tab on" id="tab-ledger">
+<p class="idea"><b>1 · A page of its own, as a Ledger.</b> One row per routine, as on the stats and quota pages. The row's middle is the routine's funnel of the week: the events that its script found, how many passed the gate, and how many agent runs they started. A row opens into its controls and its last checks. Runs show on the overview only when one needs you. <span class="dim">Click a row.</span></p>
+<div class="page">
+  <div class="ml">
+    <span class="seg">◀ All agents</span><span class="seg title">Routines</span><span class="fill"></span>
+    <span class="seg"><b>3</b> on · 1 paused · <b class="c-blocked">1 broken</b></span>
+    <span class="seg"><b class="c-needs">1 needs you</b> · <span class="udot"></span> 2 new</span>
+    <span class="seg btn">new <kbd>+</kbd></span><span class="seg btn">pause all</span>
+  </div>
+  <div class="cols lg"><span>Routine</span><span>Trigger</span><span>7 days: events → gate → runs</span><span>Cost, 7 days</span><span>Last result</span><span>Next</span></div>
+
+  <div class="lrow sel open">
+    <div class="lg" data-toggle>
+      <span class="name"><span class="tw">▸</span><span class="dot needs"></span>bike-watch <small>agent-1</small></span>
+      <span>every 30 min</span>
+      <span class="fun"><span class="nums">61 → 2 → <b>2 runs</b></span><span class="fbar"><i style="width:100%"></i><i style="width:3.3%"></i><i style="width:3.3%"></i></span></span>
+      <span>$0.31 <span class="dim">· 0.2%</span></span>
+      <span class="last"><b class="c-needs">Needs you</b> · Thu 18:44 · candidate: Cube Nuroad 58 cm, Neukölln, 450 €</span>
+      <span>02:45</span>
+    </div>
+    <div class="ldetail">
+      <div>
+        <p class="h">The week's funnel, and why each stage dropped what it dropped</p>
+        <div class="stage"><span>seen</span><span class="n">3,104</span><span class="sbar" style="width:100%"></span><span class="why">listings on 4 platforms, in 336 checks · script, no model</span></div>
+        <div class="stage"><span>new</span><span class="n">61</span><span class="sbar" style="width:51%"></span><span class="why">3,043 seen before</span></div>
+        <div class="stage"><span>passed rules</span><span class="n">4</span><span class="sbar" style="width:17%"></span><span class="why">57 dropped: over 900 € (31), no "Cube" or "Nuroad" (22), over 150 km away (4)</span></div>
+        <div class="stage"><span>triage woke</span><span class="n">2</span><span class="sbar pay" style="width:9%"></span><span class="why">2 dropped by haiku, with the photos: "kids' bike", "frame 50 cm" · $0.004</span></div>
+        <div class="stage"><span>agent runs</span><span class="n">2</span><span class="sbar pay" style="width:9%"></span><span class="why">sonnet, low · 3 min each · $0.31</span></div>
+        <div class="stage"><span>told you</span><span class="n">1</span><span class="sbar out" style="width:5%"></span><span class="why">1 candidate · 1 run ended quiet: "same model, other frame number"</span></div>
+      </div>
+      <div>
+        <p class="h">Controls</p>
+        <div class="segs">
+          <span class="sg warn">pause</span><span class="sg">run now</span><span class="sg">rehearse</span><span class="sg">talk to it</span><span class="sg">edit file</span>
+        </div>
+        <div class="segs" style="margin-top:6px">
+          <span class="sg"><span class="dim">every</span> <b>30 min</b></span><span class="sg"><span class="dim">run</span> <b>sonnet · low</b></span><span class="sg"><span class="dim">may</span> <b>look + tell me</b></span><span class="sg"><span class="dim">budget</span> <b>10 runs/wk</b></span><span class="sg"><span class="dim">tell</span> <b>at once</b></span>
+        </div>
+        <p class="h" style="margin-top:12px">Last checks</p>
+        <div class="act"><span class="t">02:15</span><span>check</span><span>212 listings · 0 new</span></div>
+        <div class="act"><span class="t">01:45</span><span>check</span><span>209 listings · 2 new · both dropped: over 900 €</span></div>
+        <div class="act"><span class="t">01:15</span><span>check</span><span>211 listings · 0 new</span></div>
+        <div class="act"><span class="t">00:45</span><span class="dim">skipped</span><span class="dim">agent-1 was down from 00:31 to 01:09 · one catch-up check ran at 01:10</span></div>
+        <div class="act"><span class="t">…</span><span></span><span class="dim">112 quiet checks</span></div>
+        <div class="act run"><span class="t">Thu</span><span class="c-needs">run 7</span><span>woke for 1 listing → "Is this your bike?" <u>open the run</u></span></div>
+        <div class="act"><span class="t">Thu</span><span>check</span><span>198 listings · 1 new · passed rules · triage: wake</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lrow">
+    <div class="lg" data-toggle>
+      <span class="name"><span class="tw">▸</span><span class="dot"></span>mail-filer <small>storm</small></span>
+      <span>mail · batch 15 min</span>
+      <span class="fun"><span class="nums">412 → 12 → <b>7 runs</b></span><span class="fbar"><i style="width:100%"></i><i style="width:2.9%"></i><i style="width:1.7%"></i></span></span>
+      <span>$0.84 <span class="dim">· 0.6%</span></span>
+      <span class="last"><span class="udot"></span> 14:02 · filed 2 documents into Documents/Haus and Documents/Steuer</span>
+      <span>on mail</span>
+    </div>
+    <div class="ldetail"><div class="dim">(as above: funnel, controls, last checks)</div><div></div></div>
+  </div>
+
+  <div class="lrow">
+    <div class="lg" data-toggle>
+      <span class="name"><span class="tw">▸</span><span class="dot"></span>infra-guard <small>agent-1</small></span>
+      <span>alerts · every 5 min</span>
+      <span class="fun"><span class="nums">12 → 3 → <b>3 runs</b></span><span class="fbar"><i style="width:100%"></i><i style="width:25%"></i><i style="width:25%"></i></span></span>
+      <span>$1.90 <span class="dim">· 1.4%</span></span>
+      <span class="last"><span class="udot"></span> Fri 23:10 · cli-proxy-api was down: restarted by runbook, healthy again</span>
+      <span>02:20</span>
+    </div>
+    <div class="ldetail"><div class="dim">(as above: funnel, controls, last checks)</div><div></div></div>
+  </div>
+
+  <div class="lrow">
+    <div class="lg">
+      <span class="name"><span class="tw">▸</span><span class="dot paused"></span>pr-babysitter <small>storm</small></span>
+      <span class="dim">every 10 min</span>
+      <span class="dim">paused</span>
+      <span class="dim">—</span>
+      <span class="last dim">Paused by you until Mon 09:00</span>
+      <span class="dim">Mon</span>
+    </div>
+  </div>
+
+  <div class="lrow">
+    <div class="lg">
+      <span class="name"><span class="tw">▸</span><span class="dot broken"></span>morning-brief <small>storm</small></span>
+      <span>weekdays 07:30</span>
+      <span class="c-blocked">watch failed 8 times in a row</span>
+      <span class="dim">—</span>
+      <span class="last"><b class="c-blocked">Broken</b> · paused itself · fastmail answered 401 since Fri 07:30 <u>log</u></span>
+      <span class="dim">—</span>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 2 OVERVIEW ───────────────────────── -->
+<section class="tab" id="tab-overview">
+<p class="idea"><b>2 · Routines are agents.</b> No new page. Each routine has one long-lived agent, its keeper: the agent that built it with you and that you talk to when it should change. It idles at no cost. Its runs are its workers, so they nest under it and fold away as workers do today. A routine's row says "watching" in place of "idle", and its panel shows the runs in place of the last messages.</p>
+<div class="page">
+  <div class="ml">
+    <span class="seg title">All agents</span><span class="seg">storm ✓ · agent-1 ✓</span><span class="fill"></span>
+    <span class="seg"><b class="c-needs">4 need you</b> · 2 working</span><span class="seg btn">auto</span><span class="seg btn">refresh <kbd>g</kbd></span>
+  </div>
+  <div class="sec">routines <span class="what">3 watching · 1 paused · 1 broken</span><span class="right"><b class="c-needs">1 needs you</b> · <span class="udot"></span> 2</span></div>
+  <div class="ov sel"><span class="c-done">Watching</span><span class="nm">bike-watch</span><span class="wk">every 30 min · next 02:45 · 2 runs this week, $0.31</span><span class="age">30 min</span></div>
+  <div class="ov child"><span class="c-needs"><span class="guide">└</span>Needs you</span><span class="nm">run 7</span><span class="wk">Is this your bike? Cube Nuroad 58 cm, Neukölln, 450 €: 3 of 4 marks match</span><span class="age">2 d</span></div>
+  <div class="ov"><span class="c-done">Watching</span><span class="nm"><span class="udot"></span> mail-filer</span><span class="wk">on mail · last 14:02: filed 2 documents · 7 runs this week, $0.84</span><span class="age">12 h</span></div>
+  <div class="ov"><span class="c-done">Watching</span><span class="nm"><span class="udot"></span> infra-guard</span><span class="wk">alerts · last Fri 23:10: restarted cli-proxy-api · 3 runs this week, $1.90</span><span class="age">1 d</span></div>
+  <div class="ov"><span class="dim">Paused</span><span class="nm dim">pr-babysitter</span><span class="wk dim">until Mon 09:00</span><span class="age">3 d</span></div>
+  <div class="ov"><span class="c-blocked">Broken</span><span class="nm">morning-brief</span><span class="wk">watch failed 8 times: fastmail answered 401 · paused itself</span><span class="age">2 d</span></div>
+  <div class="sec">ama meta <span class="what">storm</span><span class="right"><b class="c-needs">3 need you</b> · 2 working</span></div>
+  <div class="ov"><span class="c-working">Working</span><span class="nm">meta 10</span><span class="wk">Brainstorming autonomous agents for ama</span><span class="age">now</span></div>
+  <div class="ov"><span class="c-needs">Needs you</span><span class="nm">meta 9</span><span class="wk">Explore cache hit rate baselines and visualization mockups</span><span class="age">40 min</span></div>
+
+  <div class="panel">
+    <div class="sumline"><b>bike-watch</b> · keeper on agent-1 · sonnet · The routine checks four platforms every 30 minutes. One candidate waits for your answer.</div>
+    <div class="turn"><span class="t">02:15</span><span class="b dim">212 listings, nothing new</span></div>
+    <div class="turn"><span class="t">01:45</span><span class="b dim">2 new, both over 900 €</span></div>
+    <div class="turn"><span class="t">Thu</span><span class="b"><b class="c-needs">run 7</b> woke for 1 listing and asks: is this your bike?</span></div>
+    <div class="turn"><span class="t">Tue</span><span class="b">run 6 woke for 1 listing and ended quiet: same model, other frame number</span></div>
+    <div class="box">Tell the keeper what to change, such as "also watch willhaben.at"…</div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 3 LOG BOOK ───────────────────────── -->
+<section class="tab" id="tab-logbook">
+<p class="idea"><b>3 · A log book.</b> The first thing you see is what the routines did, newest first, as one feed, with the questions in it. The routines themselves are the chips on top. A day's quiet work folds into one grey line, which is that day's funnel in words. The same entries can reach your phone as messages.</p>
+<div class="page">
+  <div class="ml">
+    <span class="seg">◀ All agents</span><span class="seg title">Log book</span><span class="fill"></span>
+    <span class="seg"><b class="c-needs">2 ask</b> · <span class="udot"></span> 2 new</span><span class="seg btn">routines</span><span class="seg btn">pause all</span>
+  </div>
+  <div class="chips">
+    <span class="chip on">all</span>
+    <span class="chip"><span class="dot"></span> mail-filer <span class="udot"></span></span>
+    <span class="chip"><span class="dot needs"></span> bike-watch</span>
+    <span class="chip"><span class="dot needs"></span> infra-guard <span class="udot"></span></span>
+    <span class="chip"><span class="dot paused"></span> pr-babysitter</span>
+    <span class="chip"><span class="dot broken"></span> morning-brief</span>
+    <span class="chip">asks only</span>
+  </div>
+  <div class="day">Today, Sun 6 Dec</div>
+  <div class="ent"><span class="t">14:02</span><span class="udot"></span><span class="who">mail-filer</span>
+    <span class="txt">Filed 2 documents: <span class="path">Rechnung Stadtwerke 2026-11.pdf</span> → <span class="path">Documents/Haus/Nebenkosten/</span>, <span class="path">Steuerbescheid 2025.pdf</span> → <span class="path">Documents/Steuer/2025/</span>
+      <span class="segs"><span class="sg">open run</span><span class="sg">wrong place</span></span></span>
+    <span class="cost">$0.11</span></div>
+  <div class="ent quiet"><span class="t"></span><span></span><span class="who">quiet</span><span class="txt">mail-filer: 61 mails, 3 passed the gate · bike-watch: 5 checks, 0 new · infra-guard: 29 checks, 0 alerts</span><span class="cost">$0.00</span></div>
+  <div class="day">Fri 4 Dec</div>
+  <div class="ent ask"><span class="t">23:14</span><span class="c-needs">!</span><span class="who">infra-guard</span>
+    <span class="txt"><b>Asks:</b> the disk of agent-1 is 91% full. May I delete 14 GB of old Nix generations with <span class="path">nix-collect-garbage --delete-older-than 14d</span>?
+      <span class="segs"><span class="sg go">allow</span><span class="sg go">allow and remember</span><span class="sg stop">deny</span><span class="sg">open run</span></span></span>
+    <span class="cost">$0.34</span></div>
+  <div class="ent"><span class="t">23:10</span><span class="udot"></span><span class="who">infra-guard</span>
+    <span class="txt">cli-proxy-api on agent-1 was down for 3 minutes. Restarted it, as the runbook allows, and checked that it answers again.
+      <span class="segs"><span class="sg">open run</span></span></span>
+    <span class="cost">$0.22</span></div>
+  <div class="day">Thu 3 Dec</div>
+  <div class="ent ask"><span class="t">18:44</span><span class="c-needs">!</span><span class="who">bike-watch</span>
+    <span class="txt"><b>Asks:</b> is this your bike? "Cube Nuroad Pro, 58 cm, olive", Kleinanzeigen, Berlin-Neukölln, 450 €. Frame size, color, and the Brooks saddle match. The frame number is not in the photos.
+      <span class="segs"><span class="sg go">it is mine</span><span class="sg">not mine</span><span class="sg">ask the seller for the frame number</span><span class="sg">open run</span></span></span>
+    <span class="cost">$0.19</span></div>
+  <div class="ent quiet"><span class="t"></span><span></span><span class="who">quiet</span><span class="txt">bike-watch: 48 checks, 9 new, 8 dropped by rules · mail-filer: 58 mails, 1 passed · infra-guard: 288 checks, 2 alerts in 1 incident</span><span class="cost">$0.02</span></div>
+</div>
+<div class="phone">
+  <div class="cap">the same entry on your phone, as a message from a bot</div>
+  <div class="bubble"><div class="who">ama · bike-watch</div>Is this your bike? "Cube Nuroad Pro, 58 cm, olive", Neukölln, 450 €. Frame size, color, and saddle match.<br><span class="dim">kleinanzeigen.de/s-anzeige/…/2931…</span></div>
+  <div class="tgb"><span>It is mine</span><span>Not mine</span><span>Open in ama</span></div>
+</div>
+</section>
+
+<!-- ───────────────────────── 4 ONE ROUTINE ───────────────────────── -->
+<section class="tab" id="tab-one">
+<p class="idea"><b>4 · One routine, opened.</b> Left, the routine as a pipeline: each stage with what went in, what it dropped and why, and what it cost. This is where you tune cost: a stage that drops little or wakes too often shows here. Right, the routine as the one file that defines it. <span class="dim">Click a stage.</span></p>
+<div class="page">
+  <div class="ml">
+    <span class="seg">◀ Routines</span><span class="seg title">mail-filer</span><span class="seg"><span class="dot"></span> on · storm</span><span class="fill"></span>
+    <span class="seg btn">pause</span><span class="seg btn">run now</span><span class="seg btn">rehearse</span><span class="seg btn">talk to it</span>
+  </div>
+  <div class="one">
+    <div>
+      <p class="h">Last 7 days · $0.84 · 0.6% of the Claude week</p>
+      <div class="pipe">
+        <div class="pst" data-open><span class="k">1</span><span class="ttl"><b>watch</b> <span class="dim">./watch, every 5 min</span></span><span class="cnt">412 mails</span>
+          <span class="sub">2,016 checks · script · $0</span>
+          <span class="drops">The script asks Fastmail for the mails since its last check and prints one line per mail: id, sender, subject, attachment names. ama drops every id that it saw before. <u>last output</u> · <u>log</u></span></div>
+        <div class="arrow">▼</div>
+        <div class="pst open" data-open><span class="k">2</span><span class="ttl"><b>rules</b> <span class="dim">code in ./watch</span></span><span class="cnt">38 pass</span>
+          <span class="sub">374 dropped, each with the reason that the script gave · $0</span>
+          <span class="drops">no attachment <b>301</b> · sender on the skip list <b>73</b><br><span class="dim">dropped last:</span> "Ihr Paket kommt heute" (DHL) · "Weekly digest" (GitHub) · "Re: Termin" · <u>all 374</u></span></div>
+        <div class="arrow">▼</div>
+        <div class="pst pay" data-open><span class="k">3</span><span class="ttl"><b>triage</b> <span class="dim">haiku, one label per mail</span></span><span class="cnt">12 wake</span>
+          <span class="sub">26 dropped · 38 calls · $0.01</span>
+          <span class="drops">ad with a PDF <b>14</b> · calendar invite <b>7</b> · ticket, already past <b>5</b><br><span class="dim">woke:</span> invoice <b>6</b> · official letter <b>3</b> · contract <b>2</b> · tax <b>1</b></span></div>
+        <div class="arrow">▼</div>
+        <div class="pst" data-open><span class="k">4</span><span class="ttl"><b>batch</b> <span class="dim">15 min</span></span><span class="cnt">7 batches</span>
+          <span class="sub">12 mails in 7 runs, so 5 starts saved</span>
+          <span class="drops">A run that is still working takes the next batch when it ends.</span></div>
+        <div class="arrow">▼</div>
+        <div class="pst pay" data-open><span class="k">5</span><span class="ttl"><b>run</b> <span class="dim">sonnet · low · fresh agent</span></span><span class="cnt">7 runs</span>
+          <span class="sub">2 min each · 31k tokens each · $0.83</span>
+          <span class="drops">Each run is an agent of ama: <u>run 31</u> · <u>run 30</u> · <u>run 29</u> · … It reads ROUTINE.md and memory.md, does the work, and ends with a verdict.</span></div>
+        <div class="arrow">▼</div>
+        <div class="pst" data-open><span class="k">6</span><span class="ttl"><b>outcome</b></span><span class="cnt"><span class="c-done">11 filed</span> · <span class="c-needs">1 asked</span></span>
+          <span class="sub">0 runs ended quiet · 0 failed · told you in the 18:00 digest</span>
+          <span class="drops">A run that ends quiet means the gate let something through for nothing. Three in a row, and the routine proposes a stricter rule.</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="h">~/routines/mail-filer/ROUTINE.md · on storm · in git</p>
+<pre class="file"><span class="c">---</span>
+<span class="k">watch</span>: ./watch          <span class="c"># one JSON line per mail, with</span>
+<span class="k">every</span>: 5m              <span class="c"># "drop": REASON when a rule drops it</span>
+<span class="k">gate</span>:
+  <span class="k">triage</span>:
+    <span class="k">model</span>: haiku
+    <span class="k">ask</span>: Does this mail carry a document worth keeping?
+    <span class="k">wake-on</span>: [invoice, contract, tax, insurance, official]
+  <span class="k">batch</span>: 15m
+<span class="k">run</span>:
+  <span class="k">model</span>: sonnet
+  <span class="k">effort</span>: low
+  <span class="k">max-minutes</span>: 10
+<span class="k">may</span>:
+  <span class="k">write</span>: [~/Documents/**]
+  <span class="k">ask-first</span>: [delete, send-mail]
+<span class="k">tell</span>: digest 18:00       <span class="c"># or: now, never</span>
+<span class="k">budget</span>:
+  <span class="k">runs-per-day</span>: 12
+  <span class="k">dollars-per-week</span>: 5
+<span class="c">---</span>
+<span class="hd"># What to do</span>
+For each mail of the batch, save the documents that
+are worth keeping into ~/Documents, in the folder
+that memory.md names for the sender or the kind.
+Name each file "&lt;what&gt; &lt;who&gt; &lt;YYYY-MM&gt;.pdf". Ask me
+when no folder fits. Never delete a mail.</pre>
+      <dl class="kv">
+        <dt>authority</dt><dd><b class="c-needs">●</b> reads untrusted text (mail) · <b class="c-needs">●</b> reaches private data · <span class="dim">○ acts outside</span><br><span class="dim">Two of three, so it may run alone. With all three, every outside action asks you first.</span></dd>
+        <dt>memory.md</dt><dd>14 lines · last change Thu: "Stadtwerke invoices go to Haus/Nebenkosten" <u>diff</u></dd>
+        <dt>keeper</dt><dd><u>mail-filer keeper</u>, the agent that built it · idle</dd>
+        <dt>state</dt><dd>cursor 2026-12-06 14:00 · 4,812 mail ids seen</dd>
+      </dl>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 5 BUILDING ───────────────────────── -->
+<section class="tab" id="tab-build">
+<p class="idea"><b>5 · Building one, by talking.</b> No form. "Start routine" opens an agent, the keeper, in a new routine folder. It asks what it needs, writes the script and the file, and then rehearses: it runs the gate on real events without starting any run, and shows what would have woken an agent and what that costs per week. You mark each wake good or bad, it tightens the gate, and only then you turn it on.</p>
+<div class="page">
+  <div class="ml">
+    <span class="seg">◀ All agents</span><span class="seg title">bike-watch keeper</span><span class="seg">agent-1 · opus · high</span><span class="fill"></span><span class="seg"><span class="dot paused"></span> routine not on yet</span>
+  </div>
+  <div class="conv">
+    <div class="blk me"><span class="g">Robert<br>21:02</span><div class="c">My bike was stolen on 28 Nov in Kreuzberg: a Cube Nuroad Pro 2023, 58 cm, olive, with a Brooks saddle and a SON dynamo. Watch the selling platforms and message me when something matches.</div></div>
+    <div class="blk"><span class="g">keeper<br>21:02</span><div class="c">
+      <div class="form"><h4>Three questions before I write it</h4>
+        <div class="q">Where should I look?</div>
+        <span class="opt on">Kleinanzeigen</span><span class="opt on">eBay</span><span class="opt on">bikesale.de</span><span class="opt">willhaben.at</span><span class="opt on">Facebook Marketplace: not without your login</span>
+        <div class="q">How far from Berlin?</div>
+        <span class="opt">50 km</span><span class="opt on">150 km</span><span class="opt">all of Germany</span>
+        <div class="q">How sure must I be before I message you?</div>
+        <span class="opt">any Nuroad</span><span class="opt on">size and color match</span><span class="opt">frame number seen</span>
+      </div></div></div>
+    <div class="blk"><span class="g">keeper<br>21:09</span><div class="c">
+      <div class="tool">▸ wrote ROUTINE.md, watch (142 lines), 6 test listings · ran watch 3 times · asked haiku 9 times</div>
+      The routine is written and paused. I ran its gate on today's listings and on six test listings that I made up, three of them your bike.
+      <div class="reh" style="margin-top:8px"><h4>Rehearsal · no agent run started</h4>
+        <div class="stage"><span>seen</span><span class="n">1,212</span><span class="sbar" style="width:100%"></span></div>
+        <div class="stage"><span>passed rules</span><span class="n">7</span><span class="sbar" style="width:22%"></span></div>
+        <div class="stage"><span>triage woke</span><span class="n">4</span><span class="sbar pay" style="width:13%"></span></div>
+        <p class="h" style="margin:8px 0 0">These 4 would have woken an agent. Is each a good wake?</p>
+        <div class="card"><span><b>Test:</b> "Gravelbike Cube, 58, grün-grau, Brooks" · 480 €</span><span class="verdict"><span class="y on">good</span><span class="n">bad</span></span><span class="m">my test listing 2 of 3: your bike without the model name</span></div>
+        <div class="card"><span>"Cube Nuroad Race 2022, 56 cm, schwarz" · Potsdam · 700 €</span><span class="verdict"><span class="y">good</span><span class="n on">bad</span></span><span class="m">haiku: "same family, size close" → you say bad: wrong size and color</span></div>
+        <div class="card"><span>"Cube Nuroad Pro 58 olive" · Leipzig · 520 €</span><span class="verdict"><span class="y on">good</span><span class="n">bad</span></span><span class="m">haiku: "model, size, color match"</span></div>
+        <div class="card"><span><b>Test:</b> "Rennrad 58 cm, SON Nabendynamo, Notverkauf" · 300 €</span><span class="verdict"><span class="y on">good</span><span class="n">bad</span></span><span class="m">my test listing 3 of 3: no brand named</span></div>
+        <p class="h" style="margin:8px 0 0">Missed: test listing 1 ("Fahrrad, kaum gefahren", photo only). I can add a photo check with haiku for listings without a brand: about 40 more calls a day, $0.02.</p>
+        <p style="margin:8px 0 0" class="prose">At this gate: about <b>2 runs a week</b>, <b>$0.30</b>, 0.2% of the Claude week.</p>
+      </div>
+      <div class="form" style="margin-top:8px"><h4>Turn bike-watch on?</h4>
+        <span class="opt on">On trial: 2 weeks, every run shows in the log book</span><span class="opt">On</span><span class="opt">Tighten first</span><span class="opt">Not yet</span></div>
+    </div></div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 6 BUDGET ───────────────────────── -->
+<section class="tab" id="tab-budget">
+<p class="idea"><b>6 · Cost, as a ladder and a share.</b> Every event climbs a ladder, and each rung costs far more than the one below. The page shows how many events reached each rung. The routines' use is a share of each pool's week, next to your own, under a cap. The last rung is your attention, which gets a budget too.</p>
+<div class="page">
+  <div class="ml"><span class="seg">◀ Routines</span><span class="seg title">Budget</span><span class="fill"></span><span class="seg">last 7 days · all routines</span></div>
+  <div class="bud">
+    <div>
+      <div class="ladder">
+        <div class="hd"></div><div class="hd">Rung</div><div class="hd ds">What decides</div><div class="hd r">Events</div><div class="hd r">Cost</div>
+        <div>1</div><div class="nm">Script</div><div class="ds">the watch script: fetch, compare with what it saw before</div><div class="r">5,532</div><div class="r">$0</div>
+        <div>2</div><div class="nm">Rules</div><div class="ds">fixed rules: fields, patterns, thresholds, grouping, batching</div><div class="r">485</div><div class="r">$0</div>
+        <div>3</div><div class="nm">Triage</div><div class="ds">a cheap model, no tools, one label from a fixed list</div><div class="r">54</div><div class="r">$0.02</div>
+        <div>4</div><div class="nm">Agent run</div><div class="ds">a fresh agent with the routine's model, tools, and limits</div><div class="r">12</div><div class="r">$3.05</div>
+        <div>5</div><div class="nm">You</div><div class="ds">a message, a question, or a line in the digest</div><div class="r">4</div><div class="r">4 pings</div>
+      </div>
+    </div>
+    <div>
+      <p class="h">Share of each pool's week · your own agents grey, routines colored, cap red</p>
+      <div class="pool"><span>Claude, 7 days</span><span class="pbar"><i class="me" style="width:16%"></i><i class="r1" style="width:1.4%"></i><i class="r2" style="width:.6%"></i><i class="r3" style="width:.2%"></i><span class="cap" style="left:26%"></span></span><span>you 16% · routines 2.2% <span class="dim">of 10%</span></span></div>
+      <div class="pool"><span>Codex, 7 days</span><span class="pbar"><i class="me" style="width:29%"></i><span class="cap" style="left:34%"></span></span><span>you 29% · routines 0% <span class="dim">of 5%</span></span></div>
+      <div class="pool"><span>OpenRouter</span><span class="pbar"><i class="r2" style="width:1%"></i><i class="r3" style="width:.4%"></i></span><span>$0.02 <span class="dim">of $2 a week</span></span></div>
+      <div class="key"><span><i style="background:var(--mark)"></i>your agents</span><span><i style="background:var(--s1)"></i>infra-guard</span><span><i style="background:var(--s2)"></i>mail-filer</span><span><i style="background:var(--s3)"></i>bike-watch</span></div>
+    </div>
+    <div>
+      <p class="h">Rules for all routines</p>
+      <div class="sw"><span class="st on">on</span><span class="tx">Routines yield to you.<small>When a pool's forecast runs dry before its reset, runs that are not urgent wait.</small></span></div>
+      <div class="sw"><span class="st on">on</span><span class="tx">A routine that keeps failing pauses itself.<small>Waits 2, 4, 8 … 60 min between failed checks, pauses after 8, and tells you once.</small></span></div>
+      <div class="sw"><span class="st on">on</span><span class="tx">At most 5 messages a day reach your phone.<small>The rest goes into the 18:00 digest. A routine marked urgent is exempt.</small></span></div>
+      <div class="sw"><span class="st">off</span><span class="tx">Night shift.<small>Runs that are not urgent wait for 01:00 to 07:00, when no agent of yours works.</small></span></div>
+      <div class="sw"><span class="st">off</span><span class="tx">Spend what is left.<small>In a window's last hours, quota that would lapse goes to waiting runs.</small></span></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<script>
+const tabs = document.querySelectorAll(".mock-nav button");
+tabs.forEach((b) => b.addEventListener("click", () => {
+  tabs.forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + b.dataset.tab));
+}));
+document.querySelectorAll("[data-toggle]").forEach((r) => r.addEventListener("click", () => {
+  document.querySelectorAll(".lrow").forEach((x) => x.classList.toggle("sel", x === r.parentElement));
+  r.parentElement.classList.toggle("open");
+}));
+document.querySelectorAll("[data-open]").forEach((s) => s.addEventListener("click", () => s.classList.toggle("open")));
+document.querySelectorAll(".verdict span").forEach((v) => v.addEventListener("click", () => {
+  v.parentElement.querySelectorAll("span").forEach((x) => x.classList.toggle("on", x === v));
+}));
+document.querySelectorAll(".sw .st").forEach((s) => s.addEventListener("click", () => {
+  s.classList.toggle("on"); s.textContent = s.classList.contains("on") ? "on" : "off";
+}));
+if (location.hash) { const b = document.querySelector(`.mock-nav button[data-tab="${location.hash.slice(1)}"]`); if (b) b.click(); }
+</script>
+</body>
+</html>

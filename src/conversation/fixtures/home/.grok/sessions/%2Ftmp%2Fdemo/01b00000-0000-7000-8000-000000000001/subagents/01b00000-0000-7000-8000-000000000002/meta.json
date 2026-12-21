@@ -1,0 +1,11 @@
+{
+  "subagent_id": "01b00000-0000-7000-8000-000000000002",
+  "parent_session_id": "01b00000-0000-7000-8000-000000000001",
+  "child_session_id": "01b00000-0000-7000-8000-000000000002",
+  "subagent_type": "explore",
+  "description": "Find the settings page",
+  "prompt": "Find the settings page.\nLook in src/.",
+  "status": "completed",
+  "started_at": "2026-10-30T12:00:02.123456789Z",
+  "completed_at": "2026-10-30T12:00:30.000000000Z"
+}

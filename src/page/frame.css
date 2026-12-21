@@ -1,0 +1,18 @@
+/* The frame's one stylesheet: the sheet of each page that is a buffer of
+   the frame (frame.ts). Each page's sheet puts its rules in an @scope of
+   its root and imports style.css, so they can load together. One sheet
+   keeps the live reload's one hash per page (reload.ts). */
+@import "./closed.css";
+@import "./stats.css";
+@import "./quota.css";
+@import "./routines.css";
+@import "./routines-timeline.css";
+@import "./routines-editor.css";
+@import "./search.css";
+@import "./notes.css";
+@import "./overview.css";
+@import "./conversation.css";
+@import "./log.css";
+@import "./progress.css";
+@import "./mcp.css";
+@import "./status.css";

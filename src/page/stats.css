@@ -1,0 +1,761 @@
+/* The stats page. style.css holds the colors, the themes, and the chrome.
+   The import puts it first. @scope keeps the rules here inside the page's
+   root, and makes them win over style.css's at the same specificity. */
+@import "./style.css";
+
+@scope (.stats) {
+  /* The charts' colors. A harness keeps its color in every chart, in the
+     fixed order of stats.ts, and a number that no chart splits is a quiet
+     slate. Each color holds its light and its dark value, checked for both
+     surfaces: neighbors in a stack stay apart also for the color-blind. */
+  :scope {
+    --s1: light-dark(#257de0, #338ced);
+    --s2: light-dark(#f47230, #e76624);
+    --s3: light-dark(#00b894, #00a888);
+    --s4: light-dark(#f2a600, #d28e05);
+    --s5: light-dark(#ee7fac, #e24d8b);
+    --other: light-dark(#a3adb9, #5c6672);
+    --mark: light-dark(#5d7187, #8195ab);
+    --mark-soft: light-dark(#c9d2dc, #39424d);
+    /* A cache miss after a pause (cache.ts). */
+    --pause: light-dark(#d98a00, #f0b35c);
+    /* The name column of the agents of the span. */
+    --who: 46ch;
+    --cols: minmax(20ch, 34ch) 13ch 10ch minmax(140px, 1fr) minmax(150px, 30ch);
+  }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  main {
+    padding: 0 0 48px;
+  }
+  .sub {
+    margin: 10px 2ch 2px;
+  }
+  #summary-jump {
+    font: inherit;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--dim-raised);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .notice {
+    margin: 8px 2ch;
+  }
+
+  /* The ledger: a row per stat. */
+  .cols,
+  .stat,
+  .fact {
+    display: grid;
+    grid-template-columns: var(--cols);
+    gap: 0 2ch;
+    align-items: center;
+    padding: 0 2ch;
+  }
+  .cols {
+    padding-block: 8px 6px;
+    color: var(--dim);
+  }
+  :is(.cols, .stat, .fact) :is(.value, .change) {
+    text-align: right;
+  }
+  .section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 1.5ch;
+    margin: 0;
+    padding: 5px 2ch;
+    font: 600 15px / 22px var(--prose);
+    background: var(--hdr);
+    border-block: 1px solid var(--hdr-sep);
+  }
+  .section .what,
+  .section label {
+    font: 400 13px / 20px var(--mono);
+    color: var(--dim-raised);
+  }
+  .stat,
+  .fact {
+    min-height: 34px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .stat {
+    cursor: pointer;
+  }
+  .stat:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .name {
+    font-family: var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stat .fold,
+  .fact .name::before {
+    display: inline-block;
+    width: 2ch;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+  .fact .name::before {
+    content: "";
+  }
+  :is(.stat, .fact) .value {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  /* A second line under a value, such as what was possible. */
+  .stat .value .second {
+    display: block;
+    font: 400 12px / 15px var(--mono);
+    color: var(--dim);
+  }
+  :is(.cols, .stat) .change {
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .stat .change.better {
+    color: var(--done);
+  }
+  .stat .change.worse {
+    color: var(--blocked);
+  }
+  .stat.fact-stat .value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :is(.stat, .fact) .note {
+    grid-column: 3 / -1;
+    color: var(--dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spark {
+    display: block;
+    width: 100%;
+    height: 20px;
+  }
+  /* By harness: the shares of a sum as one thin bar, or each harness's value. */
+  .parts {
+    display: flex;
+    gap: 2px;
+    height: 8px;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .parts i {
+    min-width: 2px;
+    background: var(--c);
+  }
+  .each {
+    display: flex;
+    gap: 1.6ch;
+    overflow: hidden;
+    font-size: 13px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .each span,
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7ch;
+  }
+  .key {
+    display: inline-block;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--c, var(--mark));
+  }
+  .key.stroke {
+    width: 12px;
+    height: 2px;
+    border-radius: 0;
+  }
+  .key.dash {
+    background: none;
+    border-top: 2px dashed var(--c);
+  }
+
+  /* An open stat: its chart and its splits. */
+  .detail {
+    padding: 12px 2ch 16px 4ch;
+    background: var(--code);
+    border-bottom: 1px solid var(--rule);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 2ch;
+    margin-bottom: 6px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .legend .what {
+    margin-left: auto;
+  }
+  .summary-note {
+    font: 400 13px / 1.5 var(--prose);
+    color: var(--dim-raised);
+  }
+  .summary-costs {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-costs :is(th, td) {
+    padding: 5px 0 5px 1.3ch;
+    border-bottom: 1px solid var(--rule);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .summary-costs th:first-child {
+    padding-left: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font: 400 14px / 1.35 var(--prose);
+  }
+  .summary-costs .key {
+    margin-right: 1ch;
+  }
+  .summary-costs tr:first-child th {
+    color: var(--dim);
+    font-weight: 400;
+    padding-top: 12px;
+  }
+  .summary-costs tr:first-child th:first-child,
+  .summary-costs tbody:first-child tr:last-child > :is(th, td) {
+    color: inherit;
+    font-weight: 600;
+  }
+  @container (max-width: 930px) {
+    .summary-costs tr > :is(:nth-child(4), :nth-child(5)) {
+      display: none;
+    }
+  }
+  @container (max-width: 740px) {
+    .summary-costs tr > :is(:nth-child(3), :nth-child(6)) {
+      display: none;
+    }
+  }
+  @container (max-width: 520px) {
+    .stat[data-key="summaries"] {
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
+    .stat[data-key="summaries"] .over {
+      display: none;
+    }
+    .summary-costs tr > :last-child {
+      display: none;
+    }
+    .summary-costs :is(th, td) {
+      font-size: 12px;
+      padding-left: 1.3ch;
+    }
+  }
+  .splits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 4ch;
+    margin-top: 14px;
+  }
+  .splits h3 {
+    margin: 0 0 6px;
+    font: 400 13px / 19px var(--mono);
+    color: var(--dim);
+  }
+  .bars {
+    display: grid;
+    grid-template-columns: minmax(8ch, max-content) 1fr max-content;
+    gap: 3px 1.2ch;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: center;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .bar-row .name {
+    max-width: 26ch;
+    font-family: var(--mono);
+  }
+  .tool-row .name {
+    max-width: 28ch;
+  }
+  .bar-row:hover .name {
+    text-decoration: underline;
+  }
+  /* The split by cause filters nothing. */
+  div.bar-row {
+    cursor: default;
+  }
+  div.bar-row:hover .name {
+    text-decoration: none;
+  }
+  .bar-row .track {
+    position: relative;
+    height: 10px;
+    min-width: 40px;
+  }
+  .bar-row .track i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    min-width: 1px;
+    background: var(--c, var(--mark));
+    border-radius: 0 4px 4px 0;
+  }
+  .bar-row .val {
+    font-weight: 500;
+    text-align: right;
+  }
+  .bar-row.off > * {
+    opacity: 0.38;
+  }
+
+  /* Expanded "Most used tool": breakdown selector, top 30 stacked bars, and dimension splits. */
+  .tools-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .tools-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-left: auto;
+  }
+  .tools-by {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .tools-by .label {
+    margin-right: 4px;
+    color: var(--dim);
+  }
+  .tools-by .seg {
+    height: 22px;
+    padding: 0 0.8ch;
+    font: 400 12px var(--mono);
+    color: var(--dim);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .tools-by .seg:hover {
+    color: var(--text);
+  }
+  .tools-by .seg[aria-pressed="true"] {
+    color: var(--text);
+    background: var(--sel);
+    border-color: var(--focus);
+  }
+  .legend .legend-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7ch;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .legend .legend-pick:hover {
+    text-decoration: underline;
+  }
+  .legend .legend-pick.off {
+    opacity: 0.38;
+  }
+  .tool-bars {
+    display: grid;
+    grid-template-columns: 3ch minmax(10ch, 28ch) minmax(60px, 1fr) max-content;
+    gap: 3px 1.2ch;
+    margin-top: 6px;
+  }
+  .tool-row:hover {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .tool-row .rank {
+    font-size: 12px;
+    color: var(--dim);
+    text-align: right;
+  }
+  .tool-row .stack {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    gap: 1px;
+    min-width: 1px;
+    border-radius: 0 4px 4px 0;
+    overflow: hidden;
+  }
+  .tool-row .stack i {
+    position: static;
+    inset: auto;
+    height: 100%;
+    min-width: 1px;
+    border-radius: 0;
+    background: var(--c, var(--mark));
+  }
+  .tool-row .val .pct {
+    display: inline-block;
+    min-width: 4ch;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--dim);
+  }
+  .tools-detail .splits .val.tool-top {
+    max-width: 18ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* A chart over time. */
+  .chart {
+    display: block;
+    width: 100%;
+    overflow: visible;
+  }
+  .chart.brushes {
+    cursor: crosshair;
+    touch-action: pan-y;
+  }
+  .chart text {
+    font: 12px var(--mono);
+    fill: var(--dim);
+  }
+  .chart text.lead {
+    fill: var(--text);
+  }
+  .chart .grid {
+    stroke: var(--rule);
+  }
+  .chart .band {
+    fill: transparent;
+  }
+  .chart .band.hover {
+    fill: var(--sel);
+  }
+  .chart .brush {
+    fill: var(--focus);
+    opacity: 0.12;
+  }
+  .chart .line {
+    fill: none;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .chart .line.dash {
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+  }
+  .chart .marker {
+    stroke: var(--text);
+    stroke-dasharray: 2 3;
+  }
+  .chart text.marker {
+    stroke: none;
+    fill: var(--text);
+  }
+  .chart .area {
+    opacity: 0.16;
+  }
+  .chart .dot {
+    stroke: var(--code);
+    stroke-width: 2;
+  }
+  .tip {
+    position: fixed;
+    z-index: 6;
+    min-width: 16ch;
+    max-width: 46ch;
+    padding: 6px 1.2ch;
+    font-size: 13px;
+    line-height: 19px;
+    background: var(--menu);
+    border: 1px solid var(--ml-sep);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
+    pointer-events: none;
+  }
+  .tip .head,
+  .tip .of {
+    font-family: var(--mono);
+    color: var(--dim-raised);
+  }
+  .tip .row {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+  }
+  .tip .row b {
+    margin-left: auto;
+    padding-left: 2ch;
+    font-weight: 600;
+  }
+
+  /* The prices: a row per model, with its price, where it is from, and what its turns cost. */
+  .price {
+    display: grid;
+    grid-template-columns:
+      minmax(16ch, 34ch) repeat(4, minmax(7ch, 11ch)) minmax(14ch, 1fr)
+      10ch 10ch;
+    gap: 0 2ch;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 2ch;
+    border-bottom: 1px solid var(--rule);
+  }
+  .price.cols {
+    padding-block: 6px 4px;
+    border-bottom: 0;
+  }
+  .price .n {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .price :is(.model, .from) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .price .from {
+    color: var(--dim);
+  }
+  .price.none .from {
+    color: var(--needs);
+  }
+  .section .tool:disabled {
+    color: var(--dim-raised);
+    cursor: default;
+  }
+
+  /* The week: weekdays down, hours across. One hue says how many prompts. */
+  #week {
+    display: grid;
+    grid-template-columns: 5ch repeat(24, minmax(0, 1fr));
+    gap: 2px;
+    max-width: 1100px;
+    padding: 10px 2ch 14px;
+  }
+  #week :is(.hour, .day) {
+    font-size: 12px;
+    color: var(--dim);
+  }
+  #week i {
+    height: 20px;
+    border-radius: 2px;
+    background: color-mix(in oklab, var(--mark) var(--share), var(--code));
+  }
+  #week i:hover {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
+
+  /* The agents of the span: a name, and the agent's turns on the time axis. */
+  .share {
+    display: inline-flex;
+    align-items: center;
+    gap: 1ch;
+    margin-left: auto;
+  }
+  .share input {
+    width: 16ch;
+    accent-color: var(--mark);
+  }
+  .share output {
+    min-width: 5ch;
+    color: var(--text);
+  }
+  .section .tool {
+    height: 24px;
+    padding: 0 1ch;
+    font: 400 13px var(--mono);
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .agent-row {
+    display: grid;
+    grid-template-columns: var(--who) minmax(0, 1fr);
+    border-bottom: 1px solid var(--rule);
+  }
+  .agent-row.axis {
+    color: var(--dim);
+  }
+  .agent-row .who {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+    min-width: 0;
+    padding: 1px 1ch 1px 2ch;
+    border-right: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  .agent-row .who :is(a, .closed-sub) {
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: inherit;
+    text-decoration: none;
+  }
+  .agent-row .who a:hover {
+    text-decoration: underline;
+  }
+  .agent-row .project {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .agent-row .worked {
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .agent-row svg:not(.chart) {
+    display: block;
+    width: 100%;
+    height: 24px;
+  }
+
+  /* The routines of the span: a row per routine, the costliest first. */
+  .routine-line {
+    display: grid;
+    grid-template-columns:
+      minmax(16ch, 1fr) 9ch minmax(12ch, 20ch) 13ch 7ch 9ch 11ch 9ch
+      14ch;
+    gap: 0 2ch;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 2ch;
+    border-bottom: 1px solid var(--rule);
+  }
+  .routine-line.cols {
+    padding-block: 6px 4px;
+    border-bottom: 0;
+  }
+  .routine-line .n {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .routine-line .who,
+  .routine-line .runs {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .routine-line .who a {
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: inherit;
+    text-decoration: none;
+  }
+  .routine-line .who a:hover {
+    text-decoration: underline;
+  }
+  .routine-line :is(.machine, .state) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .routine-line .runs .n {
+    min-width: 3ch;
+  }
+  .routine-line .runs .parts {
+    flex: 1;
+  }
+
+  /* A narrow window drops the change and the split by harness. */
+  @container (max-width: 860px) {
+    :scope {
+      --cols: minmax(14ch, 1fr) 12ch minmax(80px, 30%);
+      --who: 16ch;
+    }
+    :is(.cols, .stat) :is(.change, .by),
+    .price :is(.cache, .from),
+    .agent-row :is(.project, .worked),
+    .routine-line :is(.state, .checks, .total, .per) {
+      display: none;
+    }
+    .price {
+      grid-template-columns: minmax(10ch, 1fr) repeat(2, 7ch) 8ch 9ch;
+    }
+    .routine-line {
+      grid-template-columns: minmax(12ch, 1fr) minmax(10ch, 16ch) 7ch 8ch 13ch;
+    }
+  }
+  /* A phone shows each model's tokens and cost, without its prices. */
+  @container (max-width: 480px) {
+    .price > :is(:nth-child(2), :nth-child(5)) {
+      display: none;
+    }
+    .price {
+      grid-template-columns: minmax(8ch, 1fr) 8ch 9ch;
+    }
+    .routine-line :is(.events, .last, .machine) {
+      display: none;
+    }
+    .routine-line {
+      grid-template-columns: minmax(8ch, 1fr) minmax(8ch, 14ch) 8ch;
+    }
+    :is(.stat, .fact) .note {
+      grid-column: 3;
+    }
+    .tools-controls {
+      margin-left: 0;
+    }
+    .tool-bars {
+      grid-template-columns: 2.5ch minmax(8ch, 16ch) minmax(40px, 1fr) max-content;
+    }
+    .detail {
+      padding-left: 2ch;
+    }
+    .splits {
+      grid-template-columns: 1fr;
+    }
+    .legend .what {
+      display: none;
+    }
+  }
+}

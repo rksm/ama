@@ -1,0 +1,153 @@
+#+TITLE: all-my-agents: open backlog
+#+DATE: [2026-11-29 Sun]
+#+STARTUP: overview
+
+Open items carried over from completed change plans (the runners, the live changes, the harness switch, the MCP servers, Ama, the desktop app, the branches, and the clock schedules and one-time waits). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
+
+* Desktop app
+
+Carried over from Ama, the Electron desktop app, which installed on storm on 2026-12-02 (see =BRIEF.org=, "Design of the desktop app"):
+
+- [ ] *Phase 7 hand check on airy and install on the Macs:*
+  1. Copy the worktree without =.git= and =node_modules= to a scratch folder on airy, run ~git init -q && git add -A~, and build ~nix build .#packages.aarch64-darwin.app~.
+  2. Start Ama once with ~$OUT/bin/ama app~ and once with ~open $OUT/Applications/Ama.app~ (checking the Dock icon, name, and ~LSEnvironment~).
+  3. With Robert on airy (lid open), check: =C-SPC=, =Cmd-z=, =Cmd-c= and =Cmd-v= with the Edit menu, Option's text, Option as Meta, =Option-Left= and =Option-Right= in and outside the prompt box, =Cmd-W=, =Cmd-T=, =Cmd-Q=, =Cmd-H=, =C-y= of another app's text and image, the strip's clicks and keys, the menu bar showing only Ama and Edit, a second ~ama app URL~ opening a tab in the running app, and session restore across quit and relaunch.
+  4. Run a question round with Robert on the Cmd keys (Option is Meta since 2026-12-02) (see =src/app/menu.ts= for changing menu precedence).
+  5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
+- [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
+
+* Conversation scrolling
+
+Carried over from the review of the conversation page's scrolling, the gaps, and the radar, which went live on 2026-12-18 (see =BRIEF.org=, "Agent conversation page"):
+
+- [ ] *Radar keys:* Robert picked the radar mouse first. A suggested set: one key focuses the radar, =n= and =p= move its mark with the card, =RET= goes there, and =C-g= leaves. Ask him once he used it.
+- [ ] *Radar on a phone and in Clippy's box:* neither shows one. On a phone it could be an edge to drag along, with the card at the finger.
+- [ ] *Style cost per block:* each render's style work grows with the blocks on the page: about 1 ms per appended block with 103 blocks, and 6 to 9 ms with 1,477 (a fully loaded 68 MB transcript). The ~main:has(#entries > .selected)~ rules in =conversation.css= are the likely cause, not yet confirmed. Gaps keep most pages small, so it shows only after much loading.
+- [ ] *Steps over gaps:* =n=, =p=, =M-n=, and =M-p= step over a gap's marker without loading it, and ~sharedBefore~ counts a branch's shared prompts among the loaded ones only.
+- [ ] *A fling on a phone past a gap:* a finger's scroll stops at a gap's marker for 1.5 s after the finger last moved; a longer fling can pass it.
+- [ ] *An earlier stint's span:* in a chain, a page back from the end of an earlier stint reads that stint's newest page and does not stop at ~from~ (=chainSpan= in =src/conversation/chain.ts=). Rare, as a gap there needs a jump into that stint.
+
+* Branches
+
+Carried over from the branches and merges, which went live on 2026-12-05 (see =BRIEF.org=, "Branches and merges"):
+
+- [ ] *A store writer for Antigravity:* write merged turns into agy's own store, so that an Antigravity target takes a merge of turns as real history and not as one prompt of text.
+- [ ] *Merges of merges:* decide what a merge passes on of the source's own merges. Today a merge leaves out what the source merged from a third branch.
+- [ ] *A merge's position after a copy:* a merge's ~upto~ is a byte of the source's page transcript. After an edit of the source, or a Claude Code rewind to before a compaction, the source goes on in a copy with other offsets, and the next merge from it can skip turns or bring them twice. Name the source's turns in the marker instead (=src/conversation/chain.ts=, ~mergedUpto~).
+- [ ] *A Codex branch before a merge of turns:* Codex's ~thread/fork~ with ~lastTurnId~ ends with the kept turn's own items, so a Codex branch that leaves right before a merge of turns loses that merge, and its model knows none of it. When Robert misses one, merge it into the branch again.
+- [ ] *A fork at a block before a harness switch:* a fork at a block of a stint before the agent's newest one is refused, since the next harness knows none of that stint's prompts. Fork from the chain cut at that block, as the harness switch's backlog item "Rewind behind a switch" would.
+- [ ] *Whole reads:* each fork, also without ~at~, and each answer of ~GET /api/branches~ read the whole conversation of each agent that they need. Read less when a fork of a long conversation runs into the start's time limit, or when a family of long conversations answers slowly.
+- [ ] *A side question at its block:* a side question asked at a block reads the whole conversation; only its title names the block. Answer from the conversation as it was at the block.
+- [ ] *A side chat as a merge source:* a side chat is no merge source until it is kept as a branch.
+- [ ] *A branch point that a rewind dropped:* a branch whose branch point its parent rewound away hangs off the dropped part, and the parent's page shows no line of branches for it, also not in the open rewind fold.
+- [ ] *The log's current branch:* the log takes the conversation beside it as the current branch, also when the cursor was in another window meanwhile. Let the conversation pages tell the family which one had the cursor.
+- [ ] *The log's rows and an open menu:* a new answer of the family redraws the log's rows, so an open menu loses its anchor.
+- [ ] *A branch without a turn and without a shared turn:* it has no row in the log, since it leaves from nowhere. The fake harness's fork without a transcript is one. Revisit when a real harness answers such a branch.
+- [ ] *A transcript that changes without a turn:* the page asks for the family again only at a change of an agent's record, so a transcript that changes without one, such as a rewind written by hand, or a Codex or Pi rewind from another tab, shows in the log only after a reload or the next turn.
+- [ ] *A branch that starts late:* a Claude Code fork after a compaction holds its parent's turns only from the compaction on. Its page shows no turn from before it, and a merge from it into a branch that left earlier brings none of them. Give such a branch the chain of its parent's conversation, as a harness switch does (=src/conversation/chain.ts=).
+- [ ] *The family's second ask:* the digest of the first ask holds only the agent that was asked, so the first answer, which names the family's agents, always starts a second ask a second later (=src/page/family.ts=).
+- [ ] *A failing family:* after a failed ask, each change of the store asks again, at most once a second, also while the failure stays. Revisit when a failing family costs the server.
+- [ ] *Live checks after a merge:* ~just live-harnesses~ runs no rewind, fork, edit, or harness switch of the target after a merge. Add them.
+- [ ] *The harness matrix's other rows:* the rows of =HARNESS-FEATURE-MATRIX.md= other than merges and forks were last checked against older versions of Claude Code, Pi, and Antigravity than the ones that =flake.lock= pins. Recheck them.
+- [ ] *Branch initial cache state:* =src/runner/runner.ts= copies ~parent.cache~ onto any full-history same-model fork regardless of harness, even where the fork's first call misses the parent's cache (Antigravity and Pi; =HARNESS-FEATURE-MATRIX.md=). Decide whether only harnesses that share the parent's cache should inherit ~parent.cache~.
+
+* Agent waits
+
+Carried over from the agent waits, which went live on 2026-12-08 (see =BRIEF.org=, "Agent waits"):
+
+- [ ] *The tick on tuxedo and agent-2:* their routines are off, so they run no tick, and so no waits, until a deploy brings the change of =nix/module.nix= that runs the tick on every machine with ama (~--waits-only~ there). storm, agent-1, and airy run the tick for their routines and so run waits already.
+- [ ] *A cancel during a reconnect:* when a closed agent's wait is cancelled while the dashboard connects to its machine again, the closed list can show the cancelled wait until the next connect.
+- [ ] *A runner that crashes with a wake:* once the runner took a wait's prompt, its queue owns it. When the runner crashes, the prompt waits there as a held prompt, as any other, and no tick sends it again.
+- [ ] *Waits in narrow and compact rows:* a narrow overview, which shows one line per agent, names an agent's waits only in the line's title, and a compact row shows none.
+- [ ] *A remote scratch folder under =~/=:* for a remote ~scratch-dir~ that starts with =~/=, the Close dialog cannot check the remote home folder, so it may say that the waits end when they do not.
+- [ ] *A locked meta worktree:* the close of a meta agent whose worktree is locked cancels its waits, but the worktree stays.
+- [ ] *A failed cancel, then a forget:* when the cancel before a folder's removal fails and Robert then forgets the agent, its folder stays on disk.
+
+* Clock schedules and once routines
+
+Carried over from the routines' clock schedules and once routines, which went live on 2026-12-08 (see =ROUTINES.org=, "Cron times" and "Once routines", and step 17):
+
+- [ ] *An end logged twice:* a crash after the log book has a once routine's end, and before the tick writes its record, makes the next tick log the end again.
+- [ ] *A refused turn-on commits:* turning an ended routine on again commits its folder first, so a turn-on that then refuses a past ~by:~ keeps that commit.
+- [ ] *The scripts' copy after a run:* after a run closes, the tick reads the settings again, but the copy of the trigger script stays the one from the tick's start for that tick. This was so before once routines too.
+- [ ] *Old runs of an ended routine:* ~keep~ forgets no agents of an ended routine's runs (a ~lessismore~ note in =tick.ts=). Revisit when ended routines pile up.
+- [ ] *Two times in the skipped hour:* two times of one cron line inside the hour that clocks skip in spring, such as =0,30 2 * * *=, run once that night (a ~lessismore~ note in =schedule.ts=).
+
+* The tidy of memory.md
+
+Carried over from the tidy of a routine's =memory.md= (see =ROUTINES.org=, "The tidy of memory.md", D75, and step 18):
+
+- [ ] *A resent action runs twice:* no routine action of the dashboard ignores a resent request, so a resend after a dropped connection can start a second tidy, as it can a second "run now" or keeper. This was so before the tidy.
+- [ ] *A JSON array as an action's body:* ~act()~ in =src/server/routines.ts= takes an array where it checks for an object. This was so before the tidy.
+- [ ] *Untested path:* ~ama routine memory --json~ reads stdin only through the CLI and has no unit test.
+- [ ] *A rename during a wait:* a tidy that waits for Robert cannot be applied after the routine's rename, as a waiting script change cannot.
+
+* Runs and the keeper's edits
+
+Carried over from D80 (see =ROUTINES.org=), which holds runs while the routine's folder has changes that are not committed, and no longer while its keeper is open:
+
+- [ ] *An edit during a run:* the keeper or Robert can still edit the folder while a run is open, and that run's end takes the edit as its own: a =memory.md= or =notes/= change goes into the run's commit, and a script change becomes the run's request (a ~lessismore~ note in =tick.ts=, ~changesHold~). A run on its own copy of the folder, whose changes ama applies to the folder at its end, would close it. Revisit when it happens in use.
+
+* Harness switch
+
+Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope"):
+
+- [ ] *Transcript retention (D9 / H4.3):* decide what to do about transcripts that Claude Code deletes after 30 days.
+- [ ] *Keep reasoning at a switch back (H5.1):* have a harness that returns to a conversation of its own go on in a copy of its old transcript, with the stints since then at its end. First check whether the old reasoning stays valid.
+- [ ] *Rewind behind a switch (H5.2):* rewind to a prompt of an earlier stint as a switch from the chain cut at that prompt.
+- [ ] *Resume a closed agent in another harness (H5.3):* offer it on the Recently closed page, also for a conversation that its own harness cannot resume.
+- [ ] *Fork into another harness (H5.4):* let the Fork dialog pick a profile.
+- [ ] *Earlier stints in summaries (H5.5):* read earlier stints for a Codex stint's summary and last activity.
+- [ ] *View the imported part (H5.6):* open what the next model got behind a switch divider, read-only. For Codex, this needs a reader of a rollout's ~response_item~ messages.
+
+* The compact window
+
+Carried over from the compact window of 2026-12-15 (see =BRIEF.org=, "The compact window"):
+
+- [ ] *Keep Claude's window across a start:* a resume, a restart, a harness switch, or a reboot starts Claude on its default window (Codex and Pi keep theirs in the record). Queue ~/autocompact~ again at such a start, from a window that the record keeps, if a turn more per resumed agent is worth it.
+- [ ] *Antigravity:* agy 1.5.30 offers only ~model~, ~thought_level~, and ~mode~ as ACP config options, and no setting of its compaction. Check again with a newer agy.
+
+* MCP servers
+
+Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
+
+- [ ] *Keep unknown keys at an edit:* an edit through the dialog writes the server's whole entry anew from its spec, so a key of the harness that ama does not know, such as Codex's ~startup_timeout_sec~, is lost. Merge the new entry into the old one instead.
+- [ ] *Codex's own sign-in:* it takes no cancel and no pasted redirect URL, so a cancel leaves it waiting in the runner, and a browser on another machine without the SSH forward cannot end it. Add both, or use the bridge whenever the agent runs on another machine or the forward is not up.
+- [ ] *pi-mcp-adapter:* a Pi whose ~/mcp~ comes from ~pi-mcp-adapter~ shows no live status and cannot reconnect. Read that extension's output too, or move Robert's Pi config to Pi's built-in MCP.
+- [ ] *Repeated sign-in requests:* a ~POST .../mcp/login~ that the page sends again starts a second sign-in. Let the server find the first one by a request ID.
+- [ ] *IPv6 callbacks:* the SSH forward binds only =127.0.0.1=, also for a redirect to =[::1]=. Forward =[::1]= too.
+
+* Runners and machines
+
+- [ ] *systemd re-exec check:* test a NixOS switch that re-executes systemd while a runner runs (the logout check passed on tuxedo on 2026-11-24).
+- [ ] *Remaining machine cutovers:* switch tuxedo and the Intel Mac once online, and remove Herdr hooks on tuxedo. The Intel Mac gets no ~ama~ (the package builds for Apple silicon only).
+- [ ] *macOS logout and reboot:* test a logout and a reboot on a Mac with a running agent.
+- [ ] *Pi questionnaire patch:* install =docs/pi-questionnaire/= into =/etc/nixos/shared/home/pi.nix= if still wanted.
+- [ ] *Rate limits and suggested prompts:* record the harness's rate-limit state and show a limited agent in its row; offer Claude's suggested next prompt in the prompt box.
+- [ ] *Prune old closed agents:* add ~ama agent prune~ to remove folders and prompt files of forgotten or explicitly pruned agents if ever needed (note: Robert decided on 2026-12-03 that closed conversations stay alive until forgotten).
+
+** Open design questions
+
+- Whether closing a parent agent should also close its sub-agents.
+- Passing the caller as parent to a worker started on another machine.
+- One-off flags at agent start (such as Codex's ~--search~) without a separate profile in =config.yaml=.
+- Default session name in shells outside any agent (~AMA_SESSION~ vs ~default~).
+- Having a shared =config.linux.yaml= skip the ~machines~ entry that names its own machine.
+- Whether a queued prompt should wait while a Codex async question is open.
+- Whether to insert a notice before the next prompt after resuming from a death inside a tool call.
+
+* Live changes
+
+- [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
+- [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
+- [ ] *Live sync on a real Mac:* ~just live~ ran the sync on Linux only (2026-12-02). Run it on airy in a scratch folder, as AGENTS.md says for =src/live/=.
+
+** Open design questions
+
+- Whether the sync should remember a commit whose take failed on a machine, so that the next connect does not restart that machine's dashboard twice again (=src/live/sync.ts='s lessismore note).
+- Whether a commit that passes its health check and keeps crashing afterwards should roll back automatically.
+- Distinguishing in ~ama live status~ between a runner left alone (logic unchanged) and one that missed an apply.
+- Printing ~ama live log~ timestamps in local time instead of UTC.
+- Retention count and age for snapshots under =code/=.
+- Detecting direnv environment changes across a runner attach to flag "needs Restart".
+- Preventing duplicate execution across a server restart for rewind, block edit, restart, and editor openers.

@@ -1,0 +1,387 @@
+#+TITLE: Flaky tests
+
+This file lists the tests and checks that failed now and then, with the date and the conditions of each failure. Add a test here when it fails without a change that explains it and you cannot fix it right away (=AGENTS.md=, "Commands"). Remove its entry once a fix held, or move it to "Fixed", with the fix.
+
+Before you suspect a change, rerun the failed test alone, and look at the load with ~uptime~: most entries below fail only while other checks run on storm alongside them.
+
+* Open
+
+** The pi test's branch reply in ~just live-harnesses~
+
+- File :: =test/live-harnesses.ts=, line 400 (~checkBranch~, called at line 613), in ~just live-harnesses~ (run by ~update-harnesses~).
+- Seen :: [2026-12-21 Mon], once, in ~update-harnesses~ at 418a1692 (pi 1.10.0, claude-code 2.1.353, codex-cli 0.179.0), with the 7 live tests side by side, at a load of about 3. The branch settled =idle= and =told=, but ~ama agent read~ returned an empty string in place of =quillmere=. The pi test passed 3 of 3 runs alone right after.
+
+** "claude: a merge of turns with a tool call from a fork, which the next prompt and a resume read"
+
+- File :: =test/live-harnesses.ts=, in ~just live-harnesses~.
+- Seen :: [2026-12-19 Sat], once, in the second ~just update-harnesses~ run of the day at f1a2688e plus test fixes: after the resume, the model answered "i don't know. the merged branch's transcript isn't visible to me" instead of the merge's word (line 805). The same check had passed in the day's first run, and passed 3 of 3 runs alone right after.
+
+** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
+
+- File :: =test/keys-machines.ts=, in ~just keys~.
+- Seen :: [2026-12-19 Sat], once, in the full ~just checks~ run of ~just update-harnesses~ on =live= at f1a2688e (764 of 770 in ~just keys~, with the other checks alongside): it timed out waiting for the meta agent's conversation page (line 414). The file passed alone right after, 5 of 5.
+- Seen again :: [2026-12-19 Sat], in the third ~just checks~ run of the day, at a load of about 3 to 4, and then in 1 of 3 runs of the file alone, and in 2 of 4 runs of the file at =main= (0017a125). So it does not come from the work on =live=. With a dump of the page's place, echo, and palette added at the wait, the file passed 4 of 4. Not fixed yet.
+- Same run :: =test/keys-compact-window.ts= (the context button still disabled at line 88, as on December 14 and 17) and "a click on a link leaves the keys with the page, so RET goes to the prompt box" in =test/keys-conversation.ts= (timed out waiting for the link's tab, line 4081) failed once each. Both files passed alone right after, 2 of 2 and 106 of 106.
+
+** Dashboard summary accounting checks
+
+- Seen :: [2026-12-17 Thu] at 4df60c4b on storm with three groups of browser checks alongside ~just test~. The one-minute load ranged from 4 to 8. All three checks passed without the other groups.
+- =test/keys-search.ts= :: After =M-s r= in the prompt box, the page did not return to =/search= in three seconds at line 618. The case passed alone.
+- =test/keys-cards.ts= :: Pressing =N= without selected text gave “Select text inside one block to quote it”. The case passed with the fixture that creates =edits.org=.
+- =src/runner/claude.test.ts= :: During the rewind over later turns, =sent()= could not parse the fake Claude log at line 145. All 59 tests in the file passed alone.
+
+** Browser checks during the Progress update
+
+- Seen :: [2026-12-17 Thu] at acc4399b on storm with three groups of browser checks alongside ~just test~. The one-minute load was about 6 to 8. Both checks passed in isolation.
+- =test/keys.ts= :: After renaming the workspace label from front to fe, the URL showed the new filter. The selected workspace did not show the new label within three seconds.
+- =test/keys-compact-window.ts= :: The Claude context button was visible but still disabled at line 88, as on December 14.
+
+** Browser checks while removing the Workers bar
+
+- Seen :: [2026-12-17 Thu] at a2d295b4 on storm with four groups of browser checks alongside ~just test~. The one-minute load reached 17. All three files passed on the next run without the other groups.
+- =test/keys-motion.ts= :: A live update preserved the keyframes but the browser assigned start times between the two reads. The first read saw null.
+- =test/keys-notes.ts= :: The outline on disk still had Last below Glaze after the command in the document.
+- =test/keys-routines-machine.ts= :: The overview still showed errand-r1 after the API stopped listing it.
+
+** Workers rollout on storm
+
+- Seen :: [2026-12-17 Thu] at 2abed7d2 with three groups of browser checks alongside the unit and machine checks. The one-minute load reached 20. After the empty Workers bar was removed in bac5a5ba, the prompt height, card hover, artifact focus and dock resize checks passed.
+- =test/keys-cards.ts= :: The draft check after =N= saw “Select text inside one block to quote it” in the suite and again in a file run. It passed with the opening and menu fixtures.
+- =test/keys-log.ts= :: After =M-N= and =q= the overview did not appear in three seconds, including in the isolated case. All 25 checks in the file then passed together.
+- =test/keys-clippy.ts= :: The fake runner did not receive the command before the timeout. All eight checks passed alone.
+- =test/keys-multiselect.ts= :: After sending a broadcast the two marked agents appeared in reverse order. All six checks passed alone.
+- =src/runner/claude.test.ts= :: At bac5a5ba the fork at a cut read an unterminated string from the fake Claude log. All 59 checks passed alone.
+
+** Browser checks during the handoff change
+
+- Seen :: [2026-12-17 Thu] at eaafa828 on storm. Four groups of ~just keys~ ran alongside ~just test~ and the machine checks. The one-minute load reached 14.5.
+- =test/keys-conversation.ts= :: After =s= the first subagent did not get focus within three seconds. The check passed alone with the preceding check that creates the second subagent.
+- =test/keys-cards.ts= :: The draft cancellation check saw “Select text inside one block to quote it” on its second =N=. It passed with just the check that creates =edits.org=.
+- =test/keys-switch.ts= :: The status did not show “switch to broken failed” in time. The following check could not pick =fake-b=. All seven checks in the file passed alone.
+- =test/keys-notes.ts= :: A queued key added TODO to Glaze, but the heading stayed below Fire the kiln. The check passed alone.
+
+** Dashboard progress checks on storm
+
+- Seen :: [2026-12-17 Thu] at f15e4045, with ~just keys~, ~just test~ and the machine checks started together. The one-minute load ranged from 13 to 18.
+- =src/runner/claude.test.ts= :: The fake Claude log ended mid-string in the bypassPermissions check. The file passed alone and the next full unit run passed.
+- =test/keys-cards.ts= :: After =N=, the draft check saw “Select text inside one block to quote it”. The file run then hit the same problem in the other draft check. Both passed together with the fixture that creates =edits.org=.
+- =test/keys-conversation.ts= :: The copy button stayed hidden on hover. The isolated case timed out reading the clipboard. All 104 checks in the file passed together.
+- =test/keys-log.ts= :: After =M-N= and =q= the overview did not appear in time. All 25 checks in the file passed alone.
+- =test/keys-routines-machine.ts= :: The page did not reach the new keeper within 30 seconds. The browser had reloaded CSS during the check. The file passed alone.
+- =test/keys-routines.ts= :: The limits row was empty when the soft limit check read it. The case passed alone.
+
+** Transcript follower timeout and keep-warm setup failure
+
+- Seen :: [2026-12-16 Wed] on storm at 5d0e02f2, with the unit tests, browser checks, smoke checks, dashboard units, runner units and routines running together. The load was about 14 at the end.
+- =src/conversation/read.test.ts= :: The follower test for a repeated Codex count beyond the first window timed out at 5 s. It passed alone in 47 ms.
+- =test/keys-keep-warm.ts= :: Starting the fake Astra agent failed because systemd-run could not connect to the user bus. Setup and the warm-cache tests passed on a separate run.
+
+** "a branch leaves before or after a merge as a prompt, which is a turn, and keeps a merge of turns with the turn before it"
+
+- File :: =test/units.ts=, in ~just units~: =this test timed out after 5000ms= at 5,448 ms.
+- Seen :: [2026-12-16 Wed], once, in ~just units~ at 9d66b5fd (the data feed, which changes no runner or merge), right after ~just dashboard-units~ and ~just smoke-machine~, at a load of about 26 from other agents' work. It passed alone right after in 3.5 s, at a load of about 9: the test runs close to its 5 s limit.
+
+** "a click on a Claude agent's context segment sets its window with /autocompact"
+
+- File :: =test/keys-compact-window.ts=, line 88, in ~just keys~.
+- Seen :: [2026-12-16 Wed], once, in the full ~just checks~ of ~update-harnesses~ on =live= at 04b11173 with the harness bump on top, at about 08:35, at a load of about 6, with three other known flakes of ~just keys~ in the same run: the context segment was still disabled when it showed. The file passed alone right after, 2 of 2.
+
+** The runner's and the CLI's unit tests at a load of 20 to 36
+
+- Files :: =src/runner/runner.test.ts= and =src/runner/commands.test.ts=, in the gate of ~ama live apply~, which runs them side by side with the other tests next to the changed files.
+- Seen :: [2026-12-15 Tue], at about 09:50 to 10:00 UTC, at fefbd181 (the runner sends the waiting prompts as one), while a swarm's benchmarks loaded storm to 20 to 36. Three gate runs failed: first "the short forms reach the runner" alone (it ran past its 5 s limit, and the ~stop~ that it sent after the limit answered without ~prompts~), then three tests, then over ten, each past the 5 s limit or in a hook after such a test. Each failed test passed alone right after. With ~bun test --timeout 30000~, 128 of the 129 tests passed at a load of 36; the other, "keep-warm refreshes a warm cache via side questions…", counts pings on a 1 s cache life and passed alone in 5.06 s.
+
+** "S-<up> and S-<down> scroll the conversation a few lines, in the list and in the prompt box, and the focus and the selection stay"
+
+- File :: =test/keys-conversation.ts=, line 2943, in ~just keys~.
+- Seen :: [2026-12-14 Mon], once, in a full run of ~just keys~ at =live= 468bf2a9 (746 of 748 passed, the other failure the known "N without selected text…" of =keys-cards.ts=), at a load of about 6 to 7 while other agents worked: after =RET=, typing, and the second =S-<up>=, the view had scrolled 26 px from the bottom where the check wants 120. The first =S-<up>= had scrolled its 60 px. The check passed alone right after.
+
+** The claude test's codeword question after the switch back from Codex
+
+- File :: =test/live-harnesses.ts=, line 669, in ~just live-harnesses~ (run by ~update-harnesses~).
+- Seen :: [2026-12-14 Mon], in ~update-harnesses~ at 83580179 (claude-code 2.1.346; the llm-agents bump moved no harness that the checks use), at a load of about 4 to 5, and in one of three runs of the claude test alone right after. Back on Claude (~haiku~ at effort ~low~), the model answered =pong= in place of =quillmere=. =pong= is the answer to the turn just before, which asked Codex for the first reply. The other two runs alone passed. This is the same kind of slip as the pi codeword failure of [2026-12-09 Wed]: the cheap model names the most recent word.
+
+** "Start meta agent asks for the machine and starts in a worktree of that machine's repo"
+
+- File :: =test/keys-machines.ts=, line 414: =timed out waiting for the meta agent's conversation page= after 25 s.
+- Seen :: [2026-12-11 Fri], once at about 20:40, in a full ~just keys~ run right after ~just test~, on =live= at 3e0c98ab, at a load of about 2.3. 744 of 745 browser checks passed. The check passed alone right after, at a load of 2.8. The commits under test add a line-wrap toggle to the text editors, not the start of a meta agent.
+- Seen again :: [2026-12-14 Mon], at about 06:30, on =live= at a5b20d79 (insert-date), in a full ~just keys~ run by itself (744 of 747 passed; the two =keys-clippy.ts= checks below failed in the same run) and again in a rerun of =keys-clippy.ts= with =keys-machines.ts=, at a load of about 8 from other agents' work. It passed in the two runs after that, alone and with its file.
+
+** "a click on a link leaves the keys with the page, so RET goes to the prompt box"
+
+- File :: =test/keys-conversation.ts=, line 3982: =timed out waiting for the link's tab= after 25 s.
+- Seen :: [2026-12-11 Fri], once at about 16:00, in ~just checks~ on =live= at b10a5298, with every check side by side: the load rose from 3.2 to about 17 during the run. 743 of 744 browser checks passed. The check passed alone right after, in 1.9 s, at a load of 18. The commits under test change the overview's waits and the keep-warm tests, not the conversation page's links.
+
+** Three browser checks in a full ~just keys~ beside ~just test~ and ~just smoke~
+
+- Files :: =test/keys-clippy.ts= ("a drag of the bar moves the box, a drag of its left edge widens it, and both last over a reload"; "from the box, C-x o goes back to the layout's window, and the address bar keeps its buffer", which ran out its 25 s) and =test/keys-routines.ts= ("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine": =timed out waiting for document.getElementById("palette").open=, line 1512).
+- Seen :: [2026-12-11 Fri], once each at about 10:30, on =live= at 3f791644 (open-skill), at a load of about 5 at the run's end. Both files passed alone right after, 8 of 8 and 40 of 40. The commits under test added a palette command to the conversation page and a grayed palette entry.
+- Seen again :: [2026-12-14 Mon], the two =keys-clippy.ts= checks, at about 06:30, in the same full ~just keys~ run by itself as the meta agent check above, on =live= at a5b20d79. Both passed in a rerun of the file right after.
+- Seen again :: [2026-12-14 Mon], the =keys-routines.ts= check, once at about 06:05, in ~just checks~ of ~update-harnesses~ on =live= at a5b20d79 (insert-date in every text field), while a meta agent ran its own ~just keys~ beside it, at a load of about 9.5. The file passed alone right after, with =keys-keep-warm.ts=, 43 of 43.
+
+** "W and HTTP refuse Pi and non-Astra Codex, and W warns without a warm cache"
+
+- File :: =test/keys-keep-warm.ts=: =timed out waiting for= the echo area's "Keep cache warm is only supported for Claude Code and Codex (GPT-6 Astra) agents".
+- Seen :: [2026-12-14 Mon], once at about 06:05, in the same ~just checks~ run as the =keys-routines.ts= failure above (load about 9.5, a second ~just keys~ beside it). 745 of 747 browser checks passed. The file passed alone right after. The commits under test change insert-date, not keep-warm.
+
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
+
+- File :: =test/keys-buffers.ts=, line 153 (~showing~): =timed out waiting for= the window's buffer after the reload.
+- Seen :: [2026-12-14 Mon], once at about 06:20, in the next ~just checks~ of ~update-harnesses~ on =live= at a5b20d79, with every check side by side, at a load of about 6.6. 746 of 747 browser checks passed. The file passed alone right after, 14 of 14. The commits under test change insert-date, not the buffers. Three ~just checks~ runs in a row that morning each lost one or two different browser checks this way.
+
+** "within its minute, the tick checks each second and fires a wait on its second"
+
+- File :: =src/runner/waits.test.ts=, in ~just test~.
+- Seen :: [2026-12-11 Fri], twice in a row at about 10:15, on the branch ~meta-machine~ at a load of about 3.8, first in ~just test~ beside ~just keys~ and then alone: line 315 expected the prompts ~[any, "w2"]~ and got ~"yst2ed"~ in place of the first. =yst2ed= is the ID of a wait that ~ama wait~ set in an earlier test of the file, so that wait was still there and fired in this test. Two more runs alone right after passed. The branch changes the start of a meta agent, nothing under =src/runner/=.
+
+** Codex turns in ~just live-harnesses~ run past their wait
+
+- File :: =test/live-harnesses.ts=, in ~just live-harnesses~ (run by ~update-harnesses~): the claude test, at its switch onto Codex, and the codex test.
+- Seen :: [2026-12-11 Fri], in each of four runs of ~update-harnesses~, and in one of four runs of a test alone, in ~update-harnesses~ at c6833c95 (claude-code 2.1.341, pi 1.9.0, Agent SDK 0.3.341; Codex unchanged), at a load below 2. Each time a Codex turn left the agent =working= when its wait ended: the codeword question after the switch (line 622, 120 s), the first prompt (line 551, 120 s), the branch (line 397, in ~checkBranch~), the fork's ping in the codex merge test (line 724), and the permission request (line 578, no request yet when the wait ended). Each test passed when run alone right after, the claude one twice and the codex one once. That day ~codex exec -m gpt-6-luna~ at effort ~low~ took 4 s for a one-word reply most times, but 32 s and 43 s now and then: the OpenAI API was slow at times. One call printed =ERROR: Reconnecting... 1/5=: the stream broke, and Codex retried it. OpenAI's status page showed the incident "Elevated errors with Codex and ChatGPT conversations" that morning.
+
+** "Add trigger (via keeper) leaves the runs, limits, and More to the keeper, …", between 7 and 10 in the morning
+
+- File :: =test/keys-routine-editor.ts=, in ~just keys~.
+- Seen :: [2026-12-15 Tue], in each of two runs of the file at about 07:30, on =live= at 5c046c31, at a load of 53 to 69. Line 554 expects "1 check a day" for the schedule "Mon to Fri at 7am; Sat and Sun at 10am" and gets "2 checks a day". The count comes from ~perDay~ in =src/page/schedule-rules.ts=: the most due times in one of the 7 spans of 24 hours after now. The spans start at the time of day of the check, so when it runs between 07:00 and 10:00, the span from Sunday to Monday holds Sunday 10:00 and Monday 07:00. So this is the clock, not the load, and the check fails each morning from 07:00 to 10:00. The commits under test changed SSH options and the routine list, not the editor or the schedule rules.
+
+** The four checks of =test/keys-waits.ts=, late in the evening
+
+- File :: =test/keys-waits.ts=, in ~just keys~.
+- Seen :: [2026-12-08 Tue], in the full ~just checks~ run on =live= at f49455c1 (676 of 681 in ~just keys~) at about 21:35, and again alone right after at about 21:40, 0 of 4, at a load of about 4. Three checks expect a wait's time as =\d\d:\d\d= ("waits until 00:37"), and the page said "waits until Wed 9 Dec, 00:37": the file's waits end hours after its start, so from the evening on they end on the next day, and the page then names the day. So this is the clock, not the load, and the file fails each evening. The fourth, "the close of a scratch agent ends its waits with its folder, as the Close dialog says", timed out at "the scratch folder and its wait gone" (line 219) both times; its cause is not known. The file belongs to the schedules and waits work of the meta agent ~ama-rosy-iguana-guj6d~. The commit under test changed only the opened routine's page.
+
+** "each move of the log book's selection shows the whole entry under its head: M-< with the first day's heading, M-> at the very bottom, and a click"
+
+- File :: =test/keys-routines.ts=, in ~just keys~.
+- Seen :: [2026-12-08 Tue], once, in a full run of the file on the branch ~schedules-routines~ at 32191529, at a load of about 1.6, right after ~just routines~ and while another worker ran checks on storm: 28 of 29 passed. The branch adds the fixture routine parcel-wait, whose ended entry is one more entry in the log book of all routines. The test passed alone right after, and the whole file again, 29 of 29. The failing line was not kept.
+
+** "a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper"
+
+- File :: =test/keys-routines-machine.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, on the branch ~routines-trial~ at a3d9cf83, at a load of about 3, right after ~just routines~ and while a test dashboard of a live trial ran beside it: ~ama agent prompt errand-r1 run echo 'tidy the desk' >> memory.md~ failed, and the next test timed out waiting for run 2 to open. The file passed alone right after, 3 of 3, and again at 7d16d748.
+- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at c4b80695 (652 of 656 in ~just keys~), at a load of about 4 while three workers ran their own checks: the same two failures, the prompt to ~errand-r1~ and the wait for run 2. The file passed alone right after, 3 of 3.
+
+** "when Claude refuses the rewind, the agent goes on where it was"
+
+- File :: =src/runner/claude.test.ts=, in ~just test~.
+- Seen :: [2026-12-06 Sun], once during a Codex Nix build on storm, at load 9.4. The fake Claude process returned ~EPIPE~ while the test expected the refusal from its stderr. The case passed when run alone.
+
+** "horizontal resizers above the prompt, side chat, and pin box resize them and double-click resets"
+
+- File :: =test/keys-pins.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on ~meta-ama-tidy-okapi-sqg9g~ at a load of 9.5, while the branch changed only the overview's reorder animation: the wait for the pin box's height to reach 113 px timed out (line 890). The file passed alone right after, 14 of 14.
+
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
+
+- File :: =test/keys-buffers.ts=, in ~just keys~.
+- Seen :: [2026-12-03 Thu], 2 of 5 runs of the file at 9e15a6af on the branch of the per-window overview filters, in its own worktree, at a load of 2.1 to 2.4: once beside =test/keys.ts= and =test/keys-windows.ts=, once alone. The last wait timed out after 3 s: after ~history.back()~ the overview showed with its row selected, but the ~C-x <right>~ that followed did not bring window 1 back to =/agents/local/one=. The same file passed in the other 3 runs, and in a second worktree at the same commit and at three of the branch's earlier commits. Nobody has run it at the branch's base yet, so it is not known whether the failure predates the branch, whose window memory this check goes through.
+
+** "refresh without --wait starts the refresh, then prints the view"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
+- Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
+
+** "ama logs fetches ama:log: links and shorthands, handles --raw, --json, and errors"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just test~ on the branch ~org-cards~, at a load of about 4 with browser checks of other agents on storm. The change at hand touched only the conversation page's notes. The file passed alone right after, 34 of 34.
+
+** "while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at =live= 69d22709, at a load of about 2 to 3, with no other check beside it: after =C-c C-k= the agent panel did not open within the wait. The file passed alone right after, 78 of 78.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: the status menu of the working agent held no Stop (line 1092). The file passed alone right after, 78 of 78.
+
+** "notes add, edit, and finish notes through the dashboard"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at =live= 3dcfb00f, at a load of about 3, right after a ~just keys~ run of three files: after =ama notes done n1= the fake dashboard's last request had no body, where the check wants ~{ action: "done", done: true }~. The command itself exited 0 with the note. The file passed alone right after, 26 of 26.
+
+** "a logic that does not start gives way to the code that ran before"
+
+- File :: =src/runner/holder.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at a load of about 3.6, right after three ~just keys~ runs, on =meta-1-opus-xcz29= with a change to the margin notes only (no change to the runner). It failed after 23 ms; the run's output was not kept. The file passed alone right after, 4 of 4, and the next full run passed, 1714 of 1714.
+
+** "a command approval offers Codex's decisions, and a reason follows a denial"
+
+- File :: =src/runner/codex.test.ts=, in ~just test~.
+- Seen :: [2026-12-05 Sat], once: in a full ~just test~ on the branch ~org-notes~ at a load of 3.2, the first expectation after ~adapter.prompt~ failed, the one on the last message that the adapter sent (line 359). The file passed alone right after, and the next full run passed. The branch changes nothing in =src/runner/=.
+** "two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll"
+
+- File :: =test/keys-closed.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 10b3ccc3, at a load of 2.5 that rose to 7 during the run: after the summary's refresh, the second window's selection was ~local:older-4~ where the check wants ~local:older-6~ (line 419). The file passed alone right after, 28 of 28, and in the next full run.
+
+** "after a key move, new entries keep the selected block in view"
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: after the new entry, the selected block was not in view (line 3059). The file passed alone right after, 97 of 97.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at dd13c420, at a load of about 2.7 while two workers ran their own checks: the same symptom (line 3080). The file passed alone right after, 99 of 99.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at c4b80695 (652 of 656 in ~just keys~), at a load of about 4 while three workers ran their own checks: the same symptom. The check passed alone right after.
+
+** "C-u C-M-u marks an idle agent unread and stays on the conversation page, from both the prompt box and the list, until a new turn ends"
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at dd13c420, at a load of about 2.7 while two workers ran their own checks: the wait for "unread from list" timed out (line 4550), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 99 of 99.
+
+** "a prompt from the box goes with the tab's view before it, and a command without"
+
+- File :: =test/keys-clippy.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once in a full ~just keys~ run on =main= at d7cb731f, at a load of about 2, with ~just test~ right before it: the wait for the command at Clippy's runner timed out (line 165), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 8 of 8.
+
+** "ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written"
+
+- File :: =test/keys-cards.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, on the branch ~org-notes~ at 8fb742af, as the first key check file right after a full ~just test~, at a load of about 6: the draft's text field did not get the focus within 3 s after =N= (line 1015). The file passed alone right after, 35 of 35.
+- Seen :: [2026-12-06 Sun], once more, on the branch ~org-remove~ at cb3c4251, at a load of about 16 while three other workers ran checks: the same wait at line 1015. The run after it failed in "N without selected text starts a draft on the selected block, without a quote" (line 944), with the same symptom. At a load of about 12 the file passed, 35 of 35.
+- Seen :: [2026-12-06 Sun], in three of five runs of the file on the branch ~org-structure~, at a load of 12 to 15 while three other workers ran checks: the same wait after =N=, once in this check and once in "N without selected text starts a draft on the selected block, without a quote". The fifth run passed, 37 of 37.
+- Seen :: [2026-12-06 Sun], once in the full ~just keys~ run of the branch ~org-notes~ at 1a41271f (614 of 615 passed), at a load of about 13 while a Rust build of another agent ran: the same wait after =N=, in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after (37 of 37) at the same load.
+- Seen :: [2026-12-09 Wed], once in a run of =keys-notes.ts= and =keys-cards.ts= together on the branch ~org-edits~, at a load of about 5: "N without selected text starts a draft on the selected block, without a quote" timed out after =N=, the echo area said "Select text inside one block to quote it". =keys-cards.ts= alone passed right after, 38 of 38.
+- Seen :: [2026-12-09 Wed], three runs of =keys-cards.ts= alone in a row at a load of 3.5 to 5.5: on the branch ~org-edits~ "ESC drops an unchanged draft..." failed once and "N without selected text..." once, and on its base 642526df both failed in one run, each with no draft after =N= and the echo "Select text inside one block to quote it".
+- Seen :: [2026-12-06 Sun], in three runs of the file on the branch ~org-notes~ at 4c582bae and after it, at a load of 6 to 9, in this check and in "N without selected text starts a draft on the selected block, without a quote". ~untilDraft~ now names the page's state at the timeout, and it said "no draft shows, the keys are in BODY": =N= opened no draft at all, so the cause is not the field's focus. The echo area was empty then, which proves nothing, since an echo clears after 3 s, the same time as the wait took then. ~untilDraft~ now also collects what the echo area says during the wait. Four runs after that passed, 38 of 38, so the echo's text is not known yet.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at 9ce52312 (623 of 624 key checks passed), with the other checks beside it: the same wait after =N=, in this check at line 1166. The echo area said "Select text inside one block to quote it", no draft showed, and the keys were in BODY. So the page still held a text selection when =N= came, one that reached past a single block, and the quote's check in =src/page/conversation.ts= refused it. Earlier in the same check, =N= quoted the selected text "the fake harness" and ESC dropped that draft, so that selection may have outlived the draft.
+- Seen :: [2026-12-06 Sun], once more in the full ~just checks~ run at dd13c420 on the same branch, with the same echo, "Select text inside one block to quote it", at line 1166.
+- Seen :: [2026-12-06 Sun], alone, at a load of about 1.5 with no other check beside it: in 1 of 3 runs of the file at =live= e21e1a81, and in 3 of 4 runs of the file on the branch ~meta-ama-jolly-gecko-7cpet~ at 4d73a1a1. Its full ~just checks~ run at 2e2d10a5 failed the same way in "N without selected text starts a draft on the selected block, without a quote" (line 1039). Each time with the same echo, "Select text inside one block to quote it". So the check fails alone and at a low load too, and =live= has it without the cache-miss work.
+- Seen :: [2026-12-06 Sun], once more in the full ~just keys~ run on =main= at d7cb731f (624 of 626 passed), at a load of about 2: the same echo, in this check.
+- Seen :: [2026-12-07 Mon], once in a full ~just checks~ run on the branch ~routines~ at 9635e830 (644 of 645 key checks passed), at a load of 2 to 5 with two workers beside it: the same echo, in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after.
+- Seen :: [2026-12-06 Sun], once more in the same full ~just keys~ run on =live= at 0c2b6ec4, with the same echo, "Select text inside one block to quote it". The file passed alone right after, 38 of 38, at a load of about 2.
+- Seen :: [2026-12-07 Mon], in one ~just keys~ run of =keys-conversation.ts=, =keys-point.ts=, and =keys-cards.ts= together on the branch ~meta-ama-sunny-walrus-rhwcx~ at eb5939a1 (160 of 162 passed), at a load of about 1.5: the same echo, in this check and one other. The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: in "N without selected text starts a draft on the selected block, without a quote" (line 1045), the draft's text was null after =C-c C-c=. The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at 5094996d (662 of 664 in ~just keys~), at a load of about 3 to 4 while a worker ran its own checks: the same echo, in this check. Alone right after, the file failed once the same way, in this check and in "N without selected text starts a draft on the selected block, without a quote", and passed in the next run, 38 of 38.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on =live= at 545230af (658 of 662 in ~just keys~), at a load of about 2.5: no draft showed after =N=, and the next check of the file, "ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written", failed the same way. The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at 09414925 (662 of 665 in ~just keys~), at a load of about 3: the same echo, in this check and in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-08 Tue], once, in the full ~just keys~ run on the branch ~meta-ama-neat-raven-cu64q~ at ac85eb0f (671 of 672 passed), right after ~just test~, at a load of about 3: the same echo, "Select text inside one block to quote it", in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-08 Tue], once, in the full ~just checks~ run on the branch ~meta-ama-rosy-iguana-guj6d~ at 11909a9c (676 of 677 in ~just keys~), at a load of about 3 to 4: in "N without selected text starts a draft on the selected block, without a quote" (line 1037), ~selectBlock~ found the selection one block away (-1 for 0). Run alone with ~-t~ it failed the same way, since the check needs the file's earlier checks; the whole file passed right after, 38 of 38, and so did =live= at a1b5b008.
+- Seen :: [2026-12-08 Tue], once more, in the full ~just checks~ run on =live= at 3f8f97cb (677 of 678 in ~just keys~), at a load of about 2.5: the same echo, "Select text inside one block to quote it", in this check; no draft showed, and the keys were in =BODY=.
+- Seen :: [2026-12-08 Tue], once more, in the full ~just checks~ run on =live= at 44269069 (679 of 680 in ~just keys~, every other recipe passed), at a load of about 2.5: the same echo, in this check. The file alone right after failed once the same way in "N without selected text starts a draft on the selected block, without a quote" (37 of 38), at a load of about 2.
+- Seen :: [2026-12-09 Wed], once more, in the full ~just keys~ run on =live= at e45a8afe (686 of 687 passed), beside ~just test~ at a load of about 3.7: the same echo, "Select text inside one block to quote it", in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-09 Wed], once more, in the full ~just keys~ run on =live= at 16a48c5 (715 of 717 passed), right after ~just test~ and ~just routines~, at a load of about 2: the same echo, "Select text inside one block to quote it", no draft, and the keys in =BODY=. The file alone right after failed in another check instead, "C-c C-c ticks the task at the cursor's line, and a click on its box clears it" (line 612, timed out waiting for the task ticked), and passed in the run after that, 38 of 38. The commits under test changed only the routines pages and the runner's keepers.
+- Seen :: [2026-12-14 Mon], once more, in the full ~just keys~ run on the branch ~meta-ama-wise-yak-5w9a2~ at e3007412 (747 of 748 passed), beside ~just test~ at a load of about 3 to 4: the same echo, "Select text inside one block to quote it", in this check (line 1177); no draft showed, and the keys were in =BODY=. The file passed alone right after, 38 of 38.
+
+** "a code block's button shows on hover and copies the code"
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-09 Wed], once, in the full ~just keys~ run on =live= at 16a48c5 (715 of 717 passed), at a load of about 2: after the mouse moved onto the block, the button was still hidden (line 3996). Run alone with ~-t~ it failed the same way, as it needs the file's earlier checks; the whole file passed right after, 103 of 103. The commits under test changed only the routines pages and the runner's keepers.
+- Seen :: [2026-12-10 Thu], once more, in the full ~just keys~ run on =live= at 8dac2c1e (729 of 730 passed), at a load of about 2.5. Here the clipboard never held the code: it timed out waiting for =navigator.clipboard.readText()= to give "just test\njust check". Run alone with ~-t~ it failed the same way, also at 7c0c4dc5 without the commits under test, and the whole file passed right after, 103 of 103. The commits under test changed the start commands and the prompt box's =RET=.
+
+** "each window steps through its own buffers with C-x ←, C-x →, Back, and Forward, and the address bar follows the active window"
+
+- File :: =test/keys-buffers.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at 5094996d (662 of 664 in ~just keys~), at a load of about 3 to 4 while a worker ran its own checks: "timed out waiting for" window 2 to show =/agents/local/one= as a conversation page (line 519), after 3.8 s. The file passed alone right after, 14 of 14. The branch changes nothing in the windows or buffers.
+
+** "s-f and s-b step between the parts side by side, s-n and s-p stacked, and a click gives a part the keys"
+
+- File :: =test/keys-routines.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: "Cannot read properties of null (reading 'classList')" at line 228, so a part that the check looks up was not in the page yet. The file passed alone right after, 20 of 20.
+
+* Failing every run, not flaky
+
+These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
+
+* Fixed
+
+** "a row that the cursor reaches shows between the head and the hint, also the first and the last"
+
+- Seen :: [2026-12-06 Sun], once, in =test/keys-log.ts= when it ran in one ~just keys~ process after =test/keys-outline.ts=: "timed out waiting for the row after M->, clear of the head and the hint". Load average 1.6. The check passed alone and in a run of its whole file. In the usual order, =keys-log.ts= runs before =keys-outline.ts=.
+- Since :: [2026-12-06 Sun], one run of both files in that order passed, so the cause is not found. The check was tight: at 230 px of height, a hint that wraps to more lines left no room for a row. It now runs at 400 px with the replies' rows, and the log measures its head and hint as its view starts, not only in the observer's first call.
+- Seen :: [2026-12-06 Sun], once more, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, in the usual order of the files: the check failed after 25 s. The file passed alone right after, 21 of 21.
+- Seen :: [2026-12-06 Sun], once more, in the full ~just keys~ run on =live= at 0c2b6ec4 (625 of 627 passed), at a load of about 3 while workers ran other checks: the check failed after 25 s. It passed alone right after.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: the same wait after =M->=, after 25 s. The file passed alone right after, 24 of 24.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at c4b80695 (652 of 656 in ~just keys~), at a load of about 4 while three workers ran their own checks: the same wait after =M->=, after 25 s. The check passed alone right after.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at ff8a2ef9 (660 of 662 in ~just keys~), at a load of about 2.3 with no other check beside it: the same wait after =M->=, after 25 s. The check passed alone right after.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on =live= at 545230af (658 of 662 in ~just keys~), at a load of about 2.5: the same wait after =M->=, after 25 s. The file passed alone right after, 24 of 24. It failed in three of today's four full runs on this branch and never alone, so the cause is in what runs before it in one ~just keys~ process.
+- Seen :: [2026-12-07 Mon], in the full ~just checks~ run on the branch ~routines~ at 09414925 (662 of 665 in ~just keys~) and then in each of four runs of the file alone, at a load of about 2, while the file passed on =main= and at two commits in between: the same wait after =M->=. So the race does not follow the load, but the build.
+- Fix :: [2026-12-07 Mon]: the page's fault, not the test's. A row that scrolls into view stops clear of the head and the hint by their measured heights. At the failure the hint was 59 px high when =M->= scrolled and 81 px after, one more line, and nothing scrolled the row again: it stayed 22 px under the hint. Now the measure of the two edges brings the cursor's row clear again when an edge changed, unless the row is out of the view. With the fix the file passed at the commit where it failed each time. What makes the hint wrap late is not found.
+
+** "C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys move, edit, and kill"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at e4aa984e (657 of 658 in ~just keys~), at a load of about 2.8: the test's first expectation failed, since the page took ~C-c~ although the footer's text was selected (line 1298). The check passed alone right after. The branch changes nothing in the prompt box.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on =live= at 545230af (658 of 662 in ~just keys~), at a load of about 2.5: the same expectation.
+- Fix :: [2026-12-07 Mon]: each render of the overview wrote the footer's and the notice's text anew, which replaces the text's node and ends a selection in it. A live update between the test's selection and its key did that, and so it did to Robert's own selection of a notice. The overview now writes the text only when it changed (~setText~ in =src/page/main.ts=), and the test causes a live update before the key: it fails without the fix.
+
+** "when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or moves to its closed page when it closed meanwhile" (was "... or says that it closed meanwhile")
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-03 Thu]: it failed every run, alone too, at a load of about 1, at 25e811ad and on the notes' branch: "timed out waiting for window.sameBuffer !== document.querySelector(".buffer") && document.getElementById("end").textContent.startsWith("This agent is gone")". So the conversation of a worker that closed while the store hid it does not say that the agent is gone, or its buffer does not die.
+- Fix :: [2026-12-04 Fri]: the check was stale. Since 8774d8cb ("Conversation views move in place when an agent closed, resumed, or lives on another machine"), a new mount of an agent that the server does not list asks where it lives now and moves there. The worker's view moves to =/closed/local/worker=, so the page never says "This agent is gone". The check now waits for that move. Found with ~git bisect~ between =main= (passes) and =live=.
+
+** The Antigravity edit question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once, in ~just update-harnesses~ with agy 1.5.22 and ~gemini-3.8-flash~: after the switch onto the edited copy, the model answered the old codeword =quillmere= in place of =copperfinch=.
+- Fix :: [2026-12-03 Thu], in "live-harnesses: no secret-looking markers, and the edit before any reply names the codeword": the check built its own conflicting history. An edit changes only the first prompt and keeps every later turn, and the model's reply to the question after the rewind named =quillmere=, so the model took the codeword from there. The edit now comes before the rewind, while no reply of the agent's names the codeword, and the rewind runs on the edited copy. The resume step checks that its reply does not name the codeword either. The Antigravity check passed with both fixes in a run that day (98 s).
+
+** The Codex token question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once: after the switch from Antigravity to Codex, ~gpt-6-luna~ at effort ~low~ answered =[REDACTED: TOKEN]= in place of =CLAUDE_TOKEN_8520=, which its rollout held.
+- Fix :: [2026-12-03 Thu], in the same commit: the tool files' markers looked like secrets, and the model redacted one. They are made-up words now, as the other harnesses' switch checks use, and the prompts ask for "the word" that a file holds.
+
+** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
+
+- File :: =test/keys-point.ts=, in ~just keys~.
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =main= from before the desktop app's merge, at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. Robert found =C-l= during isearch working by hand the same day.
+- Fix :: [2026-12-02 Wed]: it passes in ~just keys~ at =live= 5b43bd7, after the text cursor's commits fe4e6ace and 1fbd6110 changed the check.
+- Seen again :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
+- Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
+- Seen again :: [2026-12-04 Fri], twice in a row at a load of about 6.8, with the margin notes' marked text uncommitted on =meta-1-opus-xcz29= (no change to the isearch or to =C-l=): once in a run of the file after =test/keys-conversation.ts=, and once in a run of the file alone. The third run of the file passed, 24 of 24.
+- Seen again :: [2026-12-04 Fri], once, at a load of about 2.5, in one ~just keys~ run of five files, with =test/keys-point.ts= second after =test/keys-notes.ts=, on =meta-1-opus-xcz29= with a change to the cursor's move by a line. The file passed alone right after, 24 of 24.
+- Seen again :: [2026-12-05 Sat], in 4 of 8 runs of the file at =live= 6b638f41 (the note links) with the harness update, at a load of about 2.3, and in 0 of 5 at =main=. After the jump to "para 50", the blocks between rendered a frame late (=content-visibility: auto=), and the browser's scroll anchoring moved =scrollTop= by 200 px while the line stayed in place. When that frame came after a =C-l=, the next =C-l= found =scrollTop= changed and started the cycle at the center again.
+- Fix :: [2026-12-05 Sat]: =recenter= in =src/page/point.ts= compares where the line stands in the view, not =scrollTop=. The file passed 8 of 8 runs after it, but the gate's next run failed the check's last expect once: after =RET=, =scrollTop= stood 200 px off while the line stood still. That expect compares the line's place now too, and the file passed 8 of 8 runs again.
+
+** "names a pool stale at once when its applies in this run all failed"
+
+- File :: =src/server/quota-policy.test.ts= ("QuotaPolicyManager's enabledSince, stale flag, and events"), in ~just test~.
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =live= (9511ea82), since the quota policy's commits of that day (f792f241, d7975bd0).
+- Fix :: [2026-12-02 Wed], f7aa0b2c: the quota tests anchor the accounts' reset times to each test's clock.
+
+** "an agent that closes itself closes at the end of its turn"
+
+- File :: =src/runner/commands.test.ts=, in ~just test~.
+- Seen :: [2026-12-02 Wed], three times in full runs of ~just test~ under load: the agent's record said ~closed: {by: "error", reason: "the runner died", turn: true}~ in place of ~{by: "request", reason: "closed itself at the end of its turn", turn: false}~.
+- Fix :: [2026-12-02 Wed], aaba1ae5: a bug of the readers, not of the close. ~shownRecord~ (=src/runner/units.ts=) read the record and then asked whether the runner lives, so a runner that wrote its close and ended between the two showed as died, with its record from before the close. It now reads the record again once it finds the runner dead. The new test "a runner that writes its close and ends between a reader's read and its check shows its close" covers it. With a pause of 300 ms between the read and the check, the old code failed 2 of 15 runs, and the new code passed 22 of 22.
+
+** "the prompt box scrolls its cursor into view after a move that the page makes"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-01 Tue] and [2026-12-02 Wed], once each, in runs beside other checks: the preview's scroll position was still 0 while the box's was at its end (line 2597).
+- Fix :: [2026-12-02 Wed], e97edff7: the check read too early. OverType's preview follows the box at the box's scroll event, which Chrome fires at the next frame, before it paints, so the page shows no lag. The check now waits for the preview too. Beside four ~bun test~ runs as load, the old check failed 4 of 10 runs, at a load of 13 to 38, and the new one passed 10 of 10, at a load of 33 to 43.
+
+** The cleanup of =test/app.ts= timed out
+
+- Seen :: [2026-12-02 Wed], twice: its ~afterAll~, which quits Electron and stops D-Bus, Xvfb, the dashboard, and the units, passed Bun's default limit of 5 s.
+- Fix :: [2026-12-02 Wed]: an explicit limit of 30 s.
+
+** The spellcheck check of =test/app-chrome.ts= reached Google's CDN
+
+- Seen :: [2026-12-02 Wed], once: Electron fetches its Hunspell dictionaries from Google's CDN, and the fetch failed.
+- Fix :: [2026-12-02 Wed]: the check puts =en-US-10-2.bdic=, fetched once into the Nix store with a fixed hash, into the app's data folder first.
+
+** A tab of =test/app-four-tabs.ts= had no focus
+
+- Seen :: [2026-12-02 Wed], now and then: with four URLs on the command line, the fourth tab showed but had no keyboard focus.
+- Fix :: [2026-12-02 Wed]: a bug of the app. It opened every URL with a select before any view had loaded. It now selects the last one, and the selected tab keeps the focus.
+
+** The Codex question of ~just live-harnesses~
+
+- Seen :: [2026-11-26 Thu]: the check's model, ~gpt-6-luna~ at effort ~low~, named the codeword of the first prompt in place of the answer that the question asked for. The thread itself was whole.
+- Fix :: [2026-11-26 Thu], 0aaffd9: a question that the model cannot answer with the codeword.
+
+** A browser check lost its page in the middle
+
+- Seen :: about one run in twenty, before 2026-11-23: Bun's dev server bundles a page at its first request and then reloads the open pages, and Chrome asks for =/= by itself some time after a page load.
+- Fix :: by [2026-11-23 Mon]: ~startChrome~ in =test/browser.ts= requests the frame once before Chrome opens a page (=AGENTS.md=, "Lessons").
+
+* Conditions that make checks fail
+
+- Load :: under load, the waits of the browser checks, often 3 s and 15 s, run out one after the other, and many checks fail at once. Rerun the first failed check alone.
+  - Seen :: [2026-12-07 Mon], in two full ~just keys~ runs on the branch ~routines~ at 3238b5ce, while Rust builds of another project ran on storm. At a load of 8 to 10, 7 checks failed and only 612 of 665 ran: the health badge's check and four "never scrolls sideways" checks among them. At a load that rose from 2.7 to about 15, 6 of 665 failed: the draft check of =keys-cards.ts=, its two notes checks in a narrow window, and two checks of =keys-notes.ts= ("a change of a file on disk shows without a reload…", "a link to a place opens the file at its heading"). Both files passed alone at a load of 2.9, 38 of 38 and 50 of 50. A run that starts at a low load is no proof: look at the load at its end too.
+- An edit during ~just keys~ :: Bun's dev server bundles the pages from the worktree and reloads them at each saved file, so unrelated checks fail in the middle of a run. Commit first, run, and edit only after the run.
+
+** Tests of =src/runner/claude.test.ts= read a half-written line of the fake Claude's log
+
+- File :: =src/runner/claude.test.ts=, in ~just test~ and alone.
+- Seen :: [2026-12-16 Wed], twice, on the branch ~meta-ama~ (the data feed's steps 5 and 7, which do not touch the Claude adapter or this file): "a resume after a rewind that no turn followed starts at the rewind" in ~just test~ at a high load, and "a fork at a cut, or of a rewind that no turn followed, goes on in a copy that ends before that prompt" in ~just test~ and then in one of four runs of the file alone at a load of about 5. Both failed with =SyntaxError: JSON Parse error: Unterminated string= in ~sent()~ (line 145), which parses each line of the log that the fake Claude still writes. The file passed alone in the other runs, 59 of 59.
+- Seen :: [2026-12-17 Thu] at 5baf25ab while ~just test~ and ~just keys~ ran together on storm. The rewind to the first prompt after a switch hit the same parse error in ~afterSwitch~ via ~args~. All 59 tests in the file passed alone.
+
+** The trigger menu times out in =test/keys-routines.ts=
+
+- Seen :: [2026-12-17 Thu] at 5baf25ab in ~just keys~ alongside ~just test~ on storm. Load averages after the run were 4.83, 5.49 and 8.50. The trigger row test timed out waiting for “Remove the trigger…” at line 2549. Chrome reported that ~routineOf~ in =routines-actions.ts= read ~routines~ from undefined. The test passed alone.

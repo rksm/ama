@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "All My Agents",
+  "short_name": "Agents",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg?v=3",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

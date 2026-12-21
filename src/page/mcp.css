@@ -1,0 +1,283 @@
+/* The MCP dialogs (mcp-dialog.ts), and the MCP badge of an agent on the
+   overview and the conversation page. The dialog sits in the document,
+   outside every page's root, so these rules have no @scope. */
+
+.modal.mcp-dialog {
+  width: min(760px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  padding: 12px 16px 16px;
+  overflow-wrap: anywhere;
+}
+/* Several parts of the dialog set their display, which beats the browser's own rule for hidden. */
+.mcp-dialog [hidden] {
+  display: none;
+}
+/* The dialog itself takes the focus when a view change removed the focused control. */
+.mcp-dialog:focus {
+  outline: none;
+}
+.mcp-dialog .muted {
+  color: var(--dim);
+}
+.mcp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mcp-head > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.mcp-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mcp-sub select {
+  font: inherit;
+  margin-top: 4px;
+}
+.mcp-dialog button.primary,
+.mcp-dialog a.button.primary {
+  color: var(--bg);
+  background: var(--working);
+  border-color: var(--working);
+}
+.mcp-dialog button.danger {
+  color: var(--bg);
+  background: var(--blocked);
+  border-color: var(--blocked);
+}
+/* :where keeps it below the rule for hidden. */
+.mcp-dialog :where(a.button) {
+  display: inline-block;
+  text-decoration: none;
+}
+.mcp-message {
+  min-height: 1.4em;
+  margin: 6px 0;
+  color: var(--dim);
+}
+.mcp-message.error,
+.mcp-error {
+  color: var(--blocked);
+}
+.mcp-error:empty {
+  display: none;
+}
+.mcp-warning {
+  display: block;
+  margin-left: 3ch;
+  color: var(--needs);
+}
+.mcp-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--needs);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--needs) 12%, transparent);
+}
+.mcp-banner > span {
+  flex: 1 1 200px;
+}
+
+/* A server's card, and a row of the global matrix that holds its cards. */
+.mcp-server,
+.mcp-row {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.mcp-row {
+  border-color: var(--edge);
+}
+.mcp-row > .mcp-server {
+  margin: 8px 0 0;
+}
+.mcp-server.status-needs-auth {
+  border-left: 3px solid var(--needs);
+}
+.mcp-server.status-failed {
+  border-left: 3px solid var(--blocked);
+}
+.mcp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.mcp-name {
+  font-family: var(--mono);
+}
+.mcp-chip,
+.mcp-badge {
+  font: 400 12px / 1.5 var(--mono);
+  border-radius: 3px;
+  padding: 0 0.6ch;
+  white-space: nowrap;
+  border: 1px solid var(--rule);
+  color: var(--dim);
+}
+.mcp-chip.status-connected {
+  color: var(--done);
+  border-color: currentColor;
+}
+.mcp-chip.status-needs-auth {
+  color: var(--needs);
+  border-color: currentColor;
+}
+.mcp-chip.status-failed,
+.mcp-badge.danger {
+  color: var(--blocked);
+  border-color: currentColor;
+}
+.mcp-chip.status-pending {
+  color: var(--working);
+  border-color: currentColor;
+}
+.mcp-chip.status-missing {
+  border-style: dashed;
+  opacity: 0.6;
+}
+.mcp-endpoint {
+  font: 12px / 1.4 var(--mono);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mcp-actions:empty {
+  display: none;
+}
+.mcp-inline:not(:empty) {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border-radius: 3px;
+}
+.mcp-checks {
+  margin: 4px 0;
+}
+.mcp-check {
+  display: block;
+  margin: 2px 0;
+}
+.mcp-server details {
+  margin-top: 4px;
+}
+.mcp-server summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.mcp-tools,
+.mcp-config {
+  margin: 4px 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+.mcp-config {
+  font-family: var(--mono);
+}
+.mcp-tools .mcp-badge {
+  margin-left: 6px;
+}
+
+/* The server form and the sign-in. */
+.mcp-form,
+.mcp-login {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mcp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mcp-field {
+  display: grid;
+  grid-template-columns: minmax(9em, 12em) 1fr;
+  align-items: start;
+  gap: 2px 8px;
+}
+.mcp-field > :is(input, select, textarea),
+.mcp-url {
+  font: 13px / 1.4 var(--mono);
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.oauth > .mcp-field {
+  margin-top: 6px;
+}
+.mcp-form summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.mcp-login p {
+  margin: 0;
+}
+.mcp-paste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px;
+}
+.mcp-paste .mcp-field {
+  flex: 1 1 280px;
+  grid-template-columns: 1fr;
+}
+.mcp-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--working);
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mcp-spinner {
+    animation: none;
+  }
+}
+@media (max-width: 480px) {
+  .modal.mcp-dialog {
+    padding: 8px 10px 12px;
+  }
+  .mcp-field {
+    grid-template-columns: 1fr;
+  }
+}
+@media (pointer: coarse) {
+  .mcp-dialog button,
+  .mcp-dialog a.button {
+    min-height: 36px;
+  }
+}
+
+/* An agent's MCP issues: a segment of the conversation's mode line, the
+   overview panel's head, and a button in the overview's row. */
+#panel-mcp {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.mcp-issues.needs-auth {
+  color: var(--needs);
+}
+.mcp-issues.failed {
+  color: var(--blocked);
+}

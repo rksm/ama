@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import type { Entry } from "../conversation/entries.ts";
+import { DEFAULT_COMPLETION } from "./completion.ts";
+import {
+  documentBefore,
+  draftWindow,
+  follow,
+  MAX_BEFORE,
+  nextPart,
+  pauseAsks,
+  type Suggestion,
+} from "./copilot.ts";
+
+test("An accept command puts in all of a suggestion, its next word, or its next line", () => {
+  const text = " add a test.\nThen run it.";
+  expect(nextPart(text, "all")).toBe(text);
+  expect(nextPart(text, "word")).toBe(" add");
+  expect(nextPart("-file.ts now", "word")).toBe("-file");
+  expect(nextPart(text, "line")).toBe(" add a test.");
+  // The rest of a line that was put in starts with the line's end.
+  expect(nextPart("\nThen run it.", "line")).toBe("\nThen run it.");
+  expect(nextPart("\n\n", "word")).toBe("\n\n");
+});
+
+const PROMPT = DEFAULT_COMPLETION.copilotPrompt;
+const TITLE = `${PROMPT}\n\n`;
+
+test("The document holds the newest prompts as instructions and the replies as quotes, and ends where the draft starts", () => {
+  const entry = (kind: "prompt" | "reply", text: string, at: number) =>
+    (kind === "prompt"
+      ? { kind, text, at, n: 0, time: null }
+      : { kind, text, final: true, at, n: 0, time: null }) as Entry;
+  const entries = [
+    entry("reply", "Done.\nAll pass.", 2),
+    entry("prompt", "Fix it.", 1),
+    entry("prompt", "Old.", 0),
+  ];
+  expect(documentBefore(entries, 2, PROMPT)).toBe(
+    `${TITLE}## My instruction\n\nFix it.\n\n## The agent's reply\n\n> Done.\n> All pass.\n\n## My instruction\n\n`,
+  );
+  expect(documentBefore([], 2, PROMPT)).toBe(`${TITLE}## My instruction\n\n`);
+  // A long document keeps its lead, and of the messages their end.
+  const long = documentBefore(
+    [entry("prompt", "x".repeat(20_000), 0)],
+    2,
+    "Lead",
+  );
+  expect(long).toHaveLength(12_000);
+  expect(long).toStartWith("Lead\n\nxxx");
+  expect(long).toEndWith("xxx\n\n## My instruction\n\n");
+});
+
+test("A suggestion stays while it is typed on, and any other change drops it", () => {
+  const shown: Suggestion = {
+    value: "Please  now",
+    at: 7,
+    texts: ["add a test", "add tests", "run it"],
+    index: 0,
+    more: true,
+  };
+  expect(follow(shown, "Please  now", 7)).toBe(shown);
+  // A move of the cursor.
+  expect(follow(shown, "Please  now", 6)).toBeNull();
+  // Typed on: the texts that still fit keep their rest.
+  expect(follow(shown, "Please add now", 10)).toEqual({
+    value: "Please add now",
+    at: 10,
+    texts: [" a test", " tests"],
+    index: 0,
+    more: true,
+  });
+  expect(follow({ ...shown, index: 1 }, "Please add t now", 12)?.texts).toEqual(
+    ["ests"],
+  );
+  // Other text, the whole suggestion, and an edit elsewhere.
+  expect(follow(shown, "Please x now", 8)).toBeNull();
+  expect(follow(shown, "Please add a test now", 17)).toBeNull();
+  expect(follow(shown, "Pleas  now", 6)).toBeNull();
+  expect(follow(shown, "Please a no", 8)).toBeNull();
+});
+
+test("A pause asks at the end of a line, trailing white space aside, unless copilot-inside-text holds", () => {
+  // End of text, with or without trailing white space.
+  expect(pauseAsks("Say", 3, false)).toBe(true);
+  expect(pauseAsks("Say   ", 3, false)).toBe(true);
+  expect(pauseAsks("Say \n  ", 3, false)).toBe(true);
+  // End of a line before another line (paragraph, list item, heading, blank).
+  expect(pauseAsks("Say\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say \t\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say\n\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say\n\nmore", 4, false)).toBe(true);
+  expect(pauseAsks("Say\n  \nmore", 4, false)).toBe(true);
+  // Non-white-space text after the cursor before a newline suppresses a pause.
+  expect(pauseAsks("Say it", 3, false)).toBe(false);
+  expect(pauseAsks("Say it\nmore", 3, false)).toBe(false);
+  expect(pauseAsks("Say  it\nmore", 3, false)).toBe(false);
+  // copilot-inside-text asks anywhere, and an empty text never asks on pause.
+  expect(pauseAsks("Say it", 3, true)).toBe(true);
+  expect(pauseAsks("Say it\nmore", 3, true)).toBe(true);
+  expect(pauseAsks("Say it", 0, true)).toBe(true);
+  expect(pauseAsks("", 0, false)).toBe(false);
+  expect(pauseAsks("", 0, true)).toBe(false);
+});
+
+test("An org editor sends the text around the cursor, cut at line starts, with the cursor's line whole", () => {
+  // A short text goes whole.
+  expect(draftWindow("* A\nb", 3)).toEqual({ draft: "* A\nb", cursor: 3 });
+  // A file of 200 kB: lines of 50 characters, the cursor inside a line.
+  const line = `${"x".repeat(49)}\n`;
+  const text = line.repeat(4_000);
+  const cursor = 100_000 + 7;
+  const { draft, cursor: at } = draftWindow(text, cursor);
+  expect(draft.length).toBeLessThanOrEqual(2 * MAX_BEFORE);
+  expect(draft.length).toBeGreaterThan(2 * MAX_BEFORE - 2 * line.length);
+  expect(draft.startsWith(line) && draft.endsWith("\n")).toBe(true);
+  expect(draft.slice(at)).toBe(text.slice(cursor, cursor + draft.length - at));
+  // A cursor's line longer than the window stays whole, at the file's
+  // start and at its end.
+  const long = "y".repeat(3 * MAX_BEFORE);
+  const longLine = `${long}\n${line}`;
+  expect(draftWindow(longLine, 2 * MAX_BEFORE).draft).toBe(`${long}\n`);
+  const lastLine = `${line.repeat(400)}${long}`;
+  const end = draftWindow(lastLine, lastLine.length - 5);
+  expect(end.draft).toBe(long);
+  expect(end.cursor).toBe(long.length - 5);
+});

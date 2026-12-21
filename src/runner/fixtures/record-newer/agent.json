@@ -1,0 +1,52 @@
+{
+  "proto": 2,
+  "rev": 7,
+  "id": "k3x9q2",
+  "session": "storm",
+  "harness": "claude",
+  "profile": {
+    "name": "claude",
+    "command": "claude",
+    "args": [],
+    "env": {},
+    "account": "second"
+  },
+  "cwd": "/home/sample/projects/x",
+  "name": "fix the build",
+  "workspace": {
+    "id": "w1",
+    "name": "x",
+    "folder": "/home/sample/projects/x",
+    "color": "red"
+  },
+  "parent": null,
+  "createdAt": 1795000000000,
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "permissionMode": "bypassPermissions",
+  "conversation": {
+    "source": "herdr:claude",
+    "agent": "claude",
+    "kind": "id",
+    "value": "0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    "configDir": "/home/sample/.claude"
+  },
+  "activity": "idle",
+  "requests": [],
+  "turns": 3,
+  "readTurns": 2,
+  "seq": 12,
+  "queue": [],
+  "handled": [],
+  "context": { "tokens": 41000, "window": 200000 },
+  "notes": [],
+  "run": {
+    "pid": 4242,
+    "version": "2.0.0",
+    "startedAt": 1795000000000,
+    "bootId": "b0",
+    "cgroup": "x"
+  },
+  "closed": null,
+  "rateLimit": { "resetsAt": 1795000100000 }
+}

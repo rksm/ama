@@ -1,0 +1,49 @@
+[
+  {
+    "provider": "anthropic",
+    "id": "claude-fable-5",
+    "name": "Claude Fable 5",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "off": null,
+      "xhigh": "xhigh",
+      "max": "max"
+    }
+  },
+  {
+    "provider": "openrouter",
+    "id": "meta/muse-wonder",
+    "name": "Meta: Muse Wonder",
+    "reasoning": true,
+    "thinkingLevelMap": {
+      "off": null,
+      "minimal": "minimal",
+      "low": "low",
+      "medium": "medium",
+      "high": "high",
+      "xhigh": "xhigh",
+      "max": "max"
+    }
+  },
+  {
+    "provider": "openrouter",
+    "id": "qwen/qwen3.8-flash",
+    "name": "Qwen: Qwen3.8 Flash",
+    "reasoning": true,
+    "thinkingLevelMap": null
+  },
+  {
+    "provider": "openrouter",
+    "id": "xiaomi/mimo-v2.6-pro-ultraspeed",
+    "name": "Xiaomi: MiMo-V2.6-Pro-UltraSpeed",
+    "reasoning": true,
+    "thinkingLevelMap": null
+  },
+  {
+    "provider": "openrouter",
+    "id": "~unbiased/pareto-latest",
+    "name": "Pareto Latest",
+    "reasoning": false,
+    "thinkingLevelMap": null
+  }
+]

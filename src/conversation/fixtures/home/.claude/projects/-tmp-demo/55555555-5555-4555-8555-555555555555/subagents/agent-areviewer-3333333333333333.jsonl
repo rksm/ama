@@ -1,0 +1,2 @@
+{"type":"fork-context-ref","parentSessionId":"55555555-5555-4555-8555-555555555555"}
+{"parentUuid":null,"isSidechain":true,"agentId":"areviewer-3333333333333333","type":"user","message":{"role":"user","content":"Review the dark mode."},"uuid":"areviewer-3333333333333333-prompt","timestamp":"2026-10-30T10:00:30.000Z","sessionId":"55555555-5555-4555-8555-555555555555"}

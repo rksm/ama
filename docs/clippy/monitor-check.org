@@ -1,0 +1,35 @@
+#+TITLE: The live check of the group watch: Claude Code's Monitor wakes an idle Clippy
+#+DATE: [2026-11-25 Wed]
+
+* What I ran
+
+On storm, 2026-11-25, Robert allowed one live check with a real Claude Code for the group watch ([[file:../../CLIPPY.org][CLIPPY.org]], "The group watch"). It ran from the worktree of the branch ~rksm/clippy-group-watch~ at 370b6a7, with the skill ~clippy~'s new section "Watch" not yet committed, through ~env -i~ with only ~HOME~, ~USER~, ~PATH~, ~XDG_RUNTIME_DIR~, and ~DBUS_SESSION_BUS_ADDRESS~, so that no ~AMA_~ variable of my own reached it.
+
+- A test session ~ama-test-<pid>-1~ of fake agents (=test/fake-session.ts=), with one fake agent ~slow~, prompted with ~work 75000; ask choice~.
+- A test dashboard on port 4791, with a state folder, a runtime folder, and a =config.yaml= of its own, all under a scratch folder in ~$XDG_RUNTIME_DIR~.
+- Clippy, started by ~POST /api/clippy~, with a profile ~clippy~: the command ~claude~, Robert's wrapper of Claude Code 2.1.331, the version that =flake.lock= pins. Its environment set ~CLAUDE_CONFIG_DIR~ to a scratch folder with an empty =settings.json= and a =.claude.json= that trusts Clippy's folder, ~AMA_URL~ to the test dashboard, and ~PATH~ with a folder first whose ~ama~ runs the worktree's =src/main.ts=. ~agent-models~ gave it ~sonnet~ with the effort ~low~.
+- The prompt to Clippy: "Watch the agent local:slow for me, as your instructions say, and tell me when it needs me or when it is done. Also tell me in one line: does your Monitor tool take a ~persistent~ parameter, and what is the largest timeout_ms that it allows?"
+- After the fake agent asked, the script answered it with ~ama agent answer slow 1~.
+
+At the end, the script closed Clippy, stopped the dashboard and the session's units, and removed the scratch folder. No unit of the session was left. (The raw check script, run log, and transcript capture are preserved in git history.)
+
+* Findings
+
+- Clippy loaded Monitor with ToolSearch, since the runner's Claude offers it as a deferred tool, and called it with ~{"command": "ama watch local:slow", "description": "ama watch of local:slow", "timeout_ms": 1800000}~. Then it answered and ended its turn.
+- Each line of ~ama watch~ started a turn of the idle Clippy as a ~<task-notification>~ that holds the line in its ~<event>~:
+  | Time (UTC) | Event | Clippy's answer |
+  |------------+-------+-----------------|
+  | 21:58:21 | ~Watching 1 agent: [slow worker](ama:local:slow).~ | "The watch is running on [slow worker](ama:local:slow). Nothing needs you yet." |
+  | 21:59:30 | ~Needs you: [slow worker](ama:local:slow) asks: Which color? (Red / Blue)~ | "[slow worker](ama:local:slow) needs you. It asks: Which color? (Red / Blue)" |
+  | 21:59:35 | ~Finished: …~ and ~Done: …~ in one notification, with the end of the stream | "[slow worker](ama:local:slow) has finished, and the watch has ended. …" |
+- The fake agent asked at 21:59:29, so the alert came about 1 s later.
+- While the monitor ran, Clippy's record listed it under ~background~ as "ama watch of local:slow", and after the end the list was empty.
+- Clippy reported that Monitor takes no ~persistent~ parameter, and that its ~timeout_ms~ stops at 1800000, 30 minutes, although its schema allows 3600000. So a watch that runs longer needs a new start of the monitor.
+- On ~Finished:~, Clippy ran ~ama agent read local:slow~ first, which failed, and then ~ama agent read slow~.
+
+* What changed after the check
+
+- A new start of the monitor would have told a need again. So ~ama watch~ now keeps the states that it told in a file of the runtime folder, and a new start of the same group by the same agent goes on from them (=src/group-watch.ts=, ~fileMemory~).
+- The line ~Watching …~ went: it only cost Clippy a turn. So did ~Reachable again:~ and ~The dashboard answers again.~ later.
+- Later, each agent kept what the watch told apart from what it sees, so that an outage of the server or of a machine tells nothing twice, and a need of a summary's status got the record's ~seq~ as its key.
+- The skill says that ~ama agent read~ takes the agent's ID without its machine.

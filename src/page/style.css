@@ -1,0 +1,2697 @@
+/*
+ * The palette: cool grey in light, slate in dark (BRIEF.org, "Look").
+ * Each color holds its light and its dark value. The theme that the overview
+ * saves sets data-theme, and without it the page follows the system's.
+ */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  /* Meta lines. On a raised surface (--hdr, --sel, --menu), --dim-raised keeps 4.5:1. */
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  /* The mode line, its separators, and a segment under the pointer and pressed. */
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --ml-press: light-dark(#8da7c5, #1b2938);
+  /* The chip line and the headings, such as a workspace's. */
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  /* The conversation page's summary: a shade of the mode line's blue, so that it stands apart from the conversation. */
+  --summary: light-dark(#d6e0ec, #24303f);
+  --summary-dim: light-dark(#4a5a6c, #a3b2c4);
+  --rule: light-dark(#dce1e7, #2e343c);
+  /* The edges of chips, buttons, and fields. */
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --progress: light-dark(#5f45b8, #b79cf7);
+  --done: light-dark(#276b43, #8ccb7e);
+  /* An unread agent's dot, brighter than Working's blue. */
+  --unread: light-dark(#0a6cff, #4c9dff);
+  /* Pins (conversation.css): the palette's cyan, which no status uses. */
+  --pin: light-dark(#0f7c86, #6fd3dc);
+  /* An agent's waits (overview.css): the pins' cyan, as no status uses it. */
+  --wait: var(--pin);
+  /* Branches and merges (BRIEF.org, "Branches and merges"): the mockup's
+     purple, apart from Progress's, with a wash for the merge box. */
+  --branch: light-dark(#7a3fa0, #cf9cf0);
+  --branch-wash: color-mix(in srgb, var(--branch) 9%, transparent);
+  /* Notes (notes.ts, cards.ts): an olive yellow, with a wash for a note's box. */
+  --note: light-dark(#6f6500, #dccf6a);
+  --note-wash: color-mix(in srgb, var(--note) 13%, transparent);
+  /* The ANSI colors of a background task's output (ansi.ts). Red, green,
+     yellow, blue, and magenta are the status colors. */
+  --ansi-fg: var(--text);
+  --ansi-bg: var(--code);
+  --ansi-0: light-dark(#1c222a, #5c636d);
+  --ansi-1: var(--blocked);
+  --ansi-2: var(--done);
+  --ansi-3: var(--needs);
+  --ansi-4: var(--working);
+  --ansi-5: var(--progress);
+  --ansi-6: light-dark(#0f7c86, #6fd3dc);
+  --ansi-7: light-dark(#5f6874, #d5dbe2);
+  --ansi-8: light-dark(#868f9b, #868f9b);
+  --ansi-9: light-dark(#d9503f, #ffa3a0);
+  --ansi-10: light-dark(#3c9a60, #a8e09b);
+  --ansi-11: light-dark(#b87400, #ffd08f);
+  --ansi-12: light-dark(#2f7fd0, #a6d4ff);
+  --ansi-13: light-dark(#8a6ee0, #d2c6ff);
+  --ansi-14: light-dark(#1a98a3, #9be6ec);
+  --ansi-15: light-dark(#a3adb9, #ffffff);
+  /* The bar of the selected item (see keyboard.ts). */
+  --selected-bar: var(--focus);
+  /* Marked rows on the overview (multi-select): warm amber tint and accent bar,
+     distinct from the slate cursor selection (--sel / --selected-bar). */
+  --mark: var(--needs);
+  --mark-wash: color-mix(in srgb, var(--mark) 12%, transparent);
+  --mark-selected-wash: color-mix(in srgb, var(--mark) 18%, var(--sel));
+  /* The two families. Iosevka sets the chrome, everything code-like, and
+     every text field and editor, and Ama Sans (IBM Plex Sans, renamed:
+     fonts/README.org) prose, names, and headings. */
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Ama Sans", system-ui, sans-serif;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* The fonts ship with the app (fonts/README.org). */
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Iosevka";
+  src: url("./fonts/iosevka-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}
+/* Ama Sans grows to Iosevka's x-height, 0.52 of the font size, from its own
+   0.516, so that prose reads at the size of the text that the editors show. */
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 100.8%;
+}
+@font-face {
+  font-family: "Ama Sans";
+  src: url("./fonts/ama-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  size-adjust: 100.8%;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px / 21px var(--mono);
+}
+/* The document does not scroll. The frame's windows fill it, each in its
+   box of the layout (frame.ts). A window holds a page's root, .buffer,
+   and the root scrolls. The window is a size container: a page's width rules follow it
+   (@container), and its sizes use its units, cqw and cqh. Its layout
+   containment makes it the containing block of a page's fixed overlays,
+   such as a toast, so they stay in the window while the root scrolls.
+   It also makes the window a stacking context: the frame's own overlays,
+   such as the echo area, stay above every page. */
+html {
+  overflow: hidden;
+}
+.windows {
+  position: relative;
+  height: 100dvh;
+}
+.window {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  width: var(--width);
+  height: var(--height);
+  container-type: size;
+  contain: layout;
+  /* A window shows nothing outside its box. Its page's overlays take the
+     window as their containing block, outside the page's scroller, so a
+     conversation's block commands can follow a block out of view: Chrome
+     hides them (position-visibility) only a frame or two later, and they
+     would cover the next window and take its clicks meanwhile. */
+  overflow: clip;
+}
+/* On a narrow screen the layout stays, but only the active window shows,
+   over all of the frame. The window commands switch which one it is. */
+@media (max-width: 700px) {
+  .window:not(.active),
+  .window-divider {
+    visibility: hidden;
+  }
+  .window:not(.active) * {
+    /* biome-ignore lint/complexity/noImportantStyles: also what a page makes visible, as a selected prompt's Rewind button */
+    visibility: hidden !important;
+  }
+  .window.active {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+/* Clippy's box (clippy.ts): a window over the layout, at its place from the
+   bottom right corner, which clippy.ts sets. Its left and top edges and the
+   corner between them resize it. On a narrow screen, the open box takes the
+   screen, as the active window does. */
+.window.clippy-box {
+  position: fixed;
+  left: auto;
+  top: auto;
+  right: var(--box-right);
+  bottom: var(--box-bottom);
+  width: var(--box-width);
+  height: var(--box-height);
+  z-index: 5;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow:
+    0 14px 44px light-dark(rgb(20 32 46 / 0.28), rgb(0 0 0 / 0.6)),
+    0 2px 6px light-dark(rgb(20 32 46 / 0.12), rgb(0 0 0 / 0.4));
+}
+.clippy-box > .box-content {
+  height: 100%;
+}
+.box-edge {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.box-edge.left {
+  left: 0;
+  top: 12px;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.box-edge.top {
+  top: 0;
+  left: 12px;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.box-edge.corner {
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+@media (max-width: 700px) {
+  .window.clippy-box {
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .box-edge {
+    display: none;
+  }
+}
+/* The minimized box: Clippy's state in a pill over the windows, which a
+   drag moves and a click opens (clippy.ts). */
+.clippy-pill {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  overflow: hidden;
+  background: var(--ml);
+  color: var(--ml-text);
+  font: 14px / 32px var(--mono);
+  box-shadow: 0 8px 24px light-dark(rgb(20 32 46 / 0.25), rgb(0 0 0 / 0.55));
+  cursor: pointer;
+  touch-action: none;
+}
+.clippy-pill[hidden] {
+  display: none;
+}
+.clippy-pill > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+}
+.clippy-pill > span + span {
+  border-left: 1px solid var(--ml-sep);
+}
+.clippy-pill svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.clippy-pill .pill-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 7px;
+  display: inline-block;
+  background: var(--dim);
+}
+.clippy-pill .pill-state.working::before {
+  background: var(--working);
+}
+.clippy-pill .pill-state.blocked::before {
+  background: var(--blocked);
+}
+.clippy-pill .pill-state:is(.blocked, .unread) {
+  font-weight: 700;
+}
+.clippy-pill .pill-state.unread::before {
+  background: var(--selected-bar);
+}
+/* A divider between two windows, which a drag moves (frame.ts). Its line
+   is 1 px, and the drag takes 3 px more on either side of it. It stays
+   under the frame's own overlays, such as the echo area. The divider
+   between a Routines page's parts (.part-divider, routines-log.ts) looks
+   the same, and routines.css lays it out. */
+.window-divider {
+  position: absolute;
+}
+:is(.window-divider, .part-divider) {
+  z-index: 1;
+  touch-action: none;
+}
+:is(.window-divider, .part-divider).row {
+  width: 7px;
+  margin-left: -3px;
+  cursor: col-resize;
+}
+:is(.window-divider, .part-divider).column {
+  height: 7px;
+  margin-top: -3px;
+  cursor: row-resize;
+}
+:is(.window-divider, .part-divider)::after {
+  content: "";
+  position: absolute;
+  background: var(--edge);
+}
+:is(.window-divider, .part-divider).row::after {
+  inset: 0 3px;
+}
+:is(.window-divider, .part-divider).column::after {
+  inset: 3px 0;
+}
+.buffer {
+  height: 100%;
+  overflow-y: auto;
+}
+/* Iosevka is narrow, so the phone's chrome is a size larger: the
+   document's, such as a dialog's, on a phone's screen, and a page's in a
+   window as narrow as a phone. A .roomy part of a segment, such as "All
+   agents" after the back arrow, leaves room. */
+@media (max-width: 480px) {
+  body {
+    font-size: 15px;
+  }
+}
+@container (max-width: 480px) {
+  .buffer {
+    font-size: 15px;
+  }
+  .roomy {
+    display: none;
+  }
+}
+/* Form controls take the page's font, not the browser's. Every text field
+   and editor sets its text and its placeholder in Iosevka, so that a block
+   cursor is as wide as the letter under it. */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+input,
+textarea {
+  font-family: var(--mono);
+}
+/* Each page sets --max-width from config.yaml (showMaxWidth in start.ts). */
+main {
+  max-width: var(--max-width, none);
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+h1 {
+  font: 600 21px / 1.3 var(--prose);
+  margin: 0 0 4px;
+}
+.sub {
+  color: var(--dim);
+  margin: 0 0 16px;
+}
+code {
+  font-family: var(--mono);
+  background: var(--inline);
+  padding: 0 0.3ch;
+  border-radius: 2px;
+}
+/* Iosevka's ascent and descent differ from Ama Sans's, so inline code with
+   the line's height would make a line of prose taller. */
+:not(pre) > code {
+  line-height: 1;
+}
+/* Links read as text, underlined, as file names do on the overview. */
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: currentColor;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.muted {
+  color: var(--dim);
+}
+kbd {
+  font: 13px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  white-space: nowrap;
+}
+/* config.yaml's key-hints: false hides the keys that the pages show, in
+   their buttons and under the prompt box (showKeyHints in start.ts). The
+   palette, the help, and the menus sit outside the windows and keep theirs. */
+:root[data-hide-key-hints] .window :is(kbd, .hints) {
+  display: none;
+}
+/* Without a touch screen, the keys and the palette reach the selected
+   block's commands, so the conversation's commands beside it hide too.
+   conversation.css places them and sets their display, so this rule hides
+   them with visibility, which takes no clicks either. */
+@media not (pointer: coarse) {
+  :root[data-hide-key-hints] .window .block-commands {
+    visibility: hidden;
+  }
+}
+/* Without its line of keys, the conversation's dock keeps a margin under
+   the prompt box, as on a phone (conversation.css). */
+:root[data-hide-key-hints] .window .dock {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+}
+/* ---------------------------------------------------------------------------
+   The chrome (BRIEF.org, "Look"): the mode line and its segments, the
+   chip line and its chips, and the menus of menu.ts. */
+
+/*
+ * The mode line: one band, of segments. A segment is a button or a link that
+ * opens or toggles what it names. Its zones sit side by side and look apart:
+ * a plain .zone is loud, a .zone.quiet is not, and a .spacer pushes the
+ * zones after it to the right. A .mode-line.heading is a small one on a
+ * raised surface, such as a workspace's heading.
+ */
+.mode-line {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  --dim: var(--ml-dim);
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 500;
+}
+/* The other windows' mode lines go gray, as Emacs's mode-line-inactive,
+   and so do those of a page's part without the keys (routines.css). */
+:is(.window:not(.active), .inactive-part) .mode-line {
+  --ml: var(--hdr);
+  --ml-text: var(--dim-raised);
+  --ml-dim: var(--dim-raised);
+  --ml-sep: var(--hdr-sep);
+}
+.mode-line .zone {
+  display: flex;
+  min-width: 0;
+}
+.mode-line .zone.quiet {
+  font-weight: 400;
+}
+.mode-line .spacer {
+  flex: 1;
+}
+.segment {
+  display: flex;
+  align-items: center;
+  gap: 0.8ch;
+  height: 36px;
+  padding: 0 1.4ch;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+}
+:is(button, a).segment {
+  cursor: pointer;
+}
+.mode-line :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
+  border-left: 1px solid var(--ml-sep);
+}
+.mode-line :is(button, a).segment:hover {
+  background: var(--ml-hover);
+}
+/* A .toggle that is on, or a segment whose menu is open. A status count
+   shows whether it is on with its square instead, and a fold mark whether
+   its group is open. */
+.mode-line
+.segment:is(
+  .toggle[aria-pressed="true"],
+  [aria-haspopup][aria-expanded="true"]
+) {
+  background: var(--ml-press);
+  box-shadow: inset 0 -2px 0 var(--ml-text);
+}
+/* A toggle or a count that is off reads quieter. */
+.mode-line .segment[aria-pressed="false"] {
+  color: var(--ml-dim);
+  font-weight: 400;
+}
+.mode-line kbd {
+  color: var(--ml-dim);
+  border-color: var(--ml-sep);
+}
+/* A long part of a segment, such as a name, a model, or a folder, shortens
+   with an ellipsis, and its segment shrinks for it, so that no mode line
+   is wider than the page. Its title shows it in full. */
+.mode-line .segment:has(> .clip) {
+  min-width: 0;
+}
+.mode-line .clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The name in a mode line, such as the agent's, in Ama Sans semibold. */
+.mode-line .title {
+  font: 600 15px / 1 var(--prose);
+}
+.mode-line.heading {
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  color: var(--text);
+  font-weight: 400;
+  border-block: 1px solid var(--hdr-sep);
+}
+.mode-line.heading .segment {
+  height: 32px;
+}
+.mode-line.heading :is(.segment, .zone, .spacer) + :is(.segment, .zone) {
+  border-left-color: var(--hdr-sep);
+}
+.mode-line.heading :is(button, a).segment:hover {
+  background: var(--sel);
+}
+.mode-line.heading .segment[aria-haspopup][aria-expanded="true"] {
+  background: var(--sel);
+  box-shadow: inset 0 -2px 0 var(--text);
+}
+.mode-line.heading .title {
+  font: 600 16px / 1 var(--prose);
+}
+/* The mark of a segment or chip that opens a menu. */
+.drop {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--dim);
+}
+/* A status's square, in the status's color (.s-*): filled while the status
+   is in the filter, hollow while it is out. */
+.square {
+  display: inline-block;
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  background: currentColor;
+}
+.square.off {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+/*
+ * The chip line: the filter as words, and the page's commands. A
+ * .filter-chip holds one button, or two: the word with its value and ▾,
+ * which opens the word's menu, and × (.remove), which removes it. The
+ * .filter-chip.add, "+ filter", has a dashed edge.
+ */
+.chip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  min-height: 40px;
+  padding: 6px 2ch;
+  --dim: var(--dim-raised);
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.filter-chip > button {
+  display: flex;
+  align-items: center;
+  gap: 0.7ch;
+  padding: 0 1ch;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.filter-chip > button:is(:hover, [aria-expanded="true"]) {
+  background: var(--sel);
+}
+.filter-chip .word,
+.filter-chip .remove {
+  color: var(--dim);
+}
+.filter-chip .remove {
+  border-left: 1px solid var(--edge);
+  border-radius: 0;
+}
+.filter-chip.add {
+  color: var(--dim);
+  border-style: dashed;
+}
+/* The text field after the chips, for a filter word or a search. */
+.chip-line .filter-text {
+  flex: 1;
+  min-width: 14ch;
+  height: 26px;
+  padding: 0 0.5ch;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.chip-line .filter-text::placeholder {
+  color: var(--dim);
+}
+.chip-line .chips {
+  display: contents;
+}
+.filter-chip .value {
+  display: flex;
+  align-items: center;
+  padding: 0 1ch;
+}
+.chip-line .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 1ch;
+  margin-left: auto;
+}
+/* Only the chip line's buttons: a call's tool name on the conversation page is a .tool too. */
+.tools > .tool {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  height: 26px;
+  padding: 0 1ch;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tools > .tool:hover {
+  background: var(--sel);
+}
+
+/*
+ * A menu (menu.ts), under its anchor. menu.ts sets --menu-top and
+ * --menu-left in the window, and again as the page scrolls. A long list
+ * scrolls inside it. The check marks' column shows only in a menu with
+ * toggles.
+ */
+.menu {
+  position: fixed;
+  inset: auto;
+  top: var(--menu-top, 0);
+  left: var(--menu-left, 0);
+  min-width: 24ch;
+  max-width: min(60ch, 100vw);
+  max-height: min(60vh, 32rem);
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  --dim: var(--dim-raised);
+  color: var(--text);
+  background: var(--menu);
+  border: 1px solid var(--ml-sep);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  font: 400 14px / 21px var(--mono);
+}
+/* Not on .menu itself: that would beat the browser's rule that hides a closed popover.
+   A closed menu never shows, also when another rule of a page matches it. */
+.menu:not(:popover-open) {
+  display: none;
+}
+.menu:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+/* A note keeps its lines, such as the details of the agent that the
+   conversation page's name menu lists as a table. */
+.menu-note {
+  max-width: 40ch;
+  margin: 0 0 4px;
+  padding: 2px 2ch 6px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  color: var(--dim);
+  border-bottom: 1px solid var(--rule);
+}
+/* The heading of a section of a menu, such as the model switch's other profiles. */
+.menu-section {
+  margin: 4px 0 0;
+  padding: 6px 2ch 2px;
+  font-size: 13px;
+  color: var(--dim);
+  border-top: 1px solid var(--rule);
+}
+.menu-item {
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
+  width: 100%;
+  padding: 3px 2ch;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.menu-item:is(:hover, :focus) {
+  background: var(--sel);
+  outline: 0;
+}
+.menu-item:focus-visible {
+  box-shadow: inset 3px 0 var(--focus);
+}
+.menu-item:disabled {
+  color: var(--dim);
+  background: none;
+  cursor: default;
+}
+/* A long label, such as a block's quoted text in a transient, ends in an
+   ellipsis, so that the item's key stays in sight at any width. */
+.menu-item .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu-item > kbd {
+  flex-shrink: 0;
+}
+/* The first item of a part of a menu, such as the status menu's cancel of a harness switch. */
+.menu-item.part {
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+/* A menu entry's second line, such as a machine's state and error. */
+.menu-item small {
+  display: block;
+  max-width: 56ch;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: normal;
+}
+.menu-item .check {
+  display: none;
+  width: 1.5ch;
+}
+.menu.checks .menu-item .check {
+  display: inline-block;
+}
+/* On a phone, a menu is a bottom sheet of at most half the screen, with rows a finger can hit. */
+@media (max-width: 480px) {
+  .menu {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 50vh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 2px solid var(--ml-sep);
+    box-shadow: none;
+  }
+  .menu-note {
+    max-width: none;
+  }
+  .menu-item {
+    align-items: center;
+    min-height: 44px;
+  }
+  .menu-item kbd {
+    display: none;
+  }
+}
+/* The table of the list pages, the overview and the Recently closed page.
+   :where() adds no specificity, so a page's own rules, which its @scope
+   puts closer, win over these. */
+:where(.overview, .recently-closed) {
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  th {
+    font-weight: 400;
+    color: var(--dim);
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  th.sortable {
+    cursor: pointer;
+    user-select: none;
+  }
+  th.sortable:hover {
+    color: var(--text);
+  }
+  th .arrow {
+    margin-left: 4px;
+  }
+  tr.stale td,
+  tr.offline td {
+    color: var(--dim);
+  }
+}
+/* The selected item on any page (see keyboard.ts): the selection's tint,
+   and a bar on its left edge. */
+.selected {
+  background-image: linear-gradient(var(--sel), var(--sel));
+  box-shadow: inset 3px 0 var(--selected-bar);
+}
+/* A table row paints its cells over itself, so the cells carry the tint, and
+   the first cell the bar. */
+tr.selected {
+  background-image: none;
+  box-shadow: none;
+}
+tr.selected td {
+  background-image: linear-gradient(var(--sel), var(--sel));
+}
+tr.selected td:first-child {
+  box-shadow: inset 3px 0 var(--selected-bar);
+}
+/* Marked rows on the overview (multi-select): distinct amber tint + bar,
+   stacked cleanly with cursor selection when a marked row is also selected. */
+tr.marked td {
+  background-image: linear-gradient(var(--mark-wash), var(--mark-wash));
+}
+tr.marked td:first-child {
+  box-shadow: inset 3px 0 var(--mark);
+}
+tr.marked.selected td {
+  background-image: linear-gradient(
+    var(--mark-selected-wash),
+    var(--mark-selected-wash)
+  );
+}
+tr.marked.selected td:first-child {
+  box-shadow:
+    inset 3px 0 var(--selected-bar),
+    inset 6px 0 var(--mark);
+}
+/* While the keys go to the agent panel or a text field, the bar turns gray,
+   like the cursor of an inactive Emacs window. */
+.keys-elsewhere {
+  --selected-bar: var(--dim);
+}
+/* The agent's ID copies itself on click. It still reads as text. */
+button.copy {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: copy;
+}
+button.copy:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+}
+/* A long working directory wraps inside its copy button. */
+td .folder button.copy {
+  text-align: start;
+}
+/* A copy button says "Copied" for a second. An icon button widens to say it. */
+button[data-copied]::after {
+  content: "Copied";
+  margin-left: 4px;
+  font-size: 13px;
+  color: var(--done);
+}
+/* A status is a word in its color. */
+.badge {
+  display: inline-block;
+  border-radius: 3px;
+  padding: 0 0.4ch;
+  font: 600 14px / 21px var(--mono);
+  white-space: nowrap;
+  background: none;
+}
+.s-blocked {
+  color: var(--blocked);
+}
+.s-working {
+  color: var(--working);
+}
+.s-needs_you {
+  color: var(--needs);
+}
+.s-in_progress {
+  color: var(--progress);
+}
+.s-done {
+  color: var(--done);
+}
+.s-unsummarized {
+  color: var(--dim);
+}
+/* Out of sight: dim, in an outline. */
+.s-silenced {
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+/* A row's status badge opens the status menu. */
+button.badge {
+  font-family: inherit;
+  border: 0;
+  cursor: pointer;
+}
+button.badge:hover {
+  background: var(--sel);
+}
+.tag {
+  display: inline-block;
+  font: 400 13px / 1.4 var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0 5px;
+  margin-left: 4px;
+}
+/* A label's chip (labelChip in html.ts). The hue comes from the label's
+   name. Mixing it with the text color and the background keeps it readable
+   in both themes. */
+.label-chip {
+  display: inline-block;
+  font: 400 13px / 1.4 var(--mono);
+  border-radius: 3px;
+  padding: 0 0.6ch;
+  white-space: nowrap;
+  color: color-mix(in srgb, hsl(var(--hue) 75% 45%) 65%, var(--text));
+  background: color-mix(in srgb, hsl(var(--hue) 75% 50%) 16%, transparent);
+}
+/* A label that only the AI summary gave. */
+.label-chip.ai {
+  outline: 1px dashed
+    color-mix(in srgb, hsl(var(--hue) 75% 45%) 60%, transparent);
+  outline-offset: -1px;
+}
+.panel button,
+.agent-panel button,
+.modal button,
+button.refresh,
+.button,
+.icon {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 0 1ch;
+  cursor: pointer;
+}
+:is(.panel, .agent-panel, .modal) button:hover:not(:disabled),
+:is(button.refresh, .button, .icon):hover:not(:disabled) {
+  background: var(--sel);
+}
+/* Icon buttons fit a line of text. On a touch screen they grow to a size a finger can hit. */
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  vertical-align: middle;
+}
+.icon[data-copied] {
+  width: auto;
+  padding: 0 6px;
+}
+.icon svg,
+.progress-mark svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (pointer: coarse) {
+  .icon {
+    width: 44px;
+    height: 44px;
+  }
+  .icon svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* The mark of a summary that waits or runs. It turns while the summary runs. Without motion, its color still tells. */
+.progress-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+  color: var(--dim);
+}
+.progress-mark[data-progress="running"] {
+  color: var(--progress);
+}
+.progress-mark[data-progress="running"] svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-mark[data-progress="running"] svg {
+    animation: none;
+  }
+}
+button:focus-visible,
+a.work:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.error {
+  color: var(--blocked);
+  font: 13px / 1.5 var(--mono);
+  font-weight: 400;
+  margin-top: 2px;
+}
+.notice:empty {
+  display: none;
+}
+.notice {
+  color: var(--blocked);
+  margin: 0 0 12px;
+  /* A failed start ends with lines of the runner's log. */
+  white-space: pre-wrap;
+}
+.notice .notice-log-link {
+  color: var(--working);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.toast {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 12;
+  width: max-content;
+  max-width: min(420px, calc(100cqw - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--menu);
+  border: 1px solid var(--blocked);
+  border-radius: 3px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  overflow-wrap: anywhere;
+}
+.toast:empty {
+  display: none;
+}
+.sent-notice {
+  color: var(--text);
+  border-color: var(--done);
+}
+/* The head of the overview's panel and of the help. */
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.agent-panel input {
+  flex: 1 1 200px;
+}
+/* The prompt form and the question form of agent-panel.ts, in the overview's panel and on the conversation page. */
+.agent-panel input,
+.agent-panel textarea.other-text,
+#start-dialog input,
+#start-dialog select,
+#fork-dialog input,
+#policy-dialog input,
+#policy-dialog select {
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 2px 1ch;
+}
+/*
+ * The prompt box frames OverType's editor and the Send button in its
+ * bottom-right corner. agent-panel.ts keeps the text clear of the button.
+ * It holds its text in Iosevka (agent-panel.ts). A .text-editor holds the
+ * same editor outside the panel: the conversation's block editor, and a
+ * note's edit (notes.ts, card-edit.ts).
+ */
+.agent-panel .prompt-box,
+.text-editor .prompt-box {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--dim);
+  border-radius: 3px;
+}
+.agent-panel .prompt-box:focus-within,
+.text-editor .prompt-box:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+/* With emacs-selection, the cursor of every text field, where the Emacs
+   keys work, is a block in the focus color that does not blink, as in
+   Emacs. Chrome 155 draws it; Firefox 158 knows no caret-shape and keeps
+   its line. The prompt box draws its text behind a transparent field, so a
+   solid block would hide the character under it. OverType draws the caret
+   in --cursor. */
+@supports (caret-shape: block) {
+  :root[data-emacs-selection] :is(input, textarea) {
+    caret-shape: block;
+    caret-animation: manual;
+    --cursor: color-mix(in srgb, var(--focus) 70%, transparent);
+    caret-color: var(--cursor);
+  }
+}
+/* The block editor sets its text in prose. Ama Sans's bold and italic letters are wider than
+   its regular ones, and OverType's copy of the text must stay in line with
+   the textarea's. So the copy keeps the regular letters, and a stroke
+   marks bold text. */
+.block-editor .overtype-preview :is(strong, .header, h1, h2, h3) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  font-weight: inherit !important;
+  -webkit-text-stroke: 0.04em currentColor;
+}
+.block-editor .overtype-preview em {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  font-style: inherit !important;
+}
+/*
+ * An editor whose long lines do not wrap (toggle-truncate-lines,
+ * agent-panel.ts), as Emacs's truncate-lines: the field and its copy keep
+ * each line on one row, and scroll sideways only with the cursor. A
+ * scrollbar would take height from one of them alone and move the copy's
+ * rows off the field's, and a code block of the copy must not scroll on its
+ * own either. The right padding turns into a border of the same width
+ * (--text-end, agent-panel.ts), so the text scrolls in an area that ends
+ * where the padding began, clear of the prompt box's buttons: Chrome leaves
+ * a field's right padding out of its scroll range.
+ */
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  .overtype-preview
+  .code-block {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-x: visible !important;
+}
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  :is(
+    .overtype-input,
+    .overtype-preview,
+    .overtype-preview .code-block,
+    .overtype-preview .copilot
+  ) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set both with !important */
+  white-space: pre !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-wrap: normal !important;
+}
+.overtype-container.truncate-lines
+  .overtype-wrapper
+  :is(.overtype-input, .overtype-preview) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  overflow-x: hidden !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  padding-right: 0 !important;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  border-right: var(--text-end) solid transparent !important;
+}
+/*
+ * Org's colors in an org editor's copy of its text (org-editor.ts). They
+ * change no letter's width: Iosevka keeps it in bold and in italic, and a
+ * background or a line takes no room. A meta line is --dim, which holds
+ * 4.5:1 in both themes, and text holds the page's --text.
+ */
+.text-editor
+  .org-copy
+  :is(
+    .org-stars,
+    .org-tags,
+    .org-planning,
+    .org-drawer,
+    .org-key,
+    .org-fence,
+    .org-rule,
+    .org-bullet,
+    .org-bar
+  ) {
+  color: var(--dim);
+}
+.text-editor .org-copy :is(.org-heading, .org-bold, .org-todo, .org-done) {
+  font-weight: 600;
+}
+.text-editor .org-copy .org-todo {
+  color: var(--needs);
+}
+.text-editor .org-copy .org-done {
+  color: var(--done);
+}
+.text-editor .org-copy :is(.org-italic, .org-quote) {
+  font-style: italic;
+}
+.text-editor .org-copy .org-strike {
+  text-decoration: line-through;
+}
+.text-editor .org-copy .org-link {
+  color: var(--working);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--working) 40%, transparent);
+}
+/* OverType's --code inside the editor names its inline code's text color,
+   so the code takes the page's --inline as its background. */
+.text-editor .org-copy :is(.org-source, .org-code, .org-verbatim) {
+  color: var(--progress);
+}
+.text-editor .org-copy :is(.org-code, .org-verbatim) {
+  background: var(--inline);
+  border-radius: 2px;
+}
+/* An overlap's conflict marks (notes-edit.ts), in the red of Blocked. */
+.text-editor .org-copy .org-conflict {
+  color: var(--blocked);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--blocked) 14%, transparent);
+}
+/*
+ * The agent's commands or files that the word at the cursor matches
+ * (completion.ts), right above the prompt box, and the folders under the
+ * Start dialog's folder field. It sits in the flow, since the panel and the
+ * conversation page's dock scroll and would cut off a list that floats.
+ */
+.agent-panel .completion,
+.text-editor .completion,
+#start-dialog .completion {
+  max-height: var(--pane-max, min(40cqh, 300px));
+  overflow: auto;
+  margin-bottom: 4px;
+  padding: 4px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font: 13px / 1.5 var(--mono);
+}
+.agent-panel .completion [role="option"],
+.text-editor .completion [role="option"],
+#start-dialog .completion [role="option"] {
+  display: flex;
+  gap: 12px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.agent-panel .completion [aria-selected="true"],
+.text-editor .completion [aria-selected="true"],
+#start-dialog .completion [aria-selected="true"] {
+  background: var(--sel);
+}
+.agent-panel .completion .name,
+.text-editor .completion .name,
+#start-dialog .completion .name {
+  flex: none;
+}
+.agent-panel .completion .description,
+.text-editor .completion .description,
+#start-dialog .completion .description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+/*
+ * Copilot's suggestion (copilot.ts) sits in OverType's copy of the box's
+ * text, at the cursor, and moves the copy's text after it aside.
+ */
+.agent-panel .overtype-preview .copilot,
+.text-editor .overtype-preview .copilot {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
+  color: var(--dim) !important;
+  font-weight: normal;
+  font-style: normal;
+  white-space: pre-wrap;
+}
+/*
+ * The marks of a snippet's fields sit in a layer that floats over the copy,
+ * so it moves no text of the copy, which must stay in line with the
+ * textarea's. It takes the copy's padding.
+ */
+.agent-panel .overtype-preview .snippet-layer,
+.text-editor .overtype-preview .snippet-layer,
+.agent-panel .overtype-preview .cursor-layer,
+.text-editor .overtype-preview .cursor-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's reset sets padding: 0 !important */
+  padding: inherit !important;
+  color: transparent;
+}
+/*
+ * The fields and mirrors of a snippet (snippets.ts): marks in the layer,
+ * which repeats the box's whole text unseen. An empty field shows as a thin line.
+ */
+.agent-panel .overtype-preview .snippet-field,
+.text-editor .overtype-preview .snippet-field {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--working) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--working) 45%, transparent);
+}
+/*
+ * The other cursors of multiple cursors and their regions (keyboard.ts,
+ * drawCursors), in a layer as a snippet's. A cursor is an empty span, and
+ * its outline draws a bar that takes no room, so the text after it keeps
+ * its place. OverType's reset takes borders and shadows off.
+ */
+.agent-panel .overtype-preview .fake-cursor,
+.text-editor .overtype-preview .fake-cursor {
+  outline: 1px solid var(--text);
+}
+.agent-panel .overtype-preview .cursor-region,
+.text-editor .overtype-preview .cursor-region {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+/* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
+.agent-panel .queue-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.agent-panel .queue-actions[hidden] {
+  display: none;
+}
+.agent-panel .queue {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.agent-panel .queue li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-panel .queue li[hidden] {
+  display: none;
+}
+/* Shows or folds the queued prompts past the first few. */
+.agent-panel .queue-more {
+  margin: 2px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-panel .queue-more:hover {
+  color: var(--text);
+}
+.agent-panel .queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* How many prompts the agent has staged (agent-panel.ts). */
+.agent-panel .staged {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+/*
+ * The images of the prompt (agent-panel.ts): thumbnails above the box, each
+ * with its remove button in the top-right corner.
+ */
+.agent-panel .prompt-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.agent-panel .prompt-images:empty {
+  display: none;
+}
+.agent-panel .prompt-image {
+  position: relative;
+}
+.agent-panel .prompt-image img {
+  display: block;
+  height: 64px;
+  max-width: 160px;
+  object-fit: cover;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.agent-panel .prompt-image .icon {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0;
+}
+/* A file other than an image, by its name, as tall as a thumbnail. */
+.agent-panel .prompt-image .file {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  max-width: 160px;
+  padding: 0 26px 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+/* The attachment's number in its placeholder, such as [Image #2]. */
+.agent-panel .prompt-image .number {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Room for the 44 px button. */
+@media (pointer: coarse) {
+  .agent-panel .prompt-image img,
+  .agent-panel .prompt-image .file {
+    height: 96px;
+    max-width: 200px;
+  }
+  .agent-panel .prompt-image .file {
+    padding-right: 48px;
+  }
+}
+/* The prompt is open in $EDITOR (agent-panel.ts). */
+.agent-panel .prompt-box:has(textarea:read-only) {
+  opacity: 0.6;
+}
+/* Send, and Stop left of it while the agent works (agent-panel.ts). */
+.agent-panel .prompt-buttons {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  /* Above OverType's layers. */
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+}
+.agent-panel .prompt-buttons button {
+  padding: 0;
+  border-radius: 50%;
+}
+/* .icon sets display, which would beat the hidden attribute. */
+.agent-panel .stop[hidden],
+.agent-panel .accept[hidden],
+.text-editor .accept[hidden] {
+  display: none;
+}
+/* Copilot's accept button (copilot.ts) is for a touch screen, whose keyboard
+   has no →. While it shows, it takes the paperclip's place, so the text's
+   margin stays as it is. */
+@media not (pointer: coarse) {
+  .agent-panel .accept,
+  .text-editor .accept {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .agent-panel .accept:not([hidden]) + .attach {
+    display: none;
+  }
+}
+.agent-panel .send,
+.agent-panel button.next {
+  color: var(--ml-text);
+  background: var(--ml);
+  border-color: var(--ml-sep);
+  font-weight: 600;
+}
+.agent-panel .send:hover:not(:disabled),
+.agent-panel button.next:hover:not(:disabled) {
+  background: var(--ml-hover);
+}
+/* With immediate-send off, RET does not press Send, so the button is only an outline (agent-panel.ts). */
+.agent-panel .send.outline:not(.sent) {
+  color: var(--text);
+  background: none;
+  border-color: var(--edge);
+}
+/* Above Send on the conversation page: inserts a recommended reply (agent-panel.ts). */
+.agent-panel .recommend {
+  position: absolute;
+  right: 6px;
+  bottom: 32px;
+  z-index: 2;
+  padding: 0;
+  border-radius: 50%;
+}
+@media (pointer: coarse) {
+  .agent-panel .recommend {
+    bottom: 54px;
+  }
+}
+/* A stop waits for the agent's state to change. The button is disabled, but keeps its look. */
+.agent-panel .stop.waiting {
+  opacity: 1;
+}
+.agent-panel .stop.waiting svg {
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-panel .stop.waiting svg {
+    animation: none;
+  }
+}
+/* A prompt went out: the button shows a check for a moment (agent-panel.ts). */
+.agent-panel .send.sent {
+  color: var(--bg);
+  background: var(--done);
+  border-color: var(--done);
+}
+.agent-panel .result:empty {
+  display: none;
+}
+/*
+ * The question form (question-form.ts). All questions share one grid cell,
+ * and only the current one is visible, so the form keeps its height when
+ * Robert moves between questions. A pick changes colors only.
+ */
+.question-form .question-head {
+  justify-content: space-between;
+  margin-top: 0;
+}
+.question-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.agent-panel .question-tab[aria-selected="true"] {
+  border-color: var(--focus);
+  background: var(--sel);
+}
+/* A circle until the question has an answer, then a check, in the same width. */
+.question-tab::before {
+  content: "○";
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+  color: var(--dim);
+}
+.question-tab.answered::before {
+  content: "✓";
+  color: var(--done);
+}
+/* Its own height limit, so the conversation page's panel leaves room for the
+   conversation. Positioned, so the cursor in the question's text scrolls with
+   it (point.ts). */
+.question-pages {
+  position: relative;
+  display: grid;
+  max-height: var(--pane-max, 50cqh);
+  overflow-y: auto;
+}
+.question-page {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+.question-page.current {
+  visibility: visible;
+}
+/* The conversation page selects the question as a block of its text, but
+   the form keeps its own look: the cursor shows where the keys are. */
+.question-page.selected {
+  background-image: none;
+  box-shadow: none;
+}
+/* A dialog read from the screen keeps its lines, such as a command's. */
+.question-text,
+.option-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question-text {
+  margin: 6px 0 8px;
+  font-weight: 600;
+}
+/* The question and its choices are prose. */
+.question-text,
+.question-plan,
+.option-body {
+  font: 16px / 25px var(--prose);
+}
+.question-text {
+  font-weight: 600;
+}
+@container (max-width: 480px) {
+  .question-text,
+  .question-plan,
+  .option-body {
+    line-height: 24px;
+  }
+}
+/* A runner's plan approval: the plan's Markdown, framed. The overview has no conversation.css, so it gets the few rules that a plan needs here. */
+.question-plan {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.question-plan :is(h1, h2, h3, h4) {
+  font: 600 16px / 1.4 var(--prose);
+  margin: 10px 0 6px;
+}
+.question-plan :is(p, ul, ol, pre) {
+  margin: 0 0 8px;
+}
+.question-plan > :first-child {
+  margin-top: 0;
+}
+.question-plan > :last-child {
+  margin-bottom: 0;
+}
+.question-plan pre {
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--code);
+  border-radius: 3px;
+}
+/* The conversation page copies code from its entries only. */
+.question-plan [data-copy-code] {
+  display: none;
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.option:has(.pick:checked) {
+  border-color: var(--focus);
+  background: var(--sel);
+}
+/*
+ * A choice's radio button or checkbox, drawn in the theme's colors. The
+ * browser's own is small and pale, and the focus ring of :focus-visible
+ * drew a square around it. The row shows the focus instead. The box sits
+ * in the middle of the first line of 25 px.
+ */
+.option .pick {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 4.5px 0 0;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+  background: var(--bg);
+  cursor: pointer;
+}
+.option .pick[type="checkbox"] {
+  border-radius: 3px;
+}
+.option .pick:checked {
+  border-color: var(--focus);
+}
+.option .pick[type="radio"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--focus);
+}
+.option .pick[type="checkbox"]:checked {
+  background: var(--focus);
+}
+.option .pick[type="checkbox"]:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.option .pick:focus-visible {
+  outline: none;
+}
+.option:has(.pick:focus-visible) {
+  outline: 1px solid var(--focus);
+}
+.option-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.option-description {
+  color: var(--dim);
+  font-size: 15px;
+}
+.option-preview {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 12em;
+  overflow: auto;
+  font: 13px / 1.5 var(--mono);
+  background: var(--code);
+  border-radius: 3px;
+}
+.option-key {
+  flex: none;
+  user-select: none;
+  margin-top: 2px;
+  padding: 0 0.4ch;
+  font: 13px / 20px var(--mono);
+  color: var(--dim);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.agent-panel .option .other-text {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  margin: -3px 0;
+}
+/* The "Other" textarea wraps its text and grows with it, up to ten lines,
+   then scrolls. A browser without field-sizing gives it three lines. */
+.agent-panel textarea.other-text {
+  display: block;
+  resize: none;
+  field-sizing: content;
+  max-height: calc(10lh + 6px);
+}
+@supports not (field-sizing: content) {
+  .agent-panel textarea.other-text {
+    height: calc(3lh + 6px);
+  }
+}
+.question-form .question-foot {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+/* A finger needs larger targets, and digits need a keyboard. */
+@media (pointer: coarse) {
+  .option {
+    padding: 10px;
+  }
+  .option-key {
+    display: none;
+  }
+  .agent-panel .question-form button {
+    min-height: 44px;
+  }
+}
+@container (max-width: 480px) {
+  .option {
+    min-height: 44px;
+  }
+}
+/* iOS Safari zooms into a field whose text is under 16 px when the field
+   takes the focus. So on a touch screen every field's text is 16 px, over
+   each field's own size, and pinch zoom still works. The prompt box sets
+   its own 16 px (agent-panel.ts), since OverType draws layers to match. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    /* biome-ignore lint/complexity/noImportantStyles: a floor over each field's own size */
+    font-size: 16px !important;
+  }
+}
+
+.modal {
+  width: min(480px, calc(100vw - 32px));
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 16px;
+}
+.modal::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+#start-dialog input,
+#start-dialog select,
+#fork-dialog input,
+#stale-dialog input,
+#keep-warm-dialog input,
+#compact-window-dialog input,
+#policy-dialog input,
+#policy-dialog select {
+  display: block;
+  width: 100%;
+  margin: 4px 0 8px;
+}
+#policy-dialog {
+  width: min(560px, 94vw);
+}
+.keep-warm-presets,
+.compact-window-presets,
+.policy-presets {
+  margin: 4px 0 10px;
+}
+.keep-warm-preset,
+.compact-window-preset,
+.policy-preset {
+  min-width: 44px;
+}
+.policy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.policy-steer-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.policy-steer-row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.policy-wait-preview {
+  color: var(--needs);
+  margin: 4px 0 8px;
+}
+.start-policy {
+  margin: 6px 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.start-policy > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.start-policy-body {
+  margin-top: 8px;
+}
+.confirm ul {
+  padding-left: 20px;
+}
+#close-list {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 6px 0;
+}
+.confirm .close-work {
+  font-weight: 600;
+  margin-bottom: 0;
+}
+.confirm .close-work:empty {
+  display: none;
+}
+.confirm button.danger {
+  color: var(--bg);
+  background: var(--blocked);
+  border-color: var(--blocked);
+}
+
+/* The choice of a confirmation, such as Rewind's Files and a harness switch's Compact first (switch-dialog.ts). */
+.confirm fieldset {
+  min-inline-size: 0;
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.confirm legend {
+  padding: 0;
+  font-weight: 600;
+}
+.confirm fieldset label {
+  display: block;
+  margin-top: 4px;
+}
+.confirm fieldset small {
+  display: block;
+  margin-left: 3ch;
+  color: var(--dim);
+}
+/* A confirmation keeps to the window, also with a long name. */
+.confirm {
+  overflow-wrap: anywhere;
+}
+.envrc-preview {
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.switch-large {
+  color: var(--blocked);
+}
+
+/* The echo area, at the bottom left as in Emacs. */
+#echo {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 11;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 4px 10px;
+  --dim: var(--dim-raised);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  font: 13px / 1.5 var(--mono);
+  white-space: pre-wrap;
+}
+/* The other matches on screen while a search runs (highlightMatches in
+   keyboard.ts), as avy's matches. The selection shows the match itself. */
+::highlight(isearch) {
+  background-color: color-mix(in srgb, var(--needs) 40%, transparent);
+}
+/* The text of a block that a note marks (cards.ts). */
+::highlight(ama-noted) {
+  background-color: color-mix(in srgb, var(--note) 28%, transparent);
+}
+/* The text of the card that the pointer is over (cards.ts). */
+::highlight(ama-noted-lit) {
+  background-color: color-mix(in srgb, var(--note) 55%, transparent);
+}
+/* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
+   Robert types, then a label at each match, and with avy.background a
+   veil that dims the window's text behind them. */
+/* The layer itself has no place, so that its marks stack with the echo
+   area: the labels over it, since its list of the action keys would hide a
+   label, and the veil under it, so the list stays clear. */
+#avy > * {
+  position: fixed;
+  z-index: 12;
+  pointer-events: none;
+}
+#avy .veil {
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+#avy .match {
+  background: color-mix(in srgb, var(--needs) 40%, transparent);
+  border-radius: 2px;
+}
+#avy .label {
+  padding: 0 1px;
+  background: var(--blocked);
+  color: var(--bg);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-weight: 600;
+  white-space: pre;
+}
+#echo:empty {
+  display: none;
+}
+/* The keys that can follow a waiting prefix (prefixHelp in keyboard.ts)
+   take the window's width, in as many columns as fit. A long label ends
+   in an ellipsis, and its title and the help show it in full. */
+#echo:has(> .prefix-help) {
+  width: 100%;
+  white-space: normal;
+}
+#echo ul {
+  columns: 44ch;
+  column-gap: 4ch;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#echo li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#echo .key {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
+  color: var(--working);
+  font-weight: 600;
+}
+
+/* The palette's button (keyboard.ts), for a touch screen, whose keyboard has
+   no M-x. It stays at the top right, away from the prompt box and the screen
+   keyboard at the bottom, and under the overview's panel. */
+#palette-button {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  z-index: 9;
+  border-radius: 50%;
+  background: var(--menu);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
+@media not (pointer: coarse) {
+  #palette-button {
+    display: none;
+  }
+}
+/* A window is a stacking context, so the button stays above a page's
+   overlays. Where it shows, the toasts keep clear of it, and so does the
+   overview's panel (overview.css). */
+@media (pointer: coarse) and (min-width: 481px) {
+  .toast {
+    top: 60px;
+  }
+}
+
+.modal.help {
+  width: min(880px, calc(100vw - 32px));
+  margin-top: 6vh;
+  max-height: 88vh;
+}
+.modal.help[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#help-filter {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
+  margin-bottom: 10px;
+}
+#help-body {
+  overflow: auto;
+  min-height: 0;
+  outline: none;
+}
+#help-sections {
+  columns: 2 340px;
+  column-gap: 24px;
+}
+#help-sections section {
+  break-inside: avoid;
+}
+#help-sections h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
+  margin: 12px 0 4px;
+}
+#help-sections section:first-child h3 {
+  margin-top: 2px;
+}
+#help-sections dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 12px;
+  margin: 0;
+}
+#help-sections dd {
+  margin: 0;
+}
+
+.modal.palette {
+  width: min(1000px, calc(100vw - 32px));
+  margin-top: 6vh;
+  padding: 8px;
+}
+#palette-input {
+  width: 100%;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
+}
+#palette-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 76vh;
+  overflow: auto;
+}
+#palette-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+#palette-list li[aria-selected="true"] {
+  background: var(--sel);
+}
+/* An entry that is on or off, as in the label pickers: a check mark leads it. */
+#palette-list li[aria-checked] {
+  justify-content: flex-start;
+}
+#palette-list li[aria-checked]::before {
+  content: "✓";
+  visibility: hidden;
+}
+#palette-list li[aria-checked="true"]::before {
+  visibility: visible;
+}
+/* A label that the filter excludes, or that only some marked agents have. The minus is as wide as the check mark. */
+#palette-list li[data-excluded]::before,
+#palette-list li[data-partial]::before {
+  content: "−";
+  display: inline-block;
+  width: 1ch;
+  visibility: visible;
+}
+/* An entry that Robert marked (C-SPC): a bar at its start and bold text. */
+#palette-list li[data-marked] {
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+  font-weight: 600;
+}
+/* A prompt of the prompt search can be long: its first three lines show. */
+#palette-list .label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+#palette-list .label small {
+  display: block;
+  color: var(--dim);
+}
+/* A note under the aside, such as M-j's agent ID. */
+#palette-list .aside small {
+  display: block;
+  font-size: 13px;
+}
+/* What the typed words match, as Helm marks it. */
+#palette-list mark,
+#help mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--working) 22%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--working) 50%, transparent);
+  border-radius: 2px;
+}
+/* A section (palette.ts): a heading in the mode line's colors, as Helm's,
+   which stays at the top while its entries scroll under it. */
+#palette-list li.section {
+  display: block;
+  padding: 0;
+  cursor: default;
+}
+#palette-list li.section + li.section {
+  margin-top: 6px;
+}
+#palette-list .section > ul {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+#palette-list .section .heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 1px 8px;
+  border-radius: 2px;
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 600;
+}
+#palette-list .section li {
+  scroll-margin-top: 24px;
+}
+/* An entry with a chip, as a buffer's: the chip, the label's line with the
+   aside at its end, and the detail under the label, one line each. */
+#palette-list li:has(> .chip) {
+  align-items: baseline;
+  gap: 1ch;
+}
+#palette-list .chip {
+  flex: none;
+  box-sizing: border-box;
+  width: 100px;
+  border-radius: 3px;
+  font: 600 12px / 18px var(--mono);
+  text-align: center;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+#palette-list .chip:not([class*="s-"]) {
+  color: var(--dim);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+#palette-list li:has(> .chip) .label {
+  display: block;
+  flex: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#palette-list li:has(> .chip) .label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+#palette-list li.muted .label {
+  color: var(--dim);
+}
+#palette-list .aside {
+  flex: none;
+  color: var(--dim);
+  white-space: nowrap;
+  text-align: right;
+}
+/* An unread agent's mark, before its name or its count (UNREAD_DOT). */
+.unread-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--unread);
+  vertical-align: 1px;
+}
+#palette-list .tag {
+  margin-left: 1ch;
+  padding: 0 0.5ch;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--dim);
+  font-size: 12px;
+}
+/* A command entry (M-x): monospace command name on the left, Marginalia
+   description in the middle, and keybinding on the right. */
+#palette-list li:has(> .doc) {
+  align-items: baseline;
+  gap: 1.5ch;
+}
+#palette-list li:has(> .doc) .label {
+  display: block;
+  flex: 0 1 34ch;
+  min-width: 24ch;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#palette-list li:has(> .doc) .label .tag {
+  font-family: var(--sans);
+}
+#palette-list .doc {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  #palette-list li:has(> .doc) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  #palette-list li:has(> .doc) .label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #palette-list .doc {
+    flex: 1 0 100%;
+    order: 3;
+    white-space: normal;
+    font-size: 13px;
+  }
+}
+/* A heading (palette.ts), as the overview's group header: a row in the mode
+   line's colors, with its status counts, and its entries indented under it. */
+#palette-list li.heading {
+  align-items: baseline;
+  gap: 1ch;
+  background: var(--ml);
+  color: var(--ml-text);
+}
+#palette-list li.heading:not(:first-child) {
+  margin-top: 6px;
+}
+#palette-list li.heading[aria-selected="true"] {
+  background: var(--sel);
+  color: var(--text);
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+}
+#palette-list li.heading .fold-mark {
+  flex: none;
+  width: 2ch;
+}
+#palette-list li.heading .label {
+  display: block;
+  flex: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+#palette-list li.heading .label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
+  color: inherit;
+  opacity: 0.75;
+}
+#palette-list li.heading .count {
+  margin-left: 2ch;
+}
+#palette-list li.heading .count > :first-child {
+  margin-right: 0.5ch;
+}
+#palette-list li.heading .aside {
+  color: inherit;
+  opacity: 0.8;
+}
+#palette-list li.heading ~ li:not(.heading) {
+  padding-left: calc(8px + 3ch);
+}
+#palette-more {
+  margin: 6px 8px 0;
+}
+.mode-line .dim,
+.mode-line .warn {
+  color: var(--ml-dim);
+  font-weight: 400;
+}
+.labels .label-chip {
+  padding: 0;
+  font: inherit;
+  background: none;
+}
+/* A label that only the AI summary gave. */
+.labels .label-chip.ai {
+  font-style: italic;
+  outline: 0;
+}
+/* A label's chip in a palette entry (palette.ts), after its name. */
+#palette-list .label .label-chip {
+  margin-left: 1ch;
+  font-weight: 400;
+}
+@media (max-width: 480px) {
+  /* Each page has its own Commands on a phone. */
+  #palette-button {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   The rest of the list pages: their rows, which turn into cards in a narrow
+   window (the overview's into lines, overview.css), their top lines, and
+   their footer. */
+:where(.overview, .recently-closed) {
+  /* An agent's work text links to its conversation. It reads as text. */
+  a.work {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  /* What an agent works on and its next step are prose. The lines under them,
+     such as when the summary ran, stay in the face of the chrome. */
+  td.work,
+  td.note {
+    font: 15px / 22px var(--prose);
+  }
+  @container (max-width: 480px) {
+    td.work,
+    td.note {
+      font-size: 16px;
+      line-height: 24px;
+    }
+  }
+  .note .links,
+  .note .ran,
+  .note .tasks {
+    font: 13px / 1.5 var(--mono);
+  }
+  a.work:hover {
+    text-decoration: underline;
+  }
+  td.when {
+    white-space: nowrap;
+  }
+  .note .links {
+    margin-top: 2px;
+  }
+  /* A Claude agent's open tasks and background tasks (tasksLine in view.ts). */
+  .note .tasks {
+    color: var(--working);
+    margin-bottom: 2px;
+  }
+  .note .links a {
+    margin-right: 10px;
+    white-space: nowrap;
+  }
+  .empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--dim);
+  }
+  .note .ran {
+    color: var(--dim);
+    margin-top: 2px;
+  }
+  footer {
+    color: var(--dim);
+    font-size: 13px;
+    margin-top: 16px;
+  }
+
+  /* The seven columns need about 1030 px; below that, each agent becomes a
+     card. overview.css lays the overview's rows out as lines over this. */
+  @container (max-width: 1050px) {
+    input[type="search"] {
+      min-width: 0;
+      width: 100%;
+    }
+    table,
+    tbody,
+    tr,
+    td {
+      display: block;
+      width: 100%;
+    }
+    thead {
+      display: none;
+    }
+    tr.agent {
+      border-bottom: 1px solid var(--rule);
+      padding: 8px 0;
+    }
+    tr.agent td {
+      border: 0;
+      padding: 3px 12px;
+    }
+    tr.agent td::before {
+      content: attr(data-label);
+      display: block;
+      font: 13px var(--mono);
+      color: var(--dim);
+    }
+    /* A card stacks its cells, so the card itself carries the selection. */
+    tr.agent.selected {
+      background-image: linear-gradient(var(--sel), var(--sel));
+      box-shadow: inset 3px 0 var(--selected-bar);
+    }
+    tr.agent.selected td {
+      background-image: none;
+    }
+  }
+  /* The mode line and the chip line stay at the top, and the table fills the
+     width. The overview's main.ts sets --top-height to their height, so the
+     table's column names stick under them, and the page's scroll padding to
+     both, so a row scrolls into view under them. */
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .top + main {
+    padding: 0 0 48px;
+  }
+  .top + main :is(.banner, .notice) {
+    margin: 8px 2ch;
+  }
+  .top + main footer {
+    padding: 0 2ch;
+  }
+  /* The overview's table and the closed page's share their columns' widths
+     and alignment. Without the table's overflow, its column names stick to the
+     window. */
+  :is(#agents, #closed) {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+  :is(#agents, #closed) th {
+    top: var(--top-height, 0px);
+    padding: 4px 1ch;
+  }
+  :is(#agents, #closed) td {
+    padding: 8px 1ch;
+  }
+  :is(#agents, #closed) :is(th, td):first-child {
+    padding-left: 2ch;
+  }
+  :is(#agents, #closed) :is(th, td):last-child {
+    padding-right: 2ch;
+  }
+  :is(#agents, #closed) :is(th, td).when {
+    text-align: right;
+  }
+  /* Wide enough for a name of about 14 characters and a label, such as
+     "storm upgrade :urgent:". The minimum keeps the table from taking the room
+     for the work and the next step, whose prose wraps. */
+  :is(#agents, #closed) td.pane {
+    width: 27ch;
+    min-width: 27ch;
+  }
+  /* The work takes a fixed share of the table, and the next step the rest.
+     Without it, the table shares the room out by each column's longest
+     line, so one long next step, question, or error anywhere on the page
+     squeezed every agent's work to its longest word. */
+  @container (width > 1050px) {
+    :is(#agents, #closed) td.work {
+      width: 27%;
+    }
+  }
+  /* Where the agents are cards, the top lines take too much of the screen to stick. */
+  @container (max-width: 1050px) {
+    .top {
+      position: static;
+    }
+    .top + main :is(#agents, #closed) tr.agent td {
+      padding: 3px 12px;
+    }
+  }
+  /* On a phone, the top lines stop sticking as one: the overview keeps its
+     mode line in view (overview.css). The chips scroll sideways, with targets
+     a finger can hit, and the end of the page leaves room for the overview's
+     thumb bar. */
+  @container (max-width: 480px) {
+    .top {
+      display: contents;
+    }
+    .chip-line {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .chip-line :is(.filter-chip, .tool, .tools, .filter-text) {
+      flex: none;
+    }
+    .filter-chip,
+    .tools > .tool,
+    .chip-line .filter-text {
+      height: 44px;
+    }
+    .chip-line .filter-text {
+      width: 34ch;
+    }
+    .chip-line .tools {
+      flex-wrap: nowrap;
+    }
+    .top + main {
+      padding-bottom: calc(68px + env(safe-area-inset-bottom));
+    }
+  }
+}
+/* Code colors of highlight.js (markdown.ts), from the theme's status colors,
+   so they follow light and dark: a conversation's code and a routine's
+   event (routines-open.ts). */
+.hljs-keyword,
+.hljs-literal,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword {
+  color: var(--progress);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--done);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-type,
+.hljs-built_in {
+  color: var(--needs);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--working);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--dim);
+}
+.hljs-deletion {
+  color: var(--blocked);
+}

@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routines: mockups, round 2</title>
+<style>
+@font-face { font-family: "Iosevka"; font-weight: 400; src: url("../../../src/page/fonts/iosevka-400.woff2") format("woff2"); }
+@font-face { font-family: "Iosevka"; font-weight: 500; src: url("../../../src/page/fonts/iosevka-500.woff2") format("woff2"); }
+@font-face { font-family: "Iosevka"; font-weight: 600; src: url("../../../src/page/fonts/iosevka-600.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 400; src: url("../../../src/page/fonts/ama-sans-400.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 500; src: url("../../../src/page/fonts/ama-sans-500.woff2") format("woff2"); }
+@font-face { font-family: "Ama Sans"; font-weight: 600; src: url("../../../src/page/fonts/ama-sans-600.woff2") format("woff2"); }
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --summary: light-dark(#d6e0ec, #24303f);
+  --rule: light-dark(#dce1e7, #2e343c);
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --progress: light-dark(#5f45b8, #b79cf7);
+  --done: light-dark(#276b43, #8ccb7e);
+  --unread: light-dark(#0a6cff, #4c9dff);
+  --mark: light-dark(#5d7187, #8195ab);
+  --mark-soft: light-dark(#c9d2dc, #39424d);
+  --s1: light-dark(#257de0, #338ced);
+  --s2: light-dark(#f47230, #e76624);
+  --s3: light-dark(#00b894, #00a888);
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Ama Sans", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 400 13px/20px var(--mono); padding: 10px; }
+b { font-weight: 600; }
+.dim { color: var(--dim); }
+.c-needs { color: var(--needs); } .c-done { color: var(--done); } .c-blocked { color: var(--blocked); }
+.c-working { color: var(--working); } .c-progress { color: var(--progress); } .c-unread { color: var(--unread); }
+.prose { font-family: var(--prose); font-size: 14px; }
+kbd { font: 400 11px/14px var(--mono); border: 1px solid var(--edge); border-radius: 3px; padding: 0 4px; color: var(--dim-raised); }
+
+/* The mockup's own switcher: not part of ama. */
+.mock-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.mock-nav .label { color: var(--dim); margin-right: 4px; }
+.mock-nav .gap { width: 10px; }
+.mock-nav button { font: 500 13px/22px var(--mono); color: var(--text); background: none; border: 1px dashed var(--edge); border-radius: 4px; padding: 1px 9px; cursor: pointer; }
+.mock-nav button.on { background: var(--focus); color: var(--bg); border-style: solid; border-color: var(--focus); }
+.idea { font: 400 14px/21px var(--prose); margin: 6px 2px 10px; max-width: 86ch; }
+.idea b { font-weight: 600; }
+.tab { display: none; } .tab.on { display: block; }
+
+/* ama's chrome */
+.page { border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.ml { display: flex; flex-wrap: wrap; align-items: stretch; background: var(--ml); color: var(--ml-text); min-height: 34px; }
+.ml .seg { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-right: 1px solid var(--ml-sep); white-space: nowrap; }
+.ml .seg.title { font: 600 15px/22px var(--prose); }
+.ml .fill { flex: 1; border-right: 1px solid var(--ml-sep); }
+.ml .seg.btn { cursor: pointer; } .ml .seg.btn:hover { background: var(--ml-hover); }
+.ml .seg:last-child { border-right: 0; }
+.ml kbd { border-color: var(--ml-sep); color: var(--ml-dim); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px; background: var(--hdr); border-bottom: 1px solid var(--hdr-sep); align-items: center; }
+.chip { border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; line-height: 22px; white-space: nowrap; cursor: pointer; }
+.chip.on { background: var(--sel); border-color: var(--focus); }
+.sec { display: flex; flex-wrap: wrap; gap: 2px 1.5ch; align-items: center; padding: 5px 12px; background: var(--hdr); border-block: 1px solid var(--hdr-sep); font: 600 15px/22px var(--prose); }
+.sec .what { font: 400 13px/20px var(--mono); color: var(--dim-raised); }
+.sec .right { margin-left: auto; font: 400 13px/20px var(--mono); color: var(--dim-raised); }
+.cols { color: var(--dim); padding: 7px 12px 5px; border-bottom: 1px solid var(--rule); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+.dot.paused { background: none; border: 1.5px solid var(--dim); }
+.dot.broken { background: var(--blocked); border-radius: 1px; }
+.dot.needs { background: var(--needs); }
+.udot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); }
+.segs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.sg { border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; line-height: 22px; white-space: nowrap; background: var(--menu); cursor: pointer; }
+.sg b { font-weight: 500; }
+.sg.go { border-color: var(--done); color: var(--done); }
+.sg.warn { border-color: var(--needs); color: var(--needs); }
+.sg.stop { border-color: var(--blocked); color: var(--blocked); }
+
+/* 1 Ledger */
+.lg { display: grid; grid-template-columns: 25ch 20ch minmax(150px, 1fr) 14ch minmax(24ch, 2.2fr) 8ch; gap: 0 2ch; align-items: center; }
+.lrow { border-bottom: 1px solid var(--rule); }
+.lrow > .lg { padding: 6px 12px; min-height: 38px; cursor: pointer; }
+.lrow.sel > .lg { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.lrow .name { font: 500 14px/20px var(--prose); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.lrow .name small { font: 400 12px/16px var(--mono); color: var(--dim); }
+.lrow .tw { font-size: 11px; color: var(--dim); width: 1ch; }
+.lrow .last { font-family: var(--prose); }
+.fun { display: grid; gap: 3px; }
+.fun .nums { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fbar { position: relative; height: 6px; background: var(--mark-soft); border-radius: 2px; overflow: hidden; }
+.fbar i { position: absolute; inset: 0 auto 0 0; background: var(--mark); opacity: .45; }
+.fbar i:last-child { opacity: 1; background: var(--s1); }
+.ldetail { display: none; padding: 10px 12px 14px 34px; background: color-mix(in srgb, var(--sel) 45%, var(--bg)); border-top: 1px solid var(--rule); }
+.lrow.open .ldetail { display: grid; grid-template-columns: minmax(300px, 1.1fr) minmax(260px, 1fr); gap: 14px 28px; }
+.lrow.open .tw { transform: rotate(90deg); }
+.h { color: var(--dim); margin: 0 0 4px; }
+.stage { display: grid; grid-template-columns: 12ch 6ch minmax(60px, 1fr); gap: 0 1.2ch; align-items: center; }
+.stage .n { text-align: right; }
+.stage .why { grid-column: 1 / -1; color: var(--dim); font-size: 12px; line-height: 16px; margin: 0 0 6px 0; }
+.sbar { height: 9px; border-radius: 2px; background: var(--mark); }
+.sbar.pay { background: var(--s1); } .sbar.out { background: var(--done); }
+.act { display: grid; grid-template-columns: 6.5ch 7ch 1fr; gap: 0 1.2ch; padding: 2px 0; }
+.act .t { color: var(--dim); }
+.act.run { background: color-mix(in srgb, var(--needs) 10%, transparent); margin: 0 -6px; padding: 2px 6px; border-radius: 3px; }
+@media (max-width: 900px) {
+  .lg { grid-template-columns: 1fr auto; grid-template-areas: "name next" "trig cost" "fun fun" "last last"; gap: 2px 2ch; }
+  .lg > :nth-child(1) { grid-area: name; } .lg > :nth-child(2) { grid-area: trig; color: var(--dim); } .lg > :nth-child(3) { grid-area: fun; }
+  .lg > :nth-child(4) { grid-area: cost; text-align: right; } .lg > :nth-child(5) { grid-area: last; } .lg > :nth-child(6) { grid-area: next; text-align: right; color: var(--dim); }
+  .cols.lg { display: none; }
+  .lrow.open .ldetail { grid-template-columns: 1fr; padding-left: 12px; }
+}
+
+/* 2 In the overview */
+.ov { display: grid; grid-template-columns: 11ch minmax(16ch, 24ch) 1fr 8ch; gap: 0 2ch; padding: 5px 12px; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.ov .nm { font: 500 14px/20px var(--prose); }
+.ov .wk { font-family: var(--prose); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov .age { text-align: right; color: var(--dim); }
+.ov.child { padding-left: 34px; grid-template-columns: 13ch minmax(14ch, 22ch) 1fr 8ch; }
+.ov > :first-child { white-space: nowrap; }
+.ov.child .nm { font-weight: 400; }
+.ov.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.guide { color: var(--dim); margin-right: 6px; }
+.panel { border-top: 1px solid var(--hdr-sep); background: var(--menu); padding: 10px 12px; }
+.panel .sumline { background: var(--summary); margin: -10px -12px 10px; padding: 7px 12px; font-family: var(--prose); }
+.turn { display: grid; grid-template-columns: 7ch 1fr; gap: 0 1.5ch; padding: 3px 0; }
+.turn .t { color: var(--dim); text-align: right; }
+.turn .b { font-family: var(--prose); }
+.box { border: 1px solid var(--edge); border-radius: 4px; padding: 6px 9px; background: var(--bg); color: var(--dim); font-family: var(--prose); margin-top: 8px; }
+@media (max-width: 760px) { .ov { grid-template-columns: 10ch 1fr 6ch; } .ov.child { grid-template-columns: 13ch 1fr 6ch; } .ov .wk { grid-column: 2 / -1; grid-row: 2; } .ov .age { grid-column: 3; grid-row: 1; } }
+
+/* 3 Log book */
+.lb-wrap { display: grid; grid-template-columns: 1fr; }
+.day { padding: 4px 12px; background: var(--hdr); border-block: 1px solid var(--hdr-sep); color: var(--dim-raised); }
+.ent { display: grid; grid-template-columns: 5ch 1.2ch 12ch 1fr auto; gap: 0 1.2ch; padding: 6px 12px; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.ent .t, .ent .cost { color: var(--dim); }
+.ent .txt { font-family: var(--prose); }
+.ent .txt .segs { margin-top: 5px; display: flex; }
+.ent.ask { background: color-mix(in srgb, var(--needs) 8%, transparent); }
+.ent.quiet { color: var(--dim); } .ent.quiet .txt { font-family: var(--mono); font-size: 12px; }
+.path { font-family: var(--mono); font-size: 12.5px; background: var(--inline); border-radius: 3px; padding: 0 4px; }
+.phone { margin: 14px auto 4px; width: min(100%, 360px); border: 1px solid var(--edge); border-radius: 14px; padding: 10px; background: var(--code); }
+.phone .cap { color: var(--dim); text-align: center; font-size: 11px; margin-bottom: 6px; }
+.bubble { background: var(--menu); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; font-family: var(--prose); }
+.bubble .who { font: 600 12px/16px var(--mono); color: var(--s1); }
+.tgb { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin-top: 6px; }
+.tgb span { text-align: center; border: 1px solid var(--edge); border-radius: 7px; padding: 3px; background: var(--menu); font-family: var(--prose); font-size: 13px; }
+@media (max-width: 760px) { .ent { grid-template-columns: 5ch 1.2ch 1fr auto; } .ent .who { grid-column: 3; } .ent .txt { grid-column: 1 / -1; } .ent .cost { grid-column: 4; grid-row: 1; } }
+
+/* 4 One routine */
+.one { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); }
+.one > div { padding: 10px 12px 14px; min-width: 0; }
+.one > div + div { border-left: 1px solid var(--rule); }
+.pipe { display: grid; gap: 0; }
+.pst { display: grid; grid-template-columns: 2.5ch 1fr auto; gap: 0 1ch; padding: 7px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--menu); cursor: pointer; }
+.pst .k { color: var(--dim); }
+.pst .ttl b { font: 600 14px/20px var(--prose); }
+.pst .cnt { text-align: right; white-space: nowrap; }
+.pst .sub { grid-column: 2 / -1; color: var(--dim); font-size: 12px; line-height: 17px; }
+.pst .drops { grid-column: 2 / -1; display: none; margin-top: 5px; border-top: 1px dashed var(--rule); padding-top: 5px; font-size: 12px; line-height: 17px; }
+.pst.open .drops { display: block; }
+.pst.pay { border-color: color-mix(in srgb, var(--s1) 60%, var(--rule)); }
+.arrow { text-align: center; color: var(--dim); line-height: 14px; font-size: 11px; }
+pre.file { margin: 0; font: 400 12.5px/18px var(--mono); background: var(--code); border: 1px solid var(--rule); border-radius: 4px; padding: 9px 11px; overflow-x: auto; white-space: pre; }
+pre.file .k { color: var(--working); } pre.file .c { color: var(--dim); } pre.file .hd { color: var(--progress); font-weight: 600; }
+.kv { display: grid; grid-template-columns: 11ch 1fr; gap: 3px 1.5ch; margin: 10px 0 0; }
+.kv dt { color: var(--dim); } .kv dd { margin: 0; font-family: var(--prose); }
+@media (max-width: 860px) { .one { grid-template-columns: 1fr; } .one > div + div { border-left: 0; border-top: 1px solid var(--rule); } }
+
+/* 5 Building */
+.conv { padding: 6px 0 12px; }
+.blk { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 0 1.5ch; padding: 7px 12px; }
+.blk .g { color: var(--dim); text-align: right; font-size: 12px; }
+.blk .c { font: 400 14px/21px var(--prose); min-width: 0; }
+.blk.me .c { background: var(--sel); border-radius: 4px; padding: 6px 10px; }
+.tool { font: 400 12.5px/18px var(--mono); color: var(--dim); }
+.form, .reh { border: 1px solid var(--edge); border-radius: 5px; background: var(--menu); padding: 9px 11px; }
+.form h4, .reh h4 { margin: 0 0 6px; font: 600 14px/20px var(--prose); }
+.q { margin: 8px 0 3px; font-weight: 500; }
+.opt { display: inline-block; border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; margin: 2px 4px 2px 0; font: 400 13px/22px var(--mono); }
+.opt.on { background: var(--sel); border-color: var(--focus); }
+.card { display: grid; grid-template-columns: 1fr auto; gap: 2px 1ch; border: 1px solid var(--rule); border-radius: 4px; padding: 6px 9px; margin-top: 6px; background: var(--bg); }
+.card .m { color: var(--dim); font: 400 12px/17px var(--mono); grid-column: 1 / -1; }
+.verdict { display: inline-flex; gap: 4px; }
+.verdict span { border: 1px solid var(--edge); border-radius: 4px; padding: 0 7px; font: 400 12px/20px var(--mono); cursor: pointer; }
+.verdict .y.on { background: color-mix(in srgb, var(--done) 22%, transparent); border-color: var(--done); }
+.verdict .n.on { background: color-mix(in srgb, var(--blocked) 18%, transparent); border-color: var(--blocked); }
+
+/* 6 Budget */
+.bud { padding: 10px 12px 14px; display: grid; gap: 16px; }
+.ladder { display: grid; grid-template-columns: 3ch minmax(15ch, 22ch) 1fr 11ch 11ch; gap: 0 1.5ch; }
+.ladder > div { padding: 5px 0; border-bottom: 1px solid var(--rule); }
+.ladder .hd { color: var(--dim); }
+.ladder .r { text-align: right; }
+.ladder .nm { font: 500 14px/20px var(--prose); }
+.ladder .ds { font-family: var(--prose); color: var(--dim); }
+.pool { display: grid; grid-template-columns: 15ch 1fr 20ch; gap: 0 1.5ch; align-items: center; padding: 5px 0; }
+.pbar { position: relative; height: 12px; background: var(--mark-soft); border-radius: 2px; overflow: hidden; display: flex; }
+.pbar i { height: 100%; } .pbar .me { background: var(--mark); } .pbar .r1 { background: var(--s1); } .pbar .r2 { background: var(--s2); } .pbar .r3 { background: var(--s3); }
+.pbar .cap { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--blocked); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 2ch; color: var(--dim); margin-top: 4px; }
+.key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.sw { display: grid; grid-template-columns: 5ch 1fr; gap: 0 1.5ch; padding: 4px 0; align-items: baseline; }
+.sw .st { border: 1px solid var(--edge); border-radius: 4px; text-align: center; line-height: 20px; cursor: pointer; }
+.sw .st.on { background: var(--done); color: var(--bg); border-color: var(--done); font-weight: 600; }
+.sw .tx { font-family: var(--prose); } .sw .tx small { display: block; color: var(--dim); font: 400 12px/17px var(--mono); }
+@media (max-width: 760px) { .ladder { grid-template-columns: 3ch 1fr 9ch 9ch; } .ladder .ds { display: none; } .pool { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+</head>
+<body>
+<style>
+/* Round 2 additions */
+.sub-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; }
+.sub-nav button { font: 500 13px/22px var(--mono); color: var(--text); background: none; border: 1px solid var(--edge); border-radius: 4px; padding: 0 9px; cursor: pointer; }
+.sub-nav button.on { background: var(--sel); border-color: var(--focus); }
+.var { display: none; } .var.on { display: block; }
+.ml .seg.view { cursor: pointer; } .ml .seg.view.on { background: var(--ml-hover); box-shadow: inset 0 -2px 0 var(--focus); }
+.split { display: grid; grid-template-columns: minmax(300px, 5fr) minmax(340px, 7fr); gap: 8px; align-items: start; }
+@media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+/* compact ledger rows (side by side) */
+.crow { padding: 6px 12px; border-bottom: 1px solid var(--rule); cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 1px 2ch; }
+.crow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.crow .name { font: 500 14px/20px var(--prose); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.crow .name small { font: 400 12px/16px var(--mono); color: var(--dim); }
+.crow .r { text-align: right; color: var(--dim); white-space: nowrap; }
+.crow .l2 { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow .fb { grid-column: 1 / -1; }
+/* dense ledger rows (stacked) */
+.dg { display: grid; grid-template-columns: 24ch 21ch minmax(120px, 1fr) 13ch 8ch; gap: 0 2ch; align-items: center; padding: 4px 12px; }
+.drow { border-bottom: 1px solid var(--rule); cursor: pointer; }
+.drow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.drow .name { font: 500 14px/20px var(--prose); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.drow .name small { font: 400 12px/16px var(--mono); color: var(--dim); }
+.drow .fun { grid-template-columns: 21ch minmax(60px, 260px); align-items: center; gap: 0 1ch; }
+@media (max-width: 860px) { .dg { grid-template-columns: 1fr auto; } .dg > :nth-child(2), .dg > :nth-child(3) { display: none; } .cols.dg { display: none; } }
+/* run page */
+.wake { border: 1px solid var(--edge); border-left: 3px solid var(--working); border-radius: 4px; padding: 7px 10px; background: var(--menu); }
+.wake h4, .verd h4 { margin: 0 0 3px; font: 600 14px/20px var(--prose); }
+.wake .m { font: 400 12px/17px var(--mono); color: var(--dim); }
+.verd { border: 1px solid var(--needs); border-radius: 4px; padding: 7px 10px; background: color-mix(in srgb, var(--needs) 8%, var(--menu)); }
+.verd.done { border-color: var(--done); background: color-mix(in srgb, var(--done) 8%, var(--menu)); }
+.match { display: grid; grid-template-columns: 2.5ch 1fr; gap: 1px 1ch; margin: 5px 0; }
+ul.plain { margin: 4px 0; padding-left: 2.2ch; }
+/* diff */
+pre.diff { margin: 6px 0 0; font: 400 12.5px/18px var(--mono); background: var(--code); border: 1px solid var(--rule); border-radius: 4px; padding: 7px 10px; overflow-x: auto; }
+pre.diff .add { color: var(--done); } pre.diff .del { color: var(--blocked); } pre.diff .c { color: var(--dim); }
+.step { display: grid; grid-template-columns: 3ch 1fr; gap: 0 1ch; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.step > .n { font: 600 15px/22px var(--prose); color: var(--dim); }
+.step .cap { color: var(--dim); margin: 0 0 6px; }
+.rules { display: grid; grid-template-columns: 1fr auto auto; gap: 0 2ch; }
+.rules > span { padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.rules .cmd { font-family: var(--mono); }
+.inp { border: 1px solid var(--focus); border-radius: 4px; padding: 6px 9px; background: var(--bg); font-family: var(--prose); margin-top: 6px; }
+/* states */
+.st { display: grid; grid-template-columns: 15ch minmax(22ch, 1.4fr) minmax(18ch, 1fr); gap: 0 2ch; }
+.st > span { padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.st .hd { color: var(--dim); }
+.st .w { font-family: var(--prose); }
+.st .nm { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--prose); }
+.dot.trial { background: none; border: 2px solid var(--done); }
+.dot.wait { background: var(--progress); }
+.dot.late { background: var(--needs); border-radius: 1px; transform: rotate(45deg); }
+@media (max-width: 760px) { .st { grid-template-columns: 13ch 1fr; } .st > span:nth-child(3n) { grid-column: 2; padding-top: 0; color: var(--dim); } .st > span:nth-child(3n+1), .st > span:nth-child(3n+2) { border-bottom: 0; } .st .hd:nth-child(3) { display: none; } }
+/* phone */
+.ph { width: min(100%, 390px); margin: 0 auto; border: 1px solid var(--edge); border-radius: 18px; overflow: hidden; background: var(--bg); }
+.ph .ent { grid-template-columns: 5ch 1.2ch 1fr auto; }
+.ph .ent .who { grid-column: 3; } .ph .ent .txt { grid-column: 1 / -1; } .ph .ent .cost { grid-column: 4; grid-row: 1; }
+.ph .thumb { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--ml); color: var(--ml-text); border-top: 1px solid var(--ml-sep); }
+.ph .thumb span { text-align: center; padding: 9px 0; border-right: 1px solid var(--ml-sep); }
+.ph .thumb span.on { background: var(--ml-hover); box-shadow: inset 0 2px 0 var(--focus); }
+</style>
+
+<nav class="mock-nav">
+  <span class="label">round 2:</span>
+  <button data-tab="layout" class="on">1 Ledger + log book</button>
+  <button data-tab="run">2 A run, opened</button>
+  <button data-tab="rule">3 Approval → rule</button>
+  <button data-tab="learn">4 Feedback → memory</button>
+  <button data-tab="states">5 States</button>
+  <button data-tab="phone">6 Phone</button>
+</nav>
+
+<!-- ───────────────────────── 1 LAYOUT ───────────────────────── -->
+<section class="tab on" id="tab-layout">
+<p class="idea"><b>1 · How the Ledger and the log book share the page.</b> Three ways. In B and C, the log book follows the selected routine, as the branch log follows the conversation's cursor. <span class="dim">Click a routine's row to filter the log book, and click it again for all.</span></p>
+<div class="sub-nav">
+  <button data-var="a" class="on">A · Two views, one at a time</button>
+  <button data-var="b">B · Side by side, as two windows</button>
+  <button data-var="c">C · Stacked</button>
+</div>
+
+<div class="var on" id="var-a">
+  <div class="page">
+    <div class="ml">
+      <span class="seg">◀ All agents</span><span class="seg title">Routines</span>
+      <span class="seg view on" data-view="ledger">ledger</span><span class="seg view" data-view="log">log book <b class="c-needs">2</b> <span class="udot"></span></span><span class="fill"></span>
+      <span class="seg btn">new <kbd>+</kbd></span><span class="seg btn">pause all</span>
+    </div>
+    <div id="a-ledger"></div>
+    <div id="a-log" hidden></div>
+  </div>
+</div>
+
+<div class="var" id="var-b">
+  <div class="split">
+    <div class="page">
+      <div class="ml"><span class="seg">◀</span><span class="seg title">Routines</span><span class="fill"></span><span class="seg btn">new <kbd>+</kbd></span><span class="seg btn">pause all</span></div>
+      <div id="b-ledger"></div>
+    </div>
+    <div class="page">
+      <div class="ml"><span class="seg title">Log book</span><span class="seg" id="b-scope">all routines</span><span class="fill"></span><span class="seg"><b class="c-needs">2 ask</b> · <span class="udot"></span> 2 new</span></div>
+      <div id="b-log"></div>
+    </div>
+  </div>
+</div>
+
+<div class="var" id="var-c">
+  <div class="page">
+    <div class="ml">
+      <span class="seg">◀ All agents</span><span class="seg title">Routines</span><span class="fill"></span>
+      <span class="seg"><b>3</b> on · 1 paused · <b class="c-blocked">1 broken</b></span><span class="seg btn">new <kbd>+</kbd></span><span class="seg btn">pause all</span>
+    </div>
+    <div class="cols dg"><span>Routine</span><span>Trigger</span><span>7 days: events → gate → runs</span><span>Cost</span><span>Next</span></div>
+    <div id="c-ledger"></div>
+    <div class="sec">Log book <span class="what" id="c-scope">all routines</span><span class="right"><b class="c-needs">2 ask</b> · <span class="udot"></span> 2 new</span></div>
+    <div id="c-log"></div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 2 RUN ───────────────────────── -->
+<section class="tab" id="tab-run">
+<p class="idea"><b>2 · A run, opened.</b> A run is an ordinary agent's conversation with two blocks that ama adds: on top, what woke it, and at the end, its verdict. Everything between is the agent's own work, as on any conversation page. You can answer, or go on talking to it.</p>
+<div class="page">
+  <div class="ml">
+    <span class="seg">◀ Routines</span><span class="seg title">bike-watch · run 7</span><span class="seg">agent-1 · sonnet · low</span><span class="fill"></span>
+    <span class="seg"><b class="c-needs">needs you</b></span><span class="seg">$0.19 · 3 min</span>
+  </div>
+  <div class="conv">
+    <div class="blk"><span class="g">ama<br>Thu 18:44</span><div class="c">
+      <div class="wake"><h4>Woke for 1 event</h4>
+        "Cube Nuroad Pro, 58 cm, olive" · 450 € · Berlin-Neukölln · <u>kleinanzeigen.de/…/2931…</u>
+        <div class="m">check planned 18:30, ran 18:31 · new · passed the rules · triage (haiku, with the first photo): <b>wake</b>, "model, size, color match"</div>
+        <div class="m">The run reads <u>ROUTINE.md</u> and <u>memory.md</u> (9 lines).</div>
+      </div></div></div>
+    <div class="blk"><span class="g">run 7<br>18:44</span><div class="c">
+      <div class="tool">▸ fetched the listing and its 6 photos · read 4 reference photos · looked at the seller's 3 other listings · saved the page as evidence/2931.pdf</div>
+      Three of four marks match your bike.
+      <div class="match">
+        <span class="c-done">✓</span><span>Frame: Nuroad Pro, 58 cm, olive, as in your photo 1.</span>
+        <span class="c-done">✓</span><span>Saddle: Brooks B17, honey, with the scuff on the left side (photo 4, your photo 3).</span>
+        <span class="c-done">✓</span><span>Hub dynamo: SON 28, visible in photo 2.</span>
+        <span class="c-needs">?</span><span>Frame number: not in any photo.</span>
+        <span class="dim">≠</span><span>The pedals differ from yours. Pedals are easy to swap.</span>
+      </div>
+      The seller joined 9 days ago and has two other bikes on offer. I saved the page, since such a listing can go at any time.
+    </div></div>
+    <div class="blk"><span class="g">ama<br>18:47</span><div class="c">
+      <div class="verd"><h4>Verdict: needs you · Is this your bike?</h4>
+        <span class="opt on">1 It is mine</span><span class="opt">2 Not mine</span><span class="opt">3 Ask the seller for the frame number</span><span class="opt">4 Chat about this</span>
+        <div class="m dim" style="font:400 12px/17px var(--mono);margin-top:5px">Sent to your phone at 18:47. While it waits, the run costs nothing. "Not mine" adds the listing to memory.md, so it never wakes a run again.</div>
+      </div></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ───────────────────────── 3 RULE ───────────────────────── -->
+<section class="tab" id="tab-rule">
+<p class="idea"><b>3 · An approval that becomes a rule.</b> A routine may do by itself only what its file allows. Anything else is a question to you, in today's question form, with one new answer: "allow for this routine". That answer writes the command into the routine's file, so the next run does not ask. The list of allowed actions grows from your answers, and each line says where it came from.</p>
+<div class="page">
+  <div class="step"><span class="n">1</span><div>
+    <p class="cap">infra-guard, run 12, asks. The run waits, and the question also shows on the overview and on your phone.</p>
+    <div class="form"><h4>infra-guard wants to run a command on agent-1</h4>
+      <pre class="diff" style="margin:0 0 6px">nix-collect-garbage --delete-older-than 14d</pre>
+      <span class="prose">Why: <span class="path">/</span> is 91% full, over the 90% limit. Old Nix generations hold 14 GB. Nothing else over 1 GB is safe to delete.</span>
+      <div style="margin-top:7px"><span class="opt">1 Allow once</span><span class="opt on">2 Allow for this routine</span><span class="opt">3 Deny</span><span class="opt">4 Deny and say why</span></div>
+    </div></div></div>
+  <div class="step"><span class="n">2</span><div>
+    <p class="cap">"Allow for this routine" is one commit in the routine's folder.</p>
+<pre class="diff"><span class="c">~/routines/infra-guard/ROUTINE.md</span>
+ may:
+   run:
+     - systemctl --user restart cli-proxy-api      <span class="c"># you, 28 Nov, run 3</span>
+     - systemctl restart nginx                     <span class="c"># you, 30 Nov, run 5</span>
+<span class="add">+    - nix-collect-garbage --delete-older-than *   # you, 4 Dec, run 12</span>
+   ask-first: [everything else]</pre>
+  </div></div>
+  <div class="step"><span class="n">3</span><div>
+    <p class="cap">The routine's opened row lists what it may do by itself. A line goes with one click.</p>
+    <div class="rules">
+      <span class="hd dim">infra-guard may run by itself</span><span class="hd dim">allowed</span><span class="hd dim"></span>
+      <span class="cmd">systemctl --user restart cli-proxy-api</span><span class="dim">28 Nov · used 2×</span><span><u>revoke</u></span>
+      <span class="cmd">systemctl restart nginx</span><span class="dim">30 Nov · used 1×</span><span><u>revoke</u></span>
+      <span class="cmd">nix-collect-garbage --delete-older-than *</span><span class="dim">4 Dec · used 1×</span><span><u>revoke</u></span>
+      <span class="dim">everything that only reads</span><span class="dim">always</span><span></span>
+    </div>
+  </div></div>
+</div>
+</section>
+
+<!-- ───────────────────────── 4 LEARN ───────────────────────── -->
+<section class="tab" id="tab-learn">
+<p class="idea"><b>4 · Feedback that changes the memory.</b> A correction is one line on a log entry. It goes to the run that made the mistake, which still has the context: it repairs what it did and writes the rule into memory.md. The log book shows what the routine learned as an entry of its own, with the diff and an undo.</p>
+<div class="page">
+  <div class="step"><span class="n">1</span><div>
+    <p class="cap">You see a wrong result in the log book and say so in place.</p>
+    <div class="ent" style="padding:0;border:0"><span class="t">14:02</span><span class="udot"></span><span class="who">mail-filer</span>
+      <span class="txt">Filed 2 documents: <span class="path">Rechnung Stadtwerke 2026-11.pdf</span> → <span class="path">Documents/Haus/</span>, <span class="path">Steuerbescheid 2025.pdf</span> → <span class="path">Documents/Steuer/2025/</span>
+        <span class="segs"><span class="sg">open run</span><span class="sg warn">wrong</span></span>
+        <div class="inp">Stadtwerke invoices go to Haus/Nebenkosten<span class="dim"> ▏</span></div></span>
+      <span class="cost">$0.11</span></div>
+  </div></div>
+  <div class="step"><span class="n">2</span><div>
+    <p class="cap">Run 31 resumes with your words as its next prompt, repairs, and records the rule.</p>
+    <div class="tool">▸ moved Rechnung Stadtwerke 2026-11.pdf to Documents/Haus/Nebenkosten/ · edited memory.md · committed</div>
+  </div></div>
+  <div class="step"><span class="n">3</span><div>
+    <p class="cap">The log book says what changed for all later runs.</p>
+    <div class="ent" style="padding:0;border:0"><span class="t">14:31</span><span class="udot"></span><span class="who">mail-filer</span>
+      <span class="txt"><b>Learned</b> from your correction of run 31, and moved the file.
+<pre class="diff"><span class="c">memory.md</span>
+ ## Where things go
+ - Finanzamt → Steuer/&lt;year&gt;/
+<span class="add">+ - Stadtwerke invoices → Haus/Nebenkosten/</span></pre>
+        <span class="segs"><span class="sg">undo</span><span class="sg">open memory.md</span></span></span>
+      <span class="cost">$0.03</span></div>
+  </div></div>
+</div>
+</section>
+
+<!-- ───────────────────────── 5 STATES ───────────────────────── -->
+<section class="tab" id="tab-states">
+<p class="idea"><b>5 · The states.</b> A routine's row must say at a glance whether the routine is healthy, and a run must say whether it did the job, which is not the same as having ended. Two cases come from other tools' gaps: "late" catches a routine that silently stopped checking, and "unknown" marks an outward action that a crash interrupted.</p>
+<div class="page">
+  <div class="sec">A routine is …</div>
+  <div style="padding:0 12px 4px"><div class="st">
+    <span class="hd">State</span><span class="hd">When</span><span class="hd">What its row offers</span>
+    <span class="nm"><span class="dot"></span>on</span><span class="w">It checks on time.</span><span class="w">pause · run now</span>
+    <span class="nm"><span class="dot trial"></span>on trial</span><span class="w">Its first two weeks: every run shows in the log book, also a quiet one, and every outside action asks.</span><span class="w">end the trial · back to rehearsal</span>
+    <span class="nm"><span class="dot needs"></span>asks</span><span class="w">A run waits for your answer.</span><span class="w">the question's answers</span>
+    <span class="nm"><span class="dot wait"></span>waiting</span><span class="w">It has events, but the budget is spent or a pool is low. It says how many events wait and until when.</span><span class="w">run anyway · raise the budget</span>
+    <span class="nm"><span class="dot paused"></span>paused</span><span class="w">You paused it, until a time or for good. Events that arrive meanwhile are kept, not lost.</span><span class="w">resume · resume and catch up</span>
+    <span class="nm"><span class="dot late"></span>late</span><span class="w">No check for longer than its interval and a grace time. The machine is off, or its timer does not run.</span><span class="w">the reason · the machine's status</span>
+    <span class="nm"><span class="dot broken"></span>broken</span><span class="w">Its script failed 8 times in a row, or a login expired. It paused itself and told you once.</span><span class="w">the log · talk to the keeper · try again</span>
+  </div></div>
+  <div class="sec">A run ended …</div>
+  <div style="padding:0 12px 10px"><div class="st">
+    <span class="hd">Verdict</span><span class="hd">Meaning</span><span class="hd">Where it shows</span>
+    <span class="nm dim">quiet</span><span class="w">Nothing worth telling. The gate let it through for nothing.</span><span class="w">the day's grey line, and the funnel</span>
+    <span class="nm c-done">done</span><span class="w">It did the job, and says what it did in one line.</span><span class="w">log book, unread until you see it</span>
+    <span class="nm c-needs">needs you</span><span class="w">It waits on a question or a permission.</span><span class="w">log book, overview, phone</span>
+    <span class="nm c-blocked">failed</span><span class="w">It could not finish, twice. It says why.</span><span class="w">log book, phone once</span>
+    <span class="nm c-progress">unknown</span><span class="w">A crash hit during an outside action. Nobody knows whether it happened, and nothing repeats it.</span><span class="w">log book: check it and mark it</span>
+  </div></div>
+</div>
+</section>
+
+<!-- ───────────────────────── 6 PHONE ───────────────────────── -->
+<section class="tab" id="tab-phone">
+<p class="idea"><b>6 · On the phone.</b> The log book is the phone's view of the page. What waits for you comes first, whatever its age, and the feed follows. The Ledger is one tap away.</p>
+<div class="ph">
+  <div class="ml"><span class="seg">◀</span><span class="seg title">Log book</span><span class="fill"></span><span class="seg"><b class="c-needs">2 ask</b></span></div>
+  <div class="day">Waiting for you</div>
+  <div class="ent ask"><span class="t">Fri</span><span class="c-needs">!</span><span class="who">infra-guard</span>
+    <span class="txt">agent-1's disk is 91% full. Delete 14 GB of old Nix generations?
+      <span class="segs"><span class="sg go">allow</span><span class="sg go">for this routine</span><span class="sg stop">deny</span></span></span><span class="cost"></span></div>
+  <div class="ent ask"><span class="t">Thu</span><span class="c-needs">!</span><span class="who">bike-watch</span>
+    <span class="txt">Is this your bike? "Cube Nuroad Pro, 58 cm, olive", Neukölln, 450 €. Three of four marks match.
+      <span class="segs"><span class="sg go">it is mine</span><span class="sg">not mine</span><span class="sg">open</span></span></span><span class="cost"></span></div>
+  <div class="day">Today</div>
+  <div class="ent"><span class="t">14:02</span><span class="udot"></span><span class="who">mail-filer</span>
+    <span class="txt">Filed 2 documents into Haus and Steuer/2025.
+      <span class="segs"><span class="sg">open</span><span class="sg">wrong</span></span></span><span class="cost">$0.11</span></div>
+  <div class="ent quiet"><span class="t"></span><span></span><span class="who">quiet</span><span class="txt">95 checks, 61 mails, 3 passed the gate</span><span class="cost"></span></div>
+  <div class="day">Fri 4 Dec</div>
+  <div class="ent"><span class="t">23:10</span><span class="udot"></span><span class="who">infra-guard</span>
+    <span class="txt">cli-proxy-api was down for 3 minutes. Restarted it, healthy again.</span><span class="cost">$0.22</span></div>
+  <div class="thumb"><span class="on">log book</span><span>ledger</span><span>agents</span><span>M-x</span></div>
+</div>
+</section>
+
+<script>
+const routines = [
+  { id: "bike-watch", machine: "agent-1", dot: "needs", trig: "every 30 min", fun: [61, 2, 2], w: [100, 3.3, 3.3], cost: "$0.31", share: "0.2%", next: "02:45", last: '<b class="c-needs">Asks</b> · Thu 18:44 · is this your bike?' },
+  { id: "mail-filer", machine: "storm", dot: "", trig: "mail · batch 15 min", fun: [412, 12, 7], w: [100, 2.9, 1.7], cost: "$0.84", share: "0.6%", next: "on mail", last: '<span class="udot"></span> 14:02 · filed 2 documents' },
+  { id: "infra-guard", machine: "agent-1", dot: "needs", trig: "alerts · every 5 min", fun: [12, 3, 3], w: [100, 25, 25], cost: "$1.90", share: "1.4%", next: "02:20", last: '<b class="c-needs">Asks</b> · Fri 23:14 · delete old Nix generations?' },
+  { id: "pr-babysitter", machine: "storm", dot: "paused", trig: "every 10 min", note: "paused until Mon 09:00", next: "Mon" },
+  { id: "morning-brief", machine: "storm", dot: "broken", trig: "weekdays 07:30", note: '<span class="c-blocked">broken: fastmail answered 401</span>', next: "—" },
+];
+const entries = [
+  { day: "Today, Sun 6 Dec" },
+  { t: "14:02", r: "mail-filer", k: "new", cost: "$0.11", acts: ["open run", "wrong"], txt: 'Filed 2 documents: <span class="path">Rechnung Stadtwerke 2026-11.pdf</span> → <span class="path">Documents/Haus/</span>, <span class="path">Steuerbescheid 2025.pdf</span> → <span class="path">Documents/Steuer/2025/</span>' },
+  { quiet: { "mail-filer": "61 mails, 3 passed the gate", "bike-watch": "5 checks, 0 new", "infra-guard": "29 checks, 0 alerts" } },
+  { day: "Fri 4 Dec" },
+  { t: "23:14", r: "infra-guard", k: "ask", cost: "$0.34", acts: ["+allow", "+allow for this routine", "-deny", "open run"], txt: "<b>Asks:</b> agent-1's disk is 91% full. May I delete 14 GB of old Nix generations?" },
+  { t: "23:10", r: "infra-guard", k: "new", cost: "$0.22", acts: ["open run"], txt: "cli-proxy-api on agent-1 was down for 3 minutes. Restarted it, as its file allows, and checked that it answers again." },
+  { quiet: { "mail-filer": "44 mails, 0 passed", "bike-watch": "48 checks, 6 new, all dropped by rules", "infra-guard": "288 checks, 2 alerts in 1 incident" } },
+  { day: "Thu 3 Dec" },
+  { t: "18:44", r: "bike-watch", k: "ask", cost: "$0.19", acts: ["+it is mine", "not mine", "ask for the frame number", "open run"], txt: '<b>Asks:</b> is this your bike? "Cube Nuroad Pro, 58 cm, olive", Kleinanzeigen, Neukölln, 450 €. Three of four marks match.' },
+  { t: "11:20", r: "mail-filer", k: "", cost: "$0.09", acts: ["open run", "wrong"], txt: 'Filed 1 document: <span class="path">Kfz-Versicherung Beitragsrechnung 2027.pdf</span> → <span class="path">Documents/Auto/Versicherung/</span>' },
+  { quiet: { "mail-filer": "58 mails, 1 passed", "bike-watch": "48 checks, 9 new, 8 dropped by rules", "infra-guard": "288 checks, 0 alerts" } },
+];
+let selected = null;
+const dot = (r) => `<span class="dot ${r.dot}"></span>`;
+const fun = (r) => r.fun ? `<span class="fun"><span class="nums">${r.fun[0]} → ${r.fun[1]} → <b>${r.fun[2]} runs</b></span><span class="fbar"><i style="width:${r.w[0]}%"></i><i style="width:${r.w[1]}%"></i><i style="width:${r.w[2]}%"></i></span></span>` : `<span class="dim">${r.note}</span>`;
+const sel = (r) => (selected === r.id ? " sel" : "");
+function full(r) {
+  return `<div class="lrow${sel(r)}" data-r="${r.id}"><div class="lg"><span class="name">${dot(r)}${r.id} <small>${r.machine}</small></span><span>${r.trig}</span>${r.fun ? fun(r) : '<span class="dim">—</span>'}<span>${r.cost ? `${r.cost} <span class="dim">· ${r.share}</span>` : '<span class="dim">—</span>'}</span><span class="last">${r.last ?? r.note}</span><span>${r.next}</span></div></div>`;
+}
+function compact(r) {
+  return `<div class="crow${sel(r)}" data-r="${r.id}"><span class="name">${dot(r)}${r.id} <small>${r.machine}</small></span><span class="r">${r.next}</span><span class="l2">${r.trig}${r.cost ? ` · ${r.fun.join(" → ")} runs` : ""}</span><span class="r">${r.cost ?? ""}</span>${r.fun ? `<span class="fb fbar"><i style="width:${r.w[0]}%"></i><i style="width:${r.w[1]}%"></i><i style="width:${r.w[2]}%"></i></span>` : `<span class="fb l2">${r.note}</span>`}</div>`;
+}
+function dense(r) {
+  return `<div class="drow${sel(r)}" data-r="${r.id}"><div class="dg"><span class="name">${dot(r)}${r.id} <small>${r.machine}</small></span><span class="${r.fun ? "" : "dim"}">${r.trig}</span>${fun(r)}<span>${r.cost ? `${r.cost} <span class="dim">· ${r.share}</span>` : '<span class="dim">—</span>'}</span><span class="${r.fun ? "" : "dim"}">${r.next}</span></div></div>`;
+}
+function act(a) {
+  const c = a[0] === "+" ? " go" : a[0] === "-" ? " stop" : a === "wrong" ? " warn" : "";
+  return `<span class="sg${c}">${a.replace(/^[+-]/, "")}</span>`;
+}
+function log(filter) {
+  let out = "", day = "", any = false;
+  for (const e of entries) {
+    if (e.day) { day = `<div class="day">${e.day}</div>`; continue; }
+    let row = "";
+    if (e.quiet) {
+      const parts = Object.entries(e.quiet).filter(([r]) => !filter || r === filter).map(([r, s]) => (filter ? s : `${r}: ${s}`));
+      if (parts.length) row = `<div class="ent quiet"><span class="t"></span><span></span><span class="who">quiet</span><span class="txt">${parts.join(" · ")}</span><span class="cost"></span></div>`;
+    } else if (!filter || e.r === filter) {
+      const mark = e.k === "ask" ? '<span class="c-needs">!</span>' : e.k === "new" ? '<span class="udot"></span>' : "<span></span>";
+      row = `<div class="ent ${e.k === "ask" ? "ask" : ""}"><span class="t">${e.t}</span>${mark}<span class="who">${e.r}</span><span class="txt">${e.txt}<span class="segs">${e.acts.map(act).join("")}</span></span><span class="cost">${e.cost}</span></div>`;
+    }
+    if (row) { out += day + row; day = ""; any = true; }
+  }
+  return any ? out : '<div class="ent quiet"><span></span><span></span><span class="who"></span><span class="txt">Nothing in the last 7 days.</span><span></span></div>';
+}
+function render() {
+  const head = '<div class="cols lg"><span>Routine</span><span>Trigger</span><span>7 days: events → gate → runs</span><span>Cost, 7 days</span><span>Last result</span><span>Next</span></div>';
+  document.getElementById("a-ledger").innerHTML = head + routines.map(full).join("");
+  document.getElementById("a-log").innerHTML = log(null);
+  document.getElementById("b-ledger").innerHTML = routines.map(compact).join("");
+  document.getElementById("b-log").innerHTML = log(selected);
+  document.getElementById("c-ledger").innerHTML = routines.map(dense).join("");
+  document.getElementById("c-log").innerHTML = log(selected);
+  for (const id of ["b-scope", "c-scope"]) document.getElementById(id).textContent = selected ?? "all routines";
+  document.querySelectorAll("[data-r]").forEach((el) => el.addEventListener("click", () => { selected = selected === el.dataset.r ? null : el.dataset.r; render(); }));
+}
+render();
+const tabs = document.querySelectorAll(".mock-nav button");
+tabs.forEach((b) => b.addEventListener("click", () => {
+  tabs.forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + b.dataset.tab));
+}));
+const vars = document.querySelectorAll(".sub-nav button");
+vars.forEach((b) => b.addEventListener("click", () => {
+  vars.forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".var").forEach((v) => v.classList.toggle("on", v.id === "var-" + b.dataset.var));
+}));
+document.querySelectorAll(".seg.view").forEach((s) => s.addEventListener("click", () => {
+  document.querySelectorAll(".seg.view").forEach((x) => x.classList.toggle("on", x === s));
+  document.getElementById("a-ledger").hidden = s.dataset.view !== "ledger";
+  document.getElementById("a-log").hidden = s.dataset.view !== "log";
+}));
+const [tab, v] = location.hash.slice(1).split("/");
+if (tab) document.querySelector(`.mock-nav button[data-tab="${tab}"]`)?.click();
+if (v) document.querySelector(`.sub-nav button[data-var="${v}"]`)?.click();
+if (v === "a2") document.querySelector('.seg.view[data-view="log"]')?.click();
+</script>
+
+</body>
+</html>

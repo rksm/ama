@@ -1,0 +1,15 @@
+Fetching available models...
+gemini-4-hydrogen-xhigh	Gemini 4 Hydrogen (XHigh)
+gemini-4-neon-xhigh	Gemini 4 Neon (XHigh)
+gemini-4-argon-high	Gemini 4 Argon (High)
+gemini-4-carbon-high	Gemini 4 Carbon (High)
+gemini-3.8-flash-high	Gemini 3.8 Flash (High)
+claude-fable-5-2	claude-fable-5-2
+claude-opus-5-5	claude-opus-5-5
+claude-sonnet-5-5	claude-sonnet-5-5
+claude-haiku-5-5	claude-haiku-5-5
+gpt-6-astra	gpt-6-astra
+gpt-6-astra-fast	gpt-6-astra-fast
+gpt-5.6-sol	gpt-5.6-sol
+gpt-5.6-luna	gpt-5.6-luna
+grok-4.7	grok-4.7

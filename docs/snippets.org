@@ -1,0 +1,96 @@
+#+TITLE: Prompt snippets
+#+DATE: [2026-11-13 Fri]
+
+* About this note
+
+The prompt box and the block editor of the dashboard expand snippets, as yasnippet does in Emacs. This note says how to write a snippet and how to use it. =BRIEF.org=, section "Snippets", holds the full rules.
+
+* Write a snippet
+
+A snippet is one file in =~/.config/all-my-agents/snippets/=, the folder next to =config.yaml=. Create the folder when it does not exist yet. The server picks up a new or changed file within a second, without a restart.
+
+The command ~new-snippet~, from =M-x=, does this for you. It asks for a name, creates the folder and the file, and opens the file in the server's =$EDITOR=. The text of the prompt box becomes the body, so you can turn a prompt that you wrote into a snippet. Add a key, put in fields, and save.
+
+The file uses yasnippet's format, so Emacs's ~snippet-mode~ highlights it:
+
+#+BEGIN_EXAMPLE
+# -*- mode: snippet -*-
+# name: Review and fix
+# key: rf
+# --
+Run /review-and-fix on ${1:the current branch} with ${2|codex,claude,grok|}.
+Report what $2 found.$0
+#+END_EXAMPLE
+
+- ~# name:~ is the name in the list. Without it, the file's name is the name.
+- ~# key:~ is what =TAB= expands. Without it, the snippet shows only in the list. A key holds no space.
+- The text after ~# --~ is the body. A file without ~# --~ is all body.
+
+Do not let Emacs's yasnippet load this folder. Here a backtick is plain text, and in yasnippet it starts Elisp.
+
+* The body
+
+| You write                   | It is                                                             |
+|-----------------------------+-------------------------------------------------------------------|
+| ~$1~, ~$2~, ~${1}~          | a field. =TAB= stops at the fields in the order of their numbers  |
+| ~${1:the diff}~             | a field that starts with a default text                           |
+| ~${1¦codex,claude,grok¦}~   | a field that offers values and starts with the first one          |
+| ~$0~                        | the exit: where the cursor goes after the last field              |
+| the same number again       | a mirror: it repeats the field's text as you type                 |
+| ~\$~, ~\\~                  | a dollar sign, a backslash                                        |
+
+In the table, =¦= stands for the pipe character, which an Org table cannot hold in a cell: write ~${1|codex,claude,grok|}~.
+
+Everything else is plain text. That includes backticks, a dollar sign before a letter such as ~$HOME~, and ~${HOME}~. A dollar sign before a digit starts a field, so write ~\$5~ for five dollars.
+
+In a default, write ~\}~ for a closing brace. In the values, write ~\,~ for a comma and ~\|~ for a pipe.
+
+The body takes only these forms. Nested fields, variables, transforms, and Elisp do not work.
+
+* Use a snippet
+
+1. Type the key in the prompt box, at the start or after a space.
+2. Press =TAB=. The snippet's text replaces the key, and the cursor selects the first field.
+3. Type to replace the field's text, or keep it.
+4. Press =TAB= to move to the next field, and =S-TAB= to go back.
+5. Press =TAB= after the last field. The cursor moves to the exit, and the snippet ends.
+
+A field with values shows them in a list. Type letters to narrow the list. =TAB= or =RET= puts the selected value in and moves on. You can also type a text that is not in the list.
+
+=ESC= or =C-g= ends the snippet at once and keeps its text. =RET= sends the prompt as always, with each default that you did not replace. While a list shows, =RET= picks from the list instead.
+
+An undo of what you typed in a field keeps the snippet. With mirrors, an undo first takes back the mirror's text, and that ends the snippet.
+
+When two snippets have the same key, =TAB= lists them, and you pick one.
+
+To pick from all snippets, run ~insert-snippet~ from =M-x=. Neither it nor ~new-snippet~ has a default key. Bind them in =config.yaml=:
+
+#+BEGIN_EXAMPLE
+keys:
+  general:
+    insert-snippet: [s-L y a]
+    new-snippet: [s-L y n]
+#+END_EXAMPLE
+
+* When a snippet does not load
+
+The overview shows a banner for each file that the server skipped. The banner names the file, the line, and the problem. Fix the file, and the banner goes away.
+
+The server skips a file for these problems:
+
+- The key holds a space.
+- A default holds another field, such as ~${1:in ${2:this file}}~.
+- A default or a list of values has no end, or a value is empty.
+- ~${~ and a number go on with something other than ~}~, ~:~, or ~|~, such as ~${1st}~. Write ~\${1st}~ for that text.
+- One number has two defaults.
+- ~$0~ comes twice, or has a default.
+- The server cannot read the file.
+
+A key that starts with =/=, =$=, or =@= competes with the completion of commands and files. =TAB= expands such a key only when no command or file matches it.
+
+* Limits
+
+- Snippets work in the prompt box, on the overview and the conversation page, and in the conversation page's block editor.
+- A touch screen has no =TAB= key, so there only ~insert-snippet~ in the palette inserts one.
+- The fields always use =TAB=, =S-TAB=, =ESC=, and =C-g=. =config.yaml= cannot rebind these keys.
+- A page reload keeps the text and drops the fields.

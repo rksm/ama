@@ -1,0 +1,1277 @@
+# The defaults of the settings of All My Agents, with a comment for each
+# key. BRIEF.org's "Config file" section lists the keys. The code holds the
+# same defaults, and a unit test checks that this file says them.
+#
+# Your own settings go into ~/.config/all-my-agents/config.yaml, into
+# $XDG_CONFIG_HOME/all-my-agents/config.yaml when that variable is set, or
+# into the file that --config names. Each key there replaces its default
+# here, also inside a section such as summaries or keys.overview, and a key
+# left out keeps it. A list, such as a command's keys, replaces the whole
+# list. The server reloads that file within a second of a change.
+
+# The widest each page gets, in pixels, or none for the full window.
+max-width:
+  # The overview and the Recently closed page.
+  overview: 1600
+
+# The conversation page: its layout, its prompt box, and its blocks. The
+# page takes the layout and the prompt box's settings as the overview last
+# saw them, at its next load.
+conversation:
+  # The most, in pixels, that the page's gutter, column, and right margin
+  # (column) take together, or none for no limit. Where it is narrower, the
+  # column gives way.
+  max-width: 1100
+  # The layout, in pixels: one column of text, centered with a margin at
+  # each side. The left margin is the gutter, with each entry's time and who
+  # speaks, and the right one holds the selected block's commands. Narrower
+  # than the column and both margins, the column takes the window.
+  column:
+    # The column's width.
+    width: 680
+    # The width of each margin.
+    margin: 124
+  # The height of the agent panel's empty prompt box, in lines, from 1 to
+  # 100. It sizes the overview's agent panel too.
+  prompt-min-height: 3
+  # The tallest the prompt box of the agent panel grows before it scrolls,
+  # in percent of the window's height, from 1 to 100. It sizes the
+  # overview's agent panel too.
+  prompt-max-height: 50
+  # What opens a block for C-c ', on the server's machine: desktop or a
+  # command line, as for file-opener. It gets a read-only .md file with the
+  # block's text in $XDG_RUNTIME_DIR, which the server deletes after a day.
+  block-viewer: desktop
+  # Whether the prompt box takes the focus when a conversation opens: true
+  # or false. With false, the conversation's blocks have the keys, and RET
+  # or s-n goes to the box. The page of an agent that the overview just
+  # started focuses the box either way. A touch screen never focuses it.
+  focus-prompt: true
+  # Whether a sent prompt scrolls the conversation to its bottom: true or
+  # false. With false, it scrolls only when the conversation follows its
+  # bottom already, and otherwise stays where Robert scrolled to.
+  scroll-to-bottom-on-send: true
+  # Whether a conversation opens with its tool calls and their runs shown:
+  # true or false. t t shows or hides tool calls and thinking together, and
+  # M-x conversation-toggle-tools toggles tool calls alone.
+  show-tools: true
+  # Whether a conversation opens with its thinking shown: true or false.
+  # t T shows or hides thinking alone, and t t with tool calls.
+  show-thinking: true
+
+# The overview. Each overview takes these settings at its next load.
+overview:
+  # Whether the overview starts with the prompt cache's pill on idle agents:
+  # true or false. t C shows or hides it in that window, and the window
+  # keeps that across a reload.
+  show-cache: true
+
+# The AI summaries, which a Refresh asks for, the workspace lines, and the
+# cleanup checks. Each call reads these settings as they are right then.
+summaries:
+  # The program that writes them: codex, claude, or none to turn the
+  # summaries off. A new provider needs a model and an effort that it knows.
+  provider: codex
+  # The model, by the provider's name for it, such as gpt-6-luna for codex
+  # or haiku for claude.
+  model: gpt-6-luna
+  # The reasoning effort. codex: none (no thinking), low, medium, or high.
+  # claude: low, medium, high, xhigh, or max.
+  effort: low
+  # Codex's fast mode, service_tier=fast. Only codex takes it.
+  fast: false
+  # The instructions that lead each agent's summary prompt: what the fields
+  # of the answer mean. The answer keeps its fields, so they should explain
+  # work, status (needs_you, in_progress, or done), next, and links. After
+  # them come, as a list item, the files field while open-files is on, and
+  # then what the dashboard knows about the agent: its workspace, program,
+  # folder, state, what still runs for it, first prompt, and recent messages.
+  # The workspace lines and the cleanup checks keep their own prompts.
+  prompt: |
+    You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents at once. Answer from the text below only. Do not run commands.
+
+    Fields:
+    - work: what the agent works on, in one line of at most 80 characters. Name the task, not the agent. The recent messages may cover only one step of a larger task, which the first prompt shows: name the larger task. When the session moved on to another task, name both, such as "Tax advisor handover; now the AWS support case".
+    - status: one of these:
+      - needs_you: the agent waits for Robert: a question, an approval, a review, a merge, a deploy, or something Robert must do by hand.
+      - in_progress: the work continues without Robert, for example a PR that waits for CI or workers that the agent started and that still run, or the agent stopped in the middle of a task.
+      - done: the work is finished. An offer to do more, such as a cleanup or a follow-up, does not count as waiting.
+      Judge the whole task, not only the last reply. A question that Robert has not answered, or a PR that waits for his review or merge, still needs him when a side question came after it.
+    - next: one or two sentences: the next step, or the question the agent waits on.
+    - links: the pull requests, issues, and Linear tickets the work is about, each with a short label such as "PR #12". Copy each URL exactly as it appears below. Leave the list empty when there are none.
+
+# The recommended reply that C-c C-r inserts into the conversation page's
+# prompt box. Each reply reads these settings as they are right then.
+reply:
+  # The program that writes it on this machine: claude, codex, or pi. It runs
+  # once, without tools, skills, plugins, hooks, MCP servers, or a saved
+  # session. A new harness needs a model and an effort that it knows.
+  harness: claude
+  # The model, by the harness's name for it, such as haiku for claude,
+  # gpt-6-luna for codex, or openrouter/z-ai/glm-5.3-flash for pi.
+  model: haiku
+  # The reasoning effort. claude: low, medium, high, xhigh, or max. codex:
+  # none, low, medium, or high. pi: off, minimal, low, medium, high, xhigh,
+  # or max.
+  effort: medium
+  # Optional: Codex's fast mode, service_tier=fast, true or false. Only codex
+  # takes it. Off when missing.
+  # fast: true
+  # The instructions, as the system prompt. codex has none, so there they
+  # start the prompt. The message after them holds what the dashboard knows
+  # about the agent: its program, folder, state, summary, first prompt, and
+  # recent messages, and the draft in the prompt box.
+  prompt: |
+    You write the next prompt that Robert sends to one of his coding agents. Robert runs many coding agents and watches them on a dashboard. The message holds what the dashboard knows about one agent: its summary, which can be outdated, and its recent messages, which are current.
+
+    Write the reply that moves the work forward: answer the agent's question, approve or turn down what it proposes, or give it the next step.
+    - Write as Robert, to the agent, in the language and tone of his earlier prompts. Keep it short and plain.
+    - Use only facts from the message. Do not make up file names, commands, or results. Where the reply needs a fact that only Robert knows, write a placeholder in angle brackets, such as <the release date>.
+    - The message can end with Robert's draft from his prompt box. The draft stays in the box, and your text goes in next to it, so never repeat or rephrase the draft. Take it as what the reply must say, and write only what it leaves out. When the draft says it all, answer with a short closing sentence.
+    - Answer with the reply text only: no preamble, no quotes, no explanation.
+
+# Whether o offers the files that agents name, besides the links: true or
+# false. A summary names the files that the work is about, and the
+# conversation page finds paths in its loaded messages. The server keeps
+# each that is a file on the agent's machine. false asks for no files and
+# checks no paths.
+open-files: true
+
+# What opens a file for o, on the server's machine. desktop opens it with the
+# desktop's default, xdg-open on Linux and open on macOS, and opens only the
+# files of this machine. Anything else is a shell command line that gets the
+# file as its last word, as $EDITOR does, such as emacsclient -n. It gets a
+# saved machine's file as /ssh:<machine>:<path>, which Emacs reads through
+# TRAMP. The server reports only the errors of the command's first second.
+file-opener: desktop
+
+# Who opens a link to another site, such as a summary's PR: browser opens it
+# in the page's browser, desktop has the server open it with the desktop's
+# default, xdg-open on Linux and open on macOS. That runs on the server's
+# machine, also when the page runs on another one. The dashboard's own links
+# always open in the browser.
+open-links: browser
+
+# Whether the pages show keys: true or false. false hides the keys in the
+# pages' buttons and dialogs, such as Refresh all's, and the line of keys
+# under the prompt box. Without a touch screen, false also hides the
+# commands beside the conversation's selected block, such as copy and edit.
+# The command palette (M-x), the help (?), and the menus that a segment, a
+# chip, or a status opens show their keys always.
+key-hints: true
+
+# Whether each browser tab keeps the overview's filters, sort, grouping,
+# search, collapsed groups, and compact switch for itself: true or false.
+# With true, the overview without a query in its URL, as after "All agents"
+# on a conversation page, shows its tab's view, and a new tab starts from the
+# view that any tab saved last. With false, it always shows that, without a
+# search.
+filters-per-tab: true
+
+# Whether the agent panel's text fields have Emacs's mark: true or false.
+# With true, C-SPC sets the mark, and while the mark is on, the moves select
+# from the mark to the cursor. C-u C-SPC jumps to the mark and takes the next
+# one off the field's mark ring, and C-x C-x swaps the cursor and the mark.
+# The cursor shows as a steady block where the browser can: Chrome, not
+# Firefox 158. C-v and M-v scroll the text a screen and take the cursor
+# along, as in Emacs, and C-y pastes.
+emacs-selection: false
+
+# Whether the prompt box is a step of s-n and s-p, the moves to the window
+# below and above: true or false. With true, s-n goes from a page into its
+# prompt box, and from the box to the window below. s-p goes from the box to
+# its page, and from the page into the prompt box of the window above, while
+# it shows, and then to that window's page. With false, s-n and s-p go from
+# window to window, also from inside a prompt box, and RET goes to the box.
+windmove-prompts: true
+
+# Avy on the conversation page: jumps to text on screen, in the blocks and
+# in the prompt box. keys are the keys of the labels, each a character, as
+# Emacs's avy-keys. timeout is how long avy-goto-char-timer waits for another
+# character, in seconds, as avy-timeout-seconds. background dims the text
+# behind the labels: true or false, as avy-background. action-help lists the
+# keys of the actions in the echo area while the labels show: true or false.
+avy:
+  keys: asdfghjkl
+  timeout: 0.5
+  background: false
+  action-help: true
+
+# The automatic summaries, while the overview's "auto" switch is on. Times
+# in whole seconds. Each wait takes them as they are when it starts.
+auto-summaries:
+  # Whether the switch is on when the server starts: true or false. The
+  # server reads this one only at start, and only while its state folder
+  # names no switch: after that, the switch stays as it was left.
+  on-at-start: false
+  # An agent's summary runs this long after the agent starts or ends a turn.
+  delay: 30
+  # A workspace's AI line runs once no automatic summary of its agents has
+  # started for this long,
+  line-quiet: 300
+  # but at the latest this long after the first summary that it waits for.
+  line-max: 1800
+
+# The completion in the prompt box of the agent panel: a list of words, and
+# Copilot's suggestions. The words come from the newest prompts and replies
+# of the agent's conversation, from the draft, and from the other
+# conversations. A word of the agent's own conversation or of the draft
+# comes before one of another conversation.
+# A symbol is the text of inline code, such as `space_membership`: after an
+# open backtick, the list offers symbols, and adds the closing one.
+completion:
+  # Whether complete-word in the keys section lists the words that fit the
+  # word at the cursor, narrowed as you type.
+  list: true
+  # How many of the newest prompts and replies of a conversation supply the
+  # words.
+  messages: 20
+  # Whether the conversations of the other open agents, and of the agents
+  # that closed lately, supply words too. Those in the agent's working
+  # directory come first.
+  other-conversations: true
+  # For how many days after an agent closed its conversation supplies words.
+  # With 0, only the open agents' conversations do.
+  closed-days: 7
+  # Copilot's suggestions, as in Emacs's copilot-mode: after a pause in your
+  # typing, a model's text for the place of the cursor shows there in a pale
+  # color, and the copilot commands in the keys section put it in. The model
+  # gets the newest prompts and replies of the conversation, `messages` of
+  # them, and your draft. copilot-model says which model answers.
+  copilot: false
+  # The model of the suggestions: github, or the name of a local model that
+  # the llama-server at copilot-llama-server serves. With github, the
+  # conversation and the draft go to GitHub, and it needs a GitHub Copilot
+  # login, which Emacs's copilot-login makes. A local model keeps them on the
+  # machine. It must be a fill-in-the-middle model, since the server asks
+  # llama-server's /infill. Robert's NixOS config serves qwen2.5-coder-7b and
+  # mellum2-12b.
+  copilot-model: qwen2.5-coder-7b
+  # The address of llama-server, for a local copilot-model.
+  copilot-llama-server: http://127.0.0.1:8012
+  # The settings below shape the suggestions of a local copilot-model.
+  # A suggestion ends before the first token that the model gives less than
+  # this probability, from 0 to 1. 0 shows all the model writes; a higher gate
+  # shows fewer and shorter suggestions, which are more often right. With 0.6,
+  # a suggestion showed at 30% of the pauses in a replay of past prompts, and
+  # 69% of them were right.
+  copilot-gate: 0.6
+  # The most tokens that the model writes for a suggestion, from 1. Behind the
+  # gate, most suggestions are one or two words.
+  copilot-max-tokens: 16
+  # The most words that a suggestion keeps, or 0 for no limit. 1 shows only
+  # the next word; it goes with a lower gate, such as 0.2.
+  copilot-max-words: 0
+  # The sampling temperature, from 0 to 2. 0 always takes the likeliest
+  # token, which did as well as 0.3 in the replay.
+  copilot-temperature: 0
+  # Whether a suggestion ends at the end of its line.
+  copilot-stop-at-newline: true
+  # For how many milliseconds your typing pauses before a suggestion is
+  # asked for.
+  copilot-idle-delay: 300
+  # Whether a pause asks for a suggestion with non-white-space text after
+  # the cursor on the same line. With false, a pause asks at the end of a
+  # line (trailing white space ignored); with true, it asks anywhere.
+  # copilot-complete asks anywhere.
+  copilot-inside-text: false
+  # The command of GitHub's Copilot language server, for copilot-model
+  # github, as a list of words. The server runs it on its own machine and
+  # finds it on its PATH, as it does codex.
+  copilot-command: [copilot-language-server, --stdio]
+  # The text that leads the document that Copilot completes. Copilot's model
+  # continues a text, so this is no instruction to the model: it says what
+  # kind of document follows. After it come the conversation's prompts, each
+  # under the heading "My instruction", the agent's replies as quotes under
+  # "The agent's reply", and your draft as the last instruction. A lead that
+  # reads like a chat makes the model answer your prompt instead of
+  # completing it.
+  copilot-prompt: |
+    # Instructions for the coding agent
+
+    Each section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.
+
+# The profile that RET starts in a text field of the Start dialog, one of
+# the profiles below. Its button comes first there.
+default-agent: claude
+
+# The profile that Clippy starts with: the one agent that answers about the
+# app and acts in it for you, in a box over the windows (CLIPPY.org). The
+# command clippy (C-c c) starts it. It can be any profile of the profiles
+# below.
+clippy-profile: claude
+
+# The profiles that new agents start with. Each has a name, its key here,
+# and these keys:
+# - harness: claude, codex, pi, antigravity, or fake, the stand-in of the
+#   tests.
+# - command: the program, which the agent's runner finds in its PATH. It
+#   may be a wrapper script.
+# - args: the arguments that the program gets before the runner's own. An
+#   antigravity profile's go after acp, such as --gemini-dir for another
+#   account's folder.
+# - env: variables for the program, which win over the folder's direnv.
+# - permission-mode: the mode of a new agent, or null for the program's own.
+# A profile here replaces the default of its name, and the others stay. A
+# key that a profile leaves out takes the value of the default profile of
+# its harness. Every machine also has the profile routine, which no list
+# of profiles shows: the lean profile of a routine's runs, Claude Code in
+# the mode that asks, with a bare config folder in ama's state folder
+# unless its env names CLAUDE_CONFIG_DIR. A profile routine here replaces
+# it as any profile does: it names its harness, takes the left-out keys
+# from that harness's default, such as Claude's mode that asks nothing, and
+# shows in the lists. For example, a second Claude account:
+#   profiles:
+#     claude-work:
+#       harness: claude
+#       env:
+#         CLAUDE_CONFIG_DIR: /home/sample/.claude-work
+profiles:
+  claude:
+    harness: claude
+    command: claude
+    args: []
+    env: {}
+    # The mode that asks nothing.
+    permission-mode: bypassPermissions
+  codex:
+    harness: codex
+    command: codex
+    args: []
+    env: {}
+    # The mode that asks nothing.
+    permission-mode: full-access
+  pi:
+    harness: pi
+    command: pi
+    args: []
+    env: {}
+    # Pi has no permission modes.
+    permission-mode: null
+  antigravity:
+    harness: antigravity
+    command: agy
+    args: []
+    env: {}
+    # agy runs with --dangerously-skip-permissions, so it has no permission
+    # modes.
+    permission-mode: null
+
+# The machines that run agents besides this one, each with a label, an SSH
+# target, and the session that the dashboard follows there. This machine is
+# always one, with the server's --session. Dashboards may share this list.
+# Each skips the entry whose label, ssh and session all match its host name.
+# The server follows changes without a restart. At each connect, the live sync brings a
+# machine to the live commit that this dashboard runs, over SSH; `live:
+# false` keeps a machine out of it, on the package that its deploy brings.
+# For example:
+#   machines:
+#     - label: agent-1
+#       ssh: agent-1
+#       session: main
+#     - label: tuxedo
+#       ssh: tuxedo
+#       session: main
+#       live: false
+machines: []
+
+# After how many days without activity an agent counts as stale, which the
+# overview's "Hide stale" hides. Fractions work too, such as 0.5 for 12 hours.
+stale-days: 7
+
+# For how many seconds an idle agent's runner holds a message from another
+# agent before it starts a turn, so that a burst of messages starts one turn
+# instead of one each. Your own prompt, or a sender's --steer, ends the hold
+# and takes the waiting messages along. 0 holds none. Each machine's runners
+# read their machine's file.
+message-hold: 30
+
+# How a message from another agent reaches an agent whose turn runs, about
+# 30 seconds after it came: "steer" sends the waiting messages into the turn,
+# under a line that says to finish the current step first; "notice" sends one
+# line that names their senders, and the agent fetches them with
+# `ama agent steer-queue` when it decides to. Either way, what still waits
+# goes as one prompt at the turn's end. Each machine's runners read their
+# machine's file.
+mid-turn: steer
+
+# Whether the dashboard resumes the agents that a reboot closed, by itself
+# and once per boot. Without it, the palette's "Resume all that the restart
+# closed" does that.
+resume-after-restart: false
+
+# The app's own git repo, for meta agents, which change this app while it
+# runs (BRIEF.org). The palette of every page then offers "Start meta agent":
+# it makes a worktree of the repo at the head of its branch live, next to
+# the repo, and starts an agent there with the profile meta, which the
+# profiles below must hold. That profile can be any harness, such as
+# meta: {harness: claude}. A meta agent switches harness only onto another
+# meta profile, meta-<x>, such as meta-codex: {harness: codex}. null offers
+# no meta agent.
+meta-repo: null
+
+# The folder of the scratch agents: throwaway agents for a quick question.
+# The palette's "Start scratch agent" asks for the profile, and starts an
+# agent on this machine in a new folder in here, in the workspace
+# "*scratch*", with the label scratch. When the agent closes on request,
+# its folder goes. An absolute path, or one from ~/.
+scratch-dir: ~/.cache/all-my-agents/scratch
+
+# The folder of the org notes: org files, in folders of your own, which you
+# can also edit in Emacs and sync. The dashboard follows each change of the
+# folder. null keeps them in the folder "notes" of the state folder
+# (--state-dir). Otherwise an absolute path, or one from ~/, such as
+# ~/org/ama-notes.
+notes-dir: null
+
+# The org notes. todo-words are the TODO words of a file without a #+TODO
+# line, in the form of that line: the open words, "|", and the done words.
+# Without a "|", the last word is the done one. For example:
+#   notes:
+#     todo-words: TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE
+# copilot says whether Copilot's suggestions show in the notes' editors, as
+# in the prompt box. It matters only while completion.copilot is on, and
+# follows completion.copilot-inside-text. copilot-complete asks anywhere.
+# The model gets the text around the cursor: with completion.copilot-model
+# github, that part of your notes goes to GitHub.
+notes:
+  todo-words: TODO | DONE
+  copilot: true
+
+# The stats page. Its estimated cost counts each turn's tokens at its
+# model's price. The page's "Fetch prices" gets a public price list, and
+# prices holds your own price for a model, which wins over that list: in
+# dollars per million tokens read fresh (input), read from the cache
+# (cache-read), written to the cache (cache-write), and written (output). A
+# name also prices each model whose name starts with it, and the longest
+# such name wins. Pi records its own cost, which counts as it is. For
+# example:
+#   stats:
+#     prices:
+#       claude-opus-5-5: { input: 4, cache-read: 0.2, cache-write: 5, output: 20 }
+stats:
+  prices: {}
+
+# The quota of the model accounts, which the server reads from CLIProxyAPI's
+# management API (BRIEF.org, "Quota"). machine is the label of the machine
+# of machines that runs the proxy, or null for this machine, and url the
+# proxy's address there. key-file is a file on this machine that holds the
+# proxy's management key, in plain text: absolute or from ~/. Quota is off
+# while key-file is null. An answer serves for refresh-minutes, from 1 on;
+# each fetch asks each provider once per account. While a page is open and
+# auto-refresh is true, the server fetches anew by itself once the answer is
+# older. For example:
+#   quota:
+#     machine: agent-1
+#     key-file: ~/configs/ai/cli-proxy-api/management-key
+quota:
+  machine: null
+  url: http://127.0.0.1:8317
+  key-file: null
+  refresh-minutes: 5
+  auto-refresh: true
+
+# Ama, the desktop app (BRIEF.org, "Config and ama app"). The app reads this
+# section at launch through `ama app --settings`.
+app:
+  # The dashboard backend that the app opens, an http or https URL, or null
+  # for http://127.0.0.1:4781. A URL on `ama app`'s command line wins.
+  url: null
+  # The languages for the app's spellchecker, as BCP 47 tags, or [] to turn
+  # spellcheck off.
+  spellcheck: [en-US, de-DE]
+
+# Live code snapshots (BRIEF.org, "The live commit, the snapshots, and the
+# apply"). Each machine reads its own config.yaml; without one, the defaults
+# apply.
+live:
+  # How many days to keep old live code snapshots under
+  # ~/.local/state/all-my-agents/code/ before pruning them (and any
+  # code/modules/<hash> folders no kept snapshot links to). 0 keeps only the
+  # active and pointer-referenced snapshots (current, last-good, here, running
+  # server, and live runners). Fractions work too, such as 0.5 for 12 hours.
+  snapshot-days: 5
+
+# This machine's routines (ROUTINES.org). The tick reads this section from
+# the machine's own config.yaml, where no run can change it.
+routines:
+  # The percent of each quota pool's week that the machine's routines may
+  # take together. Once they took it, no routine starts a run until the
+  # week's calls age out.
+  share: 10
+  # The messages to Robert, which this machine sends itself through one
+  # Telegram bot and one chat. Without a token file or a chat, a message
+  # only goes into the log book, marked as not sent.
+  telegram:
+    # The file that holds the bot's token, which /etc/nixos places, or null.
+    token-file: null
+    # The chat's ID, such as 123456789, or null.
+    chat: null
+  # The messages per day. A message beyond them waits for the day's digest,
+  # but a question of a run and an urgent event always come through.
+  messages-per-day: 10
+  # The dashboard's tailnet address for the links in the messages, such as
+  # https://storm.example.ts.net:8443, or null for messages without links.
+  dashboard: null
+  # The approver of a run's request to change a script: one call without
+  # tools to a Claude model, through claude, or an OpenAI model, through
+  # codex, with its effort. A yes puts the change in place; a no, a failed
+  # call, and no approver send the request to Robert. It holds for the
+  # routines that name no approver of their own, which the routine's page
+  # and ama routine approver set. For example:
+  #   approver:
+  #     model: opus
+  #     effort: high
+  approver: null
+  # How a new keeper starts, for "Start routine" and the commands that start
+  # one: its profile, model, and effort. A flag of the command wins; a null
+  # key keeps the profile claude, or the profile's own model and effort.
+  keeper:
+    profile: null
+    model: null
+    effort: null
+  # What a routine starts with that ama makes from a schedule and a task,
+  # without a keeper ("Start routine" with a schedule, ama routine create
+  # --every): its runs' model and effort, where null keeps the profile's
+  # own, and its four limits, which its ROUTINE.md then holds. A flag of the
+  # command wins over the model and the effort. A schedule that is due more
+  # often than runs-per-day is refused: such a routine needs a watch script.
+  new:
+    model: sonnet
+    effort: low
+    runs-per-day: 12
+    dollars-per-week: 5
+    dollars-per-run: 0.25
+    max-minutes: 10
+  # The model and the effort of each routine's triage: one call without
+  # tools per event to a Claude model, through claude, or an OpenAI model,
+  # through codex, which answers with one of the routine's labels. Its cost
+  # counts toward the routine's dollars a week and its model's pool share.
+  triage:
+    model: gpt-6-luna
+    effort: low
+  # The model and the effort of the tidy of a routine's memory.md: one call
+  # without tools to a Claude model, through claude, or an OpenAI model,
+  # through codex, which rewrites the file shorter. Its cost counts toward
+  # the routine's dollars a week. When a tidy is due, and whether it lands
+  # by itself, is each routine's own setting (ama routine memory).
+  tidy:
+    model: sonnet
+    effort: low
+  # How long ama keeps the agent of a routine's closed run, by its verdict,
+  # before it forgets it: the agent leaves the past agents, and the run's
+  # line stays in the log book. A routine's own keep in its ROUTINE.md wins
+  # for each verdict that it names. A run that needs you is never forgotten,
+  # and a verdict left out here keeps its agents for good: keep: {} keeps
+  # them all.
+  keep:
+    quiet: 7d
+    done: 30d
+    failed: 30d
+    unknown: 30d
+
+# The model and the effort that each new agent starts with. Each goes by the
+# name that the agent's program takes on its command line: claude's --model
+# and --effort, codex's -m and model_reasoning_effort, pi's --model and
+# --thinking, and agy's model and thinking level, such as gemini-3.8-flash
+# and low. An agent or a key left out keeps the program's own. Resume and
+# Fork do not use these: they go on with the model and effort of their
+# conversation. For example:
+#   agent-models:
+#     claude:
+#       model: opus
+#       effort: high
+#     codex:
+#       model: gpt-6-luna
+agent-models: {}
+
+# Labels (see BRIEF.org, "Labels"). Each rule gives its label to the agents
+# that it matches, on top of the labels set by hand. A rule's label cannot be
+# removed by hand: change the rule.
+# - folder: the agent's working directory is this folder or lies under it. ~
+#   is the home folder on any machine, and * stands for any text within one
+#   folder name, as in ~/projects/*/herdr.
+# - workspace: the whole name of the agent's workspace, without regard to
+#   case. * stands for any text, as in "infra*".
+# A rule with both must match both. For example:
+#   rules:
+#     - label: herdr
+#       folder: ~/projects/ai/herdr*
+#     - label: infra
+#       workspace: "infra*"
+labels:
+  rules: []
+  # Whether an agent's AI summary also picks labels for the agent: true or
+  # false. It picks only from the labels that some agent carries already, so
+  # it makes no label. A label that it gives shows with a dashed border, and
+  # taking it off by hand keeps it off for that session.
+  ai: true
+  # The labels that the summary never picks, such as [urgent, today].
+  ai-exclude: []
+
+# The keyboard shortcuts of each page and of the palette: each command's
+# list of key sequences, in the notation of BRIEF.org's "Keyboard" section.
+# C- is Ctrl, M- is Alt, s- is Cmd or Super, and a space separates the keys
+# of a sequence, as in C-x n s. A chord, as in "<key-chord> h ,", is two
+# keys that type characters, pressed within 100 ms of each other, in either
+# order, in a text field of the panel. [] unbinds a command, and a command
+# left out keeps its default keys. The general section binds a command on
+# each page that has it, and in the palette. A page's own section overrides
+# it there. Quote a key that YAML reads as something else, such as "?" or
+# "1", and a chord. A sequence that starts with C-x works everywhere, also
+# in text fields such as the prompt box, so it runs a command of the list
+# from there too, as C-x d for back would. The overview applies a change at
+# once. The other pages take the keys that the overview last saw, at their
+# next load. The y and n of the Close and Rewind dialogs stay fixed.
+keys:
+  # The commands that more than one page has, with the same default keys.
+  general:
+    group-header: [u]
+    page-down: [C-v, PgDn]
+    page-up: [M-v, PgUp]
+    next-group: [M-n, C-↓]
+    previous-group: [M-p, C-↑]
+    scroll-line-down: [S-↓]
+    scroll-line-up: [S-↑]
+    recenter: [C-l]
+    avy-goto-char-timer: ["C-'"]
+    avy-goto-char-2-above: [C-;, "<key-chord> b f"]
+    avy-goto-char-2-below: ["<key-chord> p n"]
+    toggle-fold: [TAB]
+    toggle-fold-all: [S-TAB]
+    fold: [←]
+    unfold: [→]
+    branch-log: [C-x g]
+    refresh: [r]
+    edit-labels: [l]
+    sub-agents: [t a]
+    toggle-all-routines: [t a]
+    toggle-log-book: [t b]
+    toggle-timeline: [t i]
+    show-timeline: [T]
+    pause-routine: [P]
+    run-routine: [r]
+    talk-to-keeper: [K]
+    change-routine: [e]
+    close: [k]
+    close-and-cleanup: [K]
+    stop: [C-c C-k]
+    resume: [R]
+    new-branch: [F, C-c f]
+    keep-warm: [W, C-c W]
+    restart: []
+    manage-mcp: []
+    policy: []
+    new-conversation: [s-k]
+    change-folder: []
+    rename-agent: []
+    move-agent: []
+    permission-mode: []
+    copy-agent-id: [w i]
+    copy-agent-link: [w I]
+    copy-session: [w s]
+    copy-folder: [w d]
+    copy-name: [w n]
+    open-link: [o]
+    copy-resume: [w r]
+    group-by: [t g]
+    recently-closed: []
+    stats: []
+    quota: []
+    routines: []
+    routines-timeline: []
+    routine-start: []
+    status: []
+    toggle-follow: [f]
+    toggle-wrap: [t w, W]
+    scroll-left: [←, C-b]
+    scroll-right: [→, C-f]
+    cycle-source: [s]
+    cycle-level: [l]
+    load-earlier: ["["]
+    open-in-editor: ["C-c '"]
+    copy-log-link: [w I]
+    copy-log-text: [w w]
+    toggle-line-selection: [C-SPC, C-@]
+    select-all-log-lines: []
+    notes: [C-c n a]
+    new-note: [C-c n s]
+    branch-point: ["^"]
+    reset-branch: [x]
+    manage-global-mcp: []
+    reset-filters: []
+    reload: [g]
+    overview: [q]
+    help: ["?"]
+    prefix-argument: [C-u]
+    digit-argument: [C-1, C-2, C-3, C-4, C-5, C-6, C-7, C-8, C-9]
+    negative-argument: [M--]
+    palette: [M-x]
+    resume-list: [s-R]
+    cancel: [C-g, ESC]
+    new-tab: [s-T, C-T, C-x t 2]
+    close-tab: [C-x t 0, s-w]
+    rename-tab: [C-x t r]
+    next-tab: [C-TAB, C-PgDn, C-x t o]
+    previous-tab: [C-S-TAB, C-PgUp, C-x t O]
+    move-tab-right: [C-S-PgDn, C-x t m]
+    move-tab-left: [C-S-PgUp]
+    reopen-tab: [C-x t u]
+    switch-to-tab: [C-x t RET]
+    select-tab-1: [M-1]
+    select-tab-2: [M-2]
+    select-tab-3: [M-3]
+    select-tab-4: [M-4]
+    select-tab-5: [M-5]
+    select-tab-6: [M-6]
+    select-tab-7: [M-7]
+    select-tab-8: [M-8]
+    select-tab-9: [M-9]
+    close-other-tabs: [C-x t 1]
+    history-back: [M-←]
+    history-forward: [M-→]
+    edit-config: []
+    edit-snippet: []
+    reset-stale-age: []
+    agent-start-meta: []
+    agent-start-scratch: []
+    split-window-right: [C-x 3]
+    split-window-below: [C-x 2]
+    delete-window: [C-x 0]
+    delete-other-windows: [C-x 1]
+    balance-windows: [C-x +]
+    other-window: [C-x o]
+    scroll-other-window: [C-M-v]
+    scroll-other-window-down: [C-M-V]
+    windmove-right: [s-f, M-s-→]
+    windmove-left: [s-b, M-s-←]
+    windmove-up: [s-p, M-s-↑]
+    windmove-down: [s-n, M-s-↓]
+    switch-to-buffer: [C-x b, s-t]
+    switch-to-buffer-other-window: [C-x 4 b]
+    all-pins: [C-x r L]
+    pins: [C-x r l]
+    all-notes: [C-c n L]
+    list-notes: [C-c n l]
+    search-sessions: [M-s r]
+    previous-buffer: [C-x ←]
+    next-buffer: [C-x →]
+    kill-buffer: [C-x k]
+    winner-undo: [C-c ←]
+    winner-redo: [C-c →]
+    clippy: [C-c c]
+    clippy-close: []
+    clippy-promote: []
+    conversation-other-window: [M-RET]
+    display-other-window: [C-o]
+    send: [RET, C-RET, s-RET, C-c C-c]
+    steer: [M-RET]
+    answer-question: [RET]
+    newline: [C-j, S-RET]
+    edit: ["C-c '"]
+    search-prompts: [M-r]
+    insert-conversation: [C-x i]
+    previous-sent-prompt: [M-↑]
+    next-sent-prompt: [M-↓]
+    stage-prompt: [C-M-s]
+    pop-staged-prompt: [C-M-S]
+    take-out-queued: [C-c u]
+    steer-queued: [C-c s]
+    immediate-send: []
+    immediate-send-on: []
+    immediate-send-off: []
+    complete-word: [C-M-i, M-/]
+    complete-file: [C-x C-f]
+    copilot-accept-completion: [→]
+    copilot-accept-completion-by-word: [C-M-→]
+    copilot-accept-completion-by-line: [C-c q l]
+    copilot-next-completion: [C-c q n]
+    copilot-previous-completion: [C-c q p]
+    copilot-complete: [C-c q c]
+    copilot-mode: []
+    copilot-restart: []
+    insert-snippet: []
+    new-snippet: []
+    insert-note-links: [C-c n i]
+    indent: [TAB]
+    outdent: [S-TAB]
+    mc/mark-next-lines: [C-M-n]
+    mc/mark-previous-lines: [C-M-p]
+    mc/mark-next-like-this: [C->]
+    mc/mark-previous-like-this: [C-<]
+    mc/edit-lines: [C-x R]
+    mc/cycle-forward: [C-v]
+    mc/cycle-backward: [M-v]
+    join-line: [M-^, C-c j j]
+    join-next-line: [C-c j J]
+    join-lines-comma-separated: ["C-c j ,"]
+    join-lines-space-separated: [C-c j SPC]
+    recenter-top-bottom: [C-l]
+    toggle-truncate-lines: [s-L l t]
+    beginning-of-line: [C-a]
+    end-of-line: [C-e]
+    next-line: [C-n]
+    previous-line: [C-p]
+    forward-char: [C-f]
+    backward-char: [C-b]
+    forward-word: [M-f]
+    backward-word: [M-b]
+    forward-sentence: [M-e]
+    backward-sentence: [M-a]
+    forward-paragraph: [C-↓]
+    backward-paragraph: [C-↑]
+    beginning-of-buffer: [M-<]
+    end-of-buffer: [M->]
+    goto-window-top-center-up: ["C-M-,"]
+    goto-window-top-center-down: [C-M-.]
+    open-line: [C-o]
+    open-space: [S-SPC]
+    delete-char: [C-d]
+    transpose-chars: [C-t]
+    transpose-words: [M-t]
+    kill-line: [C-k]
+    kill-word: [M-d]
+    backward-kill-word: [M-Backspace]
+    delete-backward-line: [s-Backspace]
+    duplicate-line: [s-D]
+    insert-date: []
+    move-text-up: [C-s-p]
+    move-text-down: [C-s-n]
+    kill-region: [C-w]
+    kill-ring-save: [M-w]
+    yank: [C-y]
+    yank-pop: [M-y]
+    select-word: [M-@]
+    select-line: [M-l]
+    select-paragraph: [M-h]
+    select-all: [C-x h]
+    iy-go-to-char: ["<key-chord> h ,"]
+    iy-go-up-to-char-backward: ["<key-chord> m h"]
+    isearch-forward: [C-s]
+    isearch-backward: [C-r]
+    er/expand-region: ["<key-chord> v m"]
+    er/contract-region: ["<key-chord> d h"]
+    set-mark-command: [C-SPC, C-@]
+    pop-to-mark-command: []
+    exchange-point-and-mark: [C-x C-x]
+    upcase-region: [C-x C-u]
+    downcase-region: [C-x C-l]
+    undo: [C-z, s-z]
+    toggle-task: [C-c C-c]
+    toggle-note-done: [x, C-c C-t]
+    note-labels: [l, C-c C-q]
+    note-source: [M-.]
+    copy-note-link: [w l]
+    accept-edit: [C-c C-c, "C-c '"]
+    drop-edit: [C-c C-k]
+    open-in-emacs: ["C-c '"]
+    reject-edit: [ESC, C-g]
+    move-note: [C-c C-w]
+    promote-heading: [M-←]
+    demote-heading: [M-→]
+    move-subtree-up: [M-↑]
+    move-subtree-down: [M-↓]
+    insert-heading: [M-RET]
+    promote-subtree: [M-S-←]
+    demote-subtree: [M-S-→]
+    insert-heading-after: [C-RET]
+    insert-todo-heading: [M-S-RET]
+    insert-todo-heading-after: [C-S-RET]
+    toggle-heading: [C-c *]
+    next-todo-word: [S-→]
+    previous-todo-word: [S-←]
+    priority-up: [S-↑]
+    priority-down: [S-↓]
+    set-priority: ["C-c ,"]
+    schedule: [C-c C-s]
+    deadline: [C-c C-d]
+    timestamp: [C-c .]
+    timestamp-inactive: [C-c !]
+    cut-subtree: [C-c C-x C-w]
+    copy-subtree: [C-c C-x M-w]
+    paste-subtree: [C-c C-x C-y]
+  # The overview at /.
+  overview:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    jump: [M-j]
+    mark-row: [C-SPC, C-@, m]
+    mark-all: []
+    unmark-all: [U]
+    invert-marks: ["* t"]
+    filter-label: [t l]
+    next-waiting: [N]
+    previous-waiting: [P]
+    open: [C-RET]
+    status-needs_you: [S y]
+    status-in_progress: [S i]
+    status-done: [S d]
+    hide-agent: [h]
+    hide-agent-forever: [H]
+    status-silenced: [S s]
+    mark-unread: [S u]
+    new-agent: [a]
+    new-workspace: [A]
+    rename-workspace: []
+    move-workspace: []
+    restart-all: []
+    resume-after-restart: []
+    conversation: [RET]
+    narrow: [C-x n s]
+    widen: [C-x n w]
+    refresh-all: [g]
+    show-all: ["1"]
+    show-open: ["2"]
+    show-turn: ["3"]
+    show-done: ["4"]
+    show-you: ["5"]
+    chip-blocked: [t b]
+    chip-working: [t w]
+    chip-needs_you: [t y]
+    chip-in_progress: [t i]
+    chip-done: [t d]
+    chip-unsummarized: [t u]
+    chip-silenced: [t h]
+    unread-only: [t r]
+    hide-stale: [t s]
+    set-stale-age: [t S]
+    compact: [t c]
+    show-cache: [t C]
+    keep-branches: [t B]
+    cache-only: [t k]
+    sort-cache: [t K]
+    waits-only: [t W]
+    toggle-group: [G]
+    sort-by: [t o]
+    next-agent: [M-n]
+    previous-agent: [M-p]
+    branch-parent: [^]
+    next-branch: [M-N]
+    previous-branch: [M-P]
+    search: [/, C-s]
+  # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
+  conversation:
+    leave-notes: [ESC]
+    show-on-notes-page: [j]
+    # On the notes page, C-c C-d is org's DEADLINE.
+    delete-note: [k, C-c C-d]
+    note-quote-into-prompt: [w >]
+    note-block: [N, C-c n n]
+    note-file: [C-c C-w]
+    into-note: [C-c n o]
+    toggle-margin: [C-c n b]
+    open-note: [RET]
+    edit-note: [e]
+    next-note: [n]
+    previous-note: [p]
+    next-link: [TAB]
+    previous-link: [S-TAB]
+    copy-note-quote: [w <]
+    next-block: [n]
+    previous-block: [p]
+    backward-block: [C-c C-p]
+    forward-block: [C-c C-n]
+    next-prompt: [M-n]
+    previous-prompt: [M-p]
+    first-block: [M-<]
+    last-block: [M->]
+    load-all: []
+    copy-block: [w w]
+    copy-block-part: [w b]
+    quote-into-prompt: [w >]
+    copy-quote: [w <]
+    copy-markdown-file: [w m d]
+    copy-block-link: [w l]
+    view-block: ["C-c '"]
+    show-runner-log: []
+    show-progress: [C-x p]
+    show-summary: [t s]
+    show-context: [t c]
+    show-tools-and-thinking: [t t]
+    show-tools: []
+    show-thinking: [t T]
+    collapse-agent-messages: [t m]
+    prompt: [RET]
+    agent-link-other-window: [M-RET]
+    back: [q]
+    subagents: [s]
+    open-skill: []
+    model: [m, C-c m]
+    refresh-summary: [g]
+    edit-block: [e]
+    rewind: [r]
+    mark-unread: [C-M-u]
+    mark-unread-stay: []
+    compact-window: []
+    generate-recommended-reply: [C-c C-r]
+    side-question: [C-c b]
+    close-side-question: [C-c B]
+    branch-menu: [C-c g b]
+    merge-menu: [C-c g m]
+    side-menu: [C-c g z]
+    merge: [C-c C-c]
+    cancel-merge: [C-c C-k]
+    next-merge-way: [C-c C-t]
+    cancel-wait: [C-c w]
+    pin-block: [C-x r m]
+    pin-box: [C-x r b]
+    next-pin: [C-x r n]
+    previous-pin: [C-x r p]
+    note-pin: [C-x r N]
+    go-to-pinned: [M-.]
+    back-from-pinned: ["M-,"]
+    scroll-down: [PgDn]
+    scroll-up: [PgUp]
+    save-edit: [C-c C-c]
+    cancel-edit: [ESC, C-c k, C-c C-k]
+    fetch-quota: []
+    quota-window: []
+    next-branch: [M-N]
+    previous-branch: [M-P]
+  # The Recently closed page at /closed.
+  closed:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    show-log: []
+    conversation: [v, RET]
+    forget: [k y]
+    show-runs: [t r]
+    search: [/, C-s]
+  # The stats page at /stats.
+  stats:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    conversation: [v, RET]
+    range: [t r]
+    add-filter: [f]
+    clear-filters: [F]
+    count-sub-agents: [t s]
+    fetch-prices: []
+  # The quota page at /quota.
+  quota:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    windows-span: [v]
+    windows-earlier: ["["]
+    windows-later: ["]"]
+    windows-now: [.]
+    fetch-quota: [g]
+  # The routines' Ledger at /routines and an opened routine at
+  # /routines/<machine>/<name>.
+  routines:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-routine: [RET]
+    toggle-trial: [t t]
+    toggle-limits: [t l]
+    toggle-trigger: [t r]
+    change-trigger: []
+    pick-approver: []
+    clear-approver: []
+    tidy-memory: []
+    toggle-tidy-mode: []
+    pick-tidy-schedule: []
+    rename-routine: []
+    move-routine: []
+    remove-routine: []
+    toggle-event-lines: []
+    view-overview: ["1"]
+    view-runs: ["2"]
+    view-events: ["3"]
+    view-checks: ["4"]
+    view-access: ["5"]
+    view-files: ["6"]
+    next-view: ["]"]
+    previous-view: ["["]
+    start-routine: [c]
+    sort-routines: [t o]
+    toggle-routine-grouping: [G]
+    show-timer-log: []
+    # Open the routines timeline, or toggle the overview's log book / timeline panes: general above.
+    quit: [q, C-x C-j]
+  # The routines' log book, the Routines page's other part.
+  routines-log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-run: [RET]
+    answer-entry: [a]
+    wrong-result: [w]
+    undo-change: [u]
+    search: [/, C-s]
+    quit: [q, C-x C-j]
+  # The routines' timeline at /routines/timeline.
+  routines-timeline:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    next-item: [f, →]
+    previous-item: [b, ←]
+    zoom-6h: ["1"]
+    zoom-24h: ["2"]
+    zoom-7d: ["3"]
+    zoom-in: ["+"]
+    zoom-out: ["-"]
+    pan-earlier: ["["]
+    pan-later: ["]"]
+    jump-now: [.]
+    cycle-watch: [w]
+    toggle-future: [u]
+    toggle-runs: [R]
+    toggle-active-only: [a]
+    open-item: [RET]
+    open-routine: [o]
+    quit: [q, C-x C-j]
+  # The routine editor at /routines/new and /routines/<machine>/<name>/edit.
+  # Its C-c keys work also in its fields and in the task's text, and the
+  # writing keys of general in the task's text, as in a note's edit.
+  routine-editor:
+    commit-routine: [C-c C-c]
+    drop-routine: [C-c C-k]
+    toggle-yaml: [C-c v]
+    quit: [q, C-x C-j]
+  # The search of all sessions at /search.
+  # C-n, C-p, ←, →, ↑, ↓, Home, End, and C-s act on the cursor in the
+  # lines' text, as in a conversation's blocks.
+  search:
+    next-row: [n]
+    previous-row: [p]
+    first-row: [M-<]
+    last-row: [M->]
+    conversation: [v, RET]
+    copy-file: [w f]
+    copy-file-line: [w l]
+    copy-match: [w m]
+    copy-agent: [w a]
+    toggle-regex: [t r]
+    toggle-word: [t w]
+    cycle-case: [t c]
+    cycle-state: [t s]
+    reset-search: [s-k]
+    search: [/]
+    export-results: [E]
+  # The notes page at /notes: the tree of the notes folder beside a file.
+  notes:
+    next-row: [n]
+    previous-row: [p]
+    first-row: [M-<]
+    last-row: [M->]
+    open-row: [TAB]
+    close-row: []
+    into-document: [RET]
+    to-tree: [u]
+    edit-document: [e]
+    next-heading: [n]
+    previous-heading: [p]
+    next-visible-heading: [C-c C-n]
+    previous-visible-heading: [C-c C-p]
+    forward-heading-same-level: [C-c C-f]
+    backward-heading-same-level: [C-c C-b]
+    up-heading: [C-c C-u]
+    jump-to-heading: [M-j]
+    fold-heading: [TAB]
+    cycle-folds: [S-TAB]
+    follow-link: [RET]
+    search: [/]
+    filter-state: [t d]
+    filter-tag: [t l]
+    delete-note: [k]
+  # The internal status and logs page at /status.
+  status:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    all-machines: ["0"]
+    pick-machine: [m]
+    toggle-metrics: [TAB, t m]
+    toggle-load-mode: [t l]
+    metrics-range: [t r]
+    metrics-range-15m: ["1"]
+    metrics-range-1h: ["2"]
+    metrics-range-6h: ["3"]
+    metrics-range-24h: ["4"]
+    metrics-range-7d: ["5"]
+    metrics-zoom-in: ["+", "="]
+    metrics-zoom-out: ["-"]
+    open-log: [RET]
+    open-log-other-window: [M-RET]
+    restart-component: [R]
+    toggle-closed-runners: [t c]
+    ack-issues: [a]
+    close-log: [q]
+    search: [/, C-s]
+  # The standalone log viewer buffer at /status/log/....
+  status-log:
+    next-row: [↓, C-n, n]
+    previous-row: [↑, C-p, p]
+    first-line: [M-<, Home]
+    last-line: [M->, End]
+    open-status: [o]
+    back-to-status: [q]
+    search: [/, C-s]
+  # The log of a conversation's branches at /branches/<machine>/<agent>.
+  log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    next-branch: [M-n]
+    previous-branch: [M-p]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    select-branch: [M-RET]
+    visit: [RET]
+    show-row: [SPC]
+    branch-menu: [b]
+    merge-menu: [m]
+    side-menu: [z]
+    level-1: ["1"]
+    level-2: ["2"]
+    level-3: ["3"]
+    quit: [q]
+  # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
+  # key may type a character, since the palette's field has the focus.
+  palette:
+    next-entry: [↓, C-n, M-n]
+    previous-entry: [↑, C-p, M-p]
+    next-page: [PgDn]
+    previous-page: [PgUp]
+    next-section: [→]
+    previous-section: [←]
+    first-entry: [M-<]
+    last-entry: [M->]
+    run-entry: [RET]
+    show-actions: [TAB]
+    mark-entry: [C-SPC]
+    mark-all-entries: [C-x h]
+    open-in-browser: [C-RET]
+    copy-entry: [M-w]
+    exclude-entry: [M-RET]
+    close-palette: [C-g, ESC]
+    resume-state: [s-R]
+  # The branch, merge, and side chat menus of the log and of the
+  # conversation page: transients, as magit's, whose keys run their items.
+  branch-menu:
+    branch-new: [c]
+    branch-rename: [m]
+  merge-menu:
+    merge-message: [m]
+    merge-blocks: [p]
+    merge-turns: [t]
+    merge-into-other: [i]
+    merge-close-source: ["- k"]
+  side-menu:
+    side-ask: [z]
+    side-keep: [b]
+    side-drop: [k]
