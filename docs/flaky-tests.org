@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** The pi test's branch reply in ~just live-harnesses~
+
+- File :: =test/live-harnesses.ts=, line 400 (~checkBranch~, called at line 613), in ~just live-harnesses~ (run by ~update-harnesses~).
+- Seen :: [2026-12-21 Mon], once, in ~update-harnesses~ at 418a1692 (pi 1.10.0, claude-code 2.1.353, codex-cli 0.179.0), with the 7 live tests side by side, at a load of about 3. The branch settled =idle= and =told=, but ~ama agent read~ returned an empty string in place of =quillmere=. The pi test passed 3 of 3 runs alone right after.
+
 ** "claude: a merge of turns with a tool call from a fork, which the next prompt and a resume read"
 
 - File :: =test/live-harnesses.ts=, in ~just live-harnesses~.
