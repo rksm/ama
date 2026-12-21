@@ -16,9 +16,17 @@ Follow replies and tool calls as they arrive. Answer questions, pin messages, or
 
 ## Quota
 
-Compare usage across accounts and providers. See when each limit resets and how long the remaining allowance could last at different rates of use.
+**Ledger** shows usage across accounts and providers. See when each limit resets and how long the remaining allowance could last at different rates of use.
 
 ![Quota windows, usage forecasts, cooldowns, and reset times](docs/screenshots/quota.png)
+
+**Windows** lines up account resets on a timeline. Shaded areas show when a pool could run out before the next reset.
+
+![Weekly quota windows and usage forecasts for Claude, Codex, and Antigravity](docs/screenshots/quota-windows.png)
+
+**Routing** compares usage with time elapsed. Preview how account priorities would change or turn on automatic routing for a provider.
+
+![Routing chart with Claude in preview and Codex routing enabled](docs/screenshots/quota-routing.png)
 
 ## Status
 
