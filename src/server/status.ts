@@ -38,7 +38,6 @@ import {
   followUnitJournal,
   formatLogEntry,
   MAX_LOG_LINES,
-  parseLogLine,
   probeMachineStatus,
   probeProcessMetrics,
   readMergedRunnerLog,
@@ -97,12 +96,7 @@ import type { ClosedEntry, ClosedList } from "./closed.ts";
 import { copilotStatus, GITHUB } from "./copilot.ts";
 import { openInEditor } from "./edit.ts";
 import type { StatusLogs } from "./log-buffer.ts";
-import {
-  CommandFailed,
-  type MachineClient,
-  sshTarget,
-  type Target,
-} from "./machine.ts";
+import { type MachineClient, sshTarget, type Target } from "./machine.ts";
 import {
   isMetricsRange,
   MachineMetricsHistory,
@@ -132,8 +126,6 @@ const PROBE_CACHE_MS = 3_000;
 const REMOTE_PROBE_TIMEOUT_MS = 8_000;
 /** Timeout for a remote log read or service restart over SSH. */
 const REMOTE_LOG_TIMEOUT_MS = 15_000;
-/** Backoff when a remote machine runs an older `ama` without `machine-status`. */
-const OLD_AMA_BACKOFF_MS = 60_000;
 /** Backoff when a remote probe fails due to transient error/timeout. */
 const PROBE_ERROR_BACKOFF_MS = 15_000;
 /** Default debounce before pushing ambient health issue updates on /api/events. */
@@ -158,9 +150,6 @@ const NUMERIC_CURSOR = /^\d+$/;
 const JOURNAL_CURSOR = /^ji?_[A-Za-z0-9_-]+$/;
 /** Valid merged runner+unit cursor pattern. */
 const MERGED_CURSOR = /^m_[A-Za-z0-9_-]+$/;
-/** Quiet note shown when a remote machine lacks `machine-status` / `service-log`. */
-const OLD_REMOTE_NOTE =
-  "sync or deploy ama for OS metrics and remote service logs";
 
 const RUNNER_SOURCES = new Set<RunnerLogSource>(["runner", "unit", "merged"]);
 const SERVER_SOURCES = new Set<ServerLogSource>(["ring", "journal"]);
@@ -1988,41 +1977,8 @@ export class StatusService {
       opts.source,
       ...(opts.before ? ["--before", opts.before] : []),
     ];
-    try {
-      const stdout = await client.run(args, "", REMOTE_LOG_TIMEOUT_MS);
-      return parseRemoteChunk(stdout);
-    } catch (err) {
-      if (isOlderAmaError(err)) {
-        if (opts.source === "unit") {
-          return {
-            entries: [],
-            hasMore: false,
-            nextBefore: null,
-            tailCursor: null,
-            note: `Remote machine ${target.label} runs older ama; ${OLD_REMOTE_NOTE}`,
-          };
-        }
-        const plain = await client.run(
-          ["agent", "log", id],
-          "",
-          REMOTE_LOG_TIMEOUT_MS,
-        );
-        const rawLines = plain
-          ? (plain.endsWith("\n") ? plain.slice(0, -1) : plain).split("\n")
-          : [];
-        const entries = rawLines
-          .slice(-opts.lines)
-          .map((line) => parseLogLine(line, "runner", true));
-        return {
-          entries,
-          hasMore: false,
-          nextBefore: null,
-          tailCursor: null,
-          note: `Remote machine ${target.label} runs older ama; pagination and unit journal require an update`,
-        };
-      }
-      throw err;
-    }
+    const stdout = await client.run(args, "", REMOTE_LOG_TIMEOUT_MS);
+    return parseRemoteChunk(stdout);
   }
 
   private async readRemoteServiceLog(
@@ -2041,21 +1997,8 @@ export class StatusService {
       String(opts.lines),
       ...(opts.before ? ["--before", opts.before] : []),
     ];
-    try {
-      const stdout = await client.run(args, "", REMOTE_LOG_TIMEOUT_MS);
-      return parseRemoteChunk(stdout);
-    } catch (err) {
-      if (isOlderAmaError(err)) {
-        return {
-          entries: [],
-          hasMore: false,
-          nextBefore: null,
-          tailCursor: null,
-          note: `Remote machine ${target.label} runs older ama or has no dashboard service; ${OLD_REMOTE_NOTE}`,
-        };
-      }
-      throw err;
-    }
+    const stdout = await client.run(args, "", REMOTE_LOG_TIMEOUT_MS);
+    return parseRemoteChunk(stdout);
   }
 
   private async readRemoteLiveLog(
@@ -2064,54 +2007,19 @@ export class StatusService {
   ): Promise<LogChunk> {
     const client = this.opts.machines.get(target.id);
     if (!client) throw new Error(`no client for ${target.label}`);
-    try {
-      const stdout = await client.run(
-        ["live", "log", "--json"],
-        "",
-        REMOTE_LOG_TIMEOUT_MS,
+    const stdout = await client.run(
+      ["live", "log", "--json"],
+      "",
+      REMOTE_LOG_TIMEOUT_MS,
+    );
+    const raw = JSON.parse(stdout) as unknown;
+    if (!Array.isArray(raw)) {
+      throw new Error(
+        `ama live log --json on ${target.label} returned no list`,
       );
-      const raw = JSON.parse(stdout) as unknown;
-      if (!Array.isArray(raw)) {
-        throw new Error(
-          `ama live log --json on ${target.label} returned no list`,
-        );
-      }
-      const entries = (raw as LiveLogEntry[]).map(formatLiveEntry);
-      return sliceIndexedEntries(entries, opts.lines, opts.before);
-    } catch (err) {
-      if (isOlderAmaError(err)) {
-        try {
-          const plain = await client.run(
-            ["live", "log"],
-            "",
-            REMOTE_LOG_TIMEOUT_MS,
-          );
-          const rawLines = plain
-            .split("\n")
-            .filter((line) => line.trim().length > 0);
-          const entries = rawLines.map((line, i) => ({
-            ...parseLogLine(line, "live", false),
-            seq: i + 1,
-          }));
-          return {
-            ...sliceIndexedEntries(entries, opts.lines, opts.before),
-            note: `Remote machine ${target.label} runs older ama; using plain live log`,
-          };
-        } catch (fallbackErr) {
-          if (isOlderAmaError(fallbackErr)) {
-            return {
-              entries: [],
-              hasMore: false,
-              nextBefore: null,
-              tailCursor: null,
-              note: `Remote machine ${target.label} runs older ama; ${OLD_REMOTE_NOTE}`,
-            };
-          }
-          throw fallbackErr;
-        }
-      }
-      throw err;
     }
+    const entries = (raw as LiveLogEntry[]).map(formatLiveEntry);
+    return sliceIndexedEntries(entries, opts.lines, opts.before);
   }
 
   private async streamLog(
@@ -2570,10 +2478,9 @@ export class StatusService {
             .then(({ code, stderr }) => {
               if (ac.signal.aborted || closed) return;
               if (code !== 0) {
-                const msg = /\b(?:Unknown option|no command)\b/i.test(stderr)
-                  ? `Remote machine ${target.label} runs older ama; live streaming requires an update`
-                  : stderr || `remote log stream exited with code ${code}`;
-                emitNote(msg);
+                emitNote(
+                  stderr || `remote log stream exited with code ${code}`,
+                );
               }
             })
             .catch((err) => {
@@ -2879,9 +2786,9 @@ export class StatusService {
       if (!parsed) {
         this.probes.set(target.id, {
           probe: prev?.probe ?? null,
-          note: OLD_REMOTE_NOTE,
+          note: `${target.label} returned an unreadable machine status`,
           at: now,
-          backoffUntil: now + OLD_AMA_BACKOFF_MS,
+          backoffUntil: now + PROBE_ERROR_BACKOFF_MS,
           unitErrorsAt: prev?.unitErrorsAt ?? 0,
         });
         return;
@@ -2894,26 +2801,16 @@ export class StatusService {
         unitErrorsAt: now,
       });
       this.recordProbeMetrics(target.id, parsed);
-    } catch (err) {
+    } catch {
       if (!stillCurrent()) return;
       const now = this.now();
-      if (isOlderAmaError(err)) {
-        this.probes.set(target.id, {
-          probe: prev?.probe ?? null,
-          note: OLD_REMOTE_NOTE,
-          at: now,
-          backoffUntil: now + OLD_AMA_BACKOFF_MS,
-          unitErrorsAt: prev?.unitErrorsAt ?? 0,
-        });
-      } else {
-        this.probes.set(target.id, {
-          probe: prev?.probe ?? null,
-          note: prev?.note ?? null,
-          at: now,
-          backoffUntil: now + PROBE_ERROR_BACKOFF_MS,
-          unitErrorsAt: prev?.unitErrorsAt ?? 0,
-        });
-      }
+      this.probes.set(target.id, {
+        probe: prev?.probe ?? null,
+        note: prev?.note ?? null,
+        at: now,
+        backoffUntil: now + PROBE_ERROR_BACKOFF_MS,
+        unitErrorsAt: prev?.unitErrorsAt ?? 0,
+      });
     }
   }
 
@@ -3093,9 +2990,10 @@ export class StatusService {
 
   /**
    * The machine's routines' timer as its probe knows it, which names the
-   * tick's unit: null where it has none, and undefined for older ama. A
-   * probe without a timer, or none yet, as before /status opens, is
-   * probed again, since a deploy or a sync may have brought the timer.
+   * tick's unit (null where none is set up, undefined when the machine did
+   * not answer). A probe without a timer, or none yet, as before /status
+   * opens, is probed again, since a deploy or a sync may have brought the
+   * timer.
    */
   private async routinesProbe(
     target: Target,
@@ -3103,7 +3001,7 @@ export class StatusService {
     const prev = this.probes.get(target.id);
     const known = prev?.probe?.routines;
     if (known) return known;
-    // Respect a remote's error or older-ama backoff, as the poll does.
+    // Respect a remote's error backoff, as the poll does.
     if (target.ssh !== null && prev && this.now() < prev.backoffUntil) {
       return known;
     }
@@ -4095,19 +3993,11 @@ function noteChunk(note: string): LogChunk {
   };
 }
 
-/** Why a machine shows no tick's log: it has no routines' timer, or runs older ama. */
+/** Why a machine shows no tick's log: it has no routines' timer, or did not answer. */
 function routinesNote(target: Target, routines: null | undefined): string {
   return routines === null
     ? `${target.label} has no routines' timer: enable services.all-my-agents.agents.enable, enable, or routines.enable there`
-    : `${target.label} runs older ama or did not answer; ${OLD_REMOTE_NOTE}`;
-}
-
-/** Matches CLI usage/missing-command errors from an older remote `ama` (not JSON parse errors). */
-function isOlderAmaError(err: unknown): boolean {
-  if (!(err instanceof CommandFailed)) return false;
-  return /^ama(?:\s+[a-z-]+)*:\s+(?:no command|Unknown option|unexpected)\b/im.test(
-    err.message,
-  );
+    : `${target.label} did not answer the machine status probe`;
 }
 
 function isAbnormalClose(closed: Closed | null): boolean {

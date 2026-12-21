@@ -562,7 +562,7 @@ function progressPath(dir: string): string {
   return join(dir, PROGRESS_FILE);
 }
 
-/** Keeps only the active timeline fields (stripping legacy outcome/related tags). */
+/** Normalizes a progress entry to its canonical timeline fields. */
 function cleanProgressEntry(entry: ProgressEntry): ProgressEntry {
   return {
     at: entry.at,
@@ -633,35 +633,15 @@ async function readProgressFile(path: string): Promise<ProgressEntry[]> {
 }
 
 /**
- * Reads an agent's chronological progress timeline from `progress.json`
- * together with any legacy `progress-<hash>.json` files, deduplicated by
- * source block and sorted newest first.
+ * Reads an agent's chronological progress timeline from `progress.json`,
+ * deduplicated by source block and sorted newest first.
  */
-export async function readProgress(
-  dir: string,
-  _conversation?: string,
-): Promise<ProgressEntry[]> {
-  const primary = await readProgressFile(progressPath(dir));
-  let legacyFiles: string[] = [];
-  try {
-    legacyFiles = (await readdir(dir))
-      .filter((name) => /^progress-[0-9a-f]+\.json$/.test(name))
-      .sort();
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
+export async function readProgress(dir: string): Promise<ProgressEntry[]> {
   const byKey = new Map<string, ProgressEntry>();
   const keyOf = (e: ProgressEntry) => `${e.worker ?? ""}\0${e.block}`;
-  for (const item of primary) byKey.set(keyOf(item), item);
-  for (const file of legacyFiles) {
-    try {
-      for (const item of await readProgressFile(join(dir, file))) {
-        const key = keyOf(item);
-        if (!byKey.has(key)) byKey.set(key, item);
-      }
-    } catch {
-      // Ignore a corrupt legacy progress file rather than breaking history.
-    }
+  for (const item of await readProgressFile(progressPath(dir))) {
+    const key = keyOf(item);
+    if (!byKey.has(key)) byKey.set(key, item);
   }
   return [...byKey.values()].sort(
     (a, b) => b.at - a.at || b.block.localeCompare(a.block),

@@ -431,21 +431,12 @@ export function closedFile(stateDir: string): string {
   return join(stateDir, "closed.json");
 }
 
-/** Reads closed.json as saved.ts reads the summaries file. */
+/** Reads closed.json as saved.ts reads dashboard.json. */
 export function loadClosed(file: string): Promise<ClosedEntry[]> {
   return loadJson<ClosedEntry[]>(file, [], (data) => {
     if (!Array.isArray(data)) throw new Error("not a list");
-    // A status set by hand that is missing, as in
-    // files from before it, or wrong counts as none. So do the labels.
     return data.filter(isClosedEntry).map((e) => {
-      const {
-        id: _legacy,
-        tag,
-        meta,
-        ...rest
-      } = e as ClosedEntry & {
-        id?: unknown;
-      };
+      const { tag, meta, ...rest } = e;
       return {
         ...rest,
         ...(typeof tag === "string" && { tag }),
@@ -582,9 +573,8 @@ export async function resumeClosed(
     const blocked = await checkEnvrc(target, cwd, allowEnvrc);
     if (blocked) return blocked;
   }
-  // A record can name a workspace whose file is gone, as those of Herdr's
-  // closed agents do. Then the agent resumes in a new workspace of the old
-  // name. A create with the ID of a workspace that exists changes nothing.
+  // Ensure the workspace file exists before resuming (a create with an
+  // existing ID is a no-op).
   if (cwd) {
     try {
       await machine.run(
@@ -923,7 +913,7 @@ async function entriesJson(
       ...(record.runner.cost && { cost: record.runner.cost }),
       resume: gone ? null : resumeCommand(record),
       resumable: !gone && target !== undefined && machines.has(target.id),
-      // A record that the move from Herdr wrote never had a runner.
+      // An agent whose runner never started has no log.
       log:
         record.runner.run && target && machines.has(target.id)
           ? closedApiPath(machine, record.id, "log")

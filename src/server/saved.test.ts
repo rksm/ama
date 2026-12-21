@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadSaved, saver } from "./saved.ts";
+import { loadSaved, savedFile, saver } from "./saved.ts";
 import type { Saved } from "./state.ts";
 
 async function withDir(run: (dir: string) => Promise<void>) {
@@ -21,13 +21,33 @@ const saved = (work: string): Saved => ({
 
 test("a missing file means default settings", async () => {
   await withDir(async (dir) => {
-    expect(await loadSaved(join(dir, "summaries.json"))).toEqual({});
+    expect(await loadSaved(savedFile(dir))).toEqual({});
+  });
+});
+
+test("migrates an existing summaries.json to dashboard.json on load", async () => {
+  await withDir(async (dir) => {
+    await Bun.write(
+      join(dir, "summaries.json"),
+      JSON.stringify({
+        autoSummaries: true,
+        staleDaysOverride: 4,
+        clippy: { target: "local", agent: "clippy-1" },
+      }),
+    );
+    const file = savedFile(dir);
+    expect(await loadSaved(file)).toEqual({
+      autoSummaries: true,
+      staleDaysOverride: 4,
+      clippy: { target: "local", agent: "clippy-1" },
+    });
+    expect(readdirSync(dir)).toEqual(["dashboard.json"]);
   });
 });
 
 test("saves write the newest data, one write at a time", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "state", "summaries.json");
+    const file = join(dir, "state", "dashboard.json");
     let data = saved("first");
     const { save, flushed } = saver(file, () => data);
     save();
@@ -38,33 +58,33 @@ test("saves write the newest data, one write at a time", async () => {
     await flushed();
     expect(await loadSaved(file)).toEqual(saved("third"));
     // No temporary file stays behind.
-    expect(readdirSync(join(dir, "state"))).toEqual(["summaries.json"]);
+    expect(readdirSync(join(dir, "state"))).toEqual(["dashboard.json"]);
   });
 });
 
 test("an unreadable file is moved aside, not overwritten", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
-    await Bun.write(file, '{"summaries": {"half');
+    const file = join(dir, "dashboard.json");
+    await Bun.write(file, '{"autoSummaries": {"half');
     expect(await loadSaved(file)).toEqual({});
     const names = readdirSync(dir);
     expect(names).toHaveLength(1);
-    expect(names[0]).toStartWith("summaries.json.corrupt-");
+    expect(names[0]).toStartWith("dashboard.json.corrupt-");
   });
 });
 
 test("a file that cannot be read stops the server instead of being replaced", async () => {
   await withDir(async (dir) => {
     // A folder where the file should be gives a read error other than "missing".
-    const file = join(dir, "summaries.json");
+    const file = join(dir, "dashboard.json");
     await Bun.write(join(file, "x"), "");
     await expect(loadSaved(file)).rejects.toThrow();
   });
 });
 
-test("only dashboard settings survive a read of an old summaries file", async () => {
+test("only dashboard settings survive a read of a file with extra keys", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
+    const file = join(dir, "dashboard.json");
     await Bun.write(
       file,
       JSON.stringify({
@@ -84,7 +104,7 @@ test("only dashboard settings survive a read of an old summaries file", async ()
 });
 test("the auto switch and the pending cleanups load, without the cleanups of the wrong shape", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
+    const file = join(dir, "dashboard.json");
     const cleanup = {
       target: "local",
       pane: "a1",
@@ -110,7 +130,7 @@ test("the auto switch and the pending cleanups load, without the cleanups of the
 
 test("Clippy's mark loads, and a mark of the wrong shape counts as none", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
+    const file = join(dir, "dashboard.json");
     const clippy = { target: "local", agent: "clippy-k7m2x" };
     await Bun.write(file, JSON.stringify({ clippy }));
     expect((await loadSaved(file)).clippy).toEqual(clippy);
@@ -121,7 +141,7 @@ test("Clippy's mark loads, and a mark of the wrong shape counts as none", async 
 
 test("staleDaysOverride loads when positive and ignores invalid values", async () => {
   await withDir(async (dir) => {
-    const file = join(dir, "summaries.json");
+    const file = join(dir, "dashboard.json");
     await Bun.write(file, JSON.stringify({ staleDaysOverride: 2.5 }));
     expect((await loadSaved(file)).staleDaysOverride).toBe(2.5);
     for (const bad of [0, -1, "2", null]) {

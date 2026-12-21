@@ -429,7 +429,7 @@ test("pages of 100 follow a cursor that holds when entries share a time, come, o
 // ---------------------------------------------------------------------------
 // The file
 
-test("closed.json loads like the summaries file", async () => {
+test("closed.json loads like dashboard.json", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-dashboard-test-"));
   try {
     const file = join(dir, "closed.json");
@@ -444,13 +444,6 @@ test("closed.json loads like the summaries file", async () => {
     const { save, flushed } = saver(file, () => kept);
     save();
     await flushed();
-    expect(await loadClosed(file)).toEqual(kept);
-
-    // Legacy entries with a random id field load cleanly and drop it.
-    await writeFile(
-      file,
-      JSON.stringify(kept.map((e) => ({ id: crypto.randomUUID(), ...e }))),
-    );
     expect(await loadClosed(file)).toEqual(kept);
 
     // Entries of the wrong shape are dropped.

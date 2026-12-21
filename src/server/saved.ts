@@ -1,7 +1,7 @@
 // Dashboard settings and the JSON files in --state-dir.
 
-import { mkdir, open, readFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, open, readFile, rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { isManualStatus, isStoredSummary, isTime } from "../view/meta.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { Clippy, Saved } from "./state.ts";
@@ -9,10 +9,19 @@ import type { Clippy, Saved } from "./state.ts";
 export { isManualStatus, isStoredSummary, isTime };
 
 export function savedFile(stateDir: string): string {
-  return join(stateDir, "summaries.json");
+  return join(stateDir, "dashboard.json");
 }
 
-export function loadSaved(file: string): Promise<Saved> {
+export async function loadSaved(file: string): Promise<Saved> {
+  const legacy = join(dirname(file), "summaries.json");
+  if (file !== legacy) {
+    const hasCurrent = await lstat(file)
+      .then(() => true)
+      .catch(() => false);
+    if (!hasCurrent) {
+      await rename(legacy, file).catch(() => {});
+    }
+  }
   return loadJson(file, {}, (data) => {
     if (!isRecord(data)) throw new Error("expected dashboard settings");
     const saved: Saved = data;

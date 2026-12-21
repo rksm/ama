@@ -905,10 +905,6 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/agents/:machine/:pane": framePage,
       "/agents/:machine/:pane/subagents/:id": framePage,
       "/closed": framePage,
-      // Legacy single-segment /closed/<uuid> URLs redirect to Recently closed.
-      "/closed/:id": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        new Response(null, { status: 302, headers: { location: "/closed" } }),
       "/closed/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,

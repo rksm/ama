@@ -2727,7 +2727,7 @@ The overview's "State and next step" cell stays scannable: an actionable callout
 
 Progress timeline shows a chronological, day-grouped stream in a resizable right-side drawer on the conversation page (sharing the split slot with the branch log on the left; =C-x p= or the =Progress= button toggles it). Entries show their time, optional category tag (~shipped~, ~finding~, ~decision~, ~setback~), and full wrapped plain-language text (5 to 10 words, max 72 chars, no raw commit hashes or unexplained internal IDs). Filter pills switch between =All= and =Decisions & Shipped= (=f=). Pressing =RET= jumps to the source block in place and focuses the conversation while keeping the drawer open (=M-,= or =s-f= steps back into Progress); pressing =M-RET= (or =SPC=) jumps to the block while keeping the drawer focused.
 
-The agent's machine stores progress per agent ID under its metadata lock in =agents/<id>/progress.json= (also reading any legacy =progress-<digest>.json= files and ignoring legacy outcome clusters), so timeline history survives harness switches and ~/clear~. An explicit "Build earlier history from transcript…" button (=b=, =POST /api/agents/<machine>/<id>/progress/backfill= and =/api/closed/...=) scans the conversation's transcript pages on demand, extracts up to 15 earlier high-signal milestones via the summary model, and merges them into =progress.json=.
+The agent's machine stores progress per agent ID under its metadata lock in =agents/<id>/progress.json=, so timeline history survives harness switches and ~/clear~. An explicit "Build earlier history from transcript…" button (=b=, =POST /api/agents/<machine>/<id>/progress/backfill= and =/api/closed/...=) scans the conversation's transcript pages on demand, extracts up to 15 earlier high-signal milestones via the summary model, and merges them into =progress.json=.
 
 Output per workspace: one line. A second, cheap Codex call writes it from the agent summaries of that workspace.
 
@@ -2823,7 +2823,7 @@ The machine keeps each agent's record, its read mark, its closed record ([[*The 
 
 The dashboard keeps its own state in ~--state-dir~:
 
-- =summaries.json= holds the "auto" switch, dynamic stale-days override, pending close-and-cleanups, and Clippy's mark, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the dashboard's local index of closed agents (see [[*Recently closed agents]]), =stats.json= the turns that the stats page counts, =prices.json= the fetched price list (see [[*Stats]]), and =quota-history.json= the quota's history for its forecast (see [[*The forecast]]). The notes are files of their own, in ~notes-dir~, or else in the folder =notes= ([[*Notes]]).
+- =dashboard.json= holds the "auto" switch, dynamic stale-days override, pending close-and-cleanups, and Clippy's mark, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the dashboard's local index of closed agents (see [[*Recently closed agents]]), =stats.json= the turns that the stats page counts, =prices.json= the fetched price list (see [[*Stats]]), and =quota-history.json= the quota's history for its forecast (see [[*The forecast]]). The notes are files of their own, in ~notes-dir~, or else in the folder =notes= ([[*Notes]]).
 - With each summary, ama stores the time it ran, the agent's last activity at that time, its ~seq~ from before the transcript read, the conversation it was made from, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one, or when its ~seq~ differs from the stored one. So a change of the agent during the transcript read leaves the summary outdated.
 - The labels that Robert took off an agent live in =meta.json='s ~removedLabels~. Each summary holds its own AI labels.
@@ -3375,7 +3375,7 @@ An entry, copied when the agent closes:
 - The model and effort that the agent showed then: its record's, with the transcript's filling in what the record does not name, as on the conversation page. An entry from before 2026-11-29 has only its record's.
 
 Storage:
-- =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =summaries.json= (see [[*Storage]]).
+- =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =dashboard.json= (see [[*Storage]]).
 - Entries stay until Robert forgets them: nothing expires by age.
 - Forget deletes the agent's folder on its machine with ~ama agent forget~, so no dashboard lists it again, and removes the entry, without a confirmation. For an Antigravity agent in its own data folder (=<Gemini folder>/ama/<agent ID>=), that folder — and with it the only copy of its conversation, edit copies, and rewinds — goes too; legacy records naming =~/.gemini= are left untouched. When the focus was on its button, the focus moves to the next entry's Forget button. Otherwise it stays where it was, so a key such as =RET= after =k y= cannot forget a second entry.
 

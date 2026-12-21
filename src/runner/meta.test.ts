@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -162,7 +162,7 @@ describe("runner/meta", () => {
     expect(afterSummary.summary?.summary.work).toBe("Build meta");
   });
 
-  test("progress survives conversation switches, merges legacy files, strips outcome, and suppresses near-duplicates", async () => {
+  test("progress survives conversation switches, merges backfill, and suppresses near-duplicates", async () => {
     const dir = await seedAgent("a1");
     const summary = sampleSummary();
     const first = {
@@ -206,28 +206,6 @@ describe("runner/meta", () => {
     expect((await save(other)).summary?.milestone).toEqual(next);
     expect(await readProgress(dir)).toEqual([next, first]);
 
-    // Legacy progress-<hash>.json entries merge in and strip legacy outcome tags.
-    await writeFile(
-      join(dir, "progress-deadbeef01.json"),
-      JSON.stringify([
-        {
-          at: 500,
-          text: "Legacy finding before switch",
-          block: "5.0.old1",
-          outcome: "Old outcome group",
-        },
-      ]),
-    );
-    expect(await readProgress(dir)).toEqual([
-      next,
-      first,
-      {
-        at: 500,
-        text: "Legacy finding before switch",
-        block: "5.0.old1",
-      },
-    ]);
-
     // Backfill merges earlier milestones without overwriting existing blocks.
     const backfilled = await mergeAgentProgress(paths, "a1", [
       {
@@ -246,7 +224,6 @@ describe("runner/meta", () => {
     expect(backfilled.map((e) => e.block)).toEqual([
       "34.1.def",
       "12.0.abc",
-      "5.0.old1",
       "2.0.bf1",
     ]);
   });

@@ -584,11 +584,11 @@ test("GET /api/status/events polls OS metrics only while subscribed and stops on
   expect(ctx.probeCount).toBe(countAfterDisconnect);
 });
 
-test("remote machine with older ama degrades gracefully with probeNote and no HealthIssue", async () => {
+test("remote machine probe failure degrades gracefully without creating a HealthIssue", async () => {
   const ctx = setup({
     remoteRun: async (args) => {
       if (args[0] === "agent" && args[1] === "machine-status") {
-        throw new CommandFailed("ama: no command agent machine-status", "");
+        return "not-json";
       }
       return "";
     },
@@ -598,7 +598,7 @@ test("remote machine with older ama degrades gracefully with probeNote and no He
   ).json()) as StatusSnapshot;
   const remote = snap.machines.find((m) => m.id === "agent-1");
   expect(remote?.online).toBe(true);
-  expect(remote?.probeNote).toContain("sync or deploy ama");
+  expect(remote?.probeNote).toContain("unreadable machine status");
   expect(snap.issues).toEqual([]);
 });
 
@@ -1108,17 +1108,14 @@ test("reads and live-streams local runner.log (with ANSI), server ring, watch, l
   );
 });
 
-test("remote runner/service/live logs handle JSON, older ama fallback, and SSE abort cleanup", async () => {
-  let olderMode = false;
+test("remote runner/service/live logs handle JSON, errors, and SSE abort cleanup", async () => {
+  let failMode = false;
   let streamAborted = false;
   const ctx = setup({
     remoteRun: async (args) => {
       if (args[0] === "agent" && args[1] === "log") {
-        if (olderMode && args.includes("--json")) {
-          throw new CommandFailed("ama: Unknown option '--json'", "");
-        }
-        if (!args.includes("--json")) {
-          return "2026-12-05T10:00:00.000Z legacy remote line\n";
+        if (failMode) {
+          throw new CommandFailed("ama: log read failed", "");
         }
         return JSON.stringify({
           entries: [
@@ -1130,8 +1127,8 @@ test("remote runner/service/live logs handle JSON, older ama fallback, and SSE a
         } satisfies LogChunk);
       }
       if (args[0] === "agent" && args[1] === "service-log") {
-        if (olderMode) {
-          throw new CommandFailed("ama: no command agent service-log", "");
+        if (failMode) {
+          throw new CommandFailed("ama: service-log failed", "");
         }
         return JSON.stringify({
           entries: [
@@ -1221,25 +1218,19 @@ test("remote runner/service/live logs handle JSON, older ama fallback, and SSE a
   await Bun.sleep(30);
   expect(streamAborted).toBe(true);
 
-  // Older remote ama fallback.
-  olderMode = true;
-  const legacyRunner = (await (
-    await ctx.get("/api/status/logs/runner/agent-1/alpha-1?source=runner")
-  ).json()) as LogChunk;
-  expect(legacyRunner.entries[0]?.text).toBe("legacy remote line");
-  expect(legacyRunner.note).toContain("older ama");
-
-  const legacyUnit = (await (
-    await ctx.get("/api/status/logs/runner/agent-1/alpha-1?source=unit")
-  ).json()) as LogChunk;
-  expect(legacyUnit.entries).toEqual([]);
-  expect(legacyUnit.note).toContain("older ama");
-
-  const legacyService = (await (
-    await ctx.get("/api/status/logs/server/agent-1?source=journal")
-  ).json()) as LogChunk;
-  expect(legacyService.entries).toEqual([]);
-  expect(legacyService.note).toContain("older ama");
+  // Remote failures surface as 502 without legacy plain-text fallbacks.
+  failMode = true;
+  expect(
+    (await ctx.get("/api/status/logs/runner/agent-1/alpha-1?source=runner"))
+      .status,
+  ).toBe(502);
+  expect(
+    (await ctx.get("/api/status/logs/runner/agent-1/alpha-1?source=unit"))
+      .status,
+  ).toBe(502);
+  expect(
+    (await ctx.get("/api/status/logs/server/agent-1?source=journal")).status,
+  ).toBe(502);
 });
 
 test("remote log reads and streams fail fast with 503 when machine is offline, while watch stays readable", async () => {
@@ -2011,7 +2002,7 @@ test("malformed remote probe is rejected cleanly without breaking /api/state or 
   expect(statusRes.status).toBe(200);
   const snap = (await statusRes.json()) as StatusSnapshot;
   const remote = snap.machines.find((m) => m.id === "agent-1");
-  expect(remote?.probeNote).toContain("sync or deploy ama");
+  expect(remote?.probeNote).toContain("unreadable machine status");
 });
 
 test("late remote probe finishing after offline transition is dropped (M4) and online target updates keep backoff (M5)", async () => {
@@ -2059,11 +2050,11 @@ test("late remote probe finishing after offline transition is dropped (M4) and o
       .some((i) => i.id === "runner-crashed:agent-1:remote-r1"),
   ).toBe(false);
 
-  // Trigger probe 2 -> older-ama error sets 60 s backoff.
+  // Trigger probe 2 -> error sets backoff.
   await ctx.status.probeAll(true);
   expect(probeCalls).toBe(2);
 
-  // An online target update (setLive) MUST NOT reset the 60 s backoff (M5).
+  // An online target update (setLive) MUST NOT reset the error backoff (M5).
   ctx.store.setLive("agent-1", "live sync: its ama has no live sync yet");
   await ctx.status.probeAll(true);
   expect(probeCalls).toBe(2);
@@ -2537,19 +2528,19 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
     false,
   );
 
-  // Older ama leaves the field out, and a unit name that is none is refused:
+  // Missing routines field or an invalid unit name is refused:
   // no row, and the log says why.
   for (const routines of [undefined, { unit: "a b; rm -rf ~", active: true }]) {
     remoteRoutines = routines;
     ctx.advanceTime(60_000);
-    const older = (await (
+    const missing = (await (
       await ctx.get("/api/status?probe=1")
     ).json()) as StatusSnapshot;
-    expect(older.routines.map((r) => r.machine)).toEqual(["storm"]);
+    expect(missing.routines.map((r) => r.machine)).toEqual(["storm"]);
     const note = (await (
       await ctx.get("/api/status/logs/routines/agent-1")
     ).json()) as LogChunk;
-    expect(note.note).toContain("agent-1 runs older ama");
+    expect(note.note).toContain("agent-1 did not answer");
   }
 });
 
